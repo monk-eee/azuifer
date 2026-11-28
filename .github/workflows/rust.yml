@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Validate Azure evidence and Python tooling
         run: |
+          python scripts/audit-docs.py
           python scripts/audit-azure-recording-plan.py
           python scripts/audit-wire-discrepancies.py
           python -m unittest discover -s scripts -p "test_*.py"
@@ -57,6 +58,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - run: docker build --tag azuifer:ci .
+      - name: Run packaging/compose.yaml against the image just built
+        run: python3 tests/compose_smoke.py
       - name: Verify the last four Azure CLI releases against the container
         id: azure-cli
         run: python3 tests/azure_cli_matrix.py
