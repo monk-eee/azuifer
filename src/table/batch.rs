@@ -6,6 +6,7 @@ use super::{
     protocol::{self, Format, Operation, Request, Target},
     store::WriteKind,
 };
+use crate::compat::Relax;
 use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
@@ -200,7 +201,11 @@ fn parse_http<'a>(part: &Part<'a>, account: &str) -> Result<Http<'a>, TableError
     })
 }
 
-fn sub_request(part: &Part<'_>, account: &str) -> Result<SubRequest, TableError> {
+fn sub_request(
+    part: &Part<'_>,
+    account: &str,
+    relax: &Relax<'_>,
+) -> Result<SubRequest, TableError> {
     let http = parse_http(part, account)?;
     let method = protocol::effective_method(&http.method, &http.headers)?;
     let query = protocol::parse_query(http.query)?;
@@ -224,6 +229,8 @@ fn sub_request(part: &Part<'_>, account: &str) -> Result<SubRequest, TableError>
         &query,
         &http.headers,
         http.body.trim().as_bytes(),
+        false,
+        relax,
     )?;
     Ok(SubRequest {
         request,
@@ -232,7 +239,12 @@ fn sub_request(part: &Part<'_>, account: &str) -> Result<SubRequest, TableError>
 }
 
 /// Parses a batch request. Failures inside a change set carry the failed operation's index.
-pub(super) fn parse(content_type: &str, body: &[u8], account: &str) -> Result<Batch, BatchError> {
+pub(super) fn parse(
+    content_type: &str,
+    body: &[u8],
+    account: &str,
+    relax: &Relax<'_>,
+) -> Result<Batch, BatchError> {
     let boundary = boundary_of(content_type)
         .ok_or_else(|| invalid("The batch request must be multipart/mixed with a boundary."))?;
     let text =
@@ -254,8 +266,8 @@ pub(super) fn parse(content_type: &str, body: &[u8], account: &str) -> Result<Ba
         }
     }
     match (change_sets.as_slice(), loose.len()) {
-        ([], 1) => query_batch(loose[0], account),
-        ([set], 0) => change_set(set, account),
+        ([], 1) => query_batch(loose[0], account, relax),
+        ([set], 0) => change_set(set, account, relax),
         ([], 0) => Err(invalid("The batch request contains no operations.").into()),
         _ => {
             Err(invalid("A batch must contain exactly one change set or exactly one query.").into())
@@ -263,8 +275,8 @@ pub(super) fn parse(content_type: &str, body: &[u8], account: &str) -> Result<Ba
     }
 }
 
-fn query_batch(part: &Part<'_>, account: &str) -> Result<Batch, BatchError> {
-    let mut sub = sub_request(part, account)?;
+fn query_batch(part: &Part<'_>, account: &str, relax: &Relax<'_>) -> Result<Batch, BatchError> {
+    let mut sub = sub_request(part, account, relax)?;
     if sub.content_id.is_none() {
         sub.content_id = Some(part.header("content-id").unwrap_or("1").to_owned());
     }
@@ -280,7 +292,7 @@ fn query_batch(part: &Part<'_>, account: &str) -> Result<Batch, BatchError> {
     })
 }
 
-fn change_set(parts: &[Part<'_>], account: &str) -> Result<Batch, BatchError> {
+fn change_set(parts: &[Part<'_>], account: &str, relax: &Relax<'_>) -> Result<Batch, BatchError> {
     if parts.len() > MAX_OPERATIONS {
         return Err(invalid(
             "The batch request operation exceeds the maximum 100 changes per change set.",
@@ -311,7 +323,7 @@ fn change_set(parts: &[Part<'_>], account: &str) -> Result<Batch, BatchError> {
                 "A change set operation must be application/http.",
             )));
         }
-        requests.push(sub_request(part, account).map_err(at(index, None))?);
+        requests.push(sub_request(part, account, relax).map_err(at(index, None))?);
     }
     let mut seen = HashSet::new();
     let mut first = None;
@@ -461,6 +473,12 @@ mod tests {
         )
     }
 
+    fn strict_parse(content_type: &str, body: &[u8], account: &str) -> Result<Batch, BatchError> {
+        let policy = crate::compat::Policy::default();
+        let relax = Relax::new(&policy, "table", "test");
+        parse(content_type, body, account, &relax)
+    }
+
     #[test]
     fn change_sets_parse_in_order_with_content_ids() {
         let body = wrap(&[
@@ -478,7 +496,7 @@ mod tests {
                 "",
             ),
         ]);
-        let batch = parse(CONTENT_TYPE, &body, ACCOUNT).ok().unwrap();
+        let batch = strict_parse(CONTENT_TYPE, &body, ACCOUNT).ok().unwrap();
         assert!(batch.transaction);
         let ids: Vec<_> = batch
             .requests
@@ -497,7 +515,7 @@ mod tests {
         let body = wrap(&[insert("1")]);
         let text = String::from_utf8(body).unwrap().replace("\r\n", "\n");
         assert!(
-            parse(
+            strict_parse(
                 "multipart/mixed; boundary=\"batch_1\"",
                 text.as_bytes(),
                 ACCOUNT
@@ -509,7 +527,9 @@ mod tests {
     #[test]
     fn a_single_query_is_allowed_outside_a_change_set() {
         let body = "--batch_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\nGET http://h/acct/People(PartitionKey='p',RowKey='1') HTTP/1.1\r\nAccept: application/json\r\n\r\n\r\n--batch_1--\r\n";
-        let batch = parse(CONTENT_TYPE, body.as_bytes(), ACCOUNT).ok().unwrap();
+        let batch = strict_parse(CONTENT_TYPE, body.as_bytes(), ACCOUNT)
+            .ok()
+            .unwrap();
         assert!(!batch.transaction);
         assert!(matches!(
             batch.requests[0].request.operation,
@@ -519,7 +539,11 @@ mod tests {
 
     #[test]
     fn structural_violations_name_the_failing_operation() {
-        let failing = |ops: &[String]| parse(CONTENT_TYPE, &wrap(ops), ACCOUNT).err().unwrap();
+        let failing = |ops: &[String]| {
+            strict_parse(CONTENT_TYPE, &wrap(ops), ACCOUNT)
+                .err()
+                .unwrap()
+        };
         let different = op(
             "POST",
             "People",
@@ -548,15 +572,15 @@ mod tests {
             (None, Kind::InvalidInput)
         );
         assert_eq!(failing(&[]).index, None);
-        assert!(parse("text/plain", b"x", ACCOUNT).is_err());
-        assert!(parse(CONTENT_TYPE, b"no boundaries here", ACCOUNT).is_err());
+        assert!(strict_parse("text/plain", b"x", ACCOUNT).is_err());
+        assert!(strict_parse(CONTENT_TYPE, b"no boundaries here", ACCOUNT).is_err());
     }
 
     #[test]
     fn two_change_sets_are_refused() {
         let one = String::from_utf8(wrap(&[insert("1")])).unwrap();
         let both = one.replace("--batch_1--\r\n", "") + &one;
-        assert!(parse(CONTENT_TYPE, both.as_bytes(), ACCOUNT).is_err());
+        assert!(strict_parse(CONTENT_TYPE, both.as_bytes(), ACCOUNT).is_err());
     }
 
     #[tokio::test]
@@ -589,7 +613,7 @@ mod tests {
                     --changeset_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: 1\r\n\r\n\
                     POST /acct/tbl HTTP/1.1\r\nContent-Type: application/json\r\nAccept: application/json;odata=nometadata\r\n\r\n\
                     {\"PartitionKey\":\"p\",\"RowKey\":\"r\",\"V\":1}\r\n--changeset_1--\r\n--batch_1--\r\n";
-        assert!(parse("multipart/mixed; boundary=batch_1", seed.as_bytes(), "acct").is_ok());
+        assert!(strict_parse("multipart/mixed; boundary=batch_1", seed.as_bytes(), "acct").is_ok());
         crate::hostile::sweep(
             &[seed],
             (
@@ -597,7 +621,7 @@ mod tests {
                 "--batch_1--",
             ),
             |text| {
-                let _ = parse("multipart/mixed; boundary=batch_1", text.as_bytes(), "acct");
+                let _ = strict_parse("multipart/mixed; boundary=batch_1", text.as_bytes(), "acct");
             },
         );
         crate::hostile::sweep(
@@ -613,6 +637,6 @@ mod tests {
             "--b\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n{}--c--\r\n--b--\r\n",
             part.repeat(5000)
         );
-        assert!(parse("multipart/mixed; boundary=b", nested.as_bytes(), "acct").is_err());
+        assert!(strict_parse("multipart/mixed; boundary=b", nested.as_bytes(), "acct").is_err());
     }
 }

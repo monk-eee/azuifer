@@ -1,6 +1,74 @@
 //! The operations FileREST routes to, and what each needs from the caller.
 
-use crate::files::auth::{Level, Needs};
+use super::Query;
+use crate::{
+    blob_sas,
+    compat::{self, Relax},
+    files::{
+        auth::{Level, Needs},
+        error::{Error, Result},
+    },
+};
+use axum::http::HeaderMap;
+
+const CONDITIONS: &[&str] = &[
+    "if-match",
+    "if-none-match",
+    "if-modified-since",
+    "if-unmodified-since",
+];
+const LEASE: &[&str] = &["x-ms-lease-id"];
+const LEASE_OP: &[&str] = &[
+    "x-ms-lease-action",
+    "x-ms-lease-duration",
+    "x-ms-lease-id",
+    "x-ms-proposed-lease-id",
+    "x-ms-lease-break-period",
+];
+const HTTP_PROPS: &[&str] = &[
+    "x-ms-content-type",
+    "x-ms-content-encoding",
+    "x-ms-content-language",
+    "x-ms-content-disposition",
+    "x-ms-cache-control",
+    "x-ms-content-md5",
+];
+const SMB: &[&str] = &[
+    "x-ms-file-attributes",
+    "x-ms-file-creation-time",
+    "x-ms-file-last-write-time",
+    "x-ms-file-change-time",
+    "x-ms-file-permission",
+    "x-ms-file-permission-key",
+    "x-ms-file-permission-format",
+];
+const POSIX: &[&str] = &["x-ms-mode", "x-ms-owner", "x-ms-group"];
+const NFS_COPY: &[&str] = &[
+    "x-ms-file-mode-copy-mode",
+    "x-ms-file-owner-copy-mode",
+    "x-ms-mode",
+    "x-ms-owner",
+    "x-ms-group",
+];
+const RANGE: &[&str] = &["range", "x-ms-range"];
+const RENAME_HEADERS: &[&str] = &[
+    "x-ms-file-rename-source",
+    "x-ms-file-rename-replace-if-exists",
+    "x-ms-file-rename-ignore-readonly",
+    "x-ms-source-lease-id",
+    "x-ms-destination-lease-id",
+    "x-ms-source-allow-trailing-dot",
+    "x-ms-content-type",
+];
+/// Cross-operation FileREST request headers evaluated at auth/routing rather than per-op.
+const COMMON_FILE_HEADERS: &[&str] = &["x-ms-file-request-intent", "x-ms-allow-trailing-dot"];
+/// The TypeSpec-generated Python File Share SDK also emits a bare `x-ms-meta` header
+/// alongside `x-ms-meta-<key>` on metadata-bearing operations (ADR-0040).
+const COMMON_FILE_METADATA_HEADERS: &[&str] = &[
+    "x-ms-file-request-intent",
+    "x-ms-allow-trailing-dot",
+    "x-ms-meta",
+];
 
 /// Every FileREST operation the router recognises, named as in the Microsoft reference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,6 +276,240 @@ impl Operation {
             resource_types: types,
             account_permissions: account,
             service_permissions: service,
+        }
+    }
+
+    /// Rejects query parameters and `x-ms-*`, conditional, range, checksum, or content
+    /// headers that this FileREST operation does not implement (ADR-0040).
+    pub(in crate::files) fn check(
+        self,
+        query: &Query,
+        headers: &HeaderMap,
+        is_sas: bool,
+        relax: &Relax<'_>,
+    ) -> Result<()> {
+        let (params, allowed_headers, metadata): (&[&str], &[&[&str]], bool) = match self {
+            Self::ListShares => (
+                &["comp", "prefix", "marker", "maxresults", "include"],
+                &[],
+                false,
+            ),
+            Self::GetFileServiceProperties | Self::SetFileServiceProperties => {
+                (&["restype", "comp"], &[], false)
+            }
+            Self::CreateShare => (
+                &["restype"],
+                &[&[
+                    "x-ms-share-quota",
+                    "x-ms-access-tier",
+                    "x-ms-enabled-protocols",
+                    "x-ms-root-squash",
+                    "x-ms-enable-snapshot-virtual-directory-access",
+                ]],
+                true,
+            ),
+            Self::GetShareProperties => (&["restype", "sharesnapshot"], &[LEASE], false),
+            Self::SetShareProperties => (
+                &["restype", "comp"],
+                &[
+                    LEASE,
+                    &[
+                        "x-ms-share-quota",
+                        "x-ms-access-tier",
+                        "x-ms-root-squash",
+                        "x-ms-enable-snapshot-virtual-directory-access",
+                    ],
+                ],
+                false,
+            ),
+            Self::GetShareMetadata => (&["restype", "comp", "sharesnapshot"], &[LEASE], false),
+            Self::SetShareMetadata => (&["restype", "comp"], &[LEASE], true),
+            Self::DeleteShare => (
+                &["restype", "sharesnapshot"],
+                &[LEASE, &["x-ms-delete-snapshots"]],
+                false,
+            ),
+            Self::GetShareAcl | Self::SetShareAcl | Self::GetShareStats => {
+                (&["restype", "comp"], &[LEASE], false)
+            }
+            Self::LeaseShare => (&["restype", "comp", "sharesnapshot"], &[LEASE_OP], false),
+            Self::SnapshotShare => (&["restype", "comp"], &[], true),
+            Self::RestoreShare => (
+                &["restype", "comp"],
+                &[&["x-ms-deleted-share-name", "x-ms-deleted-share-version"]],
+                false,
+            ),
+            Self::CreatePermission => (&["restype", "comp"], &[], false),
+            Self::GetPermission => (
+                &["restype", "comp"],
+                &[&["x-ms-file-permission-key", "x-ms-file-permission-format"]],
+                false,
+            ),
+            Self::CreateDirectory => (&["restype"], &[SMB, POSIX], true),
+            Self::GetDirectoryProperties => (&["restype", "sharesnapshot"], &[CONDITIONS], false),
+            Self::SetDirectoryProperties => (&["restype", "comp"], &[SMB, POSIX], false),
+            Self::GetDirectoryMetadata => (
+                &["restype", "comp", "sharesnapshot"],
+                &[LEASE, CONDITIONS],
+                false,
+            ),
+            Self::SetDirectoryMetadata => (&["restype", "comp"], &[LEASE], true),
+            Self::DeleteDirectory => (&["restype"], &[], false),
+            Self::ListFilesAndDirectories => (
+                &[
+                    "restype",
+                    "comp",
+                    "prefix",
+                    "marker",
+                    "maxresults",
+                    "include",
+                    "sharesnapshot",
+                ],
+                &[],
+                false,
+            ),
+            Self::RenameDirectory => (
+                &["restype", "comp", "sharesnapshot"],
+                &[SMB, RENAME_HEADERS],
+                true,
+            ),
+            Self::ListDirectoryHandles => (
+                &["restype", "comp", "marker", "maxresults", "sharesnapshot"],
+                &[&["x-ms-recursive"]],
+                false,
+            ),
+            Self::ForceCloseDirectoryHandles => (
+                &["restype", "comp", "marker", "sharesnapshot"],
+                &[&["x-ms-handle-id", "x-ms-recursive"]],
+                false,
+            ),
+            Self::CreateFile => (
+                &[],
+                &[
+                    LEASE,
+                    HTTP_PROPS,
+                    SMB,
+                    POSIX,
+                    &["x-ms-type", "x-ms-file-file-type", "x-ms-content-length"],
+                ],
+                true,
+            ),
+            Self::GetFile => (
+                &["sharesnapshot"],
+                &[LEASE, CONDITIONS, RANGE, &["x-ms-range-get-content-md5"]],
+                false,
+            ),
+            Self::GetFileProperties => (&["sharesnapshot"], &[LEASE, CONDITIONS], false),
+            Self::SetFileProperties => (
+                &["comp"],
+                &[LEASE, HTTP_PROPS, SMB, POSIX, &["x-ms-content-length"]],
+                false,
+            ),
+            Self::GetFileMetadata => (&["comp", "sharesnapshot"], &[LEASE, CONDITIONS], false),
+            Self::SetFileMetadata => (&["comp"], &[LEASE], true),
+            Self::DeleteFile => (&[], &[LEASE], false),
+            Self::PutRange => (
+                &["comp"],
+                &[
+                    LEASE,
+                    RANGE,
+                    &[
+                        "x-ms-write",
+                        "x-ms-file-last-write-time",
+                        "content-md5",
+                        "x-ms-content-crc64",
+                    ],
+                ],
+                false,
+            ),
+            Self::PutRangeFromUrl => (
+                &["comp"],
+                &[
+                    LEASE,
+                    RANGE,
+                    &[
+                        "x-ms-write",
+                        "x-ms-file-last-write-time",
+                        "x-ms-copy-source",
+                        "x-ms-source-range",
+                        "x-ms-source-content-crc64",
+                        "x-ms-source-if-match-crc64",
+                        "x-ms-source-if-none-match-crc64",
+                        "x-ms-source-allow-trailing-dot",
+                    ],
+                ],
+                false,
+            ),
+            Self::ListRanges => (
+                &["comp", "sharesnapshot", "prevsharesnapshot"],
+                &[LEASE, RANGE],
+                false,
+            ),
+            Self::CopyFile => (
+                &[],
+                &[
+                    LEASE,
+                    SMB,
+                    NFS_COPY,
+                    &[
+                        "x-ms-copy-source",
+                        "x-ms-file-copy-mode",
+                        "x-ms-file-copy-ignore-read-only",
+                        "x-ms-file-copy-ignore-readonly",
+                        "x-ms-source-allow-trailing-dot",
+                    ],
+                ],
+                true,
+            ),
+            Self::AbortCopyFile => (&["comp", "copyid"], &[LEASE, &["x-ms-copy-action"]], false),
+            Self::LeaseFile => (&["comp"], &[LEASE_OP], false),
+            Self::RenameFile => (&["comp", "sharesnapshot"], &[SMB, RENAME_HEADERS], true),
+            Self::ListFileHandles => (
+                &["comp", "marker", "maxresults", "sharesnapshot"],
+                &[],
+                false,
+            ),
+            Self::ForceCloseFileHandles => (
+                &["comp", "marker", "sharesnapshot"],
+                &[&["x-ms-handle-id"]],
+                false,
+            ),
+            Self::CreateHardLink => (
+                &["restype", "sharesnapshot"],
+                &[LEASE, &["x-ms-type", "x-ms-file-target-file"]],
+                false,
+            ),
+            Self::CreateSymbolicLink => (
+                &["restype", "sharesnapshot"],
+                &[LEASE, SMB, POSIX, &["x-ms-link-text"]],
+                true,
+            ),
+            Self::GetSymbolicLink => (&["restype", "sharesnapshot"], &[], false),
+        };
+        let is_service = matches!(
+            self,
+            Self::ListShares | Self::GetFileServiceProperties | Self::SetFileServiceProperties
+        );
+        let query_keys = query.keys().filter(|key| {
+            !(is_sas && blob_sas::is_sas_param(key)) && (is_service || *key != "sharesnapshot")
+        });
+        let extra = if metadata {
+            COMMON_FILE_METADATA_HEADERS
+        } else {
+            COMMON_FILE_HEADERS
+        };
+        if compat::check(
+            query_keys,
+            headers,
+            params,
+            allowed_headers,
+            extra,
+            metadata,
+            relax,
+        ) {
+            Ok(())
+        } else {
+            Err(Error::NotImplemented)
         }
     }
 }

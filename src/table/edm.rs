@@ -408,7 +408,18 @@ mod tests {
                 return false;
             };
             let target = protocol::parse_target("Fixture()").unwrap();
-            protocol::build(&Method::GET, target, &query, &HeaderMap::new(), &[]).is_ok()
+            let policy = crate::compat::Policy::default();
+            let relax = crate::compat::Relax::new(&policy, "table", "test");
+            protocol::build(
+                &Method::GET,
+                target,
+                &query,
+                &HeaderMap::new(),
+                &[],
+                true,
+                &relax,
+            )
+            .is_ok()
         });
         crate::hostile::replay("odata_query/entity", |input| parse_entity(input).is_ok());
     }

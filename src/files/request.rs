@@ -54,6 +54,10 @@ impl Query {
             .map(String::as_str)
     }
 
+    pub(super) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     /// Each name with its sorted, comma-joined values, the form Shared Key signs.
     pub(super) fn joined(&self) -> auth::Query {
         self.0

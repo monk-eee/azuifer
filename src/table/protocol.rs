@@ -13,6 +13,7 @@ use super::{
 use crate::{
     address,
     auth::{Query, header},
+    compat::{self, Relax},
     domain::AccountName,
 };
 use axum::http::{HeaderMap, Method, request::Parts};
@@ -367,6 +368,34 @@ fn precondition(headers: &HeaderMap) -> Result<Precondition> {
     )
 }
 
+fn check(
+    query: &Query,
+    headers: &HeaderMap,
+    allowed_query: &[&str],
+    allowed_headers: &[&[&str]],
+    allow_sas: bool,
+    relax: &Relax<'_>,
+) -> Result<()> {
+    let is_sas = allow_sas && query.contains_key("sig");
+    let query_keys = query
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !(is_sas && compat::is_table_sas_param(key)));
+    if compat::check(
+        query_keys,
+        headers,
+        allowed_query,
+        allowed_headers,
+        &[],
+        false,
+        relax,
+    ) {
+        Ok(())
+    } else {
+        Err(TableError::new(Kind::NotImplemented))
+    }
+}
+
 /// Builds the typed request from an already routed method and target.
 pub(super) fn build(
     method: &Method,
@@ -374,6 +403,8 @@ pub(super) fn build(
     query: &Query,
     headers: &HeaderMap,
     body: &[u8],
+    allow_sas: bool,
+    relax: &Relax<'_>,
 ) -> Result<Request> {
     let comp = query.get("comp").map(String::as_str);
     // Service properties and ACLs are XML documents; JSON negotiation does not apply.
@@ -389,9 +420,16 @@ pub(super) fn build(
     let merge = method.as_str() == "MERGE" || *method == Method::PATCH;
     let operation = match target {
         Target::Service => match (method, query.get("restype").map(String::as_str), comp) {
-            (&Method::GET, Some("service"), Some("properties")) => Operation::GetServiceProperties,
-            (&Method::GET, Some("service"), Some("stats")) => Operation::GetServiceStats,
+            (&Method::GET, Some("service"), Some("properties")) => {
+                check(query, headers, &["restype", "comp"], &[], allow_sas, relax)?;
+                Operation::GetServiceProperties
+            }
+            (&Method::GET, Some("service"), Some("stats")) => {
+                check(query, headers, &["restype", "comp"], &[], allow_sas, relax)?;
+                Operation::GetServiceStats
+            }
             (&Method::PUT, Some("service"), Some("properties")) => {
+                check(query, headers, &["restype", "comp"], &[], allow_sas, relax)?;
                 Operation::SetServiceProperties(service::parse_properties(body)?)
             }
             (&Method::GET | &Method::PUT, _, _) => {
@@ -402,6 +440,14 @@ pub(super) fn build(
         Target::Tables => match *method {
             Method::GET => {
                 reject_unsupported_options(query)?;
+                check(
+                    query,
+                    headers,
+                    &["$filter", "$top", "$format", "nexttablename"],
+                    &[],
+                    allow_sas,
+                    relax,
+                )?;
                 Operation::QueryTables(TableQuery {
                     filter: parse_filter(query, format.level)?,
                     top: top(query)?,
@@ -409,6 +455,7 @@ pub(super) fn build(
                 })
             }
             Method::POST => {
+                check(query, headers, &["$format"], &[], allow_sas, relax)?;
                 require_json(headers, format.level)?;
                 Operation::CreateTable(edm::parse_table_name(body)?)
             }
@@ -417,16 +464,29 @@ pub(super) fn build(
         Target::TableItem(name) => {
             let table = TableName::parse(&name)?;
             match *method {
-                Method::GET => Operation::GetTable(table),
-                Method::DELETE => Operation::DeleteTable(table),
+                Method::GET => {
+                    check(query, headers, &["$format"], &[], allow_sas, relax)?;
+                    Operation::GetTable(table)
+                }
+                Method::DELETE => {
+                    check(query, headers, &["$format"], &[], allow_sas, relax)?;
+                    Operation::DeleteTable(table)
+                }
                 _ => return Err(not_allowed()),
             }
         }
         Target::Batch => return Err(not_allowed()),
         Target::Table(table) => match (method, comp) {
-            (&Method::GET, Some("acl")) => Operation::GetAcl(table),
-            (&Method::PUT, Some("acl")) => Operation::SetAcl(table, service::parse_acl(body)?),
+            (&Method::GET, Some("acl")) => {
+                check(query, headers, &["comp"], &[], allow_sas, relax)?;
+                Operation::GetAcl(table)
+            }
+            (&Method::PUT, Some("acl")) => {
+                check(query, headers, &["comp"], &[], allow_sas, relax)?;
+                Operation::SetAcl(table, service::parse_acl(body)?)
+            }
             (&Method::POST, None) => {
+                check(query, headers, &["$format"], &[], allow_sas, relax)?;
                 require_json(headers, format.level)?;
                 let entity = edm::parse_entity(body)?;
                 let (Some(partition), Some(row)) = (entity.partition, entity.row) else {
@@ -447,6 +507,21 @@ pub(super) fn build(
         Target::Entities(table) => match *method {
             Method::GET => {
                 reject_unsupported_options(query)?;
+                check(
+                    query,
+                    headers,
+                    &[
+                        "$filter",
+                        "$select",
+                        "$top",
+                        "$format",
+                        "nextpartitionkey",
+                        "nextrowkey",
+                    ],
+                    &[],
+                    allow_sas,
+                    relax,
+                )?;
                 let start = query.get("nextpartitionkey").map(|partition| {
                     let row = query
                         .get("nextrowkey")
@@ -470,16 +545,34 @@ pub(super) fn build(
             _ => return Err(not_allowed()),
         },
         Target::Entity(table, key) => match method.as_str() {
-            "GET" => Operation::GetEntity(
-                table,
-                key,
-                query
-                    .get("$select")
-                    .map(|s| Select::parse(s))
-                    .transpose()?
-                    .flatten(),
-            ),
+            "GET" => {
+                check(
+                    query,
+                    headers,
+                    &["$select", "$format"],
+                    &[],
+                    allow_sas,
+                    relax,
+                )?;
+                Operation::GetEntity(
+                    table,
+                    key,
+                    query
+                        .get("$select")
+                        .map(|s| Select::parse(s))
+                        .transpose()?
+                        .flatten(),
+                )
+            }
             "DELETE" => {
+                check(
+                    query,
+                    headers,
+                    &["$format"],
+                    &[&["if-match", "if-none-match"]],
+                    allow_sas,
+                    relax,
+                )?;
                 let condition = precondition(headers)?;
                 if condition == Precondition::None {
                     return Err(TableError::with(
@@ -490,6 +583,14 @@ pub(super) fn build(
                 write(table, WriteKind::Delete, key, Properties::new(), condition)
             }
             "PUT" | "MERGE" | "PATCH" => {
+                check(
+                    query,
+                    headers,
+                    &["$format"],
+                    &[&["if-match", "if-none-match"]],
+                    allow_sas,
+                    relax,
+                )?;
                 require_json(headers, format.level)?;
                 let condition = precondition(headers)?;
                 let entity = edm::parse_entity(body)?;
@@ -537,195 +638,22 @@ fn write(
 
 /// The batch operation, whose members are parsed by the `batch` module.
 pub(super) fn build_batch(
+    query: &Query,
     headers: &HeaderMap,
     body: &[u8],
     account: &str,
+    relax: &Relax<'_>,
 ) -> std::result::Result<Request, batch::BatchError> {
+    check(query, headers, &[], &[], true, relax)?;
     let format = format(headers, &Query::new())?;
     let content_type = header(headers, "content-type")
         .map_err(TableError::from)?
         .unwrap_or_default();
     Ok(Request {
-        operation: Operation::Batch(batch::parse(content_type, body, account)?),
+        operation: Operation::Batch(batch::parse(content_type, body, account, relax)?),
         format,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{negotiation::negotiate, *};
-
-    fn target(path: &str) -> Result<Target> {
-        parse_path(path).map(|(_, _, target)| target)
-    }
-
-    #[test]
-    fn a_secondary_suffix_selects_the_primary_account_read_only() {
-        let (account, secondary, target) = parse_path("/acct-secondary/").unwrap();
-        assert_eq!(
-            (account.as_str(), secondary, target),
-            ("acct", true, Target::Service)
-        );
-        assert!(!parse_path("/acct/Tables").unwrap().1);
-        let (_, secondary, target) = parse_path("/acct-secondary/acct/").unwrap();
-        assert!(secondary && target == Target::Service);
-    }
-
-    #[test]
-    fn paths_route_to_service_tables_entities_and_batches() {
-        assert_eq!(target("/acct").unwrap(), Target::Service);
-        assert_eq!(target("/acct/").unwrap(), Target::Service);
-        assert_eq!(target("/acct/Tables").unwrap(), Target::Tables);
-        assert_eq!(target("/acct/$batch").unwrap(), Target::Batch);
-        assert_eq!(target("/acct/%24batch").unwrap(), Target::Batch);
-        assert_eq!(
-            target("/acct/Tables('My')").unwrap(),
-            Target::TableItem("My".into())
-        );
-        let table = TableName::parse("People").unwrap();
-        assert_eq!(
-            target("/acct/People").unwrap(),
-            Target::Table(table.clone())
-        );
-        assert_eq!(
-            target("/acct/People()").unwrap(),
-            Target::Entities(table.clone())
-        );
-        let key = |p: &str, r: &str| EntityKey {
-            partition: KeyValue::parse(p).unwrap(),
-            row: KeyValue::parse(r).unwrap(),
-        };
-        assert_eq!(
-            target("/acct/People(PartitionKey='a',RowKey='b')").unwrap(),
-            Target::Entity(table.clone(), key("a", "b"))
-        );
-        assert_eq!(
-            target("/acct/People(PartitionKey='o''k',RowKey='%C3%A9,)(')").unwrap(),
-            Target::Entity(table.clone(), key("o'k", "é,)("))
-        );
-        assert_eq!(
-            target("/acct/People(PartitionKey='a', RowKey='')").unwrap(),
-            Target::Entity(table, key("a", ""))
-        );
-        for bad in [
-            "/acct/a/b",
-            "/acct/People(PartitionKey='a')",
-            "/acct/People(RowKey='a',PartitionKey='b')",
-            "/acct/People(PartitionKey='a',RowKey='b'",
-            "/acct/People(PartitionKey='a/b',RowKey='c')",
-            "/acct/ab",
-            "/ac/Tables",
-        ] {
-            assert!(target(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn query_strings_decode_and_reject_duplicates() {
-        let query = parse_query(Some("%24filter=A%20eq%20%27x+y%27&$TOP=5&comp=acl&flag")).unwrap();
-        assert_eq!(query["$filter"], "A eq 'x y'");
-        assert_eq!(query["$top"], "5");
-        assert_eq!(query["flag"], "");
-        assert!(parse_query(Some("a=1&A=2")).is_err());
-        assert!(parse_query(Some("a=%zz")).is_err());
-        assert!(parse_query(None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn accept_and_format_select_the_json_metadata_level() {
-        for (accept, expected) in [
-            (None, Metadata::Minimal),
-            (Some("application/json"), Metadata::Minimal),
-            (Some("application/json;odata=nometadata"), Metadata::None),
-            (
-                Some("application/json; odata=fullmetadata; streaming=true"),
-                Metadata::Full,
-            ),
-            (Some("*/*"), Metadata::Minimal),
-            (
-                Some("application/atom+xml, application/json;odata=nometadata"),
-                Metadata::None,
-            ),
-        ] {
-            assert_eq!(negotiate(accept, None).unwrap(), expected, "{accept:?}");
-        }
-        assert_eq!(
-            negotiate(
-                Some("application/json"),
-                Some("application/json;odata=fullmetadata")
-            )
-            .unwrap(),
-            Metadata::Full
-        );
-        assert_eq!(
-            negotiate(Some("application/atom+xml"), None)
-                .unwrap_err()
-                .kind(),
-            Kind::AtomFormatNotSupported
-        );
-        assert_eq!(
-            negotiate(Some("text/html"), None).unwrap_err().kind(),
-            Kind::JsonFormatNotSupported
-        );
-    }
-
-    #[test]
-    fn continuation_tokens_round_trip_and_reject_tampering() {
-        let token = encode_token("pé/k");
-        assert_eq!(decode_token(&token).unwrap(), "pé/k");
-        assert!(decode_token("garbage").is_err());
-        assert!(decode_token("1!3!AAAA").is_err());
-        assert!(decode_token("2!4!AAAA").is_err());
-    }
-
-    #[test]
-    fn x_http_method_overrides_only_post() {
-        let mut headers = HeaderMap::new();
-        headers.insert("x-http-method", "merge".parse().unwrap());
-        assert_eq!(
-            effective_method(&Method::POST, &headers).unwrap().as_str(),
-            "MERGE"
-        );
-        assert!(effective_method(&Method::GET, &headers).is_err());
-        headers.insert("x-http-method", "bogus".parse().unwrap());
-        assert!(effective_method(&Method::POST, &headers).is_err());
-        assert_eq!(
-            effective_method(&Method::PUT, &HeaderMap::new()).unwrap(),
-            Method::PUT
-        );
-    }
-
-    #[test]
-    fn writes_derive_conditions_and_reject_bad_requests() {
-        let key = target("/acct/People(PartitionKey='a',RowKey='b')").unwrap();
-        let headers = |if_match: Option<&str>| {
-            let mut headers = HeaderMap::new();
-            if let Some(tag) = if_match {
-                headers.insert("if-match", tag.parse().unwrap());
-            }
-            headers
-        };
-        let q = Query::new();
-        let delete =
-            |tag| build(&Method::DELETE, key.clone(), &q, &headers(tag), b"").map(|r| r.operation);
-        assert!(delete(None).is_err());
-        assert!(
-            matches!(delete(Some("*")), Ok(Operation::Write(_, op)) if op.condition == Precondition::Any)
-        );
-        let put = |tag, body: &[u8]| {
-            build(&Method::PUT, key.clone(), &q, &headers(tag), body).map(|r| r.operation)
-        };
-        assert!(
-            matches!(put(None, b"{}"), Ok(Operation::Write(_, op)) if op.condition == Precondition::None)
-        );
-        assert!(put(Some("*"), br#"{"PartitionKey":"other"}"#).is_err());
-        let mut access = Vec::new();
-        let op = put(None, b"{}").unwrap();
-        op.check_access(&mut |a, _, _| {
-            access.push(a);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(access, [Access::EntityUpsert]);
-    }
-}
+mod tests;

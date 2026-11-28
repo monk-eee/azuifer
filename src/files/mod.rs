@@ -87,7 +87,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     let request_id = Uuid::new_v4().simple().to_string();
     let (parts, body) = request.into_parts();
     let head = parts.method == Method::HEAD;
-    let mut response = match handle(&app, &parts, body).await {
+    let mut response = match handle(&app, &parts, body, &request_id).await {
         Ok(response) => response,
         Err(error) => error_response(error),
     };
@@ -108,7 +108,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     response
 }
 
-async fn handle(app: &Arc<App>, parts: &Parts, body: Body) -> Result<Response> {
+async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
     let permit = tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
         .await
         .map_err(|_| Error::ServerBusy)?
@@ -127,14 +127,15 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body) -> Result<Response> {
     let headers = Headers(&parts.headers);
     let (path, host) = address::resolve("file", parts);
     let target = Target::parse(&path, headers.flag("x-ms-allow-trailing-dot")?)?;
-    let (operation, overrides) = async {
+    let (operation, overrides, is_sas) = async {
         let keys = app
             .config
             .accounts
             .get(&target.account)
             .ok_or(Error::AuthenticationFailed)?;
         let credentials = auth::credentials(&parts.headers, &query)?;
-        check_version(app, &headers, matches!(credentials, Credentials::Sas))?;
+        let is_sas = matches!(credentials, Credentials::Sas);
+        check_version(app, &headers, is_sas)?;
         let operation = request::route(&parts.method, &target, &query, &headers)?;
         tracing::info!(operation = operation.name(), "file operation");
         let signed = Signed {
@@ -164,10 +165,12 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body) -> Result<Response> {
                 auth::Overrides::default()
             }
         };
-        Ok::<_, Error>((operation, overrides))
+        Ok::<_, Error>((operation, overrides, is_sas))
     }
     .instrument(telemetry::authenticate_span())
     .await?;
+    let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
+    operation.check(&query, &parts.headers, is_sas, &relax)?;
     let version = headers
         .get("x-ms-version")?
         .or_else(|| query.get("sv"))

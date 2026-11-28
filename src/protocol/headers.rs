@@ -308,7 +308,7 @@ pub(crate) fn parse_block_list(body: &[u8]) -> Result<Vec<BlockSelection>> {
 
 /// Rejects query parameters and `x-ms-*` or conditional headers the operation
 /// does not implement, instead of silently ignoring them. The one exception is a name
-/// the compatibility mode lists (ADR-0038), which `relax` logs and lets through.
+/// the compatibility mode lists (ADR-0038, ADR-0040), which `relax` logs and lets through.
 pub(crate) fn check(
     query: &Query,
     headers: &HeaderMap,
@@ -317,53 +317,32 @@ pub(crate) fn check(
     metadata: bool,
     relax: &Relax<'_>,
 ) -> Result<()> {
-    if query
-        .keys()
-        .any(|key| key != "timeout" && !allowed_query.contains(&key.as_str()) && !relax.query(key))
-    {
-        return Err(Error::Unsupported);
+    let tags: &[&str] = match (
+        allowed_headers
+            .iter()
+            .any(|list| list.contains(&"if-match")),
+        allowed_headers
+            .iter()
+            .any(|list| list.contains(&"x-ms-source-if-match")),
+    ) {
+        (true, true) => &["x-ms-if-tags", "x-ms-source-if-tags"],
+        (true, false) => &["x-ms-if-tags"],
+        (false, true) => &["x-ms-source-if-tags"],
+        (false, false) => &[],
+    };
+    if crate::compat::check(
+        query.keys().map(String::as_str),
+        headers,
+        allowed_query,
+        allowed_headers,
+        tags,
+        metadata,
+        relax,
+    ) {
+        Ok(())
+    } else {
+        Err(Error::Unsupported)
     }
-    for key in headers.keys() {
-        let key = key.as_str();
-        if allowed_headers.iter().any(|list| list.contains(&key))
-            || matches!(
-                key,
-                "x-ms-version"
-                    | "x-ms-date"
-                    | "x-ms-client-request-id"
-                    | "x-ms-return-client-request-id"
-            )
-            || metadata && key.starts_with("x-ms-meta-")
-            || key == "x-ms-if-tags"
-                && allowed_headers
-                    .iter()
-                    .any(|list| list.contains(&"if-match"))
-            || key == "x-ms-source-if-tags"
-                && allowed_headers
-                    .iter()
-                    .any(|list| list.contains(&"x-ms-source-if-match"))
-        {
-            continue;
-        }
-        if key.starts_with("x-ms-")
-            || key.starts_with("if-")
-            || matches!(
-                key,
-                "range"
-                    | "content-md5"
-                    | "content-encoding"
-                    | "content-language"
-                    | "cache-control"
-                    | "content-disposition"
-            )
-        {
-            if relax.header(key) {
-                continue;
-            }
-            return Err(Error::Unsupported);
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn check_hns_path(target: &Target, config: &Config) -> Result<()> {

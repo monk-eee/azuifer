@@ -35,6 +35,7 @@ pub(super) enum QueueError {
     QueueAlreadyExists,
     MessageNotFound,
     CorsPreflightFailure,
+    NotImplemented,
     Busy,
     Internal,
 }
@@ -167,6 +168,11 @@ impl QueueError {
                 S::FORBIDDEN,
                 "CorsPreflightFailure",
                 "CORS not enabled or no matching rule found for this request.",
+            ),
+            Self::NotImplemented => (
+                S::NOT_IMPLEMENTED,
+                "NotImplemented",
+                "The requested operation or option is not implemented.",
             ),
             Self::Busy => (S::SERVICE_UNAVAILABLE, "ServerBusy", "The server is busy."),
             Self::Internal => (

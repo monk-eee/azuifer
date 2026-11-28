@@ -1,5 +1,5 @@
-//! Named compatibility mode (ADR-0038): what `lenient` ignores, what it never does, and
-//! what it logs.
+//! Named compatibility mode (ADR-0038, ADR-0040): what `strict` rejects, what `lenient`
+//! ignores, what it never relaxes, and what it logs across all five storage services.
 
 use super::*;
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -19,40 +19,51 @@ struct Probe {
 /// A request signed with the account's Shared Key: headers named in `extra` are signed too.
 fn signed(
     key: &str,
+    service: &str,
     method: &str,
     path: &str,
     query: &[(&str, &str)],
     extra: &[(&str, &str)],
 ) -> BTreeMap<String, String> {
+    let date = httpdate::fmt_http_date(std::time::SystemTime::now());
     let mut headers: BTreeMap<String, String> = BTreeMap::from([
-        (
-            "x-ms-date".into(),
-            httpdate::fmt_http_date(std::time::SystemTime::now()),
-        ),
+        ("x-ms-date".into(), date.clone()),
         ("x-ms-version".into(), VERSION.into()),
     ]);
     for (name, value) in extra {
         headers.insert((*name).into(), (*value).into());
     }
-    let canonical_headers: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let canonical_query: BTreeMap<_, _> = query.iter().copied().collect();
-    let canonical_query: String = canonical_query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{method}\n\n\n\n\n\n\n\n\n\n\n\n{canonical_headers}/{ACCOUNT}{path}{canonical_query}"
-    );
+    let (scheme, message) = if service == "table" {
+        let comp = query
+            .iter()
+            .find(|(name, _)| *name == "comp")
+            .map(|(_, value)| format!("?comp={value}"))
+            .unwrap_or_default();
+        ("SharedKeyLite", format!("{date}\n/{ACCOUNT}{path}{comp}"))
+    } else {
+        let canonical_headers: String = headers
+            .iter()
+            .filter(|(name, _)| name.starts_with("x-ms-"))
+            .map(|(name, value)| format!("{name}:{value}\n"))
+            .collect();
+        let canonical_query: BTreeMap<_, _> = query.iter().copied().collect();
+        let canonical_query: String = canonical_query
+            .iter()
+            .map(|(name, value)| format!("\n{name}:{value}"))
+            .collect();
+        (
+            "SharedKey",
+            format!(
+                "{method}\n\n\n\n\n\n\n\n\n\n\n\n{canonical_headers}/{ACCOUNT}{path}{canonical_query}"
+            ),
+        )
+    };
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(key).unwrap()).unwrap();
     mac.update(message.as_bytes());
     headers.insert(
         "authorization".into(),
         format!(
-            "SharedKey {ACCOUNT}:{}",
+            "{scheme} {ACCOUNT}:{}",
             STANDARD.encode(mac.finalize().into_bytes())
         ),
     );
@@ -67,13 +78,25 @@ fn send(
     target: &str,
     extra: &[(&str, &str)],
 ) -> reqwest::blocking::Response {
+    send_body(server, key, service, method, target, extra, None)
+}
+
+fn send_body(
+    server: &Server,
+    key: &str,
+    service: &str,
+    method: &str,
+    target: &str,
+    extra: &[(&str, &str)],
+    body: Option<Vec<u8>>,
+) -> reqwest::blocking::Response {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let pairs: Vec<(&str, &str)> = query
         .split('&')
         .filter(|pair| !pair.is_empty())
         .filter_map(|pair| pair.split_once('='))
         .collect();
-    let headers = signed(key, method, path, &pairs, extra);
+    let headers = signed(key, service, method, path, &pairs, extra);
     let mut request = client().request(
         reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
         format!("{}{target}", server.url(service)),
@@ -81,7 +104,9 @@ fn send(
     for (name, value) in headers {
         request = request.header(name, value);
     }
-    if method == "PUT" {
+    if let Some(bytes) = body {
+        request = request.body(bytes);
+    } else if method == "PUT" {
         request = request.body(Vec::new());
     }
     request.send().unwrap()
@@ -202,6 +227,75 @@ const NEVER_RELAXED: &[Probe] = &[
         target: "/devstoreaccount1?resource=account",
         headers: &[("x-ms-unlisted-hint", "1")],
     },
+    Probe {
+        label: "Queue encryption scope",
+        method: "GET",
+        service: "queue",
+        target: "/devstoreaccount1?comp=list",
+        headers: &[("x-ms-encryption-scope", "scope")],
+    },
+    Probe {
+        label: "Queue unlisted header paired with listed header",
+        method: "GET",
+        service: "queue",
+        target: "/devstoreaccount1?comp=list",
+        headers: &[("x-ms-useragent", "azsdk-js"), ("x-ms-unlisted-hint", "1")],
+    },
+    Probe {
+        label: "Queue protocol query parameter on wrong op",
+        method: "GET",
+        service: "queue",
+        target: "/devstoreaccount1?comp=list&peekonly=true",
+        headers: &[],
+    },
+    Probe {
+        label: "Table encryption scope",
+        method: "GET",
+        service: "table",
+        target: "/devstoreaccount1/Tables",
+        headers: &[
+            ("accept", "application/json;odata=nometadata"),
+            ("x-ms-encryption-scope", "scope"),
+        ],
+    },
+    Probe {
+        label: "Table unlisted header",
+        method: "GET",
+        service: "table",
+        target: "/devstoreaccount1/Tables",
+        headers: &[
+            ("accept", "application/json;odata=nometadata"),
+            ("x-ms-unlisted-hint", "1"),
+        ],
+    },
+    Probe {
+        label: "Table unsupported OData option",
+        method: "GET",
+        service: "table",
+        target: "/devstoreaccount1/Tables?$orderby=TableName",
+        headers: &[("accept", "application/json;odata=nometadata")],
+    },
+    Probe {
+        label: "Files encryption scope",
+        method: "GET",
+        service: "file",
+        target: "/devstoreaccount1?comp=list",
+        headers: &[("x-ms-encryption-scope", "scope")],
+    },
+    Probe {
+        label: "Files unlisted header paired with listed header",
+        method: "GET",
+        service: "file",
+        target: "/devstoreaccount1?comp=list",
+        headers: &[("x-ms-useragent", "azsdk-js"), ("x-ms-unlisted-hint", "1")],
+    },
+    Probe {
+        label: "Files protocol query parameter on service list",
+        method: "GET",
+        service: "file",
+        target: "/devstoreaccount1?comp=list&sharesnapshot=2020-01-01T00:00:00.0000000Z",
+        headers: &[],
+    },
 ];
 
 fn statuses(server: &Server, key: &str) -> Vec<(&'static str, u16)> {
@@ -241,39 +335,83 @@ fn relaxations(records: &[serde_json::Value]) -> Vec<&serde_json::Value> {
 }
 
 #[test]
-fn strict_mode_refuses_unknown_names_and_reports_itself() {
+fn strict_mode_refuses_unknown_names_across_all_services_and_reports_itself() {
     let key = account_key();
     let server = Server::start(
         &["--hns-accounts", ACCOUNT],
         &[("AZUIFER_ACCOUNT_KEY", &key)],
     );
-    let browser = send(
-        &server,
-        &key,
-        "blob",
-        "GET",
-        "/devstoreaccount1?comp=list",
-        &[("x-ms-useragent", "azsdk-js")],
-    );
-    assert_eq!(browser.status(), 501, "{}", browser.text().unwrap());
-    let unknown_query = send(
-        &server,
-        &key,
-        "blob",
-        "GET",
-        "/devstoreaccount1?comp=list&cachebust=7",
-        &[],
-    );
-    assert_eq!(unknown_query.status(), 501);
-    let plain = send(
-        &server,
-        &key,
-        "blob",
-        "GET",
-        "/devstoreaccount1?comp=list",
-        &[],
-    );
-    assert_eq!(plain.status(), 200, "{}", plain.text().unwrap());
+    let surfaces = [
+        (
+            "blob",
+            "/devstoreaccount1?comp=list",
+            "&cachebust=7",
+            &[][..],
+        ),
+        (
+            "dfs",
+            "/devstoreaccount1?resource=account",
+            "&cachebust=7",
+            &[][..],
+        ),
+        (
+            "queue",
+            "/devstoreaccount1?comp=list",
+            "&cachebust=7",
+            &[][..],
+        ),
+        (
+            "table",
+            "/devstoreaccount1/Tables",
+            "?cachebust=7",
+            &[("accept", "application/json;odata=nometadata")][..],
+        ),
+        (
+            "file",
+            "/devstoreaccount1?comp=list",
+            "&cachebust=7",
+            &[][..],
+        ),
+    ];
+    for (service, target, extra_query, base_headers) in surfaces {
+        let mut with_agent = base_headers.to_vec();
+        with_agent.push(("x-ms-useragent", "azsdk-js"));
+        let browser = send(&server, &key, service, "GET", target, &with_agent);
+        assert_eq!(
+            browser.status(),
+            501,
+            "{service}: {}",
+            browser.text().unwrap()
+        );
+
+        let mut with_unknown = base_headers.to_vec();
+        with_unknown.push(("x-ms-unknown-name", "1"));
+        let unknown_header = send(&server, &key, service, "GET", target, &with_unknown);
+        assert_eq!(
+            unknown_header.status(),
+            501,
+            "{service}: {}",
+            unknown_header.text().unwrap()
+        );
+
+        let unknown_query = send(
+            &server,
+            &key,
+            service,
+            "GET",
+            &format!("{target}{extra_query}"),
+            base_headers,
+        );
+        assert_eq!(
+            unknown_query.status(),
+            501,
+            "{service}: {}",
+            unknown_query.text().unwrap()
+        );
+
+        let plain = send(&server, &key, service, "GET", target, base_headers);
+        assert_eq!(plain.status(), 200, "{service}: {}", plain.text().unwrap());
+    }
 
     let status = status_json(&client(), &server);
     assert_eq!(status["compatibility"]["mode"], "strict");
@@ -314,29 +452,64 @@ fn lenient_mode_ignores_listed_names_logs_them_by_name_and_relaxes_nothing_else(
         ],
         &[("AZUIFER_ACCOUNT_KEY", &key)],
     );
-    let ignored = send(
+    let ignored_headers = [
+        ("x-ms-useragent", "SECRET-AGENT-VALUE"),
+        ("x-ms-trace-hint", "SECRET-HINT-VALUE"),
+    ];
+    let blob = send(
         &server,
         &key,
         "blob",
         "GET",
         "/devstoreaccount1?comp=list&cachebust=SECRET-QUERY-VALUE",
-        &[
-            ("x-ms-useragent", "SECRET-AGENT-VALUE"),
-            ("x-ms-trace-hint", "SECRET-HINT-VALUE"),
-        ],
+        &ignored_headers,
     );
-    assert_eq!(ignored.status(), 200, "{}", ignored.text().unwrap());
-    let blob_id = request_id(&ignored);
+    assert_eq!(blob.status(), 200, "{}", blob.text().unwrap());
+    let blob_id = request_id(&blob);
     let dfs = send(
         &server,
         &key,
         "dfs",
         "GET",
-        "/devstoreaccount1?resource=account",
-        &[("x-ms-useragent", "SECRET-AGENT-VALUE")],
+        "/devstoreaccount1?resource=account&cachebust=SECRET-QUERY-VALUE",
+        &ignored_headers,
     );
     assert_eq!(dfs.status(), 200, "{}", dfs.text().unwrap());
     let dfs_id = request_id(&dfs);
+    let queue = send(
+        &server,
+        &key,
+        "queue",
+        "GET",
+        "/devstoreaccount1?comp=list&cachebust=SECRET-QUERY-VALUE",
+        &ignored_headers,
+    );
+    assert_eq!(queue.status(), 200, "{}", queue.text().unwrap());
+    let queue_id = request_id(&queue);
+    let table = send(
+        &server,
+        &key,
+        "table",
+        "GET",
+        "/devstoreaccount1/Tables?cachebust=SECRET-QUERY-VALUE",
+        &[
+            ("accept", "application/json;odata=nometadata"),
+            ("x-ms-useragent", "SECRET-AGENT-VALUE"),
+            ("x-ms-trace-hint", "SECRET-HINT-VALUE"),
+        ],
+    );
+    assert_eq!(table.status(), 200, "{}", table.text().unwrap());
+    let table_id = request_id(&table);
+    let file = send(
+        &server,
+        &key,
+        "file",
+        "GET",
+        "/devstoreaccount1?comp=list&cachebust=SECRET-QUERY-VALUE",
+        &ignored_headers,
+    );
+    assert_eq!(file.status(), 200, "{}", file.text().unwrap());
+    let file_id = request_id(&file);
 
     let lenient_statuses = statuses(&server, &key);
     assert_eq!(
@@ -347,32 +520,36 @@ fn lenient_mode_ignores_listed_names_logs_them_by_name_and_relaxes_nothing_else(
         lenient_statuses.iter().all(|(_, status)| *status >= 400),
         "{lenient_statuses:?}"
     );
-    for (name, extra) in [
-        ("an invalid SAS", None),
-        (
-            "a wrong Shared Key",
-            Some("SharedKey devstoreaccount1:AAAA"),
-        ),
+    for (service, path, sas_svc) in [
+        ("blob", "/devstoreaccount1?comp=list", "b"),
+        ("queue", "/devstoreaccount1?comp=list", "q"),
+        ("table", "/devstoreaccount1/Tables", "t"),
+        ("file", "/devstoreaccount1?comp=list", "f"),
     ] {
-        let mut request = client().get(format!(
-            "{}/devstoreaccount1?comp=list&sv=2023-11-03&ss=b&srt=sco&sp=rl&se=2099-01-01T00%3A00%3A00Z&sig=AAAA",
-            server.url("blob")
-        ));
-        request = request
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let bad_sas = client()
+            .get(format!(
+                "{}{path}{sep}sv=2023-11-03&ss={sas_svc}&srt=sco&sp=rl&se=2099-01-01T00%3A00%3A00Z&sig=AAAA",
+                server.url(service)
+            ))
             .header("x-ms-version", VERSION)
-            .header("x-ms-useragent", "azsdk-js");
-        if let Some(authorization) = extra {
-            request = client()
-                .get(format!("{}/devstoreaccount1?comp=list", server.url("blob")))
-                .header("x-ms-version", VERSION)
-                .header(
-                    "x-ms-date",
-                    httpdate::fmt_http_date(std::time::SystemTime::now()),
-                )
-                .header("x-ms-useragent", "azsdk-js")
-                .header("authorization", authorization);
-        }
-        assert_eq!(request.send().unwrap().status(), 403, "{name}");
+            .header("x-ms-useragent", "azsdk-js")
+            .send()
+            .unwrap();
+        assert_eq!(bad_sas.status(), 403, "{service} invalid SAS");
+
+        let wrong_key = client()
+            .get(format!("{}{path}", server.url(service)))
+            .header("x-ms-version", VERSION)
+            .header(
+                "x-ms-date",
+                httpdate::fmt_http_date(std::time::SystemTime::now()),
+            )
+            .header("x-ms-useragent", "azsdk-js")
+            .header("authorization", "SharedKey devstoreaccount1:AAAA")
+            .send()
+            .unwrap();
+        assert_eq!(wrong_key.status(), 403, "{service} wrong Shared Key");
     }
     let status = status_json(&client(), &server);
     assert_eq!(status["compatibility"]["mode"], "lenient");
@@ -410,83 +587,129 @@ fn lenient_mode_ignores_listed_names_logs_them_by_name_and_relaxes_nothing_else(
         })
         .collect();
     seen.sort();
-    let mut expected = vec![
-        ("blob", "header", "x-ms-trace-hint", blob_id.as_str()),
-        ("blob", "header", "x-ms-useragent", blob_id.as_str()),
-        ("blob", "query", "cachebust", blob_id.as_str()),
-        ("dfs", "header", "x-ms-useragent", dfs_id.as_str()),
-    ]
-    .into_iter()
-    .map(|(a, b, c, d)| (a.to_owned(), b.to_owned(), c.to_owned(), d.to_owned()))
-    .collect::<Vec<_>>();
+    let mut expected = Vec::new();
+    for (service, id) in [
+        ("blob", blob_id.as_str()),
+        ("dfs", dfs_id.as_str()),
+        ("queue", queue_id.as_str()),
+        ("table", table_id.as_str()),
+        ("file", file_id.as_str()),
+    ] {
+        for (kind, name) in [
+            ("header", "x-ms-trace-hint"),
+            ("header", "x-ms-useragent"),
+            ("query", "cachebust"),
+        ] {
+            expected.push((
+                service.to_owned(),
+                kind.to_owned(),
+                name.to_owned(),
+                id.to_owned(),
+            ));
+        }
+    }
     expected.sort();
     assert_eq!(
         seen, expected,
-        "each ignored name is logged once with its service and request ID, and nothing else is"
+        "each ignored name is logged once with its service and request ID, and rejected requests log nothing"
     );
 }
 
 #[test]
-fn queue_table_and_files_ignore_unknown_names_in_both_modes() {
+fn table_batch_enforces_compatibility_mode_on_outer_and_inner_requests() {
     let key = account_key();
-    for args in [&[][..], &["--compatibility-mode", "lenient"][..]] {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("other.log");
-        let mut all = args.to_vec();
-        all.extend(["--log-format", "json", "--log-file", log.to_str().unwrap()]);
-        let server = Server::start(&all, &[("AZUIFER_ACCOUNT_KEY", &key)]);
-        for (service, target) in [
-            ("queue", "/devstoreaccount1?comp=list&unknown-name=1"),
-            ("file", "/devstoreaccount1?comp=list&unknown-name=1"),
-        ] {
-            let response = send(
-                &server,
-                &key,
-                service,
-                "GET",
-                target,
-                &[("x-ms-unknown-name", "1")],
-            );
-            assert_eq!(
-                response.status(),
-                200,
-                "{service} {args:?}: {}",
-                response.text().unwrap()
-            );
-        }
-        let date = httpdate::fmt_http_date(std::time::SystemTime::now());
-        let message = format!("{date}\n/{ACCOUNT}/{ACCOUNT}/Tables");
-        let mut mac =
-            Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(&key).unwrap()).unwrap();
-        mac.update(message.as_bytes());
-        let table = client()
-            .get(format!(
-                "{}/{ACCOUNT}/Tables?unknown-name=1",
-                server.url("table")
-            ))
-            .header("x-ms-date", &date)
-            .header("x-ms-version", VERSION)
-            .header("x-ms-unknown-name", "1")
-            .header("accept", "application/json;odata=nometadata")
-            .header(
-                "authorization",
-                format!(
-                    "SharedKeyLite {ACCOUNT}:{}",
-                    STANDARD.encode(mac.finalize().into_bytes())
-                ),
-            )
-            .send()
-            .unwrap();
-        assert_eq!(
-            table.status(),
-            200,
-            "table {args:?}: {}",
-            table.text().unwrap()
-        );
-        drop(server);
-        assert!(
-            relaxations(&log_records(&log)).is_empty(),
-            "{args:?}: these services have nothing for the mode to relax"
-        );
-    }
+    let make_batch = |inner_header: &str| {
+        format!(
+            "--batch_1\r\nContent-Type: multipart/mixed; boundary=changeset_1\r\n\r\n\
+             --changeset_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n\
+             POST /devstoreaccount1/CompatBatch HTTP/1.1\r\nContent-Type: application/json\r\nAccept: application/json;odata=nometadata\r\n{inner_header}\r\n\
+             {{\"PartitionKey\":\"p\",\"RowKey\":\"1\"}}\r\n\
+             --changeset_1--\r\n--batch_1--\r\n"
+        )
+        .into_bytes()
+    };
+
+    // Strict mode rejects unknown names on both the outer $batch request and an inner part.
+    let strict = Server::start(&[], &[("AZUIFER_ACCOUNT_KEY", &key)]);
+    let created = send_body(
+        &strict,
+        &key,
+        "table",
+        "POST",
+        "/devstoreaccount1/Tables",
+        &[
+            ("content-type", "application/json"),
+            ("accept", "application/json;odata=nometadata"),
+        ],
+        Some(br#"{"TableName":"CompatBatch"}"#.to_vec()),
+    );
+    assert_eq!(created.status(), 201, "{}", created.text().unwrap());
+
+    let outer_bad = send_body(
+        &strict,
+        &key,
+        "table",
+        "POST",
+        "/devstoreaccount1/$batch?cachebust=1",
+        &[("content-type", "multipart/mixed; boundary=batch_1")],
+        Some(make_batch("")),
+    );
+    assert_eq!(outer_bad.status(), 501, "{}", outer_bad.text().unwrap());
+
+    let inner_bad = send_body(
+        &strict,
+        &key,
+        "table",
+        "POST",
+        "/devstoreaccount1/$batch",
+        &[("content-type", "multipart/mixed; boundary=batch_1")],
+        Some(make_batch("x-ms-useragent: azsdk-js\r\n")),
+    );
+    assert_eq!(inner_bad.status(), 202);
+    let inner_body = inner_bad.text().unwrap();
+    assert!(
+        inner_body.contains("HTTP/1.1 501 Not Implemented")
+            && inner_body.contains("NotImplemented"),
+        "{inner_body}"
+    );
+    drop(strict);
+
+    // Lenient mode accepts listed names on both the outer request and an inner sub-request.
+    let lenient = Server::start(
+        &[
+            "--compatibility-mode",
+            "lenient",
+            "--compatibility-allow",
+            "cachebust",
+        ],
+        &[("AZUIFER_ACCOUNT_KEY", &key)],
+    );
+    let created = send_body(
+        &lenient,
+        &key,
+        "table",
+        "POST",
+        "/devstoreaccount1/Tables",
+        &[
+            ("content-type", "application/json"),
+            ("accept", "application/json;odata=nometadata"),
+        ],
+        Some(br#"{"TableName":"CompatBatch"}"#.to_vec()),
+    );
+    assert_eq!(created.status(), 201);
+    let ok = send_body(
+        &lenient,
+        &key,
+        "table",
+        "POST",
+        "/devstoreaccount1/$batch?cachebust=1",
+        &[
+            ("content-type", "multipart/mixed; boundary=batch_1"),
+            ("x-ms-useragent", "azsdk-js"),
+        ],
+        Some(make_batch("x-ms-useragent: azsdk-js\r\n")),
+    );
+    assert_eq!(ok.status(), 202);
+    let body = ok.text().unwrap();
+    assert!(body.contains("HTTP/1.1 201 Created"), "{body}");
 }

@@ -97,7 +97,7 @@ fn build(
 async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     let request_id = Uuid::new_v4().simple().to_string();
     let (parts, body) = request.into_parts();
-    let mut response = match handle(&app, &parts, body).await {
+    let mut response = match handle(&app, &parts, body, &request_id).await {
         Ok(response) => response,
         Err(error) => {
             tracing::info!(%request_id, code = error.code(), "queue request failed");
@@ -138,7 +138,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
     response
 }
 
-async fn handle(app: &App, parts: &Parts, body: Body) -> Result<Response> {
+async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
     check_version(app, parts)?;
     let request = protocol::parse(parts)?;
     if let Operation::Preflight(preflight) = &request.operation {
@@ -151,6 +151,8 @@ async fn handle(app: &App, parts: &Parts, body: Body) -> Result<Response> {
     auth::authorize(app, parts, &request)
         .instrument(telemetry::authenticate_span())
         .await?;
+    let relax = crate::compat::Relax::new(&app.config.compat, "queue", request_id);
+    protocol::check(&request, &parts.headers, &relax)?;
     telemetry::storage(execute(app, request, body), None).await
 }
 

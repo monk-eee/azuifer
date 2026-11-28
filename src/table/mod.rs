@@ -179,17 +179,18 @@ async fn handle(
     if secondary && method != axum::http::Method::GET {
         return Err(TableError::new(Kind::MethodNotAllowed));
     }
+    let relax = crate::compat::Relax::new(&app.config.compat, "table", request_id);
     let request = match target {
         protocol::Target::Batch => {
             if method != axum::http::Method::POST {
                 return Err(TableError::new(Kind::MethodNotAllowed));
             }
-            match protocol::build_batch(headers, &bytes, account.as_str()) {
+            match protocol::build_batch(&query, headers, &bytes, account.as_str(), &relax) {
                 Ok(request) => request,
                 Err(failure) => return handlers::batch_failure(failure, request_id, now).await,
             }
         }
-        target => protocol::build(&method, target, &query, headers, &bytes)?,
+        target => protocol::build(&method, target, &query, headers, &bytes, true, &relax)?,
     };
     authenticate.in_scope(|| {
         request

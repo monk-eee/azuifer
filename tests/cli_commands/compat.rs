@@ -165,9 +165,14 @@ fn compatibility_mode_rejects_unknown_modes_and_names_that_carry_protocol_meanin
         ("x-ms-content-crc64", "a checksum"),
         ("x-ms-if-match", "a conditional"),
         ("x-ms-vendor-token", "a credential"),
+        ("x-ms-share-quota", "Azure Files"),
+        ("x-ms-popreceipt", "a queue message"),
         ("sig", "a parameter of the protocol"),
         ("snapshot", "a parameter of the protocol"),
         ("comp", "a parameter of the protocol"),
+        ("numofmessages", "a parameter of the protocol"),
+        ("sharesnapshot", "a parameter of the protocol"),
+        ("tn", "a parameter of the protocol"),
     ] {
         for command in [["config", "validate"], ["conformance", "export"]] {
             let output = run(&[

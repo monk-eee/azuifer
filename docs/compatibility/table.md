@@ -59,6 +59,7 @@ The [entity lifecycle](../../tests/contracts/cassettes/table-entity-lifecycle.js
 - Atom payloads are rejected with 415 `AtomFormatNotSupported`. An [Atom Accept header](../../tests/contracts/cassettes/table-atom-accept.json) or [Atom `$format` override](../../tests/contracts/cassettes/table-atom-format.json) gets an OData XML error. An [Atom request body with JSON Accept](../../tests/contracts/cassettes/table-atom-content.json) gets a negotiated OData JSON error. These recorded errors carry the code in the body, not in `x-ms-error-code`.
 - An [incomplete entity filter](../../tests/contracts/cassettes/table-incomplete-filter.json) returns 400 `InvalidInput` in negotiated OData JSON with the position and expression. That recording does not cover successful entity queries, filter functions, or entity authorization.
 - `x-ms-version` values at or below the baseline are accepted and echoed; newer values are accepted (and the baseline reported) only with `--skip-api-version-check`.
+- In default `strict` mode, unknown query parameters and unknown `x-ms-*`, conditional, range, checksum, or content headers return `501 NotImplemented` on both top-level requests and `$batch` sub-requests; `--compatibility-mode lenient` (with optional `--compatibility-allow`) relaxes listed benign names and logs them by name only ([ADR-0038](../adr.d/0038-named-compatibility-mode.md), [ADR-0040](../adr.d/0040-strict-unknown-headers-across-all-services.md)).
 
 ## Storage
 
