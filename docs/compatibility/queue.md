@@ -67,6 +67,7 @@ Wrong service, resource type, permission or protocol return `AuthorizationServic
 - Deleted queues can be recreated immediately (`QueueBeingDeleted` is not modeled). An Update Message visibility time is not capped at the expiry time.
 - `AuthenticationErrorDetail` is omitted so no signing material is echoed. Pop receipts are opaque Base64 values, not Azure's format, and list markers are local tokens.
 - `x-ms-version` reports the baseline; older versions are served with baseline behavior and newer ones need `--skip-api-version-check`.
+- In default `strict` mode, unknown query parameters and unknown `x-ms-*`, conditional, range, checksum, or content headers return `501 NotImplemented`; `--compatibility-mode lenient` (with optional `--compatibility-allow`) relaxes listed benign names and logs them by name only ([ADR-0038](../adr.d/0038-named-compatibility-mode.md), [ADR-0040](../adr.d/0040-strict-unknown-headers-across-all-services.md)).
 - With `--test-clock`, the admin listener serves `GET /_azuifer/clock` and `POST /_azuifer/clock/advance?seconds=N` (or `ms=N`) for the one clock every service shares ([ADR-0012](../adr.d/0012-inject-time-through-one-clock.md)), so visibility timeouts and TTLs expire without sleeping. Signed dates still need to follow the server clock, or stay inside the 15 minute skew window.
 
 ## Tests

@@ -7,6 +7,8 @@ use super::{
 use crate::{
     address,
     auth::{Query, header},
+    blob_sas,
+    compat::{self, Relax},
     domain::{AccountName, PageRequest, xml_safe},
 };
 use axum::http::{HeaderMap, Method, request::Parts};
@@ -160,6 +162,46 @@ pub(super) fn parse(parts: &Parts) -> Result<Request> {
         query,
         operation,
     })
+}
+
+/// Rejects query parameters and `x-ms-*`, conditional, range, checksum, or content headers
+/// that the matched Queue operation does not implement (ADR-0040).
+pub(super) fn check(request: &Request, headers: &HeaderMap, relax: &Relax<'_>) -> Result<()> {
+    let (params, metadata): (&[&str], bool) = match &request.operation {
+        Operation::GetServiceProperties
+        | Operation::SetServiceProperties
+        | Operation::GetServiceStats => (&["restype", "comp"], false),
+        Operation::ListQueues(_) => (
+            &["comp", "prefix", "marker", "maxresults", "include"],
+            false,
+        ),
+        Operation::CreateQueue(..) => (&[], true),
+        Operation::DeleteQueue(_) | Operation::ClearMessages(_) => (&[], false),
+        Operation::GetQueueMetadata(_) | Operation::GetQueueAcl(_) | Operation::SetQueueAcl(_) => {
+            (&["comp"], false)
+        }
+        Operation::SetQueueMetadata(..) => (&["comp"], true),
+        Operation::PutMessage(..) => (&["visibilitytimeout", "messagettl"], false),
+        Operation::GetMessages(..) => (&["numofmessages", "visibilitytimeout"], false),
+        Operation::PeekMessages(..) => (&["peekonly", "numofmessages"], false),
+        Operation::UpdateMessage(..) => (&["popreceipt", "visibilitytimeout"], false),
+        Operation::DeleteMessage(..) => (&["popreceipt"], false),
+        Operation::Preflight(_) => return Ok(()),
+    };
+    let is_sas = request.query.contains_key("sig");
+    let query_keys = request
+        .query
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !(is_sas && blob_sas::is_sas_param(key)));
+    // The TypeSpec-generated Python Queue SDK emits a bare `x-ms-meta` header alongside
+    // `x-ms-meta-<key>` on metadata-bearing operations (ADR-0040).
+    let extra: &[&str] = if metadata { &["x-ms-meta"] } else { &[] };
+    if compat::check(query_keys, headers, params, &[], extra, metadata, relax) {
+        Ok(())
+    } else {
+        Err(QueueError::NotImplemented)
+    }
 }
 
 /// The account a request addresses, used to evaluate CORS when routing failed.

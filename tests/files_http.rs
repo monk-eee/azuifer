@@ -2569,13 +2569,15 @@ fn put_range_from_url_checks_the_source_crc64_before_writing() {
         write("bytes=0-4", &[("x-ms-source-if-none-match-crc64", &other)]),
         201,
     );
-    // Azure defines no source MD5 for Files, so the header is ignored like any other.
-    expect(
+    // Azure defines no source MD5 for Files; in strict mode an undocumented x-ms-* header
+    // is refused rather than silently ignored (ADR-0040).
+    expect_error(
         write(
             "bytes=0-4",
             &[("x-ms-source-content-md5", &md5_of(b"other"))],
         ),
-        201,
+        501,
+        "NotImplemented",
     );
     assert_eq!(dest(), b"hellohello");
 }

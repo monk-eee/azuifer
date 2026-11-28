@@ -1,13 +1,14 @@
-//! Named compatibility mode (ADR-0038): which unknown request names Blob and DFS tolerate.
+//! Named compatibility mode (ADR-0038, ADR-0040): which unknown request names Azuifer tolerates.
 //!
 //! `strict` rejects an `x-ms-*` header or query parameter an operation does not implement,
-//! as it always has. `lenient` ignores only the names on an explicit list: a short built-in
-//! one, plus names the operator spells out. Every name ignored is logged, by name only.
-//! Nothing here touches authentication, SAS, encryption, checksums, conditional headers,
-//! leases, immutability, or a known operation: a name that belongs to one of those cannot
-//! be put on the list.
+//! across all five storage services (Blob, DFS, Queue, Table, and Files). `lenient` ignores
+//! only the names on an explicit list: a short built-in one, plus names the operator spells
+//! out. Every name ignored is logged, by name only. Nothing here touches authentication, SAS,
+//! encryption, checksums, conditional headers, leases, immutability, or a known operation: a
+//! name that belongs to one of those cannot be put on the list.
 
 use anyhow::{Result, bail, ensure};
+use axum::http::HeaderMap;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -55,6 +56,22 @@ const SEMANTIC_PREFIXES: &[(&str, &str)] = &[
     ("x-ms-client-request-id", "request correlation"),
     ("x-ms-return-client", "request correlation"),
     ("x-ms-file-", "Azure Files"),
+    ("x-ms-share-", "Azure Files"),
+    ("x-ms-type", "Azure Files"),
+    ("x-ms-write", "Azure Files"),
+    ("x-ms-mode", "Azure Files"),
+    ("x-ms-root-squash", "Azure Files"),
+    ("x-ms-enabled-protocols", "Azure Files"),
+    ("x-ms-allow-trailing-dot", "Azure Files"),
+    ("x-ms-destination-lease", "a lease"),
+    ("x-ms-handle-id", "Azure Files"),
+    ("x-ms-link-text", "Azure Files"),
+    ("x-ms-recursive", "Azure Files"),
+    ("x-ms-structured-", "Azure Files"),
+    ("x-ms-cache-control", "a content property"),
+    ("x-ms-continuation-", "pagination"),
+    ("x-ms-popreceipt", "a queue message"),
+    ("x-ms-time-next-visible", "a queue message"),
     ("x-ms-rename", "a rename"),
     ("x-ms-owner", "POSIX ownership"),
     ("x-ms-group", "POSIX ownership"),
@@ -84,7 +101,7 @@ const SENSITIVE_PARTS: &[(&str, &str)] = &[
     ("hash", "a checksum"),
 ];
 
-/// Query parameters the Blob and DFS parsers know. A relaxed name must not be one of these,
+/// Query parameters the service parsers know. A relaxed name must not be one of these,
 /// or ignoring it would change what the request does. SAS parameters are refused separately.
 const RESERVED_QUERY: &[&str] = &[
     "action",
@@ -101,21 +118,38 @@ const RESERVED_QUERY: &[&str] = &[
     "marker",
     "maxrecords",
     "maxresults",
+    "messagettl",
     "mode",
+    "nextpartitionkey",
+    "nextrowkey",
+    "nexttablename",
+    "numofmessages",
     "paginated",
+    "peekonly",
+    "popreceipt",
     "position",
     "prefix",
+    "prevsharesnapshot",
     "prevsnapshot",
     "recursive",
     "resource",
     "restype",
     "retainuncommitteddata",
+    "sharesnapshot",
     "snapshot",
     "timeout",
     "upn",
     "versionid",
+    "visibilitytimeout",
     "where",
 ];
+
+/// Table service SAS query parameters beyond the common SAS set in [`crate::blob_sas`].
+const TABLE_SAS_PARAMS: &[&str] = &["tn", "spk", "srk", "epk", "erk"];
+
+pub(crate) fn is_table_sas_param(name: &str) -> bool {
+    crate::blob_sas::is_sas_param(name) || TABLE_SAS_PARAMS.contains(&name)
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -257,7 +291,7 @@ fn validate_header(name: &str) -> Result<()> {
 
 fn validate_query(name: &str) -> Result<()> {
     well_formed(name, &['-', '_', '.'])?;
-    if RESERVED_QUERY.contains(&name) || crate::blob_sas::is_sas_param(name) {
+    if RESERVED_QUERY.contains(&name) || is_table_sas_param(name) {
         bail!("`{name}` cannot be relaxed: it is a parameter of the protocol");
     }
     if let Some(what) = protected(name) {
@@ -282,20 +316,9 @@ impl<'a> Relax<'a> {
         }
     }
 
-    pub(crate) fn header(&self, name: &str) -> bool {
-        self.admit(Kind::Header, name)
-    }
-
-    pub(crate) fn query(&self, name: &str) -> bool {
-        self.admit(Kind::Query, name)
-    }
-
     /// The log record names the service, request, and name, never a value: a value may be
     /// a credential, and a name that is not on the list is never logged at all.
-    fn admit(&self, kind: Kind, name: &str) -> bool {
-        if !self.policy.admits(kind, name) {
-            return false;
-        }
+    fn log(&self, kind: Kind, name: &str) {
         tracing::warn!(
             service = self.service,
             request_id = self.request_id,
@@ -304,8 +327,71 @@ impl<'a> Relax<'a> {
             compatibility_mode = self.policy.mode.name(),
             "compatibility mode ignored an unknown request name"
         );
-        true
     }
+}
+
+/// Rejects query parameters and `x-ms-*`, conditional, range, checksum, or content headers
+/// that an operation does not implement, unless admitted by `relax` (ADR-0038, ADR-0040).
+/// Emits relaxation warnings only when the entire request passes so rejected requests never
+/// log ignored names.
+pub(crate) fn check<'a>(
+    query_keys: impl IntoIterator<Item = &'a str>,
+    headers: &HeaderMap,
+    allowed_query: &[&str],
+    allowed_headers: &[&[&str]],
+    extra_headers: &[&str],
+    metadata: bool,
+    relax: &Relax<'_>,
+) -> bool {
+    let mut relaxed: Vec<(Kind, String)> = Vec::new();
+    for key in query_keys {
+        if key == "timeout" || allowed_query.contains(&key) {
+            continue;
+        }
+        if relax.policy.admits(Kind::Query, key) {
+            relaxed.push((Kind::Query, key.to_owned()));
+            continue;
+        }
+        return false;
+    }
+    for key in headers.keys() {
+        let key = key.as_str();
+        if allowed_headers.iter().any(|list| list.contains(&key))
+            || extra_headers.contains(&key)
+            || matches!(
+                key,
+                "x-ms-version"
+                    | "x-ms-date"
+                    | "x-ms-client-request-id"
+                    | "x-ms-return-client-request-id"
+            )
+            || (metadata && key.starts_with("x-ms-meta-"))
+        {
+            continue;
+        }
+        if key.starts_with("x-ms-")
+            || key.starts_with("if-")
+            || matches!(
+                key,
+                "range"
+                    | "content-md5"
+                    | "content-encoding"
+                    | "content-language"
+                    | "cache-control"
+                    | "content-disposition"
+            )
+        {
+            if relax.policy.admits(Kind::Header, key) {
+                relaxed.push((Kind::Header, key.to_owned()));
+                continue;
+            }
+            return false;
+        }
+    }
+    for (kind, name) in relaxed {
+        relax.log(kind, &name);
+    }
+    true
 }
 
 /// The `compatibility` object of `/status` and of the conformance export.
@@ -355,7 +441,7 @@ impl Description {
         writeln!(output, "\n## Compatibility mode\n")?;
         writeln!(
             output,
-            "**Active mode: `{}`.** `strict`, the default, rejects every query parameter and `x-ms-*` header an operation does not implement. `lenient` also ignores the names listed here and logs each one by service, request ID and name, never its value. The mode applies to Blob and DFS, the services that reject unknown names; Queue, Table and Files already ignore them in both modes. It changes no operation state in the tables below.",
+            "**Active mode: `{}`.** `strict`, the default, rejects every query parameter and `x-ms-*` header an operation does not implement across all five services (Blob, DFS, Queue, Table, and Files). `lenient` also ignores the names listed here and logs each one by service, request ID and name, never its value. It changes no operation state in the tables below.",
             self.report.mode
         )?;
         let list = |names: &[String]| {
@@ -463,6 +549,22 @@ mod tests {
             "x-ms-meta-anything",
             "x-ms-version",
             "x-ms-access-tier",
+            "x-ms-share-quota",
+            "x-ms-type",
+            "x-ms-write",
+            "x-ms-mode",
+            "x-ms-root-squash",
+            "x-ms-enabled-protocols",
+            "x-ms-allow-trailing-dot",
+            "x-ms-destination-lease-id",
+            "x-ms-handle-id",
+            "x-ms-link-text",
+            "x-ms-recursive",
+            "x-ms-structured-body",
+            "x-ms-cache-control",
+            "x-ms-continuation-nextpartitionkey",
+            "x-ms-popreceipt",
+            "x-ms-time-next-visible",
             "x-ms-vendor-token",
             "x-ms-vendor-authorization",
             "x-ms-vendor-sas",
@@ -485,6 +587,21 @@ mod tests {
             "skoid",
             "marker",
             "resource",
+            "numofmessages",
+            "peekonly",
+            "popreceipt",
+            "visibilitytimeout",
+            "messagettl",
+            "nexttablename",
+            "nextpartitionkey",
+            "nextrowkey",
+            "sharesnapshot",
+            "prevsharesnapshot",
+            "tn",
+            "spk",
+            "srk",
+            "epk",
+            "erk",
             "mytoken",
             "api-key",
             "md5",
@@ -496,9 +613,44 @@ mod tests {
 
     #[test]
     fn malformed_names_are_refused() {
-        for name in ["x-ms-Has Space", "x-ms-a/b", "a=b", &"x".repeat(65)] {
+        for name in [
+            "x-ms-Has Space",
+            "x-ms-a/b",
+            "a=b",
+            "$filter",
+            "$orderby",
+            &"x".repeat(65),
+        ] {
             assert!(lenient(name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn check_rejects_unlisted_names_even_when_paired_with_a_listed_name() {
+        let policy = lenient("x-ms-trace-hint, cachebust").unwrap();
+        let relax = Relax::new(&policy, "queue", "req-1");
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ms-useragent", "azsdk-js".parse().unwrap());
+        headers.insert("x-ms-trace-hint", "ok".parse().unwrap());
+        assert!(check(
+            ["comp", "cachebust"],
+            &headers,
+            &["comp"],
+            &[],
+            &[],
+            false,
+            &relax
+        ));
+        headers.insert("x-ms-encryption-scope", "scope".parse().unwrap());
+        assert!(!check(
+            ["comp", "cachebust"],
+            &headers,
+            &["comp"],
+            &[],
+            &[],
+            false,
+            &relax
+        ));
     }
 
     #[test]

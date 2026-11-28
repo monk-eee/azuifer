@@ -37,7 +37,7 @@ Authentication, SAS, and Shared Key verification run before this check and are n
 
 ## Not decided here
 
-Whether Queue, Table, and Files should reject unknown names in `strict`. That would be a behavior change with its own verification and its own record.
+Whether Queue, Table, and Files should reject unknown names in `strict`. That follow-up is decided in [ADR-0040](0040-strict-unknown-headers-across-all-services.md), which extends the same strict rejection and `lenient` relaxation policy across all five services.
 
 ## Unverified until live Azure recording
 
