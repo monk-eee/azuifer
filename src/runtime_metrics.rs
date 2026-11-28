@@ -283,18 +283,29 @@ pub(crate) fn lock<T>(
     store: Store,
     mutex: &Mutex<T>,
 ) -> Result<MutexGuard<'_, T>, PoisonError<MutexGuard<'_, T>>> {
-    let counters = &RUNTIME.locks[store as usize];
-    counters.acquired.fetch_add(1, Relaxed);
-    match mutex.try_lock() {
-        Ok(guard) => Ok(guard),
-        Err(TryLockError::Poisoned(poisoned)) => Err(poisoned),
-        Err(TryLockError::WouldBlock) => {
-            let started = Instant::now();
-            let guard = mutex.lock();
-            let waited = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            counters.contended.fetch_add(1, Relaxed);
-            counters.wait_nanos.fetch_add(waited, Relaxed);
-            guard
+    RUNTIME.locks[store as usize].acquire(mutex, || {})
+}
+
+impl Lock {
+    /// `blocked` runs once the lock is known to be held elsewhere, just before waiting for it.
+    fn acquire<'a, T>(
+        &self,
+        mutex: &'a Mutex<T>,
+        blocked: impl FnOnce(),
+    ) -> Result<MutexGuard<'a, T>, PoisonError<MutexGuard<'a, T>>> {
+        self.acquired.fetch_add(1, Relaxed);
+        match mutex.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Err(poisoned),
+            Err(TryLockError::WouldBlock) => {
+                let started = Instant::now();
+                blocked();
+                let guard = mutex.lock();
+                let waited = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                self.contended.fetch_add(1, Relaxed);
+                self.wait_nanos.fetch_add(waited, Relaxed);
+                guard
+            }
         }
     }
 }
@@ -457,24 +468,38 @@ mod tests {
     }
 
     #[test]
-    fn an_uncontended_lock_is_counted_and_a_contended_one_records_its_wait() {
+    fn an_uncontended_lock_is_counted() {
         let mutex = Mutex::new(0);
         drop(lock(Store::Table, &mutex));
-        let acquired = series(LOCK_ACQUISITIONS, ("store", "table")).unwrap();
-        assert!(acquired >= 1.0);
-        let contended = |spec| series(spec, ("store", "table")).unwrap_or(0.0);
-        let was = contended(LOCK_CONTENDED);
-        let waited = contended(LOCK_WAIT);
+        assert!(series(LOCK_ACQUISITIONS, ("store", "table")).unwrap() >= 1.0);
+    }
+
+    #[test]
+    fn a_contended_lock_records_at_least_the_time_it_was_held_against_it() {
+        // Counters of its own, so no other test's locking is mixed in, and no sleep: the
+        // holder releases only after the waiter reports it found the lock taken.
+        let counters = Lock::default();
+        let mutex = Mutex::new(0);
+        let (blocked, is_blocked) = std::sync::mpsc::channel();
 
         let held = mutex.lock().unwrap();
-        std::thread::scope(|scope| {
-            let waiter = scope.spawn(|| drop(lock(Store::Table, &mutex)));
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        let held_for = std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                drop(counters.acquire(&mutex, || blocked.send(()).unwrap()));
+            });
+            is_blocked.recv().unwrap();
+            let since = Instant::now();
             drop(held);
+            let held_for = since.elapsed();
             waiter.join().unwrap();
+            held_for
         });
-        assert!(contended(LOCK_CONTENDED) >= was + 1.0);
-        assert!(contended(LOCK_WAIT) >= waited + 0.04);
+
+        assert_eq!(counters.acquired.load(Relaxed), 1);
+        assert_eq!(counters.contended.load(Relaxed), 1);
+        // The wait began before the waiter reported and ends only after the release, so it
+        // covers the span measured here whatever the clock granularity.
+        assert!(u128::from(counters.wait_nanos.load(Relaxed)) >= held_for.as_nanos());
     }
 
     #[test]
