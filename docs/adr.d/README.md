@@ -61,6 +61,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0055: Blob Permanent Delete (`DELETE ?deletetype=permanent`)](0055-blob-permanent-delete.md) | Proposed |
 | [ADR-0056: Extend Query Blob Contents SQL with verified Query Acceleration expressions](0056-query-blob-contents-sql-extensions.md) | Proposed |
 | [ADR-0057: Validate `x-ms-file-request-intent` and keep the source trailing-dot header apart from the destination's](0057-files-request-intent-and-source-trailing-dot.md) | Proposed |
+| [ADR-0058: Blob snapshot/version SAS scopes (`sr=bs`/`sr=bv`) and User Delegation SAS bindings (`sduoid`/`skdutid`/`srh`/`srq`)](0058-blob-snapshot-version-and-delegation-sas.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

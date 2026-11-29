@@ -3,7 +3,7 @@ use crate::{
     auth::{Query, header},
     blob_auth::{self, Credentials, Presented, Target},
     blob_copy::{CopySource, SourceBearer},
-    blob_sas::{self, Need, Public},
+    blob_sas::{self, Need, Public, ScopePolicy},
     blob_snapshot::{Removal, Selector},
     blob_tags::TagFilter,
     checksum::Checksum,
@@ -100,6 +100,7 @@ const fn need(
         service,
         account,
         public,
+        scope: ScopePolicy::Standard,
     }
 }
 
@@ -119,6 +120,12 @@ const READ_BLOB: Need = need(Some("r"), Some(('o', "r")), Public::Blob);
 const CREATE_BLOB: Need = need(Some("wc"), Some(('o', "wc")), Public::Never);
 const WRITE_BLOB: Need = need(Some("w"), Some(('o', "w")), Public::Never);
 const DELETE_BLOB: Need = need(Some("d"), Some(('o', "d")), Public::Never);
+const DELETE_BLOB_VERSION: Need = Need {
+    service: Some("x"),
+    account: Some(('o', "x")),
+    public: Public::Never,
+    scope: ScopePolicy::BlobVersion,
+};
 const PERMANENT_DELETE_BLOB: Need = need(Some("y"), Some(('o', "y")), Public::Never);
 const BLOB_TAGS: Need = need(Some("t"), Some(('o', "t")), Public::Never);
 const FIND_BLOBS_ACCOUNT: Need = need(None, Some(('o', "f")), Public::Never);
@@ -355,6 +362,7 @@ fn parse_with(
             method: &parts.method,
             signing_path: parts.uri.path(),
             query: &query,
+            raw_query: parts.uri.query(),
             headers,
             target: &target,
             now,
@@ -362,8 +370,9 @@ fn parse_with(
         resolved.secondary,
     )?;
     check_hns_path(&target, config)?;
-    if matches!(credentials, Credentials::Sas(_)) {
-        query.retain(|name, _| !blob_sas::is_sas_param(name));
+    if let Credentials::Sas(ref token) = credentials {
+        query
+            .retain(|name, _| !blob_sas::is_sas_param(name) && !token.is_custom_signed_query(name));
     }
     let relax = Relax::new(&config.compat, "blob", request_id);
     let request = Request {
@@ -439,27 +448,37 @@ impl Operation {
             | Self::PutBlockFromUrl(..)
             | Self::PutBlockList(..)
             | Self::CopyBlob(..) => CREATE_BLOB,
-            Self::GetBlockList(..)
-            | Self::BlocksSelected(..)
-            | Self::ReadBlob(..)
-            | Self::ReadSelected(..)
-            | Self::QueryBlob(..)
-            | Self::BlobMetadata(..) => READ_BLOB,
+            Self::GetBlockList(..) | Self::ReadBlob(..) | Self::BlobMetadata(..) => READ_BLOB,
+            Self::BlocksSelected(_, selector, ..) | Self::ReadSelected(_, selector, ..) => {
+                READ_BLOB.for_selector(Some(*selector))
+            }
+            Self::QueryBlob(_, selector, ..) => READ_BLOB.for_selector(*selector),
             Self::SnapshotBlob(..) => CREATE_BLOB,
             Self::UndeleteBlob(..) => WRITE_BLOB,
-            Self::SetBlobTags(..) | Self::GetBlobTags(..) => BLOB_TAGS,
+            Self::SetBlobTags(_, version, ..) | Self::GetBlobTags(_, version, ..) => {
+                if version.is_some() {
+                    BLOB_TAGS.for_version()
+                } else {
+                    BLOB_TAGS
+                }
+            }
             Self::FindBlobs(_, None, ..) => FIND_BLOBS_ACCOUNT,
             Self::FindBlobs(_, Some(_), ..) => FIND_BLOBS_CONTAINER,
             Self::SubmitBatch(..) => ANY_SAS,
+            Self::SetBlobTier(_, selector, ..) => WRITE_BLOB.for_selector(*selector),
             Self::SetBlobProperties(..)
             | Self::SetBlobMetadata(..)
-            | Self::SetBlobTier(..)
             | Self::LeaseBlob(..)
             | Self::AbortCopy(..) => WRITE_BLOB,
-            Self::DeleteBlob(_, _, _, crate::blob_snapshot::DeleteType::Permanent) => {
-                PERMANENT_DELETE_BLOB
+            Self::DeleteBlob(_, _, removal, crate::blob_snapshot::DeleteType::Permanent) => {
+                PERMANENT_DELETE_BLOB.for_selector(removal.selector)
             }
-            Self::DeleteBlob(..) => DELETE_BLOB,
+            Self::DeleteBlob(_, _, removal, crate::blob_snapshot::DeleteType::Standard) => {
+                match removal.selector {
+                    Some(Selector::Version(_)) => DELETE_BLOB_VERSION,
+                    other => DELETE_BLOB.for_selector(other),
+                }
+            }
             Self::Page(operation) => operation.need(),
             Self::Lifecycle(operation) => operation.need(),
         }

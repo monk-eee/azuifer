@@ -67,12 +67,14 @@ pub(super) fn authenticate(
         method: &parts.method,
         signing_path: parts.uri.path(),
         query: &query,
+        raw_query: parts.uri.query(),
         headers,
         target: signed_target.as_ref().unwrap_or(&target),
         now,
     })?;
-    if matches!(credentials, Credentials::Sas(_)) {
-        query.retain(|name, _| !blob_sas::is_sas_param(name));
+    if let Credentials::Sas(ref token) = credentials {
+        query
+            .retain(|name, _| !blob_sas::is_sas_param(name) && !token.is_custom_signed_query(name));
     }
     protocol::check_hns_path(&target, config)?;
     Ok(Authenticated {

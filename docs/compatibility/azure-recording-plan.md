@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 352 | 244 | 596 |
+| Blob | 55 | 303 | 1 | 360 | 244 | 604 |
 | DFS | 19 | 112 | 0 | 166 | 91 | 257 |
 | FileREST | 45 | 198 | 0 | 229 | 152 | 381 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **875** | **591** | **1,466** |
+| **Total** | **155** | **757** | **2** | **883** | **591** | **1,474** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,466-exchange**
+target can record, not Azuifer's advertised scope or the full **1,474-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -142,6 +142,7 @@ profile.
 | B-55 | history | Bearer | List Blobs without include on a versioned container containing a deleted blob with retained versions to confirm the deleted blob is omitted; List Blobs with include=deletedwithversions to record the HasVersionsOnly root entry and its Properties elements; List Blobs with include=deletedwithversions and delimiter to verify BlobPrefix collapsing; List Blobs with include=versions,deletedwithversions to observe whether Azure returns versions alongside HasVersionsOnly; delete all remaining versions of that blob and List Blobs with include=deletedwithversions to confirm it is omitted; List Blobs with include=deletedwithversions on a non-versioned container with a soft-deleted blob to confirm no HasVersionsOnly entry appears | 6 | pending |
 | B-56 | history + config | Mixed | Try Delete Blob with deletetype=permanent on a soft-deleted snapshot while AllowPermanentDelete is disabled and record the 409 error code; enable AllowPermanentDelete and try deletetype=permanent without snapshot or versionid on a live or soft-deleted base blob and record the 409 error code; try deletetype=permanent on a live snapshot and record the 409 error code; try deletetype=permanent on a soft-deleted snapshot using a SAS with sp=d only to verify 403 AuthorizationPermissionMismatch; permanently delete the soft-deleted snapshot using a SAS with sp=y and verify 202 with x-ms-delete-type-permanent true; list blobs with include=deleted,snapshots to confirm the snapshot is gone; permanently delete a soft-deleted blob version via versionid and deletetype=Permanent; try deleting that permanently deleted version a second time to verify 404 BlobNotFound | 8 | pending |
 | B-57 | flat | Bearer | Query Blob Contents over JSON with IS MISSING vs IS NULL and searched/simple CASE; query with TRIM(BOTH ... FROM ...), SUBSTRING(... FROM ... FOR ...), and LIKE ... ESCAPE; query with CAST AS TIMESTAMP, TO_TIMESTAMP, EXTRACT including timezone_hour/timezone_minute, DATE_ADD, DATE_DIFF, and TO_STRING; query UTCNOW() against an ISO-8601 comparison; submit malformed LIKE ESCAPE and bad TO_TIMESTAMP inputs to record Avro error codes; project a missing JSON field directly to verify whether Azure emits null or omits the key | 6 | pending |
+| B-58 | history + flat | Mixed | Access a blob snapshot via sr=bs SAS for read, Set Blob Immutability Policy, and copy source, then reject base-blob and wrong-snapshot requests with 403; access a blob version via sr=bv SAS for read, Set/Get Blob Tags, and verify Delete Blob on version requires sp=x rather than sp=d; request Get User Delegation Key with DelegatedUserTid and verify SignedDelegatedUserTid; present a sv=2025-07-05 sduoid/skdutid User Delegation SAS without Bearer and with a mismatched Bearer to verify 403, then with a matching Bearer to verify 200; present a sv=2026-04-06 User Delegation SAS with srh and srq matching request headers and custom query parameters to verify 200 and live srq delimiter behavior; tamper with a signed header or query parameter in srh/srq to verify 403; try sr=bs on a disallowed base-blob operation to record exact 403 code; verify sr=bs/sr=bv over User Delegation SAS on sv=2023-11-03 | 8 | pending |
 
 ### DFS and Blob/DFS
 

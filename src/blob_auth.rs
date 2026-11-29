@@ -8,7 +8,7 @@
 
 use crate::{
     auth::{self, Query, header},
-    blob_sas::{Connection, Need, Overrides, Public, Resource, Token},
+    blob_sas::{Connection, Need, Overrides, Public, Resource, Token, VerifyRequest},
     config::Service,
     delegation::Keys,
     domain::{AccountName, BlobKey, ContainerKey, Error, PublicAccess, Result},
@@ -108,6 +108,8 @@ pub(crate) struct Presented<'a> {
     /// The path as the client sent it, which Shared Key signs.
     pub(crate) signing_path: &'a str,
     pub(crate) query: &'a Query,
+    /// Raw percent-encoded URI query string, used to split `srh`/`srq` before decoding keys.
+    pub(crate) raw_query: Option<&'a str>,
     pub(crate) headers: &'a HeaderMap,
     pub(crate) target: &'a Target,
     pub(crate) now: SystemTime,
@@ -128,7 +130,38 @@ pub(crate) fn credentials_for_endpoint(
     let authorization = header(request.headers, "authorization")?;
     let signed = request.query.contains_key("sig");
     match (authorization, signed) {
-        (Some(_), true) => Err(Error::AuthenticationFailed),
+        (Some(value), true) => {
+            // User-bound user-delegation SAS (`sduoid`, sv >= 2025-07-05) requires BOTH a
+            // Bearer token identifying the end user AND a valid user-delegation SAS.
+            if !request.query.contains_key("sduoid") {
+                return Err(Error::AuthenticationFailed);
+            }
+            let bearer = oauth::bearer(value).ok_or(Error::AuthenticationFailed)?;
+            let principal = request
+                .oauth
+                .authenticate(
+                    bearer,
+                    &oauth::Request {
+                        account: account.as_str(),
+                        host: header(request.headers, "host")?,
+                        now: request.now,
+                    },
+                )
+                .map_err(|_| Error::AuthenticationFailed)?;
+            let token = Token::verify(
+                &VerifyRequest {
+                    query: request.query,
+                    raw_query: request.raw_query,
+                    headers: request.headers,
+                    principal: Some(&principal),
+                },
+                &request.target.resource(),
+                request.keys,
+                request.delegation,
+            )?
+            .ok_or(Error::AuthenticationFailed)?;
+            Ok(Credentials::Sas(Box::new(token)))
+        }
         (Some(value), false) => match value.split_once(' ').map(|(scheme, _)| scheme) {
             Some("SharedKey") => {
                 if secondary {
@@ -164,7 +197,12 @@ pub(crate) fn credentials_for_endpoint(
         },
         (None, true) => {
             let token = Token::verify(
-                request.query,
+                &VerifyRequest {
+                    query: request.query,
+                    raw_query: request.raw_query,
+                    headers: request.headers,
+                    principal: None,
+                },
                 &request.target.resource(),
                 request.keys,
                 request.delegation,
@@ -349,6 +387,7 @@ mod tests {
             method: &Method::GET,
             signing_path: path,
             query: &query,
+            raw_query: None,
             headers: &headers,
             target: &target,
             now: SystemTime::now(),
@@ -387,6 +426,7 @@ mod tests {
             service: Some("wc"),
             account: Some(('o', "wc")),
             public: Public::Never,
+            scope: crate::blob_sas::ScopePolicy::Standard,
         };
         let conn = Connection {
             now: crate::sas::parse_time("2029-01-01T00:00:00Z").unwrap(),
@@ -417,18 +457,38 @@ mod tests {
                 ],
                 &signed,
             );
-            let token = Token::verify(&q, &resource, &[KEY.to_vec()], &Keys::default())
-                .unwrap()
-                .unwrap();
+            let token = Token::verify(
+                &VerifyRequest {
+                    query: &q,
+                    raw_query: None,
+                    headers: &HeaderMap::new(),
+                    principal: None,
+                },
+                &resource,
+                &[KEY.to_vec()],
+                &Keys::default(),
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(token.authorize(&create_need, None, &conn), Ok(()));
             let creds = Credentials::Sas(Box::new(token));
             assert_eq!(creds.allows_overwrite(), expected, "sp={sp}");
         }
         let signed = "\n\n\n/blob/testaccount/box\npol\n\n\n2023-11-03\nc\n\n\n\n\n\n\n";
         let q = make_query(&[("sv", "2023-11-03"), ("sr", "c"), ("si", "pol")], signed);
-        let token = Token::verify(&q, &resource, &[KEY.to_vec()], &Keys::default())
-            .unwrap()
-            .unwrap();
+        let token = Token::verify(
+            &VerifyRequest {
+                query: &q,
+                raw_query: None,
+                headers: &HeaderMap::new(),
+                principal: None,
+            },
+            &resource,
+            &[KEY.to_vec()],
+            &Keys::default(),
+        )
+        .unwrap()
+        .unwrap();
         let policy = |perm: &str| crate::domain::SignedIdentifier {
             id: "pol".into(),
             start: None,
