@@ -348,7 +348,14 @@ pub(crate) async fn execute(
             store.abort_copy(key, copy_id, lease).await?;
             Ok(empty(StatusCode::NO_CONTENT))
         }
-        Operation::DeleteBlob(key, guard, removal) => {
+        Operation::DeleteBlob(key, guard, removal, crate::blob_snapshot::DeleteType::Permanent) => {
+            blob_snapshot::delete_response(
+                store
+                    .permanent_delete_blob(key, guard, removal.selector)
+                    .await?,
+            )
+        }
+        Operation::DeleteBlob(key, guard, removal, crate::blob_snapshot::DeleteType::Standard) => {
             blob_snapshot::delete_response(store.delete_path(key, guard, removal).await?)
         }
         Operation::Page(operation) => page::execute(app, operation, body, ctx).await,

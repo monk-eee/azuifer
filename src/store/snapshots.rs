@@ -212,6 +212,14 @@ pub(super) fn retention(db: &Connection, account: &AccountName) -> Result<Option
         .map(|days| i64::from(days) * DAY_MS))
 }
 
+/// Whether permanent delete (`deletetype=permanent`) is enabled on `account` (ADR-0055).
+pub(super) fn allows_permanent_delete(db: &Connection, account: &AccountName) -> Result<bool> {
+    let policy = super::service::stored(db, account)?.delete_retention;
+    Ok(policy.is_some_and(|policy| {
+        policy.enabled && policy.days.is_some() && policy.allow_permanent_delete == Some(true)
+    }))
+}
+
 /// A timestamp no snapshot, version, or current version of this blob uses yet.
 fn unique_ticks(
     db: &Connection,

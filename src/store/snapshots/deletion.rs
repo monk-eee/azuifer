@@ -1,8 +1,8 @@
 //! Deleting snapshots, versions and blobs, soft delete and its expiry, and Undelete Blob.
 
 use super::{
-    Archived, DELETED_TAGS, Kind, Tombstone, archive, drop_tags, find, is_versioned, missing,
-    move_tags, move_tags_to, release, retention, unique_ticks,
+    Archived, DELETED_TAGS, Kind, Tombstone, allows_permanent_delete, archive, drop_tags, find,
+    is_versioned, missing, move_tags, move_tags_to, release, retention, unique_ticks,
 };
 use crate::{
     blob_immutability::Protection,
@@ -372,6 +372,44 @@ fn delete_retained(
     })
 }
 
+/// Permanently removes one soft-deleted snapshot or version row, its tags, and its
+/// history-range extents (ADR-0055).
+fn purge_soft_deleted_state(
+    db: &Connection,
+    mode: &Mode,
+    key: &BlobKey,
+    kind: Kind,
+    state: Ticks,
+    released: &mut Vec<Uuid>,
+) -> Result<()> {
+    let [account, container, name] = blob_params(key);
+    let ranges = page_history::extents_where(
+        db,
+        "b.account=?1 AND b.container=?2 AND b.name=?3 AND b.kind=?4 AND b.state_id=?5
+         AND b.deleted_at IS NOT NULL",
+        params![account, container, name, kind.code(), state.0],
+    )?;
+    let content_id: Option<Uuid> = db
+        .query_row(
+            "DELETE FROM blob_history
+             WHERE account=?1 AND container=?2 AND name=?3 AND kind=?4 AND state_id=?5
+               AND deleted_at IS NOT NULL
+             RETURNING content_id",
+            params![account, container, name, kind.code(), state.0],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db_error)?;
+    if let Some(id) = content_id {
+        released.push(id);
+        if kind == Kind::Version {
+            drop_tags(db, key, state.0)?;
+        }
+    }
+    released.extend(page_history::free(db, mode, ranges)?);
+    Ok(())
+}
+
 /// Moves a soft-deleted blob back to the current row, returning its extent id
 /// so the release step can unpin it. On a hierarchical-namespace account the
 /// parent directories are recreated first, and a name that is now a directory
@@ -474,6 +512,50 @@ impl Store {
             tx.commit().map_err(db_error)?;
             release(db, mode, &released);
             Ok(outcome)
+        })
+        .await
+    }
+
+    /// Permanent Delete (`DELETE ?deletetype=permanent`, ADR-0055): immediately purges
+    /// a soft-deleted snapshot or soft-deleted version when `AllowPermanentDelete` is
+    /// enabled on the account. Refuses disabled accounts, missing selectors, and live
+    /// (non-soft-deleted) targets with `409 Conflict`.
+    pub(crate) async fn permanent_delete_blob(
+        &self,
+        key: BlobKey,
+        guard: Guard,
+        selector: Option<Selector>,
+    ) -> Result<Deletion> {
+        self.run(move |db, mode, now| {
+            let tx = db.transaction().map_err(db_error)?;
+            let mut released = purge_expired(&tx, mode, now)?;
+            if !allows_permanent_delete(&tx, &key.container.account)? {
+                return Err(Error::PermanentDeleteNotAllowed);
+            }
+            let (kind, state) = match selector {
+                None => return Err(Error::PermanentDeleteNotAllowed),
+                Some(Selector::Snapshot(time)) => (Kind::Snapshot, time),
+                Some(Selector::Version(version)) => {
+                    if blob(&tx, &key, now)?
+                        .is_some_and(|row| row.info.entity.version == Some(version))
+                    {
+                        return Err(Error::PermanentDeleteNotAllowed);
+                    }
+                    (Kind::Version, version)
+                }
+            };
+            let Some(kept) = find(&tx, &key, kind, state, now)? else {
+                return Err(missing(&tx, &key));
+            };
+            if kept.tombstone.is_none() {
+                return Err(Error::PermanentDeleteNotAllowed);
+            }
+            kept.row.info.lifecycle.protection.check_delete(now)?;
+            guard.conditions.check(Some(kept.row.info.entity), false)?;
+            purge_soft_deleted_state(&tx, mode, &key, kind, state, &mut released)?;
+            tx.commit().map_err(db_error)?;
+            release(db, mode, &released);
+            Ok(Deletion::Permanent)
         })
         .await
     }

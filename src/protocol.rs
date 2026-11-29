@@ -119,6 +119,7 @@ const READ_BLOB: Need = need(Some("r"), Some(('o', "r")), Public::Blob);
 const CREATE_BLOB: Need = need(Some("wc"), Some(('o', "wc")), Public::Never);
 const WRITE_BLOB: Need = need(Some("w"), Some(('o', "w")), Public::Never);
 const DELETE_BLOB: Need = need(Some("d"), Some(('o', "d")), Public::Never);
+const PERMANENT_DELETE_BLOB: Need = need(Some("y"), Some(('o', "y")), Public::Never);
 const BLOB_TAGS: Need = need(Some("t"), Some(('o', "t")), Public::Never);
 const FIND_BLOBS_ACCOUNT: Need = need(None, Some(('o', "f")), Public::Never);
 const FIND_BLOBS_CONTAINER: Need = need(Some("f"), Some(('o', "f")), Public::Never);
@@ -202,7 +203,7 @@ pub(crate) enum Operation {
     LeaseBlob(BlobKey, LeaseAction, Conditions),
     CopyBlob(BlobKey, BlobWrite, SourceRequest),
     AbortCopy(BlobKey, String, Option<LeaseId>),
-    DeleteBlob(BlobKey, Guard, Removal),
+    DeleteBlob(BlobKey, Guard, Removal, crate::blob_snapshot::DeleteType),
     Page(crate::blob_page::PageOperation),
     Lifecycle(crate::blob_lifecycle::LifecycleOperation),
 }
@@ -455,6 +456,9 @@ impl Operation {
             | Self::SetBlobTier(..)
             | Self::LeaseBlob(..)
             | Self::AbortCopy(..) => WRITE_BLOB,
+            Self::DeleteBlob(_, _, _, crate::blob_snapshot::DeleteType::Permanent) => {
+                PERMANENT_DELETE_BLOB
+            }
             Self::DeleteBlob(..) => DELETE_BLOB,
             Self::Page(operation) => operation.need(),
             Self::Lifecycle(operation) => operation.need(),

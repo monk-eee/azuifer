@@ -21,7 +21,14 @@ const NAMES: [&str; 3] = ["a", "b", "c"];
 enum Config {
     Plain,
     Soft,
+    SoftPermanent,
     Versioned,
+}
+
+impl Config {
+    fn is_soft(self) -> bool {
+        matches!(self, Self::Soft | Self::SoftPermanent)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,7 +129,7 @@ impl World {
             if let Some(old) = blob.current.replace(content) {
                 match config {
                     // Overwriting keeps the old state as a soft-deleted snapshot.
-                    Config::Soft => blob.snaps.push(Snap {
+                    Config::Soft | Config::SoftPermanent => blob.snaps.push(Snap {
                         content: old,
                         expires: Some(now + RETENTION),
                         time: None,
@@ -156,7 +163,7 @@ impl World {
             .filter(|(_, snap)| snap.expires.is_none() && only.is_none_or(|t| snap.time == Some(t)))
             .map(|(index, _)| index)
             .collect();
-        if config == Config::Soft {
+        if config.is_soft() {
             for index in hits {
                 blob.snaps[index].expires = Some(now + RETENTION);
             }
@@ -182,7 +189,7 @@ impl World {
             if snapshots != DeleteSnapshots::Refuse {
                 Self::drop_snapshots(config, now, blob, None);
             }
-            let soft = config == Config::Soft;
+            let soft = config.is_soft();
             if snapshots == DeleteSnapshots::Only {
                 return Ok(if soft {
                     Removed::Kept
@@ -193,7 +200,9 @@ impl World {
             blob.current = None;
             match config {
                 Config::Versioned => blob.versions.push(content),
-                Config::Soft => blob.tomb = Some((content, now + RETENTION)),
+                Config::Soft | Config::SoftPermanent => {
+                    blob.tomb = Some((content, now + RETENTION))
+                }
                 Config::Plain => {}
             }
             Ok(if config == Config::Plain {
@@ -221,11 +230,33 @@ impl World {
                 return Err(Error::BlobMissing);
             }
             Self::drop_snapshots(config, now, blob, Some(time));
-            Ok(if config == Config::Soft {
+            Ok(if config.is_soft() {
                 Removed::Kept
             } else {
                 Removed::Permanently
             })
+        })
+    }
+
+    /// Permanently deletes a soft-deleted snapshot when `AllowPermanentDelete` is enabled (ADR-0055).
+    fn permanent_delete_snapshot(&mut self, name: &str, time: Ticks) -> Outcome<Removed> {
+        self.purging(|w| {
+            if w.config != Config::SoftPermanent {
+                return Err(Error::PermanentDeleteNotAllowed);
+            }
+            let blob = w
+                .container()?
+                .blobs
+                .get_mut(name)
+                .ok_or(Error::BlobMissing)?;
+            let Some(pos) = blob.snaps.iter().position(|snap| snap.time == Some(time)) else {
+                return Err(Error::BlobMissing);
+            };
+            if blob.snaps[pos].expires.is_none() {
+                return Err(Error::PermanentDeleteNotAllowed);
+            }
+            blob.snaps.remove(pos);
+            Ok(Removed::Permanently)
         })
     }
 
@@ -284,7 +315,7 @@ impl World {
         self.plain(|w| {
             let container = w.container()?.clone();
             w.live = None;
-            if w.config == Config::Soft {
+            if w.config.is_soft() {
                 w.hidden.push((container, w.now + RETENTION));
             }
             Ok(())

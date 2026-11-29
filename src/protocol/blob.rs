@@ -262,12 +262,13 @@ impl Request<'_> {
             }
             (&Method::DELETE, None) => {
                 self.check(
-                    &["snapshot", "versionid"],
+                    &["snapshot", "versionid", "deletetype"],
                     &[CONDITIONS, LEASE, &["x-ms-delete-snapshots"]],
                     false,
                 )?;
                 let removal = blob_snapshot::removal(self.headers, self.query)?;
-                Operation::DeleteBlob(key, guard()?, removal)
+                let delete_type = blob_snapshot::delete_type(self.query)?;
+                Operation::DeleteBlob(key, guard()?, removal, delete_type)
             }
             (&Method::PUT, Some("properties")) => {
                 self.check(

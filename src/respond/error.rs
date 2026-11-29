@@ -333,6 +333,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "SnapshotsPresent",
             "This operation is not permitted because the blob has snapshots.",
         ),
+        Error::PermanentDeleteNotAllowed => (
+            S::CONFLICT,
+            "BlobOperationNotSupported",
+            "This operation is not permitted for permanent delete.",
+        ),
         Error::InvalidTag => (
             S::BAD_REQUEST,
             "InvalidTag",

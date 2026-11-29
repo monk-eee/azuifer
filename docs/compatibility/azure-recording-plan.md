@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 338 | 244 | 582 |
+| Blob | 55 | 303 | 1 | 346 | 244 | 590 |
 | DFS | 19 | 112 | 0 | 151 | 91 | 242 |
 | FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **823** | **591** | **1,414** |
+| **Total** | **155** | **757** | **2** | **831** | **591** | **1,422** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,414-exchange**
+target can record, not Azuifer's advertised scope or the full **1,422-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -140,6 +140,7 @@ profile.
 | B-53 | history | Bearer | Set Blob Tier to Cool on a block blob snapshot; read snapshot properties via HEAD to verify x-ms-access-tier and x-ms-access-tier-change-time; Set Blob Tier to Cold on a retired blob version via versionid; list blobs with include=snapshots,versions to verify per-entry AccessTier; archive the snapshot and try rehydrating it back to Hot to record the refusal; submit a Submit Batch Set Blob Tier targeting a snapshot and a historical version | 6 | pending |
 | B-54 | config | Bearer | List Containers without include=system on an account with $logs, $root, and $web to confirm $logs is omitted; List Containers with include=system to confirm $logs appears; List Containers with include=metadata,system to verify $logs metadata; List Containers with include=deleted,system to verify soft-deleted container behavior alongside system containers | 4 | pending |
 | B-55 | history | Bearer | List Blobs without include on a versioned container containing a deleted blob with retained versions to confirm the deleted blob is omitted; List Blobs with include=deletedwithversions to record the HasVersionsOnly root entry and its Properties elements; List Blobs with include=deletedwithversions and delimiter to verify BlobPrefix collapsing; List Blobs with include=versions,deletedwithversions to observe whether Azure returns versions alongside HasVersionsOnly; delete all remaining versions of that blob and List Blobs with include=deletedwithversions to confirm it is omitted; List Blobs with include=deletedwithversions on a non-versioned container with a soft-deleted blob to confirm no HasVersionsOnly entry appears | 6 | pending |
+| B-56 | history + config | Mixed | Try Delete Blob with deletetype=permanent on a soft-deleted snapshot while AllowPermanentDelete is disabled and record the 409 error code; enable AllowPermanentDelete and try deletetype=permanent without snapshot or versionid on a live or soft-deleted base blob and record the 409 error code; try deletetype=permanent on a live snapshot and record the 409 error code; try deletetype=permanent on a soft-deleted snapshot using a SAS with sp=d only to verify 403 AuthorizationPermissionMismatch; permanently delete the soft-deleted snapshot using a SAS with sp=y and verify 202 with x-ms-delete-type-permanent true; list blobs with include=deleted,snapshots to confirm the snapshot is gone; permanently delete a soft-deleted blob version via versionid and deletetype=Permanent; try deleting that permanently deleted version a second time to verify 404 BlobNotFound | 8 | pending |
 
 ### DFS and Blob/DFS
 
