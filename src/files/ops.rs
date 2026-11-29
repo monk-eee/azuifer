@@ -82,7 +82,8 @@ impl Context<'_> {
             return Err(Error::InvalidHeaderValue);
         }
         if value.starts_with("http://") || value.starts_with("https://") {
-            let (source, _) = local_source(self, value)?;
+            let keep = self.headers.flag("x-ms-allow-trailing-dot")?;
+            let (source, _) = local_source(self, value, keep)?;
             if source.account != self.target.account || source.share != self.target.share {
                 return Err(Error::InvalidHeaderValue);
             }
@@ -549,8 +550,10 @@ async fn list_entries(ctx: &Context<'_>) -> Result<Response> {
     Ok(response::list_entries(&view, &listing))
 }
 
-/// Splits a same-instance URL (or absolute path) into its path and query.
-fn local_source(ctx: &Context<'_>, url: &str) -> Result<(Target, Query)> {
+/// Splits a same-instance URL (or absolute path) into its path and query. `keep_trailing_dots`
+/// is the header that names this URL's role: `x-ms-source-allow-trailing-dot` for a copy or
+/// rename source, never the destination's `x-ms-allow-trailing-dot`.
+fn local_source(ctx: &Context<'_>, url: &str, keep_trailing_dots: bool) -> Result<(Target, Query)> {
     let path_and_query = if let Some(rest) = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
@@ -582,20 +585,20 @@ fn local_source(ctx: &Context<'_>, url: &str) -> Result<(Target, Query)> {
     let (path, query) = path_and_query
         .split_once('?')
         .unwrap_or((path_and_query.as_str(), ""));
-    let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?
-        || ctx.headers.flag("x-ms-allow-trailing-dot")?;
     // Java's ShareFileClient encodes every `/` in x-ms-copy-source as `%2F` (including
     // the separator after the share name). Neither share names nor path components may
     // contain `/`, so `%2F`/`%2f` in the source path is always a segment separator.
     let normalized = path.replace("%2F", "/").replace("%2f", "/");
-    let source = Target::parse(&normalized, keep).map_err(|_| Error::InvalidHeaderValue)?;
+    let source =
+        Target::parse(&normalized, keep_trailing_dots).map_err(|_| Error::InvalidHeaderValue)?;
     Ok((source, Query::parse(Some(query))?))
 }
 
 async fn rename(ctx: &Context<'_>) -> Result<Response> {
     ctx.deny_on_nfs().await?;
     let url = ctx.headers.required("x-ms-file-rename-source")?;
-    let (source, query) = local_source(ctx, url)?;
+    let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?;
+    let (source, query) = local_source(ctx, url, keep)?;
     if query.get("sharesnapshot").is_some() {
         return Err(Error::InvalidQueryParameterValue);
     }

@@ -209,7 +209,8 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) ->
 /// whether the destination request uses signed access
 /// (`FileSnapshotSourceSignedAccessNotSupported`, ADR-0046).
 async fn authorized_source(ctx: &Context<'_>, url: &str) -> Result<(Target, ShareRef)> {
-    let (source, query) = local_source(ctx, url)?;
+    let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?;
+    let (source, query) = local_source(ctx, url, keep)?;
     let source_has_sas = query.get("sig").is_some();
     let foreign = source.account != ctx.target.account;
     if foreign && !source_has_sas {

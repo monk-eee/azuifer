@@ -24,7 +24,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "Same-instance sources, including a same-share snapshot; the copy completes synchronously with x-ms-copy-status success and shares the source's extents. The host-style name {account}.file.* of a configured account is treated as local. Blob and external sources return NotImplemented. A file in another account configured on this instance needs a read SAS of that account (ADR-0037): the destination's Shared Key, a SAS signed with another key, no SAS, a source account with file disabled, or an unconfigured account is 403 CannotVerifyCopySource. A share snapshot from a different account or different share of the same account is 400 SnapshotAcrossSharesNotSupported, and a same-share snapshot mixing signed (SAS) and unsigned (SharedKey/Bearer) access between source and destination is 400 FileSnapshotSourceSignedAccessNotSupported (ADR-0046; unverified until F-29 and F-30 are recorded). A SAS on the source URL must allow reading that file (signature, expiry, resource, stored policy, read permission) or the copy is 403 CannotVerifyCopySource; a source URL without a SAS is read with the request's own credentials. The status for a bad source SAS is unverified (ADR-0032). NFS: NFS shares: x-ms-file-mode-copy-mode and x-ms-file-owner-copy-mode (source by default, an unverified default); a symbolic link as source or destination is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Same-instance sources, including a same-share snapshot; the copy completes synchronously with x-ms-copy-status success and shares the source's extents. The host-style name {account}.file.* of a configured account is treated as local. Blob and external sources return NotImplemented. A file in another account configured on this instance needs a read SAS of that account (ADR-0037): the destination's Shared Key, a SAS signed with another key, no SAS, a source account with file disabled, or an unconfigured account is 403 CannotVerifyCopySource. A share snapshot from a different account or different share of the same account is 400 SnapshotAcrossSharesNotSupported, and a same-share snapshot mixing signed (SAS) and unsigned (SharedKey/Bearer) access between source and destination is 400 FileSnapshotSourceSignedAccessNotSupported (ADR-0046; unverified until F-29 and F-30 are recorded). A SAS on the source URL must allow reading that file (signature, expiry, resource, stored policy, read permission) or the copy is 403 CannotVerifyCopySource; a source URL without a SAS is read with the request's own credentials. The status for a bad source SAS is unverified (ADR-0032). NFS: NFS shares: x-ms-file-mode-copy-mode and x-ms-file-owner-copy-mode (source by default, an unverified default); a symbolic link as source or destination is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
     },
     {
       "name": "Create Directory",
@@ -365,7 +365,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "Same-instance sources: the destination's account, or another configured account with a read SAS of that account (ADR-0037), which is what AzCopy's file-to-file copy needs. x-ms-source-content-crc64 is compared with the bytes read before the range is published (400 Crc64Mismatch, nothing written); x-ms-source-if-match-crc64 and x-ms-source-if-none-match-crc64 answer 412 ConditionNotMet when unmet; the response carries x-ms-content-crc64. Azure defines no source MD5 or x-ms-source-if-* header for Files, so none is checked. The 412 code is unverified until F-28 is recorded. Like Copy File, a SAS on the source URL must allow reading that file or Azuifer returns 403 CannotVerifyCopySource (ADR-0032), a share snapshot from another account or different share returns 400 SnapshotAcrossSharesNotSupported, and a same-share snapshot with mismatched SAS/non-SAS auth returns 400 FileSnapshotSourceSignedAccessNotSupported (ADR-0046). Source-SAS errors, snapshot-copy rules, and newer copy diagnostics are pending live recording (F-24, F-25, F-30). On NFS shares a symbolic link as source or destination returns 400 XNfs4FileTypeUnsupportedException locally; NFS behavior is not recorded from Azure (ADR-0029)."
+      "notes": "Same-instance sources: the destination's account, or another configured account with a read SAS of that account (ADR-0037), which is what AzCopy's file-to-file copy needs. x-ms-source-content-crc64 is compared with the bytes read before the range is published (400 Crc64Mismatch, nothing written); x-ms-source-if-match-crc64 and x-ms-source-if-none-match-crc64 answer 412 ConditionNotMet when unmet; the response carries x-ms-content-crc64. Azure defines no source MD5 or x-ms-source-if-* header for Files, so none is checked. The 412 code is unverified until F-28 is recorded. Like Copy File, a SAS on the source URL must allow reading that file or Azuifer returns 403 CannotVerifyCopySource (ADR-0032), a share snapshot from another account or different share returns 400 SnapshotAcrossSharesNotSupported, and a same-share snapshot with mismatched SAS/non-SAS auth returns 400 FileSnapshotSourceSignedAccessNotSupported (ADR-0046). Source-SAS errors, snapshot-copy rules, and newer copy diagnostics are pending live recording (F-24, F-25, F-30). On NFS shares a symbolic link as source or destination returns 400 XNfs4FileTypeUnsupportedException locally; NFS behavior is not recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
     },
     {
       "name": "Read Symbolic Link",
@@ -387,7 +387,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "One row update moves the whole subtree. The source is a same-share URL; other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "One row update moves the whole subtree. The source is a same-share URL; other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
     },
     {
       "name": "Rename File",
@@ -399,7 +399,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
     },
     {
       "name": "Restore Share",
@@ -518,7 +518,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 0,
-    "target_exchanges": 358,
+    "target_exchanges": 381,
     "recorded_exchanges": 0,
     "matched_exchanges": 0,
     "matched_operation_auth": {},
