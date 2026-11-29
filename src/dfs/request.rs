@@ -14,7 +14,7 @@ use super::{
 use crate::{
     auth::{Query, header},
     blob_auth::Target,
-    blob_sas::{Need as SasNeed, Public},
+    blob_sas::{Need as SasNeed, Public, ScopePolicy},
     compat::Relax,
     conditions::{self, Conditions, Guard, STANDARD as CONDITION_HEADERS},
     config::Config,
@@ -147,6 +147,7 @@ const fn sas(service: Option<&'static str>, account: (char, &'static str)) -> Sa
         service,
         account: Some(account),
         public: Public::Never,
+        scope: ScopePolicy::Standard,
     }
 }
 

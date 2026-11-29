@@ -4,7 +4,7 @@
 use crate::{
     blob_expiry::{self, ExpiryOption},
     blob_immutability::{PolicyRequest, Protection},
-    blob_sas::{Need, Public},
+    blob_sas::{Need, Public, ScopePolicy},
     blob_snapshot::Selector,
     conditions::Guard,
     domain::{BlobKey, BlobWrite, ContainerKey, Result},
@@ -148,6 +148,7 @@ const fn need(service: &'static str) -> Need {
         service: Some(service),
         account: Some(('o', service)),
         public: Public::Never,
+        scope: ScopePolicy::Standard,
     }
 }
 
@@ -155,13 +156,15 @@ impl LifecycleOperation {
     pub(crate) fn need(&self) -> Need {
         match self {
             Self::SetExpiry(..) => need("w"),
-            Self::SetImmutabilityPolicy(..) | Self::DeleteImmutabilityPolicy(..) => need("i"),
-            Self::SetLegalHold(..) => need("il"),
+            Self::SetImmutabilityPolicy(_, selector, ..)
+            | Self::DeleteImmutabilityPolicy(_, selector, ..) => need("i").for_selector(*selector),
+            Self::SetLegalHold(_, selector, ..) => need("il").for_selector(*selector),
             Self::IncrementalCopy(..) => need("wc"),
             Self::RestoreContainer(..) => Need {
                 service: None,
                 account: Some(('c', "w")),
                 public: Public::Never,
+                scope: ScopePolicy::Standard,
             },
         }
     }

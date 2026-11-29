@@ -27,11 +27,14 @@ from datetime import datetime, timedelta, timezone
 from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.storage.blob import (
     BlobBlock,
+    BlobClient,
     BlobImmutabilityPolicyMode,
+    BlobSasPermissions,
     BlobServiceClient,
     ImmutabilityPolicy,
     RetentionPolicy,
     StandardBlobTier,
+    generate_blob_sas,
 )
 
 ACCOUNT = "devstoreaccount1"
@@ -83,6 +86,8 @@ def expect(error_type, code, call):
 class Context:
     def __init__(self, blob_url, account, key):
         self.blob_url = blob_url.rstrip("/")
+        self.account = account
+        self.key = key
         self.account_url = f"{self.blob_url}/{account}"
         self.service = BlobServiceClient(self.account_url, credential=key)
         self.container_name = "snap-" + uuid.uuid4().hex[:12]
@@ -455,6 +460,69 @@ def list_include_system_and_deletedwithversions(ctx):
         ctx.container.list_blobs(name_starts_with="dwv-sdk", include=["deletedwithversions"])
     )
     require(after == [], f"blob still listed after all versions deleted: {[b.name for b in after]}")
+
+
+@check("snapshot and version SAS scopes (sr=bs, sr=bv)")
+def snapshot_and_version_sas(ctx):
+    expiry = datetime.now(timezone.utc) + timedelta(hours=1)
+    blob = ctx.blob("sas-scope.txt")
+    v1 = blob.upload_blob(b"first", overwrite=True).get("version_id")
+    snap = blob.create_snapshot()["snapshot"]
+    blob.upload_blob(b"second", overwrite=True)
+
+    # Snapshot SAS (`sr=bs`): reads, sets tier, & deletes exact snapshot, refuses base blob.
+    snap_sas = generate_blob_sas(
+        account_name=ctx.account,
+        container_name=ctx.container_name,
+        blob_name="sas-scope.txt",
+        snapshot=snap,
+        account_key=ctx.key,
+        permission=BlobSasPermissions(read=True, write=True, delete=True),
+        expiry=expiry,
+    )
+    snap_client = BlobClient(ctx.account_url, ctx.container_name, "sas-scope.txt", snapshot=snap, credential=snap_sas)
+    require(snap_client.download_blob().readall() == b"first", "sr=bs download")
+    snap_client.set_standard_blob_tier(StandardBlobTier.COOL)
+    require(snap_client.get_blob_properties().blob_tier == "Cool", "sr=bs tier")
+    base_with_snap_sas = BlobClient(ctx.account_url, ctx.container_name, "sas-scope.txt", credential=snap_sas)
+    expect(HttpResponseError, "AuthenticationFailed", lambda: base_with_snap_sas.download_blob().readall())
+    snap_client.delete_blob()
+
+    if not ctx.versioned or not v1:
+        return
+
+    # Version SAS (`sr=bv`): reads, tags, legal hold (sp=i), and deletes with sp=x (refuses base blob and sp=d).
+    ver_sas = generate_blob_sas(
+        account_name=ctx.account,
+        container_name=ctx.container_name,
+        blob_name="sas-scope.txt",
+        version_id=v1,
+        account_key=ctx.key,
+        permission=BlobSasPermissions(
+            read=True, tag=True, delete_previous_version=True, set_immutability_policy=True
+        ),
+        expiry=expiry,
+    )
+    ver_client = BlobClient(ctx.account_url, ctx.container_name, "sas-scope.txt", version_id=v1, credential=ver_sas)
+    require(ver_client.download_blob().readall() == b"first", "sr=bv download")
+    ver_client.set_blob_tags({"scope": "bv"})
+    require(ver_client.get_blob_tags() == {"scope": "bv"}, "sr=bv tags")
+    ver_client.set_legal_hold(True)
+    ver_client.set_legal_hold(False)
+    base_with_ver_sas = BlobClient(ctx.account_url, ctx.container_name, "sas-scope.txt", credential=ver_sas)
+    expect(HttpResponseError, "AuthenticationFailed", lambda: base_with_ver_sas.download_blob().readall())
+    ver_d_only = generate_blob_sas(
+        account_name=ctx.account,
+        container_name=ctx.container_name,
+        blob_name="sas-scope.txt",
+        version_id=v1,
+        account_key=ctx.key,
+        permission=BlobSasPermissions(delete=True),
+        expiry=expiry,
+    )
+    ver_d_client = BlobClient(ctx.account_url, ctx.container_name, "sas-scope.txt", version_id=v1, credential=ver_d_only)
+    expect(HttpResponseError, "AuthorizationPermissionMismatch", ver_d_client.delete_blob)
+    ver_client.delete_blob()
 
 
 @check("clean up")

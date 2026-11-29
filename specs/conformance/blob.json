@@ -76,7 +76,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes the current blob, a snapshot, or a version; x-ms-delete-snapshots include or only, otherwise SnapshotsPresent (Azure's code is BlobHasSnapshots). Requires the lease id while leased and supports conditions. Honors the account delete retention (soft delete, evaluated lazily against the clock) and versioning. With DeleteRetentionPolicy.AllowPermanentDelete enabled, deletetype=permanent (case-insensitive) permanently deletes a soft-deleted snapshot or soft-deleted version (returning 202 with x-ms-delete-type-permanent: true and requiring SAS permission y instead of d), while rejecting disabled accounts, requests without snapshot/versionid, and non-soft-deleted targets with 409 Conflict (ADR-0055; exact 409 XML error codes pending live recording in B-56). Page and append blobs follow the same soft delete, version, and snapshot rules as block blobs. A legal hold or unexpired immutability policy on the current blob, addressed version, or addressed snapshot (including x-ms-delete-snapshots include or only when any snapshot is protected) refuses the delete. Deletes are synchronous. On an HNS account a directory with children answers 409 DirectoryIsNotEmpty (\"This operation is not permitted on a non-empty directory.\"), the code and message public AzCopy and SDK reports show for Azure; no recording of it exists here."
+      "notes": "Deletes the current blob, a snapshot, or a version; x-ms-delete-snapshots include or only, otherwise SnapshotsPresent (Azure's code is BlobHasSnapshots). Requires the lease id while leased and supports conditions. Honors the account delete retention (soft delete, evaluated lazily against the clock) and versioning. Standard version deletes (`versionid=`) require SAS permission x (Delete version), snapshot and base-blob deletes require d, and sr=bs/sr=bv SAS tokens enforce exact selector binding (ADR-0058; pending B-58). With DeleteRetentionPolicy.AllowPermanentDelete enabled, deletetype=permanent (case-insensitive) permanently deletes a soft-deleted snapshot or soft-deleted version (returning 202 with x-ms-delete-type-permanent: true and requiring SAS permission y instead of d/x), while rejecting disabled accounts, requests without snapshot/versionid, and non-soft-deleted targets with 409 Conflict (ADR-0055; exact 409 XML error codes pending live recording in B-56). Page and append blobs follow the same soft delete, version, and snapshot rules as block blobs. A legal hold or unexpired immutability policy on the current blob, addressed version, or addressed snapshot (including x-ms-delete-snapshots include or only when any snapshot is protected) refuses the delete. Deletes are synchronous. On an HNS account a directory with children answers 409 DirectoryIsNotEmpty (\"This operation is not permitted on a non-empty directory.\"), the code and message public AzCopy and SDK reports show for Azure; no recording of it exists here."
     },
     {
       "name": "Delete Blob Immutability Policy",
@@ -279,7 +279,7 @@
       "authorization": [
         "Bearer"
       ],
-      "notes": "Requires a bearer token (--oauth basic or jwks) and returns a generated 32-byte key valid for at most seven days. Keys are held in memory, so a restart invalidates every user-delegation SAS."
+      "notes": "Requires a bearer token (--oauth basic or jwks) and returns a generated 32-byte key valid for at most seven days, including optional <DelegatedUserTid>/<SignedDelegatedUserTid> for user-bound cross-tenant delegation SAS (ADR-0058; pending B-58). Keys are held in memory, so a restart invalidates every user-delegation SAS."
     },
     {
       "name": "Incremental Copy Blob",
@@ -527,7 +527,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Time-based policy in Unlocked or Locked mode on the current blob, a retained version (versionid), or a snapshot (snapshot), preserved across versioned overwrites (ADR-0039). Does not change the ETag. While a policy or legal hold applies, deletes are refused and, on non-versioned accounts, writes and property changes are refused. Creation-time immutability headers are supported on Put Blob, Put Block List, and Copy Blob (ADR-0041). Container-level immutability and blob-version/snapshot SAS scopes are unsupported."
+      "notes": "Time-based policy in Unlocked or Locked mode on the current blob, a retained version (versionid), or a snapshot (snapshot), preserved across versioned overwrites (ADR-0039). Supports blob snapshot (`sr=bs`) and blob version (`sr=bv`) Service and User Delegation SAS scopes with permission `i` (ADR-0058; pending B-58). Does not change the ETag. While a policy or legal hold applies, deletes are refused and, on non-versioned accounts, writes and property changes are refused. Creation-time immutability headers are supported on Put Blob, Put Block List, and Copy Blob (ADR-0041). Container-level immutability is unsupported."
     },
     {
       "name": "Set Blob Legal Hold",
@@ -692,7 +692,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 34,
-    "target_exchanges": 596,
+    "target_exchanges": 604,
     "recorded_exchanges": 187,
     "matched_exchanges": 187,
     "matched_operation_auth": {

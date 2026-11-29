@@ -3,7 +3,7 @@
 
 use crate::{
     auth::header,
-    blob_sas::{Need, Public},
+    blob_sas::{Need, Public, ScopePolicy},
     conditions::Guard,
     domain::{AccessTier, BlobKey, BlobWrite, ByteRange, Error, Result},
     protocol::{SourceRequest, UploadOptions},
@@ -397,6 +397,7 @@ const fn need(service: &'static str) -> Need {
         service: Some(service),
         account: Some(('o', service)),
         public: Public::Never,
+        scope: ScopePolicy::Standard,
     }
 }
 
@@ -406,10 +407,15 @@ impl PageOperation {
             Self::Create(..) => need("wc"),
             Self::PutPage(..) | Self::PutPageFromUrl(..) | Self::Seal(..) => need("w"),
             Self::AppendBlock(..) | Self::AppendBlockFromUrl(..) => need("aw"),
-            Self::PageRanges(..) => Need {
+            Self::PageRanges(_, range) => Need {
                 service: Some("r"),
                 account: Some(('o', "r")),
                 public: Public::Blob,
+                scope: if range.snapshot.is_some() {
+                    ScopePolicy::BlobSnapshot
+                } else {
+                    ScopePolicy::Standard
+                },
             },
         }
     }

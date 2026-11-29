@@ -151,6 +151,11 @@ pub(crate) fn is_table_sas_param(name: &str) -> bool {
     crate::blob_sas::is_sas_param(name) || TABLE_SAS_PARAMS.contains(&name)
 }
 
+/// Whether `name` is a known protocol query parameter across the storage services.
+pub(crate) fn is_reserved_query(name: &str) -> bool {
+    RESERVED_QUERY.contains(&name)
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Mode {

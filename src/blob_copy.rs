@@ -5,7 +5,7 @@ use crate::{
     address,
     auth::Query,
     blob_auth::{self, Authorization, Credentials, Target},
-    blob_sas::{Connection, Need, Public, Resource, Token},
+    blob_sas::{Connection, Need, Public, Resource, ScopePolicy, Token, VerifyRequest},
     blob_snapshot::{self, Selector},
     config::{Config, Service},
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Error, Result},
@@ -13,13 +13,14 @@ use crate::{
     protocol::parse_query,
     store::Store,
 };
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
 use percent_encoding::percent_decode_str;
 
 const READ: Need = Need {
     service: Some("r"),
     account: Some(('o', "r")),
     public: Public::Blob,
+    scope: ScopePolicy::Standard,
 };
 
 /// A parsed `x-ms-copy-source`. Its query may carry a SAS, so `Debug` omits it.
@@ -50,6 +51,7 @@ pub(crate) struct Resolved {
     /// The snapshot or version the source URL names, if any.
     pub(crate) selector: Option<Selector>,
     sas: Option<Query>,
+    raw_query: Option<String>,
     authority: String,
     https: bool,
 }
@@ -158,6 +160,7 @@ impl CopySource {
             display,
             selector,
             sas,
+            raw_query: self.query.clone(),
             authority,
             https: self.scheme == "https",
         })
@@ -204,9 +207,20 @@ pub(crate) async fn authorize_source(
                 container: Some(source.key.container.name.as_str()),
                 blob: Some(source.key.path.as_str()),
             };
-            let token = Token::verify(query, &resource, keys, &config.delegation)
-                .map_err(denied)?
-                .ok_or(Error::CopySourceDenied)?;
+            let empty_headers = HeaderMap::new();
+            let token = Token::verify(
+                &VerifyRequest {
+                    query,
+                    raw_query: source.raw_query.as_deref(),
+                    headers: &empty_headers,
+                    principal: None,
+                },
+                &resource,
+                keys,
+                &config.delegation,
+            )
+            .map_err(denied)?
+            .ok_or(Error::CopySourceDenied)?;
             Credentials::Sas(Box::new(token))
         }
         (None, None)
@@ -217,12 +231,13 @@ pub(crate) async fn authorize_source(
         }
         (None, None) => Credentials::Anonymous,
     };
+    let read = READ.for_selector(source.selector);
     blob_auth::authorize(
         store,
         Authorization {
             credentials: &credentials,
             target: &target,
-            need: &READ,
+            need: &read,
             connection,
         },
     )
