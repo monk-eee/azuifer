@@ -1847,3 +1847,81 @@ fn state_survives_restart_with_a_location() {
     assert!(!command.status().unwrap().success());
     second.stop();
 }
+
+#[test]
+fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
+    let server = Server::start(None);
+    server.create_table("iptable");
+    let expiry = "2099-01-01T00:00:00Z";
+
+    let acct_sip = |sip: &str| {
+        let sts = format!("{ACCOUNT}\nl\nt\nc\n\n{expiry}\n{sip}\n\n2023-11-03\n\n");
+        format!(
+            "sv=2023-11-03&ss=t&srt=c&sp=l&se={}&sip={}&sig={}",
+            encode(expiry),
+            encode(sip),
+            encode(&sign(&KEY, &sts))
+        )
+    };
+    let svc_sip = |sip: &str| {
+        let sts = format!("r\n\n{expiry}\n/table/{ACCOUNT}/iptable\n\n{sip}\n\n2023-11-03\n\n\n\n");
+        format!(
+            "sv=2023-11-03&tn=iptable&sp=r&se={}&sip={}&sig={}",
+            encode(expiry),
+            encode(sip),
+            encode(&sign(&KEY, &sts))
+        )
+    };
+
+    for sip in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
+        assert_eq!(
+            anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None).status,
+            200,
+            "account SAS sip={sip}"
+        );
+        assert_eq!(
+            anonymous(
+                &server,
+                "GET",
+                &format!("/iptable()?{}", svc_sip(sip)),
+                None
+            )
+            .status,
+            200,
+            "service SAS sip={sip}"
+        );
+    }
+    for sip in ["203.0.113.10", "10.0.0.1-10.0.0.5"] {
+        let a = anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None);
+        assert_eq!(a.status, 403);
+        assert_eq!(
+            a.header("x-ms-error-code"),
+            Some("AuthorizationSourceIPMismatch")
+        );
+        let s = anonymous(
+            &server,
+            "GET",
+            &format!("/iptable()?{}", svc_sip(sip)),
+            None,
+        );
+        assert_eq!(s.status, 403);
+        assert_eq!(
+            s.header("x-ms-error-code"),
+            Some("AuthorizationSourceIPMismatch")
+        );
+    }
+    for sip in ["not-an-ip", "127.0.0.10-127.0.0.1"] {
+        let a = anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None);
+        assert_eq!(a.status, 403);
+        assert_eq!(a.header("x-ms-error-code"), Some("AuthenticationFailed"));
+        let s = anonymous(
+            &server,
+            "GET",
+            &format!("/iptable()?{}", svc_sip(sip)),
+            None,
+        );
+        assert_eq!(s.status, 403);
+        assert_eq!(s.header("x-ms-error-code"), Some("AuthenticationFailed"));
+    }
+    server.stop();
+}

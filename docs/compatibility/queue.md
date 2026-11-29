@@ -62,7 +62,7 @@ Wrong service, resource type, permission or protocol return `AuthorizationServic
 
 ## Known differences
 
-- `sip` is signed but not enforced (the router sees no peer address); `spr=https` is rejected while the listener is plain HTTP and accepted once [TLS](blob.md#tls) is enabled.
+- `sip` is enforced against the peer socket address (single IP or inclusive `start-end` range, canonicalizing IPv4-mapped IPv6 addresses; out-of-range callers fail with 403 `AuthorizationSourceIPMismatch` and malformed or reversed ranges with 403 `AuthenticationFailed`; [ADR-0047](../adr.d/0047-enforce-sas-ip-range-across-all-services.md)); `spr=https` is rejected while the listener is plain HTTP and accepted once [TLS](blob.md#tls) is enabled.
 - Logging and metrics settings are stored and returned but no analytics data is produced. Get Queue Service Stats is served on the primary endpoint with a constant `live` status.
 - Deleted queues can be recreated immediately (`QueueBeingDeleted` is not modeled). An Update Message visibility time is not capped at the expiry time.
 - `AuthenticationErrorDetail` is omitted so no signing material is echoed. Pop receipts are opaque Base64 values, not Azure's format, and list markers are local tokens.

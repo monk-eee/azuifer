@@ -12,6 +12,7 @@ pub(super) enum Kind {
     /// A bearer token that is disabled, malformed, expired, or otherwise not accepted.
     InvalidBearer,
     AuthorizationFailure,
+    AuthorizationSourceIPMismatch,
     InvalidHeaderValue,
     InvalidQueryParameterValue,
     InvalidInput,
@@ -48,6 +49,7 @@ impl Kind {
         match self {
             Self::AuthenticationFailed
             | Self::AuthorizationFailure
+            | Self::AuthorizationSourceIPMismatch
             | Self::CorsPreflightFailure => S::FORBIDDEN,
             Self::InvalidBearer => S::UNAUTHORIZED,
             Self::TableNotFound | Self::ResourceNotFound => S::NOT_FOUND,
@@ -69,6 +71,7 @@ impl Kind {
             Self::AuthenticationFailed => "AuthenticationFailed",
             Self::InvalidBearer => "InvalidAuthenticationInfo",
             Self::AuthorizationFailure => "AuthorizationFailure",
+            Self::AuthorizationSourceIPMismatch => "AuthorizationSourceIPMismatch",
             Self::InvalidHeaderValue => "InvalidHeaderValue",
             Self::InvalidQueryParameterValue => "InvalidQueryParameterValue",
             Self::InvalidInput => "InvalidInput",
@@ -112,6 +115,9 @@ impl Kind {
             }
             Self::AuthorizationFailure => {
                 "This request is not authorized to perform this operation."
+            }
+            Self::AuthorizationSourceIPMismatch => {
+                "This request is not authorized to perform this operation using this source IP address."
             }
             Self::InvalidHeaderValue => {
                 "The value for one of the HTTP headers is not in the correct format."
@@ -241,6 +247,7 @@ impl From<Error> for TableError {
     fn from(error: Error) -> Self {
         Self::new(match error {
             Error::AuthenticationFailed => Kind::AuthenticationFailed,
+            Error::SourceIpMismatch => Kind::AuthorizationSourceIPMismatch,
             Error::InvalidHeader | Error::InvalidVersion => Kind::InvalidHeaderValue,
             Error::InvalidQuery => Kind::InvalidQueryParameterValue,
             Error::InvalidName => Kind::InvalidResourceName,

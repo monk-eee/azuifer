@@ -889,6 +889,46 @@ fn delegation_sas(
     contracts::sign_sas(key, (ACCOUNT, container, blob), permissions, expiry).unwrap()
 }
 
+fn delegation_sas_with_sip(
+    key: &str,
+    container: &str,
+    blob: &str,
+    expiry: &str,
+    sip: &str,
+) -> String {
+    let (oid, tid) = (xml_text(key, "SignedOid"), xml_text(key, "SignedTid"));
+    let (start, end) = (xml_text(key, "SignedStart"), xml_text(key, "SignedExpiry"));
+    let (service, version) = (
+        xml_text(key, "SignedService"),
+        xml_text(key, "SignedVersion"),
+    );
+    let path = format!("/blob/{ACCOUNT}/{container}/{blob}");
+    let signed = format!(
+        "r\n\n{expiry}\n{path}\n{oid}\n{tid}\n{start}\n{end}\n{service}\n{version}\n\n\n\n{sip}\nhttps\n{VERSION}\nb\n\n\n\n\n\n\n"
+    );
+    let secret = STANDARD.decode(xml_text(key, "Value")).unwrap();
+    let tag = ring::hmac::sign(
+        &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret),
+        signed.as_bytes(),
+    );
+    let sig = STANDARD.encode(tag.as_ref());
+    sas_query(&[
+        ("sv", VERSION),
+        ("sr", "b"),
+        ("sp", "r"),
+        ("se", expiry),
+        ("skoid", oid),
+        ("sktid", tid),
+        ("skt", start),
+        ("ske", end),
+        ("sks", service),
+        ("skv", version),
+        ("sip", sip),
+        ("spr", "https"),
+        ("sig", &sig),
+    ])
+}
+
 fn iso(seconds_from_now: i64) -> String {
     let seconds = now() + seconds_from_now;
     let days = seconds.div_euclid(86_400);
@@ -1040,6 +1080,24 @@ fn user_delegation_sas_is_issued_to_a_bearer_caller_and_honoured_by_blob() {
         .send()
         .unwrap();
     assert_eq!(other_blob.status(), 403);
+
+    // User delegation SAS enforces `sip` over the TLS listener too.
+    let allowed_sip = delegation_sas_with_sip(&key, "delegated", "a.txt", &expiry, "127.0.0.1");
+    assert_eq!(
+        trusting
+            .get(format!("{blob_url}?{allowed_sip}"))
+            .send()
+            .unwrap()
+            .status(),
+        200
+    );
+    let denied_sip = delegation_sas_with_sip(&key, "delegated", "a.txt", &expiry, "203.0.113.10");
+    let denied = trusting
+        .get(format!("{blob_url}?{denied_sip}"))
+        .send()
+        .unwrap();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(error_code(&denied), "AuthorizationSourceIPMismatch");
 
     // A key the server never issued, even with a valid-looking signature, fails.
     let foreign = key.replace(xml_text(&key, "Value"), &STANDARD.encode([9u8; 32]));

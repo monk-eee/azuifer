@@ -378,7 +378,13 @@ mod tests {
             let clock = Clock::new();
             let store = Store::open(None, clock.clone()).unwrap();
             let router = build(config, address, clock.clone(), store).unwrap();
-            tokio::spawn(async move { axum::serve(listener, router).await });
+            tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    router.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .await
+            });
             Self {
                 base: format!("http://{address}/devstoreaccount1"),
                 clock,

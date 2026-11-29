@@ -1537,6 +1537,91 @@ fn api_version_policy_matches_the_blob_service() {
     assert_eq!(older_lenient.status(), 200);
 }
 
+#[test]
+fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
+    let server = Emulator::start(None, &[]);
+    server.create_queue("ipq");
+
+    let acct_sip = |sip: &str| {
+        let message = format!("{ACCOUNT}\nl\nq\ns\n\n{FAR_FUTURE}\n{sip}\n\n{VERSION}\n\n");
+        vec![
+            ("sv".to_owned(), VERSION.to_owned()),
+            ("ss".to_owned(), "q".to_owned()),
+            ("srt".to_owned(), "s".to_owned()),
+            ("sp".to_owned(), "l".to_owned()),
+            ("se".to_owned(), FAR_FUTURE.to_owned()),
+            ("sip".to_owned(), sip.to_owned()),
+            ("sig".to_owned(), hmac(&KEY, &message)),
+        ]
+    };
+    let svc_sip = |sip: &str| {
+        let message = format!("r\n\n{FAR_FUTURE}\n/queue/{ACCOUNT}/ipq\n\n{sip}\n\n{VERSION}");
+        vec![
+            ("sv".to_owned(), VERSION.to_owned()),
+            ("sp".to_owned(), "r".to_owned()),
+            ("se".to_owned(), FAR_FUTURE.to_owned()),
+            ("sip".to_owned(), sip.to_owned()),
+            ("sig".to_owned(), hmac(&KEY, &message)),
+        ]
+    };
+
+    for sip in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
+        assert_eq!(
+            server
+                .sas(Method::GET, "?comp=list", &acct_sip(sip), "")
+                .status(),
+            200,
+            "account SAS sip={sip}"
+        );
+        assert_eq!(
+            server
+                .sas(
+                    Method::GET,
+                    "/ipq/messages?peekonly=true",
+                    &svc_sip(sip),
+                    ""
+                )
+                .status(),
+            200,
+            "service SAS sip={sip}"
+        );
+    }
+    for sip in ["203.0.113.10", "10.0.0.1-10.0.0.5"] {
+        error(
+            server.sas(Method::GET, "?comp=list", &acct_sip(sip), ""),
+            403,
+            "AuthorizationSourceIPMismatch",
+        );
+        error(
+            server.sas(
+                Method::GET,
+                "/ipq/messages?peekonly=true",
+                &svc_sip(sip),
+                "",
+            ),
+            403,
+            "AuthorizationSourceIPMismatch",
+        );
+    }
+    for sip in ["not-an-ip", "127.0.0.10-127.0.0.1"] {
+        error(
+            server.sas(Method::GET, "?comp=list", &acct_sip(sip), ""),
+            403,
+            "AuthenticationFailed",
+        );
+        error(
+            server.sas(
+                Method::GET,
+                "/ipq/messages?peekonly=true",
+                &svc_sip(sip),
+                "",
+            ),
+            403,
+            "AuthenticationFailed",
+        );
+    }
+}
+
 impl Emulator {
     /// Starts a second process on a directory that is already in use and reports
     /// whether it started successfully (`Some(false)` means it was refused).

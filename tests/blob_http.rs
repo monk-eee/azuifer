@@ -3626,13 +3626,35 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         sas_request(&server, Method::GET, BLOB, &both.build(), b"").status(),
         200
     );
-    let mut local = service_sas("container", Some(BLOB_NAME), "r", far);
-    local.ip = "10.9.8.7".into();
-    assert_eq!(
-        sas_request(&server, Method::GET, BLOB, &local.build(), b"").status(),
-        200,
-        "the peer address is unknown to the router, so sip is not enforced"
-    );
+    // Signed IP (`sip`) is enforced against the peer address across single IPs, inclusive ranges,
+    // and malformed/reversed ranges (ADR-0047).
+    for matching in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
+        let mut allowed = service_sas("container", Some(BLOB_NAME), "r", far);
+        allowed.ip = matching.into();
+        assert_eq!(
+            sas_request(&server, Method::GET, BLOB, &allowed.build(), b"").status(),
+            200,
+            "sip={matching} should match loopback"
+        );
+    }
+    for blocked in ["10.9.8.7", "203.0.113.10", "10.0.0.1-10.0.0.5"] {
+        let mut foreign = service_sas("container", Some(BLOB_NAME), "r", far);
+        foreign.ip = blocked.into();
+        denied(
+            sas_request(&server, Method::GET, BLOB, &foreign.build(), b""),
+            403,
+            "AuthorizationSourceIPMismatch",
+        );
+    }
+    for malformed in ["not-an-ip", "127.0.0.10-127.0.0.1"] {
+        let mut bad = service_sas("container", Some(BLOB_NAME), "r", far);
+        bad.ip = malformed.into();
+        denied(
+            sas_request(&server, Method::GET, BLOB, &bad.build(), b""),
+            403,
+            "AuthenticationFailed",
+        );
+    }
     denied(
         sas_request(
             &server,

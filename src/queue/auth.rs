@@ -13,7 +13,7 @@ use crate::{
     sas::Sas,
 };
 use axum::http::{HeaderMap, Method, request::Parts};
-use std::time::SystemTime;
+use std::{net::IpAddr, time::SystemTime};
 
 /// Authenticates a request with Shared Key, Shared Key Lite, an account SAS, or
 /// a service SAS; anonymous requests are always rejected for Queue.
@@ -52,7 +52,7 @@ pub(super) async fn authorize(app: &App, parts: &Parts, request: &Request) -> Re
             }
             _ => Err(QueueError::InvalidAuthenticationInfo),
         },
-        (None, true) => authorize_sas(app, keys, request, now).await,
+        (None, true) => authorize_sas(app, keys, request, now, crate::sas::peer_ip(parts)).await,
     }
 }
 
@@ -150,6 +150,7 @@ async fn authorize_sas(
     keys: &[Vec<u8>],
     request: &Request,
     now: SystemTime,
+    client_ip: Option<IpAddr>,
 ) -> Result<()> {
     let grant = request
         .operation
@@ -160,6 +161,7 @@ async fn authorize_sas(
         let sas = Sas::from_query(query)?.ok_or(QueueError::AuthenticationFailed)?;
         sas.verify(keys, &account_string(&request.account, &sas))?;
         sas.check_window(now)?;
+        sas.check_ip(client_ip)?;
         check_protocol(&sas, app.config.tls.is_some())?;
         if !sas.field("ss").contains('q') {
             return Err(QueueError::ServiceMismatch);
@@ -212,6 +214,7 @@ async fn authorize_sas(
     let sas = Sas::from_query(&effective)?.ok_or(QueueError::AuthenticationFailed)?;
     sas.verify(keys, &signed)?;
     sas.check_window(now)?;
+    sas.check_ip(client_ip)?;
     check_protocol(&sas, app.config.tls.is_some())?;
     match grant.service {
         Some(letter) if sas.allows(&letter.to_string()) => Ok(()),

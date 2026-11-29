@@ -23,7 +23,7 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use std::{ops::Range, sync::Arc, time::Duration};
+use std::{net::IpAddr, ops::Range, sync::Arc, time::Duration};
 
 const MAX_XML_BYTES: u64 = 1024 * 1024;
 
@@ -48,6 +48,7 @@ pub(super) struct Context<'a> {
     pub(super) overrides: Overrides,
     /// Whether the destination request itself was authorized with a SAS token.
     pub(super) is_sas: bool,
+    pub(super) client_ip: Option<IpAddr>,
 }
 
 impl Context<'_> {

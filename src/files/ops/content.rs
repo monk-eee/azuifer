@@ -193,6 +193,7 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) ->
         now: ctx.app.clock.now(),
         share: source.share.as_ref().map(ShareName::as_str),
         path: &source.decoded,
+        client_ip: ctx.client_ip,
     };
     verify_sas(&signed, policy.as_ref())
         .and_then(|grant| grant.authorize(&Operation::GetFile.needs()))
