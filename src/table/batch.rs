@@ -16,6 +16,8 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 pub(super) const MAX_OPERATIONS: usize = 100;
+/// Azure Table Entity Group Transaction payload limit (4 MiB; ADR-0049).
+pub(super) const MAX_BATCH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PART_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) struct SubRequest {
@@ -205,24 +207,35 @@ fn sub_request(
     part: &Part<'_>,
     account: &str,
     relax: &Relax<'_>,
-) -> Result<SubRequest, TableError> {
-    let http = parse_http(part, account)?;
-    let method = protocol::effective_method(&http.method, &http.headers)?;
-    let query = protocol::parse_query(http.query)?;
-    let target = protocol::parse_target(&http.remainder)?;
-    if matches!(
-        target,
-        Target::Batch | Target::Service | Target::Tables | Target::TableItem(_)
-    ) {
-        return Err(invalid(
-            "A batch operation must address a table or an entity.",
-        ));
-    }
+    index: Option<usize>,
+) -> Result<SubRequest, BatchError> {
+    let fail = |content_id: Option<String>, error: TableError| BatchError {
+        index,
+        error,
+        format: None,
+        content_id,
+    };
+    let http = parse_http(part, account).map_err(|error| fail(None, error))?;
     let content_id = http
         .headers
         .get("content-id")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
+    let method = protocol::effective_method(&http.method, &http.headers)
+        .map_err(|error| fail(content_id.clone(), error))?;
+    let query =
+        protocol::parse_query(http.query).map_err(|error| fail(content_id.clone(), error))?;
+    let target =
+        protocol::parse_target(&http.remainder).map_err(|error| fail(content_id.clone(), error))?;
+    if matches!(
+        target,
+        Target::Batch | Target::Service | Target::Tables | Target::TableItem(_)
+    ) {
+        return Err(fail(
+            content_id,
+            invalid("A batch operation must address a table or an entity."),
+        ));
+    }
     let request = protocol::build(
         &method,
         target,
@@ -231,7 +244,8 @@ fn sub_request(
         http.body.trim().as_bytes(),
         false,
         relax,
-    )?;
+    )
+    .map_err(|error| fail(content_id.clone(), error))?;
     Ok(SubRequest {
         request,
         content_id,
@@ -245,6 +259,9 @@ pub(super) fn parse(
     account: &str,
     relax: &Relax<'_>,
 ) -> Result<Batch, BatchError> {
+    if body.len() > MAX_BATCH_BYTES {
+        return Err(TableError::new(Kind::RequestBodyTooLarge).into());
+    }
     let boundary = boundary_of(content_type)
         .ok_or_else(|| invalid("The batch request must be multipart/mixed with a boundary."))?;
     let text =
@@ -276,7 +293,7 @@ pub(super) fn parse(
 }
 
 fn query_batch(part: &Part<'_>, account: &str, relax: &Relax<'_>) -> Result<Batch, BatchError> {
-    let mut sub = sub_request(part, account, relax)?;
+    let mut sub = sub_request(part, account, relax, None)?;
     if sub.content_id.is_none() {
         sub.content_id = Some(part.header("content-id").unwrap_or("1").to_owned());
     }
@@ -323,7 +340,7 @@ fn change_set(parts: &[Part<'_>], account: &str, relax: &Relax<'_>) -> Result<Ba
                 "A change set operation must be application/http.",
             )));
         }
-        requests.push(sub_request(part, account, relax).map_err(at(index, None))?);
+        requests.push(sub_request(part, account, relax, Some(index))?);
     }
     let mut seen = HashSet::new();
     let mut first = None;
@@ -638,5 +655,32 @@ mod tests {
             part.repeat(5000)
         );
         assert!(strict_parse("multipart/mixed; boundary=b", nested.as_bytes(), "acct").is_err());
+    }
+
+    #[test]
+    fn payload_over_4mib_is_refused_and_parse_errors_keep_embedded_content_id() {
+        let oversized = vec![b'a'; MAX_BATCH_BYTES + 1];
+        let err = strict_parse(CONTENT_TYPE, &oversized, ACCOUNT)
+            .err()
+            .unwrap();
+        assert_eq!(err.index, None);
+        assert_eq!(err.error.kind(), Kind::RequestBodyTooLarge);
+
+        let bad_body = wrap(&[op("POST", "People", "Content-ID: 42\r\n", "{broken")]);
+        let err = strict_parse(CONTENT_TYPE, &bad_body, ACCOUNT)
+            .err()
+            .unwrap();
+        assert_eq!(err.index, Some(0));
+        assert_eq!(err.content_id.as_deref(), Some("42"));
+
+        // MIME-only Content-ID on a changeset is not propagated (live Azure WD-032).
+        let mime_only = "--batch_1\r\nContent-Type: multipart/mixed; boundary=changeset_1\r\n\r\n\
+             --changeset_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: 9\r\n\r\n\
+             POST http://127.0.0.1:1/acct/People HTTP/1.1\r\nContent-Type: application/json\r\nAccept: application/json;odata=nometadata\r\n\r\n\
+             {\"PartitionKey\":\"p\",\"RowKey\":\"1\"}\r\n--changeset_1--\r\n--batch_1--\r\n";
+        let batch = strict_parse(CONTENT_TYPE, mime_only.as_bytes(), ACCOUNT)
+            .ok()
+            .unwrap();
+        assert_eq!(batch.requests[0].content_id, None);
     }
 }

@@ -4,8 +4,19 @@ use super::{
     datetime::Ticks,
     error::{Kind, Result, TableError},
 };
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 use uuid::Uuid;
+
+/// Compares two strings in UTF-16 code-unit order, matching Azure Table Storage's
+/// lexical ordering for `PartitionKey`, `RowKey`, and `Edm.String` values (ADR-0049).
+pub(super) fn cmp_utf16(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
+}
+
+/// Compares two `(PartitionKey, RowKey)` pairs in UTF-16 code-unit order.
+pub(super) fn cmp_key_pair((ap, ar): (&str, &str), (bp, br): (&str, &str)) -> Ordering {
+    cmp_utf16(ap, bp).then_with(|| cmp_utf16(ar, br))
+}
 
 pub(super) const MAX_KEY_UNITS: usize = 1024;
 pub(super) const MAX_USER_PROPERTIES: usize = 252;
@@ -42,9 +53,21 @@ impl TableName {
     }
 }
 
-/// A `PartitionKey` or `RowKey` value (empty is valid).
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+/// A `PartitionKey` or `RowKey` value (empty is valid), ordered by UTF-16 code units.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct KeyValue(String);
+
+impl Ord for KeyValue {
+    fn cmp(&self, other: &Self) -> Ordering {
+        cmp_utf16(&self.0, &other.0)
+    }
+}
+
+impl PartialOrd for KeyValue {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 impl KeyValue {
     pub(super) fn parse(value: &str) -> Result<Self> {
@@ -115,18 +138,23 @@ pub(super) struct KeyRange {
 
 impl KeyRange {
     pub(super) fn contains(&self, key: &EntityKey) -> bool {
-        let (partition, row) = (key.partition.as_str(), key.row.as_str());
+        self.contains_str(key.partition.as_str(), key.row.as_str())
+    }
+
+    pub(super) fn contains_str(&self, partition: &str, row: &str) -> bool {
         let above = match &self.lower {
             None => true,
-            Some((start, None)) => partition >= start.as_str(),
+            Some((start, None)) => cmp_utf16(partition, start) != Ordering::Less,
             Some((start, Some(start_row))) => {
-                (partition, row) >= (start.as_str(), start_row.as_str())
+                cmp_key_pair((partition, row), (start, start_row)) != Ordering::Less
             }
         };
         let below = match &self.upper {
             None => true,
-            Some((end, None)) => partition <= end.as_str(),
-            Some((end, Some(end_row))) => (partition, row) <= (end.as_str(), end_row.as_str()),
+            Some((end, None)) => cmp_utf16(partition, end) != Ordering::Greater,
+            Some((end, Some(end_row))) => {
+                cmp_key_pair((partition, row), (end, end_row)) != Ordering::Greater
+            }
         };
         above && below
     }
@@ -347,5 +375,26 @@ mod tests {
         assert!(Precondition::parse(Some("*"), None).unwrap().holds(other));
         assert!(Precondition::parse(Some("garbage"), None).is_err());
         assert!(Precondition::parse(None, Some("*")).is_err());
+    }
+
+    #[test]
+    fn utf16_ordering_sorts_supplementary_plane_before_private_use_area() {
+        let low = KeyValue::parse("\u{D7FF}").unwrap();
+        let emoji = KeyValue::parse("\u{1F600}").unwrap();
+        let pua = KeyValue::parse("\u{E000}").unwrap();
+        assert_eq!(cmp_utf16(low.as_str(), emoji.as_str()), Ordering::Less);
+        assert_eq!(cmp_utf16(emoji.as_str(), pua.as_str()), Ordering::Less);
+        assert!(low < emoji && emoji < pua);
+
+        let range = KeyRange {
+            lower: Some(("\u{1F600}".into(), Some("\u{1F600}".into()))),
+            upper: Some(("\u{E000}".into(), None)),
+        };
+        assert!(!range.contains_str("\u{D7FF}", "z"));
+        assert!(!range.contains_str("\u{1F600}", "\u{D7FF}"));
+        assert!(range.contains_str("\u{1F600}", "\u{1F600}"));
+        assert!(range.contains_str("\u{1F600}", "\u{E000}"));
+        assert!(range.contains_str("\u{E000}", "a"));
+        assert!(!range.contains_str("\u{FFFF}", "a"));
     }
 }

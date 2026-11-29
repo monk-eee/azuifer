@@ -60,7 +60,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "POST /$batch with multipart/mixed: one change set of at most 100 writes on one table and partition, applied atomically, or one lone query. The 2023-11-03 Bearer recording verifies two committed inserts, rollback of the first write when the second ETag is stale, and mixed-partition rejection. A 202 failure has one part with actual status and an 'N:' message prefix naming the zero-based failed operation. Content-ID is echoed if supplied in the embedded HTTP request, not from its MIME wrapper. Differences: eager structural validation can change error precedence; the 4 MiB payload bound is a 5 MiB request body bound; multiple change sets are rejected."
+      "notes": "POST /$batch with multipart/mixed: one change set of at most 100 writes on one table and partition, applied atomically, or one lone query. The 2023-11-03 Bearer recording verifies two committed inserts, rollback of the first write when the second ETag is stale, mixed-partition rejection, and that MIME-wrapper-only Content-ID headers are not echoed on changesets (WD-032). A 202 failure has one part with actual status and an 'N:' message prefix naming the zero-based failed operation. Embedded HTTP Content-ID headers are echoed on committed responses and failures (including parse-time sub-request failures), and payloads above 4 MiB return 413 RequestBodyTooLarge (ADR-0049; live verification pending in T-15). Differences: eager structural validation can change error precedence; multiple change sets are rejected."
     },
     {
       "name": "Get Table ACL",
@@ -160,7 +160,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "GET /{table}() and GET /{table}(PartitionKey='p',RowKey='r') with $filter (eq ne gt ge lt le and or not, parentheses, at most 15 comparisons, string/Int32/Int64/Double/Boolean/DateTime/Guid/Binary literals), $select (absent properties are null), $top (maximum 1000) and NextPartitionKey/NextRowKey continuation. Bearer recordings verify nometadata typed results, projections, escaping, continuation, 400 InvalidInput for an incomplete filter and 501 NotImplemented for startswith. Differences: comparisons require identical Edm types, keys sort by UTF-8 bytes rather than UTF-16, a missing property matches only ne, and there is no 5 second query timeout or partition-boundary short page. Other unsupported query operators return 501 or 400. A service SAS with spk/epk limits results to its range."
+      "notes": "GET /{table}() and GET /{table}(PartitionKey='p',RowKey='r') with $filter (eq ne gt ge lt le and or not, parentheses, at most 15 comparisons, string/Int32/Int64/Double/Boolean/DateTime/Guid/Binary literals), $select (absent properties are null), $top (maximum 1000) and NextPartitionKey/NextRowKey continuation. Bearer recordings verify nometadata typed results, projections, escaping, continuation, 400 InvalidInput for an incomplete filter and 501 NotImplemented for startswith. Keys, continuation tokens, $filter string comparisons, and service SAS spk/srk/epk/erk bounds use UTF-16 code-unit order (ADR-0049; live verification pending in T-16). Differences: comparisons require identical Edm types, a missing property matches only ne, and there is no 5 second query timeout or partition-boundary short page. Other unsupported query operators return 501 or 400. A service SAS with spk/epk limits results to its range."
     },
     {
       "name": "Query Tables",
@@ -209,7 +209,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 10,
-    "target_exchanges": 117,
+    "target_exchanges": 124,
     "recorded_exchanges": 48,
     "matched_exchanges": 48,
     "matched_operation_auth": {

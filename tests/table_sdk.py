@@ -315,6 +315,41 @@ def queries_filter_select_and_page_across_partitions(ctx):
 
 
 @check
+def utf16_key_and_string_ordering(ctx):
+    name, table = new_table(ctx.service)
+    try:
+        low, emoji, pua = "\ud7ff", "\U0001f600", "\ue000"
+        for pk, rk, tag in [
+            (pua, "r", pua),
+            (emoji, pua, emoji),
+            (emoji, emoji, "a"),
+            (low, "r", low),
+        ]:
+            table.create_entity({"PartitionKey": pk, "RowKey": rk, "Tag": tag})
+        expected = [(low, "r"), (emoji, emoji), (emoji, pua), (pua, "r")]
+        got = [(e["PartitionKey"], e["RowKey"]) for e in table.list_entities()]
+        assert got == expected, (got, expected)
+        paged = [
+            (e["PartitionKey"], e["RowKey"])
+            for page in table.list_entities(results_per_page=1).by_page()
+            for e in page
+        ]
+        assert paged == expected, (paged, expected)
+        ranged = [
+            (e["PartitionKey"], e["RowKey"])
+            for e in table.query_entities(f"PartitionKey ge '{emoji}' and PartitionKey le '{pua}'")
+        ]
+        assert ranged == expected[1:], ranged
+        by_tag = [
+            (e["PartitionKey"], e["RowKey"])
+            for e in table.query_entities(f"Tag lt '{pua}'")
+        ]
+        assert by_tag == expected[:3], by_tag
+    finally:
+        ctx.service.delete_table(name)
+
+
+@check
 def transactions_are_atomic(ctx):
     name, table = new_table(ctx.service)
     try:

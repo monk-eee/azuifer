@@ -51,6 +51,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0045: Keep the API version policy in a data file](0045-data-driven-api-version-policy.md) | Proposed |
 | [ADR-0046: Enforce FileREST share-snapshot copy guards and XML 1.0 name encoding](0046-files-snapshot-copy-and-xml-name-encoding.md) | Proposed |
 | [ADR-0047: Enforce SAS signed IP ranges (`sip`) across all five storage services](0047-enforce-sas-ip-range-across-all-services.md) | Proposed |
+| [ADR-0049: Table `$batch` 4 MiB payload limit, `Content-ID` handling, and UTF-16 key and string ordering](0049-table-batch-content-id-and-utf16-ordering.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 
