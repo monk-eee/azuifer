@@ -7,7 +7,7 @@
 use super::{
     Mode, Store, blob, container, db_error,
     dfs_paths::{PathError, PathResult, located, touch_path},
-    namespace, remove_staged, snapshots, sqlite_int,
+    immutability, namespace, remove_staged, snapshots, sqlite_int,
 };
 use crate::{
     blob_snapshot::DeleteSnapshots,
@@ -43,11 +43,32 @@ pub(crate) struct Rename {
 
 /// The names below `path`: `path/` up to (excluding) `path0`, since '0' follows '/'.
 /// The filesystem root (an empty path) holds every name.
-fn subtree(path: &str) -> (String, String) {
+pub(super) fn subtree(path: &str) -> (String, String) {
     if path.is_empty() {
         return (String::new(), "\u{10FFFF}\u{10FFFF}".to_owned());
     }
     (format!("{path}/"), format!("{path}0"))
+}
+
+fn check_protected(
+    db: &Connection,
+    key: &ContainerKey,
+    path: &str,
+    versions: bool,
+    now: i64,
+) -> Result<()> {
+    let (low, high) = subtree(path);
+    immutability::check_tree(
+        db,
+        key,
+        immutability::Scope {
+            path,
+            low: &low,
+            high: &high,
+            versions,
+        },
+        now,
+    )
 }
 
 fn has_active_lease(db: &Connection, key: &ContainerKey, path: &str, now: i64) -> Result<bool> {
@@ -143,6 +164,7 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
     if to.starts_with(&format!("{from}/")) {
         return Err(PathError::InvalidRenameSource);
     }
+    check_protected(&tx, container_key, from, true, now)?;
     if let Some((parent, _)) = to.rsplit_once('/') {
         match located(&tx, container_key, parent)? {
             Some(directory) if directory.kind == PathKind::Directory => (),
@@ -269,6 +291,11 @@ fn delete_tree(
             return Err(Error::LeaseNotPresentBlob.into());
         }
         guard.conditions.check(Some(found.entity), false)?;
+        if recursive {
+            // Before the first batch, so a protected file deep in the tree stops the whole
+            // delete rather than a later batch of it.
+            check_protected(&tx, &key.container, path, false, now)?;
+        }
         let (low, high) = subtree(path);
         let limit = sqlite_int(if recursive { batch as u64 } else { 0 })?;
         let entries: Vec<(String, bool)> = {

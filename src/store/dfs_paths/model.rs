@@ -9,6 +9,7 @@
 
 mod run;
 mod verify;
+mod worm;
 
 use super::{Caller, PathError, PathResult};
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
     store::dfs_acl::AclMode,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use worm::Prot;
 
 const HOUR: i64 = 3_600_000;
 
@@ -44,6 +46,7 @@ struct FileState {
     /// Staged unflushed chunks `(offset -> (bytes, extent))`; overlapping appends split existing chunks.
     staged: BTreeMap<u64, (Vec<u8>, ExtentId)>,
     snaps: Vec<Snap>,
+    prot: Prot,
     /// Expiry deadline in model-relative milliseconds (`<= now` means expired).
     expires: Option<i64>,
     attrs: Attributes,
@@ -221,6 +224,9 @@ impl World {
         if matches!(self.nodes.get(path), Some(Node::Dir { .. })) {
             return Err(Error::PathConflict);
         }
+        if let Some(refusal) = self.file_refusal(path) {
+            return Err(refusal);
+        }
         if let Err(err) = self.ensure_blob_parents(path) {
             *self = saved;
             return Err(err);
@@ -243,6 +249,7 @@ impl World {
                         extent,
                         staged: BTreeMap::new(),
                         snaps: Vec::new(),
+                        prot: Prot::default(),
                         expires: None,
                         attrs: Attributes::initial(PathKind::File),
                     }),
@@ -264,6 +271,9 @@ impl World {
                 Ok(())
             }
             Some(Node::File(file)) => {
+                if let Some(refusal) = self.file_refusal(path) {
+                    return Err(refusal);
+                }
                 if snaps == DeleteSnapshots::Refuse && !file.snaps.is_empty() {
                     return Err(Error::SnapshotsPresent);
                 }
@@ -383,6 +393,9 @@ impl World {
         if matches!(self.nodes.get(path), Some(Node::Dir { .. })) {
             return Err(Error::PathConflict.into());
         }
+        if let Some(refusal) = self.file_refusal(path) {
+            return Err(refusal.into());
+        }
         let parent = match self.ensure_dfs_parents(path) {
             Ok(parent) => parent,
             Err(err) => {
@@ -410,6 +423,7 @@ impl World {
                         extent,
                         staged: BTreeMap::new(),
                         snaps: Vec::new(),
+                        prot: Prot::default(),
                         expires: deadline,
                         attrs,
                     }),
@@ -434,6 +448,9 @@ impl World {
         if node.kind() != PathKind::File {
             return Err(PathError::ResourceTypeMismatch);
         }
+        if let Some(refusal) = self.file_refusal(path) {
+            return Err(refusal.into());
+        }
         let end = position + data.len() as u64;
         let staged_extent = (!data.is_empty()).then(|| self.alloc_extent());
         if let (Some(extent), Some(Node::File(file))) = (staged_extent, self.nodes.get_mut(path)) {
@@ -454,6 +471,9 @@ impl World {
         };
         if node.kind() != PathKind::File {
             return Err(PathError::ResourceTypeMismatch);
+        }
+        if let Some(refusal) = self.file_refusal(path) {
+            return Err(refusal.into());
         }
         if let Err(err) = self.publish(path, position, retain) {
             *self = saved;
@@ -517,6 +537,9 @@ impl World {
         if to.starts_with(&format!("{from}/")) {
             return Err(PathError::InvalidRenameSource);
         }
+        if let Some(refusal) = self.tree_refusal(from) {
+            return Err(refusal.into());
+        }
         if let Some((parent, _)) = to.rsplit_once('/') {
             match self.nodes.get(parent) {
                 Some(Node::Dir { .. }) => {}
@@ -530,6 +553,9 @@ impl World {
                 return Err(Error::DirectoryNotEmpty.into());
             }
             Some(_) => {
+                if let Some(refusal) = self.file_refusal(to) {
+                    return Err(refusal.into());
+                }
                 self.nodes.remove(to);
             }
             None => {}
@@ -560,11 +586,17 @@ impl World {
             return Err(Error::BlobMissing.into());
         };
         if kind == PathKind::File {
+            if let Some(refusal) = self.file_refusal(path) {
+                return Err(refusal.into());
+            }
             self.nodes.remove(path);
             return Ok(());
         }
         if self.has_children(path) && !recursive {
             return Err(Error::DirectoryNotEmpty.into());
+        }
+        if let Some(refusal) = self.tree_refusal(path) {
+            return Err(refusal.into());
         }
         let prefix = format!("{path}/");
         self.nodes

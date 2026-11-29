@@ -80,27 +80,75 @@ fn protection_error(held: Option<i64>) -> Result<()> {
     }
 }
 
-/// Refuses to delete a container that holds any protected current blob, version,
-/// or snapshot.
-pub(super) fn check_container(db: &Connection, key: &ContainerKey, now: i64) -> Result<()> {
+/// The names a protection check covers: all of a container, or one path and everything
+/// below it (`low` and `high` bound the names under `path/`).
+pub(super) struct Scope<'a> {
+    pub(super) path: &'a str,
+    pub(super) low: &'a str,
+    pub(super) high: &'a str,
+    /// Whether protected versions count, which they do when a name moves or goes for good.
+    /// A delete that keeps versions leaves them alone; only protected snapshots stop it.
+    pub(super) versions: bool,
+}
+
+/// Refuses to go on when a protected current blob, version, or snapshot is in `scope`
+/// (the whole container when `None`). A legal hold is reported before a policy.
+fn check_scope(
+    db: &Connection,
+    key: &ContainerKey,
+    scope: Option<Scope<'_>>,
+    now: i64,
+) -> Result<()> {
+    let (path, low, high, versions) = scope.map_or((None, "", "", true), |s| {
+        (Some(s.path), s.low, s.high, s.versions)
+    });
     let held: Option<i64> = db
         .query_row(
             "SELECT legal_hold FROM (
                 SELECT legal_hold FROM blob_lifecycle
                 WHERE account=?1 AND container=?2
-                  AND (legal_hold=1 OR (immutability_mode<>'' AND immutable_until>?3))
+                  AND (?3 IS NULL OR name=?3 OR (name>=?4 AND name<?5))
+                  AND (legal_hold=1 OR (immutability_mode<>'' AND immutable_until>?6))
                 UNION ALL
                 SELECT legal_hold FROM blob_history
                 WHERE account=?1 AND container=?2 AND deleted_at IS NULL
-                  AND (legal_hold=1 OR (immutability_mode<>'' AND immutable_until>?3))
+                  AND (kind=1 OR ?7)
+                  AND (?3 IS NULL OR name=?3 OR (name>=?4 AND name<?5))
+                  AND (legal_hold=1 OR (immutability_mode<>'' AND immutable_until>?6))
              )
              ORDER BY legal_hold DESC LIMIT 1",
-            params![key.account.as_str(), key.name.as_str(), now],
+            params![
+                key.account.as_str(),
+                key.name.as_str(),
+                path,
+                low,
+                high,
+                now,
+                versions
+            ],
             |row| row.get(0),
         )
         .optional()
         .map_err(db_error)?;
     protection_error(held)
+}
+
+/// Refuses to delete a container that holds any protected current blob, version,
+/// or snapshot.
+pub(super) fn check_container(db: &Connection, key: &ContainerKey, now: i64) -> Result<()> {
+    check_scope(db, key, None, now)
+}
+
+/// Refuses to move or recursively delete a path while it, or anything below it, is
+/// protected (ADR-0054). A protected file keeps its name, and so does every directory
+/// above it.
+pub(super) fn check_tree(
+    db: &Connection,
+    key: &ContainerKey,
+    scope: Scope<'_>,
+    now: i64,
+) -> Result<()> {
+    check_scope(db, key, Some(scope), now)
 }
 
 /// Refuses `x-ms-delete-snapshots: include|only` if any live snapshot of the blob
