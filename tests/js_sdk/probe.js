@@ -23,6 +23,16 @@ async function step(name, fn) {
 }
 const check = (ok, what) => { if (!ok) throw new Error("check failed: " + what); };
 const rnd = (n) => crypto.randomBytes(n);
+function crc64Nvme(buf) {
+  let crc = 0xffffffffffffffffn;
+  for (const b of buf) {
+    crc ^= BigInt(b);
+    for (let i = 0; i < 8; i++) crc = (crc & 1n) !== 0n ? (crc >> 1n) ^ 0x9a6c9329ac4bc9b5n : crc >> 1n;
+  }
+  const out = Buffer.alloc(8);
+  out.writeBigUInt64LE(crc ^ 0xffffffffffffffffn);
+  return out;
+}
 async function toBuf(stream) { const c = []; for await (const x of stream) c.push(Buffer.from(x)); return Buffer.concat(c); }
 
 (async () => {
@@ -90,6 +100,54 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
   await step("blob: conditional create 409", async () => {
     try { await cont.getBlockBlobClient("small.bin").upload("x", 1, { conditions: { ifNoneMatch: "*" } }); throw new Error("expected failure"); }
     catch (e) { check(e.statusCode === 409 && e.code === "BlobAlreadyExists", String(e.code)); }
+  });
+  await step("blob: From-URL source MD5/CRC64 and sealed append copy (ADR-0036)", async () => {
+    const srcBytes = Buffer.from("checksum-verified-block");
+    const src = cont.getBlockBlobClient("src-url.bin");
+    await src.uploadData(srcBytes);
+    const sasUrl = await src.generateSasUrl({ permissions: BlobSASPermissions.parse("r"), expiresOn: new Date(Date.now() + 3600e3) });
+    const dst = cont.getBlockBlobClient("dst-url.bin");
+    const blockId = Buffer.from("blk00001").toString("base64");
+    const goodMd5 = crypto.createHash("md5").update(srcBytes).digest();
+    const badMd5 = crypto.createHash("md5").update("wrong-bytes").digest();
+    await assert.rejects(
+      () => dst.stageBlockFromURL(blockId, sasUrl, 0, srcBytes.length, { sourceContentMD5: badMd5 }),
+      (e) => e.statusCode === 400 && e.code === "Md5Mismatch"
+    );
+    await dst.stageBlockFromURL(blockId, sasUrl, 0, srcBytes.length, { sourceContentMD5: goodMd5 });
+    await dst.commitBlockList([blockId]);
+    check((await dst.downloadToBuffer()).equals(srcBytes), "staged bytes");
+
+    const srcAppend = cont.getAppendBlobClient("src-append.log");
+    await srcAppend.create();
+    await srcAppend.appendBlock("sealed-log", 10);
+    const appendSasUrl = await srcAppend.generateSasUrl({ permissions: BlobSASPermissions.parse("r"), expiresOn: new Date(Date.now() + 3600e3) });
+    const dstAppend = cont.getAppendBlobClient("dst-sealed.log");
+    const poller = await dstAppend.beginCopyFromURL(appendSasUrl, { sealBlob: true });
+    await poller.pollUntilDone();
+    check((await dstAppend.getProperties()).isSealed === true, "destination sealed");
+    await assert.rejects(
+      () => dstAppend.appendBlock("more", 4),
+      (e) => e.statusCode === 409 && e.code === "BlobIsSealed"
+    );
+  });
+  await step("blob: per-version WORM immutability policy and legal hold (ADR-0039)", async () => {
+    const b = cont.getBlockBlobClient("worm-ver.txt");
+    const v1Res = await b.upload("v1", 2);
+    check(Boolean(v1Res.versionId), "v1 versionId");
+    await b.upload("v2", 2);
+    const v1 = cont.getBlobClient("worm-ver.txt").withVersion(v1Res.versionId);
+    const until = new Date(Date.now() + 3600e3);
+    await v1.setImmutabilityPolicy({ expiriesOn: until, policyMode: "Unlocked" });
+    await v1.setLegalHold(true);
+    const props = await v1.getProperties();
+    check(props.immutabilityPolicyMode === "unlocked" && props.immutabilityPolicyExpiresOn instanceof Date && props.legalHold === true, `v1 WORM props: ${JSON.stringify({ mode: props.immutabilityPolicyMode, exp: props.immutabilityPolicyExpiresOn, hold: props.legalHold })}`);
+    check(!(await b.getProperties()).legalHold, "v2 unaffected");
+    await assert.rejects(() => v1.delete(), (e) => e.statusCode === 409);
+    await v1.deleteImmutabilityPolicy();
+    await assert.rejects(() => v1.delete(), (e) => e.statusCode === 409 && e.code === "BlobImmutableDueToLegalHold");
+    await v1.setLegalHold(false);
+    await v1.delete();
   });
   await step("blob: delete container", async () => { await cont.delete(); });
 
@@ -166,6 +224,19 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
       check((await target.downloadToBuffer()).equals(bytes), "copied bytes");
       const props = await target.getProperties();
       check((await targetShare.getPermission(props.filePermissionKey)).permission === sddl, "copied permission resolves in the target share");
+
+      // ADR-0037: Put Range From URL source CRC64 mismatch vs match.
+      const ranged = targetShare.rootDirectoryClient.getFileClient("ranged.txt");
+      await ranged.create(bytes.length);
+      const badCrc = crc64Nvme(Buffer.from("wrong-bytes!"));
+      const goodCrc = crc64Nvme(bytes);
+      await assert.rejects(
+        () => ranged.uploadRangeFromURL(sasUrl("r"), 0, 0, bytes.length, { sourceContentCrc64: badCrc }),
+        (e) => e.statusCode === 400 && (e.details?.errorCode || e.code) === "Crc64Mismatch"
+      );
+      check((await ranged.downloadToBuffer()).equals(Buffer.alloc(bytes.length)), "mismatched CRC64 left destination zeroed");
+      await ranged.uploadRangeFromURL(sasUrl("r"), 0, 0, bytes.length, { sourceContentCrc64: goodCrc });
+      check((await ranged.downloadToBuffer()).equals(bytes), "matched CRC64 copied range bytes");
     } finally {
       await targetShare.delete();
       await sourceShare.delete();
@@ -235,6 +306,19 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
     await dir.move("dir2");
     const after = []; for await (const p of fs.listPaths({ recursive: true })) after.push(p.name);
     check(after.includes("dir2/renamed.txt"), after.join());
+  });
+  await step("dfs: set path expiry, listPaths FILETIME dates, and NeverExpire (ADR-0035)", async () => {
+    const f = fs.getFileClient("dir2/renamed.txt");
+    await f.setExpiry("RelativeToNow", { timeToExpireInMs: 60000 });
+    const props = await f.getProperties();
+    check(props.expiresOn instanceof Date, "HEAD reports expiresOn");
+    let listed = null;
+    for await (const p of fs.listPaths({ path: "dir2", recursive: true })) {
+      if (p.name === "dir2/renamed.txt") listed = p;
+    }
+    check(listed && listed.createdOn instanceof Date && listed.expiresOn instanceof Date, "listPaths parses FILETIME createdOn and expiresOn");
+    await f.setExpiry("NeverExpire");
+    check((await f.getProperties()).expiresOn === undefined, "NeverExpire clears expiresOn");
   });
   await step("dfs: delete recursive and filesystem", async () => { await fs.getDirectoryClient("dir2").delete(true); await fs.delete(); });
 

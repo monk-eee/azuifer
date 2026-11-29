@@ -7,7 +7,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -16,16 +18,20 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/data/aztables"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/lease"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/sas"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake"
 	dlfile "github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake/file"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake/filesystem"
 	dlservice "github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake/service"
+	azfilefile "github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/file"
+	filesas "github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/sas"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/service"
 	sharepkg "github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/share"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azqueue"
@@ -70,6 +76,21 @@ func random(n int) []byte {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return b
+}
+
+func crc64Nvme(data []byte) uint64 {
+	crc := ^uint64(0)
+	for _, b := range data {
+		crc ^= uint64(b)
+		for i := 0; i < 8; i++ {
+			if crc&1 != 0 {
+				crc = (crc >> 1) ^ 0x9A6C9329AC4BC9B5
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	return ^crc
 }
 
 func main() {
@@ -218,6 +239,146 @@ func main() {
 			return err
 		}
 		return check(*props.ContentLength == 5000, "copy length")
+	})
+	step("blob: From-URL source MD5 and sealed append copy (ADR-0036)", func() error {
+		cc := bc.ServiceClient().NewContainerClient(container)
+		srcBytes := []byte("checksum-verified-block")
+		src := cc.NewBlockBlobClient("src-url.bin")
+		if _, err := src.Upload(ctx, streaming.NopCloser(bytes.NewReader(srcBytes)), nil); err != nil {
+			return err
+		}
+		srcSas, err := src.GetSASURL(sas.BlobPermissions{Read: true}, time.Now().Add(time.Hour), nil)
+		if err != nil {
+			return err
+		}
+		dst := cc.NewBlockBlobClient("dst-url.bin")
+		blockID := base64.StdEncoding.EncodeToString([]byte("blk00001"))
+		goodMd5 := md5.Sum(srcBytes)
+		badMd5 := md5.Sum([]byte("wrong-bytes"))
+		if _, err := dst.StageBlockFromURL(ctx, blockID, srcSas, &blockblob.StageBlockFromURLOptions{
+			Range:                   blob.HTTPRange{Offset: 0, Count: int64(len(srcBytes))},
+			SourceContentValidation: blob.SourceContentValidationTypeMD5(badMd5[:]),
+		}); err == nil {
+			return fmt.Errorf("expected Md5Mismatch")
+		} else {
+			var respErr *azcore.ResponseError
+			if !errors.As(err, &respErr) || respErr.StatusCode != 400 || respErr.ErrorCode != "Md5Mismatch" {
+				return fmt.Errorf("unexpected error on bad MD5: %w", err)
+			}
+		}
+		if _, err := dst.StageBlockFromURL(ctx, blockID, srcSas, &blockblob.StageBlockFromURLOptions{
+			Range:                   blob.HTTPRange{Offset: 0, Count: int64(len(srcBytes))},
+			SourceContentValidation: blob.SourceContentValidationTypeMD5(goodMd5[:]),
+		}); err != nil {
+			return err
+		}
+		if _, err := dst.CommitBlockList(ctx, []string{blockID}, nil); err != nil {
+			return err
+		}
+		got := make([]byte, len(srcBytes))
+		if _, err := dst.DownloadBuffer(ctx, got, nil); err != nil {
+			return err
+		}
+		if err := check(bytes.Equal(got, srcBytes), "staged bytes"); err != nil {
+			return err
+		}
+
+		srcAppend := cc.NewAppendBlobClient("src-append.log")
+		if _, err := srcAppend.Create(ctx, nil); err != nil {
+			return err
+		}
+		if _, err := srcAppend.AppendBlock(ctx, streaming.NopCloser(bytes.NewReader([]byte("sealed-log"))), nil); err != nil {
+			return err
+		}
+		appendSas, err := srcAppend.GetSASURL(sas.BlobPermissions{Read: true}, time.Now().Add(time.Hour), nil)
+		if err != nil {
+			return err
+		}
+		dstAppend := cc.NewAppendBlobClient("dst-sealed.log")
+		if _, err := dstAppend.StartCopyFromURL(ctx, appendSas, &blob.StartCopyFromURLOptions{SealBlob: to.Ptr(true)}); err != nil {
+			return err
+		}
+		props, err := dstAppend.GetProperties(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := check(props.IsSealed != nil && *props.IsSealed, "destination sealed"); err != nil {
+			return err
+		}
+		if _, err := dstAppend.AppendBlock(ctx, streaming.NopCloser(bytes.NewReader([]byte("more"))), nil); err == nil {
+			return fmt.Errorf("expected BlobIsSealed")
+		} else {
+			var respErr *azcore.ResponseError
+			if !errors.As(err, &respErr) || respErr.StatusCode != 409 || respErr.ErrorCode != "BlobIsSealed" {
+				return fmt.Errorf("unexpected error on sealed append: %w", err)
+			}
+		}
+		return nil
+	})
+	step("blob: per-version WORM immutability policy and legal hold (ADR-0039)", func() error {
+		cc := bc.ServiceClient().NewContainerClient(container)
+		bb := cc.NewBlockBlobClient("worm-ver.txt")
+		v1Res, err := bb.Upload(ctx, streaming.NopCloser(bytes.NewReader([]byte("v1"))), nil)
+		if err != nil {
+			return err
+		}
+		if err := check(v1Res.VersionID != nil && *v1Res.VersionID != "", "v1 versionID"); err != nil {
+			return err
+		}
+		if _, err := bb.Upload(ctx, streaming.NopCloser(bytes.NewReader([]byte("v2"))), nil); err != nil {
+			return err
+		}
+		v1, err := bb.WithVersionID(*v1Res.VersionID)
+		if err != nil {
+			return err
+		}
+		until := time.Now().UTC().Add(time.Hour)
+		if _, err := v1.SetImmutabilityPolicy(ctx, until, &blob.SetImmutabilityPolicyOptions{
+			Mode: to.Ptr(blob.ImmutabilityPolicySettingUnlocked),
+		}); err != nil {
+			return err
+		}
+		if _, err := v1.SetLegalHold(ctx, true, nil); err != nil {
+			return err
+		}
+		props, err := v1.GetProperties(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := check(props.ImmutabilityPolicyMode != nil && *props.ImmutabilityPolicyMode == blob.ImmutabilityPolicyModeUnlocked && props.ImmutabilityPolicyExpiresOn != nil && props.LegalHold != nil && *props.LegalHold, "v1 WORM props"); err != nil {
+			return err
+		}
+		v2Props, err := bb.GetProperties(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := check(v2Props.LegalHold == nil || !*v2Props.LegalHold, "v2 unaffected"); err != nil {
+			return err
+		}
+		if _, err := v1.Delete(ctx, nil); err == nil {
+			return fmt.Errorf("expected WORM refusal")
+		} else {
+			var respErr *azcore.ResponseError
+			if !errors.As(err, &respErr) || respErr.StatusCode != 409 {
+				return fmt.Errorf("unexpected error on WORM delete: %w", err)
+			}
+		}
+		if _, err := v1.DeleteImmutabilityPolicy(ctx, nil); err != nil {
+			return err
+		}
+		if _, err := v1.Delete(ctx, nil); err == nil {
+			return fmt.Errorf("expected legal hold refusal")
+		} else {
+			var respErr *azcore.ResponseError
+			if !errors.As(err, &respErr) || respErr.StatusCode != 409 || respErr.ErrorCode != "BlobImmutableDueToLegalHold" {
+				return fmt.Errorf("unexpected error on legal hold delete: %w", err)
+			}
+		}
+		if _, err := v1.SetLegalHold(ctx, false, nil); err != nil {
+			return err
+		}
+		_, err = v1.Delete(ctx, nil)
+		return err
 	})
 	step("blob: delete container", func() error {
 		_, err := bc.DeleteContainer(ctx, container, nil)
@@ -386,6 +547,54 @@ func main() {
 		if err := check(bytes.Equal(buf, data), "bytes"); err != nil {
 			return err
 		}
+		// ADR-0037: Put Range From URL source CRC64 mismatch vs match.
+		srcData := []byte("files-range-from-url")
+		srcFile := dir.NewFileClient("src-range.bin")
+		if _, err := srcFile.Create(ctx, int64(len(srcData)), nil); err != nil {
+			return err
+		}
+		if err := srcFile.UploadBuffer(ctx, srcData, nil); err != nil {
+			return err
+		}
+		srcSas, err := srcFile.GetSASURL(filesas.FilePermissions{Read: true}, time.Now().Add(time.Hour), nil)
+		if err != nil {
+			return err
+		}
+		dstFile := dir.NewFileClient("dst-range.bin")
+		if _, err := dstFile.Create(ctx, int64(len(srcData)), nil); err != nil {
+			return err
+		}
+		badCrc := crc64Nvme([]byte("wrong-range-bytes!!!"))
+		goodCrc := crc64Nvme(srcData)
+		if _, err := dstFile.UploadRangeFromURL(ctx, srcSas, 0, 0, int64(len(srcData)), &azfilefile.UploadRangeFromURLOptions{
+			SourceContentValidation: azfilefile.SourceContentValidationTypeCRC64(badCrc),
+		}); err == nil {
+			return fmt.Errorf("expected Crc64Mismatch")
+		} else {
+			var respErr *azcore.ResponseError
+			if !errors.As(err, &respErr) || respErr.StatusCode != 400 || respErr.ErrorCode != "Crc64Mismatch" {
+				return fmt.Errorf("unexpected error on bad CRC64: %w", err)
+			}
+		}
+		zeroed := make([]byte, len(srcData))
+		if _, err := dstFile.DownloadBuffer(ctx, zeroed, nil); err != nil {
+			return err
+		}
+		if err := check(bytes.Equal(zeroed, make([]byte, len(srcData))), "mismatched CRC64 left destination zeroed"); err != nil {
+			return err
+		}
+		if _, err := dstFile.UploadRangeFromURL(ctx, srcSas, 0, 0, int64(len(srcData)), &azfilefile.UploadRangeFromURLOptions{
+			SourceContentValidation: azfilefile.SourceContentValidationTypeCRC64(goodCrc),
+		}); err != nil {
+			return err
+		}
+		copied := make([]byte, len(srcData))
+		if _, err := dstFile.DownloadBuffer(ctx, copied, nil); err != nil {
+			return err
+		}
+		if err := check(bytes.Equal(copied, srcData), "matched CRC64 copied range bytes"); err != nil {
+			return err
+		}
 		_, err = share.Delete(ctx, nil)
 		return err
 	})
@@ -487,6 +696,48 @@ func main() {
 			}
 		}
 		if err := check(strings.Contains(strings.Join(names, ","), "dir1/renamed.txt"), strings.Join(names, ",")); err != nil {
+			return err
+		}
+		// ADR-0035: Set Path Expiry, HEAD ExpiresOn, List Paths FILETIME fields, and NeverExpire.
+		renamed := fsc.NewFileClient("dir1/renamed.txt")
+		if _, err := renamed.SetExpiry(ctx, dlfile.SetExpiryValues{
+			ExpiryType: dlfile.SetExpiryTypeRelativeToNow,
+			ExpiresOn:  "60000",
+		}, nil); err != nil {
+			return err
+		}
+		props, err := renamed.GetProperties(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := check(props.ExpiresOn != nil, "HEAD reports ExpiresOn"); err != nil {
+			return err
+		}
+		var sawExpiry, sawCreated bool
+		expPager := fsc.NewListPathsPager(true, &filesystem.ListPathsOptions{Prefix: to.Ptr("dir1")})
+		for expPager.More() {
+			page, err := expPager.NextPage(ctx)
+			if err != nil {
+				return err
+			}
+			for _, p := range page.Paths {
+				if p.Name != nil && *p.Name == "dir1/renamed.txt" {
+					sawCreated = p.CreationTime != nil && *p.CreationTime != ""
+					sawExpiry = p.ExpiryTime != nil && *p.ExpiryTime != ""
+				}
+			}
+		}
+		if err := check(sawCreated && sawExpiry, "List Paths reports creationTime and expiryTime"); err != nil {
+			return err
+		}
+		if _, err := renamed.SetExpiry(ctx, dlfile.SetExpiryValues{ExpiryType: dlfile.SetExpiryTypeNeverExpire}, nil); err != nil {
+			return err
+		}
+		cleared, err := renamed.GetProperties(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if err := check(cleared.ExpiresOn == nil, "NeverExpire clears ExpiresOn"); err != nil {
 			return err
 		}
 		_, err = fsc.Delete(ctx, nil)

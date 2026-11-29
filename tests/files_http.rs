@@ -2760,3 +2760,45 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
         );
     }
 }
+
+#[test]
+fn put_range_from_url_accepts_percent_encoded_slashes_in_copy_source() {
+    let emulator = Emulator::start(None, &[]);
+    share(&emulator, "src");
+    expect(
+        emulator.send(
+            "PUT",
+            &format!("/{ACCOUNT}/src/d1?restype=directory"),
+            &[],
+            b"",
+        ),
+        201,
+    );
+    file(&emulator, "src", "d1/data.bin", 5);
+    put(&emulator, "src", "d1/data.bin", 0, b"hello");
+    file(&emulator, "src", "d1/out.bin", 5);
+
+    let read_sas = service_sas("r", "2099-01-01T00:00:00Z", "src", "d1/data.bin");
+    let write_sas = service_sas("w", "2099-01-01T00:00:00Z", "src", "d1/data.bin");
+    // Java's ShareFileClient calls Utility.encodeUrlPath on the source URL, turning
+    // `/src/d1/data.bin` into `/src%2Fd1%2Fdata.bin`.
+    let encoded_read = format!("http://{ACCOUNT}.file.localhost/src%2Fd1%2Fdata.bin?{read_sas}");
+    let encoded_write = format!("http://{ACCOUNT}.file.localhost/src%2Fd1%2Fdata.bin?{write_sas}");
+
+    let call = |source: &str| {
+        emulator.send(
+            "PUT",
+            &format!("/{ACCOUNT}/src/d1/out.bin?comp=range"),
+            &[
+                ("x-ms-range", "bytes=0-4"),
+                ("x-ms-source-range", "bytes=0-4"),
+                ("x-ms-copy-source", source),
+                ("x-ms-write", "update"),
+            ],
+            b"",
+        )
+    };
+    expect_error(call(&encoded_write), 403, "CannotVerifyCopySource");
+    expect(call(&encoded_read), 201);
+    assert_eq!(get(&emulator, "src", "d1/out.bin", None).body, b"hello");
+}
