@@ -173,3 +173,246 @@ async fn delay_cancels_promptly_on_shutdown() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(!faults.wait_delay(0).await);
 }
+
+/// Serves the admin API and a one-line Blob data path behind the fault middleware.
+async fn serve(faults: &Faults) -> String {
+    let data = Router::new().fallback(|| async { "data" });
+    let app = router(faults.clone()).merge(faults.attach(data, Service::Blob));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{address}")
+}
+
+async fn post_rule(
+    client: &reqwest::Client,
+    base: &str,
+    body: impl Into<reqwest::Body>,
+) -> (u16, String) {
+    let reply = client
+        .post(format!("{base}/_admin/faults"))
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    (reply.status().as_u16(), reply.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn the_admin_api_refuses_a_bad_rule_with_a_json_reason() {
+    let faults = test_faults();
+    let base = serve(&faults).await;
+    let client = reqwest::Client::new();
+    let oversized = format!(r#"{{"status":503,"message":"{}"}}"#, "x".repeat(70_000));
+    let long_message = format!(r#"{{"status":503,"message":"{}"}}"#, "x".repeat(513));
+    for (body, status, reason) in [
+        ("{".to_owned(), 400, "invalid fault rule JSON"),
+        (
+            r#"{"status":503,"colour":"red"}"#.to_owned(),
+            400,
+            "unknown field",
+        ),
+        (oversized, 413, "exceeds size limit"),
+        (
+            r#"{"status":503,"method":"NOT A METHOD"}"#.to_owned(),
+            400,
+            "invalid HTTP method",
+        ),
+        (
+            r#"{"status":503,"method":"  "}"#.to_owned(),
+            400,
+            "method must not be empty",
+        ),
+        (r#"{"status":99}"#.to_owned(), 400, "between 400 and 599"),
+        (
+            r#"{"status":503,"error_code":""}"#.to_owned(),
+            400,
+            "error_code",
+        ),
+        (
+            r#"{"status":503,"message":""}"#.to_owned(),
+            400,
+            "message must be",
+        ),
+        (long_message, 400, "message must be"),
+        (
+            r#"{"status":503,"retry_after_secs":86401}"#.to_owned(),
+            400,
+            "retry_after_secs",
+        ),
+    ] {
+        let (code, text) = post_rule(&client, &base, body.clone()).await;
+        assert_eq!(code, status, "{}: {text}", &body[..body.len().min(60)]);
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let message = json["error"].as_str().unwrap();
+        assert!(message.contains(reason), "{message} lacks {reason}");
+    }
+    assert!(faults.list().is_empty(), "no rejected rule may be kept");
+
+    for _ in 0..MAX_RULES {
+        assert_eq!(post_rule(&client, &base, r#"{"status":503}"#).await.0, 201);
+    }
+    let (code, text) = post_rule(&client, &base, r#"{"status":503}"#).await;
+    assert_eq!(code, 409, "{text}");
+    assert!(text.contains("at most 64"), "{text}");
+
+    for id in ["abc", "-1", "9999"] {
+        let reply = client
+            .delete(format!("{base}/_admin/faults/{id}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), 404, "{id}");
+    }
+    let listed = client
+        .get(format!("{base}/_admin/faults"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(listed["rules"].as_array().unwrap().len(), MAX_RULES);
+    let cleared = client
+        .delete(format!("{base}/_admin/faults"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cleared.status(), 204);
+    assert!(faults.list().is_empty());
+}
+
+#[tokio::test]
+async fn a_head_fault_has_headers_but_no_body_and_expires() {
+    let faults = test_faults();
+    let base = serve(&faults).await;
+    let client = reqwest::Client::new();
+    let (code, _) = post_rule(&client, &base, r#"{"method":"head","status":500}"#).await;
+    assert_eq!(code, 201);
+
+    let hit = client
+        .head(format!("{base}/acct/box/blob"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hit.status(), 500);
+    assert_eq!(hit.headers()["x-ms-error-code"], "InternalError");
+    assert!(hit.bytes().await.unwrap().is_empty());
+    // The default `remaining` is unbounded, so a GET is untouched and a second HEAD still fails.
+    let get = client
+        .get(format!("{base}/acct/box/blob"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        (get.status().as_u16(), get.text().await.unwrap().as_str()),
+        (200, "data")
+    );
+    let again = client
+        .head(format!("{base}/acct/box/blob"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(again.status(), 500);
+}
+
+#[tokio::test]
+async fn a_delay_only_rule_serves_the_request_after_waiting_and_the_test_clock_path_is_exempt() {
+    let faults = test_faults();
+    let base = serve(&faults).await;
+    let client = reqwest::Client::new();
+    let (code, _) = post_rule(&client, &base, r#"{"delay_ms":60,"remaining":1}"#).await;
+    assert_eq!(code, 201);
+
+    let exempt = client
+        .get(format!("{base}/_azuifer/clock"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(exempt.status(), 200);
+    assert_eq!(
+        faults.list().len(),
+        1,
+        "the exempt path must not use up a rule"
+    );
+
+    let started = std::time::Instant::now();
+    let reply = client
+        .get(format!("{base}/acct/box/blob"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            reply.status().as_u16(),
+            reply.text().await.unwrap().as_str()
+        ),
+        (200, "data")
+    );
+    assert!(started.elapsed() >= Duration::from_millis(60));
+    assert!(faults.list().is_empty());
+}
+
+#[tokio::test]
+async fn a_request_id_that_is_too_long_is_not_echoed_and_shutdown_interrupts_a_delay() {
+    let stop = CancellationToken::new();
+    let faults = Faults::new(
+        Clock::new(),
+        HeaderValue::from_static("2023-11-03"),
+        stop.clone(),
+    );
+    let base = serve(&faults).await;
+    let client = reqwest::Client::new();
+    post_rule(&client, &base, r#"{"status":429,"remaining":1}"#).await;
+    let long = reqwest::Client::new()
+        .get(format!("{base}/acct/box/blob"))
+        .header("x-ms-client-request-id", "r".repeat(1025))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(long.status(), 429);
+    assert_eq!(long.headers()["x-ms-error-code"], "ServerBusy");
+    assert!(!long.headers().contains_key("x-ms-client-request-id"));
+
+    post_rule(
+        &client,
+        &base,
+        r#"{"delay_ms":30000,"status":500,"remaining":1}"#,
+    )
+    .await;
+    let cancel = stop.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+    });
+    let started = std::time::Instant::now();
+    let reply = client
+        .get(format!("{base}/acct/box/blob"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 503);
+    assert_eq!(reply.headers()["x-ms-error-code"], "ServerBusy");
+    assert!(reply.text().await.unwrap().contains("shutting down"));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn an_unnamed_fault_takes_the_code_azure_uses_for_its_status() {
+    for (status, code) in [
+        (408, "OperationTimedOut"),
+        (504, "OperationTimedOut"),
+        (429, "ServerBusy"),
+        (503, "ServerBusy"),
+        (500, "InternalError"),
+        (418, "InjectedFault"),
+    ] {
+        let faults = test_faults();
+        let rule = faults
+            .add(rule_input(&format!(r#"{{"status":{status}}}"#)))
+            .unwrap();
+        assert_eq!(rule.error_code.as_deref(), Some(code), "{status}");
+        assert!(rule.message.is_some_and(|message| !message.is_empty()));
+    }
+}
