@@ -32,6 +32,9 @@ pub(crate) struct Status {
     pub(crate) admin_url: String,
     pub(crate) prometheus: bool,
     pub(crate) otlp: bool,
+    /// Whether opt-in admin fault injection is enabled (ADR-0042).
+    #[serde(default)]
+    pub(crate) fault_injection: bool,
     /// The compatibility mode and the names it ignores (ADR-0038). Absent from an instance
     /// that predates the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +77,7 @@ impl Admin {
                 admin_url,
                 prometheus: config.telemetry.prometheus,
                 otlp: telemetry.otlp_enabled(),
+                fault_injection: config.fault_injection,
                 compatibility: Some(config.compat.report()),
             }),
             metrics: telemetry.prometheus(),

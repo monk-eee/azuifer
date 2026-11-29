@@ -70,7 +70,7 @@ fn signed(
     headers
 }
 
-fn send(
+pub(super) fn send(
     server: &Server,
     key: &str,
     service: &str,

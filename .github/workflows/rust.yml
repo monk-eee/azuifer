@@ -93,7 +93,7 @@ jobs:
             echo "server did not become ready"; cat azuifer.log; exit 1
           }
           stop() { kill "$server"; wait "$server" 2>/dev/null || true; }
-          serve --test-clock --allow-external-copy-sources 127.0.0.1
+          serve --test-clock --fault-injection --allow-external-copy-sources 127.0.0.1
           python3 tests/blob_sdk.py
           python3 tests/blob_page_append_sdk.py
           python3 tests/blob3_sdk.py --external

@@ -14,6 +14,8 @@ use std::{
 
 #[path = "ops_http/compat.rs"]
 mod compat;
+#[path = "ops_http/faults.rs"]
+mod faults;
 #[path = "ops_http/runtime.rs"]
 mod runtime;
 #[path = "ops_http/traces.rs"]
