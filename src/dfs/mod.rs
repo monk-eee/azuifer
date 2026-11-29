@@ -332,12 +332,13 @@ async fn execute(
                 upload: options,
                 guard,
                 lease,
+                flush,
             } = *request;
             let mut upload = store.begin_upload(options.length).await?;
             receive(app, body, &mut upload).await?;
             let upload = upload.finish(options.checksum).await?;
             let (name, value) = upload.checksums.response(options.checksum);
-            let reported = store
+            let appended = store
                 .append_path(Append {
                     key,
                     position,
@@ -345,9 +346,19 @@ async fn execute(
                     guard,
                     lease,
                     limit: app.config.max_assembled_blob_bytes,
+                    flush,
                 })
                 .await?;
-            let mut response = empty(StatusCode::ACCEPTED);
+            // Still `202`: the SDKs' generated Append Data accepts only that, flushed or not.
+            let mut response = match appended.flushed {
+                Some(entity) => {
+                    let mut response = entity_response(StatusCode::ACCEPTED, entity)?;
+                    response.headers_mut().remove("last-modified");
+                    response
+                }
+                None => empty(StatusCode::ACCEPTED),
+            };
+            let reported = appended.lease;
             let headers = response.headers_mut();
             set(headers, name, &value)?;
             headers.insert(

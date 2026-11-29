@@ -27,6 +27,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "dfs_http/append_flush.rs"]
+mod append_flush;
+
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";
 const KEY: [u8; 32] = [41; 32];

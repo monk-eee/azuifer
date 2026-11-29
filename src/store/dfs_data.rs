@@ -12,7 +12,7 @@ use super::{
     BlobRow, ContentSource, Mode, Store, Uploaded, UploadedData, blob_params,
     blobs::touch,
     check_memory_quota, container, db_error,
-    dfs_paths::{PathError, PathResult},
+    dfs_paths::{PathError, PathResult, PropertyUpdate},
     expiry, extent, internal, io_error, namespace, open_extent, read_memory_slice, reclaim,
     require_blob, row_uint, save_row, snapshots, sqlite_int, staging_file, write_lease,
 };
@@ -272,13 +272,23 @@ pub(crate) struct Append {
     pub(crate) lease: LeaseUse,
     /// The largest file size a flush may publish.
     pub(crate) limit: u64,
+    /// Publish the staged data through the end of this append in the same transaction.
+    pub(crate) flush: bool,
+}
+
+/// What an Append Data left behind.
+pub(crate) struct AppendOutcome {
+    /// The lease the request acquired, to report.
+    pub(crate) lease: Option<LeaseId>,
+    /// The file as published, when `flush` was set.
+    pub(crate) flushed: Option<Entity>,
 }
 
 pub(crate) struct Flush {
     pub(crate) key: BlobKey,
     pub(crate) position: u64,
     pub(crate) retain: bool,
-    pub(crate) headers: crate::store::dfs_paths::PropertyUpdate,
+    pub(crate) headers: PropertyUpdate,
     pub(crate) md5: Option<[u8; 16]>,
     pub(crate) guard: Guard,
     pub(crate) lease: LeaseUse,
@@ -291,61 +301,17 @@ impl Store {
     /// path is `404 PathNotFound` and a directory is `409 ResourceTypeMismatch`. Data
     /// staged before the committed length never publishes: a flush only commits what
     /// follows the committed bytes.
-    pub(crate) async fn append_path(&self, request: Append) -> PathResult<Option<LeaseId>> {
+    pub(crate) async fn append_path(&self, request: Append) -> PathResult<AppendOutcome> {
         self.run_path(move |db, mode, now| {
-            let Append {
-                key,
-                position,
-                upload,
-                guard,
-                lease,
-                limit,
-            } = request;
-            let length = upload.length.0;
-            let tx = db.transaction().map_err(db_error)?;
-            let row = data_target(&tx, &key, now)?;
-            let plan = LeasePlan::begin(&row, &guard, lease, now)?;
-            guard.conditions.check(Some(row.info.entity), false)?;
-            let end = position
-                .checked_add(length)
-                .filter(|end| *end <= limit)
-                .ok_or(Error::TooLarge)?;
-            let content = row.info.entity.id;
-            let mut candidates = drop_stale(&tx, &key, content)?;
-            let id = Uuid::new_v4();
-            if length > 0 {
-                check_memory_quota(&tx, mode, 0, length)?;
-                let rows = staged(&tx, &key, content, position, end)?;
-                let span = rows
-                    .iter()
-                    .map(|(offset, mapping)| offset + mapping.length)
-                    .max()
-                    .unwrap_or(0)
-                    .max(end);
-                let before = RangeMap::from_mappings(span, rows)
-                    .map_err(|_| internal("stored staged ranges are inconsistent"))?;
-                let mut after = before.clone();
-                after
-                    .write(position, length, id, 0)
-                    .map_err(|_| internal("staged range overflow"))?;
-                save_window(&tx, &key, content, &before, &after)?;
-                candidates.extend(before.extents().copied());
-                if let (Mode::Memory { .. }, Some(bytes)) = (mode, upload.data.bytes()) {
-                    tx.execute(
-                        "INSERT INTO dfs_staged_bytes (extent, bytes) VALUES (?1, ?2)",
-                        params![id, bytes],
-                    )
-                    .map_err(db_error)?;
-                }
-                upload.data.persist(mode, id)?;
-            }
-            let reported = plan.finish(&tx, &key, &row.lease, now)?;
-            let free = free_extents(&tx, mode, candidates)?;
-            tx.commit().map_err(db_error)?;
-            for id in free {
+            let mut persisted = None;
+            let outcome = append(db, mode, now, request, &mut persisted);
+            // A request that failed after its bytes reached disk leaves no file behind.
+            if outcome.is_err()
+                && let Some(id) = persisted
+            {
                 reclaim(mode, id);
             }
-            Ok(reported)
+            outcome
         })
         .await
     }
@@ -356,6 +322,101 @@ impl Store {
         self.run_path(move |db, mode, now| flush(db, mode, now, request))
             .await
     }
+}
+
+fn append(
+    db: &mut Connection,
+    mode: &Mode,
+    now: i64,
+    request: Append,
+    persisted: &mut Option<Uuid>,
+) -> PathResult<AppendOutcome> {
+    let Append {
+        key,
+        position,
+        upload,
+        guard,
+        lease,
+        limit,
+        flush,
+    } = request;
+    let length = upload.length.0;
+    let tx = db.transaction().map_err(db_error)?;
+    let row = data_target(&tx, &key, now)?;
+    let plan = LeasePlan::begin(&row, &guard, lease, now)?;
+    guard.conditions.check(Some(row.info.entity), false)?;
+    let end = position
+        .checked_add(length)
+        .filter(|end| *end <= limit)
+        .ok_or(Error::TooLarge)?;
+    let content = row.info.entity.id;
+    let mut candidates = drop_stale(&tx, &key, content)?;
+    let id = Uuid::new_v4();
+    if length > 0 {
+        check_memory_quota(&tx, mode, 0, length)?;
+        let rows = staged(&tx, &key, content, position, end)?;
+        let span = rows
+            .iter()
+            .map(|(offset, mapping)| offset + mapping.length)
+            .max()
+            .unwrap_or(0)
+            .max(end);
+        let before = RangeMap::from_mappings(span, rows)
+            .map_err(|_| internal("stored staged ranges are inconsistent"))?;
+        let mut after = before.clone();
+        after
+            .write(position, length, id, 0)
+            .map_err(|_| internal("staged range overflow"))?;
+        save_window(&tx, &key, content, &before, &after)?;
+        candidates.extend(before.extents().copied());
+        if let (Mode::Memory { .. }, Some(bytes)) = (mode, upload.data.bytes()) {
+            tx.execute(
+                "INSERT INTO dfs_staged_bytes (extent, bytes) VALUES (?1, ?2)",
+                params![id, bytes],
+            )
+            .map_err(db_error)?;
+        }
+        upload.data.persist(mode, id)?;
+        *persisted = Some(id);
+    }
+    if flush {
+        // The data and its publication commit together: any failure above or in the
+        // flush rolls the staging back too. Staged data after this one stays staged.
+        let published = publish(
+            &tx,
+            mode,
+            now,
+            &Publish {
+                key: &key,
+                position: end,
+                retain: true,
+                headers: &PropertyUpdate::default(),
+                md5: None,
+                limit,
+            },
+            &row,
+            plan,
+            candidates,
+        )?;
+        tx.commit().map_err(db_error)?;
+        for id in published.released {
+            reclaim(mode, id);
+        }
+        return Ok(AppendOutcome {
+            lease: published.lease,
+            flushed: Some(published.entity),
+        });
+    }
+    let reported = plan.finish(&tx, &key, &row.lease, now)?;
+    let free = free_extents(&tx, mode, candidates)?;
+    tx.commit().map_err(db_error)?;
+    for id in free {
+        reclaim(mode, id);
+    }
+    Ok(AppendOutcome {
+        lease: reported,
+        flushed: None,
+    })
 }
 
 fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResult<(Entity, u64)> {
@@ -388,6 +449,66 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
     guard
         .conditions
         .check((!pending).then_some(old.info.entity), false)?;
+    let published = publish(
+        &tx,
+        mode,
+        now,
+        &Publish {
+            key: &key,
+            position,
+            retain,
+            headers: &headers,
+            md5,
+            limit,
+        },
+        &old,
+        plan,
+        Vec::new(),
+    )?;
+    tx.commit().map_err(db_error)?;
+    for id in published.released {
+        reclaim(mode, id);
+    }
+    Ok((published.entity, position))
+}
+
+struct Publish<'a> {
+    key: &'a BlobKey,
+    position: u64,
+    retain: bool,
+    headers: &'a PropertyUpdate,
+    md5: Option<[u8; 16]>,
+    limit: u64,
+}
+
+struct Published {
+    entity: Entity,
+    /// Extents the transaction freed, to reclaim once it commits.
+    released: Vec<Uuid>,
+    lease: Option<LeaseId>,
+}
+
+/// Publishes the staged ranges contiguous with the committed bytes up to `position` as
+/// the file's content, inside `tx`, which the caller commits. `old` is the file's row
+/// as `plan` began on it; `candidates` are extents the caller already freed.
+fn publish(
+    tx: &rusqlite::Transaction<'_>,
+    mode: &Mode,
+    now: i64,
+    request: &Publish<'_>,
+    old: &BlobRow,
+    plan: LeasePlan,
+    mut candidates: Vec<Uuid>,
+) -> PathResult<Published> {
+    let Publish {
+        key,
+        position,
+        retain,
+        headers,
+        md5,
+        limit,
+    } = *request;
+    let [account, container_name, name] = blob_params(key);
     let committed = old.info.length.0;
     if position < committed {
         return Err(PathError::InvalidFlushPosition);
@@ -396,8 +517,8 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         return Err(Error::TooLarge.into());
     }
     let content = old.info.entity.id;
-    let mut candidates = drop_stale(&tx, &key, content)?;
-    let rows = staged(&tx, &key, content, committed, u64::MAX / 2)?;
+    candidates.extend(drop_stale(tx, key, content)?);
+    let rows = staged(tx, key, content, committed, u64::MAX / 2)?;
     let mut chain: Rows = Vec::new();
     let mut cursor = committed;
     for (offset, mapping) in &rows {
@@ -435,16 +556,10 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
     let entity;
     let mut released: Vec<Uuid> = Vec::new();
     if chain.is_empty() {
-        let version = snapshots::begin_write(
-            &tx,
-            mode,
-            &key,
-            Some(&old),
-            snapshots::Change::Properties,
-            now,
-        )?;
-        let touched = touch(&tx, &key, now)?;
-        entity = snapshots::finish_write(&tx, &key, touched, version, None)?;
+        let version =
+            snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Properties, now)?;
+        let touched = touch(tx, key, now)?;
+        entity = snapshots::finish_write(tx, key, touched, version, None)?;
         tx.execute(
             "UPDATE blobs SET content_type=?1, content_encoding=?2, content_language=?3,
                 content_disposition=?4, cache_control=?5, md5=COALESCE(?6, md5), dfs_pending=NULL
@@ -467,13 +582,13 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         .map_err(db_error)?;
     } else {
         let removed = committed + chain.iter().map(|(_, m)| m.length).sum::<u64>();
-        check_memory_quota(&tx, mode, removed, position)?;
-        let mut assembled = assemble(&tx, mode, &old, committed, &chain)?;
+        check_memory_quota(tx, mode, removed, position)?;
+        let mut assembled = assemble(tx, mode, old, committed, &chain)?;
         let version =
-            snapshots::begin_write(&tx, mode, &key, Some(&old), snapshots::Change::Content, now)?;
+            snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Content, now)?;
         let saved = save_row(
-            &tx,
-            &key,
+            tx,
+            key,
             &options,
             ContentLength(position),
             assembled.bytes(),
@@ -481,8 +596,8 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
             now,
         )?;
         entity = snapshots::finish_write(
-            &tx,
-            &key,
+            tx,
+            key,
             saved,
             version,
             Some(snapshots::Created::unprotected(&options.tags)),
@@ -494,7 +609,7 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         .map_err(db_error)?;
         // Flushing completes the same file, so a deadline set at creation stays with it.
         if old.info.lifecycle.expires.is_some() {
-            expiry::write(&tx, &key, &old.info.lifecycle)?;
+            expiry::write(tx, key, &old.info.lifecycle)?;
         }
         match assembled {
             Assembled::Adopt(staged_id) => link_extent(mode, staged_id, entity.id)?,
@@ -534,13 +649,13 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         )
         .map_err(db_error)?;
     }
-    plan.finish(&tx, &key, &old.lease, now)?;
-    released.extend(free_extents(&tx, mode, candidates)?);
-    tx.commit().map_err(db_error)?;
-    for id in released {
-        reclaim(mode, id);
-    }
-    Ok((entity, position))
+    let lease = plan.finish(tx, key, &old.lease, now)?;
+    released.extend(free_extents(tx, mode, candidates)?);
+    Ok(Published {
+        entity,
+        released,
+        lease,
+    })
 }
 
 enum Assembled {
