@@ -308,7 +308,6 @@ async fn execute(
                     guard,
                     lease,
                     limit: app.config.max_assembled_blob_bytes,
-                    owner: caller.oid().map(str::to_owned),
                 })
                 .await?;
             let mut response = empty(StatusCode::ACCEPTED);

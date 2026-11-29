@@ -9,7 +9,7 @@
 
 use super::{
     Store, blob, blob_params,
-    blobs::{ensure_parents, guard_write},
+    blobs::{check_overwrite, ensure_parents, guard_write},
     check_memory_quota, container, db_error,
     pages::{
         Copied, PageRanges, RangeSource, Reclaim, discard, load_source_window, page_blob,
@@ -244,6 +244,7 @@ impl Store {
             };
             container(&tx, &dest.container)?;
             let old = blob(&tx, &dest, now)?;
+            check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), false, now)?;
             match &old {
                 Some(old) => {

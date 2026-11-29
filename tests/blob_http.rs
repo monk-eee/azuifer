@@ -3437,8 +3437,21 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         sas_request(&server, Method::PUT, BLOB, &blob_sas("w"), b"written").status(),
         201
     );
+    // Create-only SAS refuses overwriting an existing blob, and can create a new one (ADR-0044).
+    denied(
+        sas_request(&server, Method::PUT, BLOB, &blob_sas("c"), b"created"),
+        403,
+        "AuthorizationPermissionMismatch",
+    );
     assert_eq!(
-        sas_request(&server, Method::PUT, BLOB, &blob_sas("c"), b"created").status(),
+        sas_request(
+            &server,
+            Method::PUT,
+            "/testaccount/container/fresh-by-c.txt",
+            &container_sas("c"),
+            b"created"
+        )
+        .status(),
         201
     );
     let props = format!("{BLOB}?comp=properties");

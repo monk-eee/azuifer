@@ -9,6 +9,7 @@ use crate::{
     sas::{self, Sas},
 };
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 /// Query parameters that belong to a SAS rather than to the operation.
@@ -79,6 +80,8 @@ pub(crate) struct Token {
     pub(crate) overrides: Overrides,
     /// The lifetime of the user delegation key that signed the token, if any.
     key_window: Option<(SystemTime, SystemTime)>,
+    /// Whether the authorized permissions (`sp` or stored access policy) include `w`.
+    can_overwrite: AtomicBool,
 }
 
 /// What an operation asks of a SAS or of anonymous access.
@@ -228,6 +231,7 @@ impl Token {
             sas,
             overrides,
             key_window,
+            can_overwrite: AtomicBool::new(false),
         }))
     }
 
@@ -236,6 +240,11 @@ impl Token {
             Kind::Service { identifier, .. } => identifier.as_deref(),
             Kind::Account => None,
         }
+    }
+
+    /// Whether the authorized SAS permissions allow overwriting an existing blob (`w`).
+    pub(crate) fn allows_overwrite(&self) -> bool {
+        self.can_overwrite.load(Ordering::Relaxed)
     }
 
     /// The object id of the user whose delegation key signed the token, if it is a
@@ -310,6 +319,8 @@ impl Token {
                 }
             }
         }
+        self.can_overwrite
+            .store(permissions.contains('w'), Ordering::Relaxed);
         self.check_connection(connection)
     }
 

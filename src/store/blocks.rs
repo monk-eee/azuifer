@@ -1,8 +1,10 @@
 use super::{
     Content, ContentSource, Mode, Store, Uploaded, UploadedData, blob, blob_params,
-    blobs::guard_write, check_memory_quota, container, db_error, internal, io_error, namespace,
-    open_extent, pages::block_length, read_memory_slice, reclaim, remove_staged, row_uint,
-    save_blob, snapshots, sqlite_int, staging_file,
+    blobs::{check_overwrite, guard_write},
+    check_memory_quota, container, db_error, internal, io_error, namespace, open_extent,
+    pages::block_length,
+    read_memory_slice, reclaim, remove_staged, row_uint, save_blob, snapshots, sqlite_int,
+    staging_file,
 };
 use crate::{
     blob_page::require_block,
@@ -37,6 +39,7 @@ impl Store {
         block: BlockId,
         upload: Uploaded,
         lease: Option<LeaseId>,
+        create_only: bool,
     ) -> Result<()> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
@@ -47,6 +50,7 @@ impl Store {
             }
             match blob(&tx, &key, now)? {
                 Some(row) => {
+                    check_overwrite(create_only, Some(&row))?;
                     require_block(row.info.kind)?;
                     row.lease
                         .check(lease, LeaseNeed::Required, LeaseOwner::Blob, now)?;
@@ -102,6 +106,7 @@ impl Store {
                 namespace::prepare_file(&tx, &key, now)?;
             }
             let old = blob(&tx, &key, now)?;
+            check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
             if let Some(old) = &old {

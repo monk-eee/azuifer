@@ -187,13 +187,15 @@ pub(crate) async fn execute(
             let listing = store.list_blobs(key, request, lease).await?;
             respond::list_blobs(xml, listing, &include, hierarchical)
         }
-        Operation::PutBlob(key, body_options, options) => {
+        Operation::PutBlob(key, body_options, mut options) => {
+            options.create_only = !ctx.credentials.allows_overwrite();
             let upload = receive_upload(app, body, &body_options).await?;
             let checksum = upload.checksums.response(body_options.checksum);
             let entity = store.put_blob(key, options, upload).await?;
             write_response(entity_response(StatusCode::CREATED, entity)?, checksum)
         }
         Operation::PutBlobFromUrl(key, mut options, request) => {
+            options.create_only = !ctx.credentials.allows_overwrite();
             let (copy_properties, copy_tags) = (request.copy_properties, request.copy_tags);
             let (source, _) = read_source(app, ctx, request).await?;
             if copy_properties {
@@ -207,18 +209,23 @@ pub(crate) async fn execute(
             write_response(entity_response(StatusCode::CREATED, entity)?, checksum)
         }
         Operation::PutBlock(key, id, options, lease) => {
+            let create_only = !ctx.credentials.allows_overwrite();
             let upload = receive_upload(app, body, &options).await?;
             let checksum = upload.checksums.response(options.checksum);
-            store.put_block(key, id, upload, lease).await?;
+            store.put_block(key, id, upload, lease, create_only).await?;
             write_response(empty(StatusCode::CREATED), checksum)
         }
         Operation::PutBlockFromUrl(key, id, lease, request) => {
+            let create_only = !ctx.credentials.allows_overwrite();
             let (source, _) = read_source(app, ctx, request).await?;
             let checksum = ("content-md5", source.upload.checksums.md5_text());
-            store.put_block(key, id, source.upload, lease).await?;
+            store
+                .put_block(key, id, source.upload, lease, create_only)
+                .await?;
             write_response(empty(StatusCode::CREATED), checksum)
         }
-        Operation::PutBlockList(key, body_options, options) => {
+        Operation::PutBlockList(key, body_options, mut options) => {
+            options.create_only = !ctx.credentials.allows_overwrite();
             let (bytes, checksums) = read_bounded(app, body, &body_options).await?;
             let blocks = protocol::parse_block_list(&bytes)?;
             let entity = store
@@ -301,7 +308,8 @@ pub(crate) async fn execute(
         Operation::LeaseBlob(key, action, conditions) => {
             lease_response(action, store.lease_blob(key, action, conditions).await?)
         }
-        Operation::CopyBlob(key, options, request) => {
+        Operation::CopyBlob(key, mut options, request) => {
+            options.create_only = !ctx.credentials.allows_overwrite();
             let choices = (request.replace_metadata, request.copy_tags);
             let (source, display) = if is_external(app, ctx, &request) {
                 require_append_to_seal(request.seal)?;

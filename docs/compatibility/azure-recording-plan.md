@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 293 | 244 | 553 |
-| DFS | 19 | 112 | 0 | 129 | 91 | 220 |
+| Blob | 55 | 303 | 1 | 319 | 244 | 563 |
+| DFS | 19 | 112 | 0 | 134 | 91 | 225 |
 | FileREST | 44 | 197 | 0 | 182 | 153 | 335 |
 | Queue | 17 | 72 | 0 | 49 | 52 | 101 |
 | Table | 19 | 72 | 1 | 65 | 52 | 117 |
-| **Total** | **154** | **756** | **2** | **718** | **592** | **1,326** |
+| **Total** | **154** | **756** | **2** | **749** | **592** | **1,341** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,326-exchange**
+target can record, not Azuifer's advertised scope or the full **1,341-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -135,6 +135,7 @@ profile.
 | B-48 | copy | Bearer | Copy Blob of an append blob with x-ms-seal-blob true; Get Blob Properties of the destination; Append Block to the sealed destination; Copy Blob of the sealed destination with x-ms-seal-blob false; Get Blob Properties of the second copy; Copy Blob of a page blob with x-ms-seal-blob true; read the destination to confirm none exists | 7 | pending |
 | B-49 | history + config | Bearer | Set an unlocked immutability policy on a versioned blob via versionid; set a legal hold on that version via versionid; overwrite the blob with Put Blob to retire that version into history; read Get Blob Properties on the new current version to verify it starts unprotected; read Get Blob Properties on the retired historical versionid to verify its policy and legal hold survived retirement; list blobs with include=versions,immutabilitypolicy,legalhold to verify per-version policy and legal-hold XML elements; try Delete Blob on the protected historical versionid while the legal hold is active; clear the legal hold on the historical versionid; try Delete Blob on the historical versionid while the unlocked policy is still active; delete the unlocked policy on the historical versionid; delete the now-unprotected historical versionid; set an unlocked immutability policy on a blob snapshot via snapshot; read Get Blob Properties on that snapshot to verify its independent policy; try Delete Blob with x-ms-delete-snapshots include while the snapshot is protected; delete the snapshot's unlocked policy via snapshot; delete the blob with x-ms-delete-snapshots include | 16 | pending |
 | B-50 | config | Bearer | Put Blob with x-ms-immutability-policy-until-date, x-ms-immutability-policy-mode unlocked, and x-ms-legal-hold true on a container with version-level immutability; read Get Blob Properties to verify the policy and hold headers; Put Blob with only x-ms-immutability-policy-until-date to observe the default mode; Put Blob with only x-ms-immutability-policy-mode locked to observe the refusal status and error code; Put Blob with a past x-ms-immutability-policy-until-date to observe the refusal and read the name to confirm no blob exists; Put Block List with the policy and legal-hold headers; Copy Blob with the policy and legal-hold headers; read Get Blob Properties on the copy destination; read Get Blob Properties on the copy source to verify it is unprotected; Put Blob From URL with x-ms-legal-hold true to observe whether Azure accepts, ignores, or refuses it; Append Block with x-ms-legal-hold true to observe the same; Put Page with x-ms-legal-hold true to observe the same; try Delete Blob on the protected blob while the legal hold is active; clear the legal hold; delete the unlocked policy; delete the now-unprotected blob | 16 | pending |
+| B-51 | flat + keys | Mixed | Put Blob with a create-only SAS on a new block blob; try Put Blob with the same create-only SAS on that existing blob and verify 403 AuthorizationPermissionMismatch; read the blob to confirm original bytes and ETag are unchanged; Snapshot Blob with the create-only SAS on the existing blob; try Put Block with the create-only SAS on the existing blob; try Put Block List with the create-only SAS on the existing blob; try Copy Blob with the create-only SAS onto the existing blob; try Put Blob From URL with the create-only SAS onto the existing blob; try Put Blob with a stored-access-policy create-only SAS onto the existing blob; overwrite the blob with a write SAS | 10 | pending |
 
 ### DFS and Blob/DFS
 
@@ -165,6 +166,7 @@ verifier to read the ACLs on unreachable entries. D-16 tracks
 | D-14 | hns | Bearer | Create a file with a future deadline; rename it; check the old name is gone; read the deadline on the new name through Blob HEAD; read the renamed file before the deadline; after the deadline check DFS visibility; check Blob visibility | 7 | pending |
 | D-15 | hns | Bearer | Set Access Control Recursive with `forceFlag=false` on a tree with an intermediate directory at mode `0600` and record the first denial; verify an unvisited sibling's ACL; repeat on an equivalent tree with `forceFlag=true` and record failed entries, diagnostics and continuation; verify a blocked child's ACL; verify a reachable sibling's ACL; recursively set an ACL that removes execute on the requested directory of a fresh tree; verify the child ACL from that same call; repeat with the requested directory now not searchable; check the child's ACL after the repeat | 9 | pending |
 | D-16 | hns | Bearer | `Set Path Expiry` on a file with RelativeToNow; read x-ms-expiry-time and x-ms-creation-time through DFS HEAD; read x-ms-expiry-time and x-ms-creation-time through DFS HEAD action=getStatus; list the filesystem with DFS List Paths to record expiryTime and creationTime on the expiring file, a plain file, and a directory; send PUT ?comp=expiry against an existing directory and record the status and error code; deny PUT ?comp=expiry for a non-role bearer caller with read-only ACL on the file; after granting file write ACL, set an Absolute expiry as that bearer caller; deny PUT ?comp=expiry for a write user-delegation SAS after revoking file write ACL; clear expiry with NeverExpire after restoring write ACL; verify x-ms-expiry-time is absent on DFS HEAD; list the filesystem with DFS List Paths to verify cleared expiryTime representation; after setting a short expiry and waiting past the deadline, verify DFS HEAD returns not found | 12 | pending |
+| D-17 | hns | Bearer | try Append Data on a missing top-level file path and verify 404 PathNotFound; HEAD that missing file path to confirm no file was created; try Append Data under a missing parent directory and verify 404 PathNotFound; HEAD that missing parent directory to confirm no directory was created; try Append Data on an existing directory and verify 409 ResourceTypeMismatch | 5 | pending |
 
 ### FileREST
 

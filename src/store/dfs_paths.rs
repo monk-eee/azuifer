@@ -360,7 +360,7 @@ impl Store {
             let created = match request.kind {
                 PathKind::Directory => create_directory(&tx, request, now)?,
                 PathKind::File => {
-                    let (created, discard) = create_file(&tx, mode, request, now, false)?;
+                    let (created, discard) = create_file(&tx, mode, request, now)?;
                     tx.commit().map_err(db_error)?;
                     for id in discard {
                         super::reclaim(mode, id);

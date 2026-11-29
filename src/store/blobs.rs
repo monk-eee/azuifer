@@ -22,6 +22,15 @@ use std::io::Read as _;
 /// The largest range for which Azure computes a checksum on the fly.
 const MAX_RANGE_CHECKSUM: u64 = 4 * 1024 * 1024;
 
+/// Enforces create-only SAS (`sp=c` without `w`): creating a new blob is allowed,
+/// overwriting an existing live blob is `403 AuthorizationPermissionMismatch` (ADR-0044).
+pub(super) fn check_overwrite(create_only: bool, old: Option<&BlobRow>) -> Result<()> {
+    if create_only && old.is_some() {
+        return Err(Error::PermissionMismatch);
+    }
+    Ok(())
+}
+
 /// Checks a write's lease and conditions against the current blob, if any.
 /// `exclusive` marks Put Blob and Put Block List, where `If-None-Match: *`
 /// on an existing blob is `BlobAlreadyExists` rather than a failed condition.
@@ -203,6 +212,7 @@ impl Store {
                 namespace::prepare_file(&tx, &key, now)?;
             }
             let old = blob(&tx, &key, now)?;
+            check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
             let mut discard = remove_staged(&tx, &key)?;

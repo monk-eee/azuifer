@@ -120,6 +120,15 @@ def lifecycle_flow(server):
     check("blob etag matches", blob_properties.etag == properties.etag)
 
     manual = fs.get_file_client("docs/manual.txt")
+    try:
+        manual.append_data(b"missing", offset=0, length=7)
+        check("append to missing path rejected", False)
+    except ResourceNotFoundError as error:
+        check(
+            "append to missing path rejected",
+            getattr(error, "error_code", None) == "PathNotFound",
+            getattr(error, "error_code", None),
+        )
     manual.create_file()
     manual.append_data(b"abc", offset=0, length=3)
     manual.append_data(b"def", offset=3, length=3)

@@ -63,6 +63,7 @@ pub(super) async fn execute(
                 mut options,
                 source: request,
             } = *copy;
+            options.create_only = !ctx.credentials.allows_overwrite();
             let resolved = resolve_source(app, ctx, &request).await?;
             let Some(Selector::Snapshot(snapshot)) = resolved.selector else {
                 return Err(Error::Ext(
