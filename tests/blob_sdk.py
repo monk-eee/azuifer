@@ -16,10 +16,12 @@ Azuifer serves when it is not configured otherwise.
 """
 
 import argparse
+import json
 import os
 import sys
 import time
 import traceback
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -101,8 +103,9 @@ def expect(error_type, code, call):
 
 
 class Context:
-    def __init__(self, blob_url, account, key, admin_clock):
+    def __init__(self, blob_url, account, key, admin_clock, admin_url):
         self.blob_url = blob_url.rstrip("/")
+        self.admin_url = admin_url.rstrip("/") if admin_url else None
         self.account = account
         self.key = key
         self.account_url = f"{self.blob_url}/{account}"
@@ -378,6 +381,53 @@ def service_properties(ctx):
     require(info["sku_name"] and info["account_kind"], f"account info {info}")
 
 
+@check("fault injection retry recovery")
+def fault_injection_retry(ctx):
+    if not ctx.admin_url:
+        return "skip"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"{ctx.admin_url}/status", timeout=5) as response:
+            status = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError):
+        return "skip"
+    if not status.get("fault_injection"):
+        return "skip"
+
+    def admin_json(method, path, payload=None):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        request = urllib.request.Request(
+            f"{ctx.admin_url}{path}", data=data, method=method, headers=headers
+        )
+        with opener.open(request, timeout=5) as response:
+            body = response.read()
+            return json.loads(body.decode("utf-8")) if body else None
+
+    target_path = f"/{ctx.account}/{ctx.container_name}/fault-retry.bin"
+    payload = b"retry-payload-" * 4096
+    try:
+        admin_json(
+            "POST",
+            "/_admin/faults",
+            {
+                "service": "blob",
+                "method": "PUT",
+                "path_prefix": target_path,
+                "remaining": 2,
+                "status": 503,
+                "retry_after_secs": 0,
+            },
+        )
+        blob = ctx.blob("fault-retry.bin")
+        blob.upload_blob(payload, overwrite=True)
+        require(blob.download_blob().readall() == payload, "retrying upload preserved payload")
+        remaining = admin_json("GET", "/_admin/faults")
+        require(remaining["rules"] == [], f"expected auto-expired fault rule, got {remaining}")
+    finally:
+        admin_json("DELETE", "/_admin/faults")
+
+
 @check("clean up")
 def cleanup(ctx):
     try:
@@ -390,11 +440,18 @@ def cleanup(ctx):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--blob-url", default="http://127.0.0.1:10000")
+    parser.add_argument("--admin-url", default="http://127.0.0.1:10005")
     parser.add_argument("--account", default=ACCOUNT)
     parser.add_argument("--no-test-clock", action="store_true", help="skip checks that need --test-clock")
     arguments = parser.parse_args()
     key = os.environ.get("AZUIFER_ACCOUNT_KEY", PUBLIC_DEV_KEY)
-    context = Context(arguments.blob_url, arguments.account, key, not arguments.no_test_clock)
+    context = Context(
+        arguments.blob_url,
+        arguments.account,
+        key,
+        not arguments.no_test_clock,
+        arguments.admin_url,
+    )
     for run in CHECKS:
         run(context)
     failed = [result for result in RESULTS if result[1] == "FAIL"]

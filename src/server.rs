@@ -8,6 +8,7 @@ use crate::{
     config::{Config, PERMIT_WAIT, Service},
     dfs,
     domain::{AccountName, Error, Result},
+    faults::{self, Faults},
     files, oauth, protocol, queue,
     respond::{self, error_response, set},
     store::Store,
@@ -92,6 +93,14 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
         } else {
             None
         };
+    let stop = CancellationToken::new();
+    let faults = if config.fault_injection {
+        let version = HeaderValue::from_str(config.api_version.as_str())
+            .context("invalid API version header for fault injection")?;
+        Some(Faults::new(clock.clone(), version, stop.clone()))
+    } else {
+        None
+    };
     let mut services = Vec::new();
     let mut bound = Vec::new();
     for service in Service::ALL {
@@ -143,6 +152,10 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
             Service::Table => table::router(config.clone(), address, clock.clone()).await?,
             Service::File => files::router(config.clone(), address, clock.clone()).await?,
         };
+        let router = match &faults {
+            Some(faults) => faults.attach(router, service),
+            None => router,
+        };
         let router = router.layer(axum::middleware::from_fn(crate::wire::drain_unread_body));
         let router = telemetry::instrument(router, &telemetry, service);
         tracing::info!(service = service.name(), %address, "listening");
@@ -164,7 +177,9 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     if config.test_clock {
         admin_router = admin_router.merge(clock::router(clock.clone()));
     }
-    let stop = CancellationToken::new();
+    if let Some(faults) = faults {
+        admin_router = admin_router.merge(faults::router(faults));
+    }
     tracing::info!(admin = %admin_address, "listening");
     println!("admin_url=http://{admin_address}");
     services.push((admin, admin_router, None));

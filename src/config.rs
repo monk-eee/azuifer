@@ -45,6 +45,9 @@ pub(crate) struct Options {
     max_assembled_blob_bytes: Option<u64>,
     #[arg(long, env = "AZUIFER_TEST_CLOCK", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     test_clock: Option<bool>,
+    /// Enable opt-in deterministic fault injection endpoints at `/_admin/faults` (loopback only).
+    #[arg(long, env = "AZUIFER_FAULT_INJECTION", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    fault_injection: Option<bool>,
     #[arg(long, env = "AZUIFER_UPLOAD_TIMEOUT_SECONDS", global = true)]
     upload_timeout_seconds: Option<u64>,
     #[arg(long, env = "AZUIFER_SKIP_API_VERSION_CHECK", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -147,6 +150,7 @@ struct FileConfig {
     max_block_bytes: Option<u64>,
     max_assembled_blob_bytes: Option<u64>,
     test_clock: Option<bool>,
+    fault_injection: Option<bool>,
     upload_timeout_seconds: Option<u64>,
     skip_api_version_check: Option<bool>,
     compatibility_mode: Option<crate::compat::Mode>,
@@ -196,6 +200,7 @@ pub(crate) struct Config {
     pub(crate) max_block_bytes: u64,
     pub(crate) max_assembled_blob_bytes: u64,
     pub(crate) test_clock: bool,
+    pub(crate) fault_injection: bool,
     pub(crate) upload_timeout: Duration,
     pub(crate) skip_api_version_check: bool,
     pub(crate) compat: crate::compat::Policy,
@@ -391,6 +396,14 @@ impl Config {
             !test_clock || binding.is_loopback(),
             "--test-clock requires loopback binding"
         );
+        let fault_injection = options
+            .fault_injection
+            .or(file.fault_injection)
+            .unwrap_or(false);
+        ensure!(
+            !fault_injection || binding.is_loopback(),
+            "--fault-injection requires loopback binding"
+        );
         let manifest: Manifest =
             serde_json::from_str(CONFORMANCE).context("invalid embedded protocol manifest")?;
         let api_version = ApiVersion::parse(&manifest.api_version)
@@ -409,6 +422,7 @@ impl Config {
             max_block_bytes,
             max_assembled_blob_bytes,
             test_clock,
+            fault_injection,
             upload_timeout: Duration::from_secs(upload_timeout),
             skip_api_version_check: options
                 .skip_api_version_check

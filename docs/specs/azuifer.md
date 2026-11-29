@@ -146,6 +146,8 @@ Strict protocol behavior is the default. A named compatibility mode may allow se
 
 Implemented surface ([ADR-0038](../adr.d/0038-named-compatibility-mode.md), extended to all five services in [ADR-0040](../adr.d/0040-strict-unknown-headers-across-all-services.md)): `--compatibility-mode strict|lenient` (`AZUIFER_COMPATIBILITY_MODE`, TOML `compatibility_mode`), with the precedence above and `strict` as the default. In `strict` mode, all five services (Blob, DFS, Queue, Table, and Files) reject unknown query parameters and unknown `x-ms-*`, conditional, range, checksum, or content headers with `501 NotImplemented`. `lenient` ignores only names on an explicit list: a short built-in one (the browser SDK header `x-ms-useragent`) and the names the operator adds with `--compatibility-allow`. Each name ignored is logged once as a warning with the service, request ID, and name, never a value, and the redactor masks a listed query parameter's value in request spans. Names that carry protocol meaning across any of the five services cannot be listed: authentication and SAS, encryption, checksums, conditional headers, leases, immutability and legal holds, copy sources, every parameter the protocol defines, and recognized unsupported operations stay rejected, and startup fails when a list names one. `GET /status`, `azuifer status`, and `azuifer conformance export` report the mode and the names it ignores. `--skip-api-version-check` is independent.
 
+Opt-in fault injection ([ADR-0042](../adr.d/0042-opt-in-admin-fault-injection.md)): `--fault-injection` (`AZUIFER_FAULT_INJECTION`, TOML `fault_injection`, default `false`, loopback binding required) enables `/_admin/faults` on the admin listener (`POST`, `GET`, `DELETE`, `DELETE /{id}`) and one shared middleware across all five storage listeners for deterministic `503`/`429`/`500`/custom Azure XML or JSON error injection, `Retry-After` headers, hit-count auto-expiry (`remaining`), and bounded latency (`delay_ms <= 30_000`, at most `64` active rules). `GET /status` reports `fault_injection`. When disabled, `/_admin/faults` returns `404` and request paths pay zero overhead.
+
 ## 11. Observability
 
 Use OpenTelemetry for traces of requests, authentication, metadata transactions, content operations, and copy. Collect metrics for rate, latency, statuses, bytes, queue depth, active leases, SQLite contention, garbage collection, and backend failures. Emit structured logs with request IDs and trace correlation.
@@ -236,7 +238,7 @@ Keep the roadmap, issues, material design proposals, ADRs, and conformance data 
 | 4. Queue and Table | Common Queue flows and persisted timing and receipts; Table entities, queries, ETags, partition batches, and SDK/CLI matrices |
 | 5. Breadth and hardening | Page/append blobs, versions, snapshots, tags and copy variants, more API versions, OAuth validation, crash/corruption and upgrade tests, fuzzing, and signed platform releases |
 
-Post-v1 possibilities: SMB 3.1.1, NFS 4.1, additional storage backends, fault-injection scenarios, distributed test topologies, Storage Explorer integration, and IDE extensions.
+Post-v1 possibilities: SMB 3.1.1, NFS 4.1, additional storage backends, distributed test topologies, Storage Explorer integration, and IDE extensions. (Opt-in deterministic fault injection via `--fault-injection` and `/_admin/faults` is implemented in [ADR-0042](../adr.d/0042-opt-in-admin-fault-injection.md).)
 
 ## 19. v1 release criteria
 
