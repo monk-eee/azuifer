@@ -59,6 +59,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0053: `List Containers` `include=system` and `List Blobs` `include=deletedwithversions`](0053-blob-list-include-system-and-deletedwithversions.md) | Proposed |
 | [ADR-0054: Enforce Blob immutability across every mutating DFS operation](0054-enforce-worm-immutability-across-dfs.md) | Proposed |
 | [ADR-0055: Blob Permanent Delete (`DELETE ?deletetype=permanent`)](0055-blob-permanent-delete.md) | Proposed |
+| [ADR-0056: Extend Query Blob Contents SQL with verified Query Acceleration expressions](0056-query-blob-contents-sql-extensions.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

@@ -456,7 +456,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "A SQL subset (SELECT, WHERE, LIMIT, comparisons, LIKE, IN, BETWEEN, CAST, a few string functions, and COUNT/SUM/AVG/MIN/MAX without GROUP BY) over delimited text and JSON lines, answered as an Avro stream. Small bearer CSV/JSON queries, empty results, projection conversion errors, invalid SQL and malformed XML are covered by Azure cassettes at the baseline. The whole blob is read into memory, and other SQL, serialization, progress cadence and runtime error cases remain unverified. Arrow and Parquet answer NotImplemented."
+      "notes": "A SQL subset (SELECT, WHERE, LIMIT, comparisons, LIKE ... ESCAPE, IN, BETWEEN, IS [NOT] NULL, IS [NOT] MISSING, searched/simple CASE, CAST including TIMESTAMP, string functions including TRIM(... FROM ...) and SUBSTRING(... FROM ... FOR ...), date functions UTCNOW/TO_TIMESTAMP/EXTRACT/DATE_ADD/DATE_DIFF/TO_STRING, and COUNT/SUM/AVG/MIN/MAX without GROUP BY) over delimited text and JSON lines, answered as an Avro stream (ADR-0027, ADR-0056). Small bearer CSV/JSON queries, empty results, projection conversion errors, invalid SQL and malformed XML are covered by Azure cassettes at the baseline. The whole blob is read into memory, and the extended SQL expressions, serialization, progress cadence and runtime error cases remain unverified (pending B-57). Arrow and Parquet answer NotImplemented."
     },
     {
       "name": "Rename Container",
@@ -692,7 +692,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 34,
-    "target_exchanges": 590,
+    "target_exchanges": 596,
     "recorded_exchanges": 187,
     "matched_exchanges": 187,
     "matched_operation_auth": {
