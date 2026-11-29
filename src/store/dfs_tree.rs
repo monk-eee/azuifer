@@ -6,7 +6,6 @@
 
 use super::{
     Mode, Store, blob, container, db_error,
-    dfs_data::drop_staged,
     dfs_paths::{PathError, PathResult, located, touch_path},
     namespace, remove_staged, snapshots, sqlite_int,
 };
@@ -22,13 +21,14 @@ use uuid::Uuid;
 
 /// The tables that key rows by container path. Child tables of `blobs` and `blob_history`
 /// either cascade the rename or are rewritten with the foreign keys deferred.
-const PATH_TABLES: [&str; 7] = [
+const PATH_TABLES: [&str; 8] = [
     "blobs",
     "directories",
     "staged_blocks",
     "committed_blocks",
     "blob_history",
     "history_blocks",
+    "history_ranges",
     "blob_tags",
 ];
 
@@ -161,7 +161,6 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
     match &existing {
         Some(target) if target.kind != found.kind => return Err(PathError::RenameTypeMismatch),
         Some(target) if target.kind == PathKind::File => {
-            released.extend(drop_staged(&tx, mode, &destination)?);
             let guard = Guard {
                 lease: destination_guard.lease,
                 ..Guard::default()
@@ -256,7 +255,6 @@ fn delete_tree(
     let mut released: Vec<Uuid> = Vec::new();
     let mut remaining = false;
     if found.kind == PathKind::File {
-        released.extend(drop_staged(&tx, mode, key)?);
         snapshots::delete_current(
             &tx,
             mode,
@@ -314,9 +312,8 @@ fn delete_tree(
                     ],
                 )
                 .map_err(db_error)?;
-                released.extend(remove_staged(&tx, &child)?);
+                released.extend(remove_staged(&tx, mode, &child)?);
             } else {
-                released.extend(drop_staged(&tx, mode, &child)?);
                 snapshots::delete_current(
                     &tx,
                     mode,

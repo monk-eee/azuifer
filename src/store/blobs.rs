@@ -215,7 +215,7 @@ impl Store {
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
-            let mut discard = remove_staged(&tx, &key)?;
+            let mut discard = remove_staged(&tx, mode, &key)?;
             // A snapshot or version keeps the old ranges, so retire them only after it archived.
             let version = snapshots::begin_write(
                 &tx,

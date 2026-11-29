@@ -392,17 +392,19 @@ fn blob_params(key: &BlobKey) -> [&str; 3] {
     ]
 }
 
-fn remove_staged(db: &Connection, key: &BlobKey) -> Result<Vec<Uuid>> {
+fn remove_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid>> {
     let mut query = db
         .prepare(
             "DELETE FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3 RETURNING id",
         )
         .map_err(db_error)?;
-    query
+    let mut dropped: Vec<Uuid> = query
         .query_map(blob_params(key), |row| row.get(0))
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
-        .map_err(db_error)
+        .map_err(db_error)?;
+    dropped.extend(dfs_data::drop_staged(db, mode, key)?);
+    Ok(dropped)
 }
 
 fn check_memory_quota(db: &Connection, mode: &Mode, removed: u64, added: u64) -> Result<()> {

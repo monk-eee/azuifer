@@ -165,7 +165,7 @@ impl Store {
             let entity = save_blob(&tx, mode, &key, &options, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
-            let discard = remove_staged(&tx, &key)?;
+            let discard = remove_staged(&tx, mode, &key)?;
             {
                 let [account, container, name] = blob_params(&key);
                 let mut insert = tx
