@@ -160,6 +160,16 @@ def sdk_flows(server):
     check("name prefix", [i["name"] for i in nested.list_directories_and_files(name_starts_with="sp")]
           == ["sparse.bin"])
 
+    xml_dir = share.create_directory("xml\ufffedir")
+    xml_name = "bad\uffffname.txt"
+    xml_dir.get_file_client(xml_name).create_file(0)
+    xml_dir.get_file_client("plain.txt").create_file(0)
+    xml_entries = sorted(i["name"] for i in xml_dir.list_directories_and_files())
+    check("list decodes U+FFFE/U+FFFF XML-encoded names", xml_entries == [xml_name, "plain.txt"], xml_entries)
+    xml_dir.delete_file(xml_name)
+    xml_dir.delete_file("plain.txt")
+    xml_dir.delete_directory()
+
     snapshot = share.create_snapshot()
     sparse.upload_range(b"HELLO", offset=512, length=5)
     snap_file = ShareFileClient.from_connection_string(

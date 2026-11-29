@@ -5,7 +5,7 @@ use super::{
     lease::{self, Lease},
     model::{self, AccessPolicy, NfsProps, NodeInfo, Protocol, ShareInfo},
     store::{Listing, ShareRef},
-    time,
+    time, xml,
 };
 use crate::wire::{Xml, xml_error};
 use axum::{
@@ -321,7 +321,13 @@ pub(super) fn list_entries(view: &ListEntriesView<'_>, listing: &Listing) -> Res
     if let Some(snapshot) = &snapshot {
         attributes.push(("ShareSnapshot", snapshot.clone()));
     }
-    attributes.push(("DirectoryPath", view.directory.to_owned()));
+    match xml::encode_xml_value(view.directory, true) {
+        Some(encoded) => {
+            attributes.push(("DirectoryPath", encoded));
+            attributes.push(("Encoded", "true".to_owned()));
+        }
+        None => attributes.push(("DirectoryPath", view.directory.to_owned())),
+    }
     let attributes: Vec<(&str, &str)> = attributes
         .iter()
         .map(|(name, value)| (*name, value.as_str()))
@@ -331,7 +337,10 @@ pub(super) fn list_entries(view: &ListEntriesView<'_>, listing: &Listing) -> Res
         xml.element("Marker", marker);
     }
     if let Some(prefix) = view.prefix {
-        xml.element("Prefix", prefix);
+        match xml::encode_xml_value(prefix, false) {
+            Some(encoded) => xml.element_with("Prefix", &[("Encoded", "true")], &encoded),
+            None => xml.element("Prefix", prefix),
+        }
     }
     if let Some(limit) = view.limit {
         xml.element("MaxResults", &limit.to_string());
@@ -343,7 +352,10 @@ pub(super) fn list_entries(view: &ListEntriesView<'_>, listing: &Listing) -> Res
         let tag = if node.directory { "Directory" } else { "File" };
         xml.open(tag);
         xml.element("FileId", &node.file_id.to_string());
-        xml.element("Name", &node.name);
+        match xml::encode_xml_value(&node.name, false) {
+            Some(encoded) => xml.element_with("Name", &[("Encoded", "true")], &encoded),
+            None => xml.element("Name", &node.name),
+        }
         if node.nfs.is_some() {
             // An NFS share lists only the id, the name and a file's length.
             if !node.directory {

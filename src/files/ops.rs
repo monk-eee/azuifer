@@ -45,6 +45,8 @@ pub(super) struct Context<'a> {
     pub(super) query: Query,
     pub(super) headers: Headers<'a>,
     pub(super) overrides: Overrides,
+    /// Whether the destination request itself was authorized with a SAS token.
+    pub(super) is_sas: bool,
 }
 
 impl Context<'_> {

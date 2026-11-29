@@ -48,6 +48,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0042: Opt-in deterministic fault injection on the admin listener](0042-opt-in-admin-fault-injection.md) | Proposed |
 | [ADR-0043: Configure hierarchical namespace, versioning and services per account](0043-per-account-toml-configuration.md) | Proposed |
 | [ADR-0044: Enforce Blob create-only SAS non-overwrite and DFS Append Data path existence](0044-blob-create-only-sas-and-dfs-append-existence.md) | Proposed |
+| [ADR-0046: Enforce FileREST share-snapshot copy guards and XML 1.0 name encoding](0046-files-snapshot-copy-and-xml-name-encoding.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

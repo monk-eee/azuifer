@@ -8,10 +8,10 @@ The target is the five Azure Storage REST services, using the operations and aut
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 319 | 244 | 563 |
 | DFS | 19 | 112 | 0 | 134 | 91 | 225 |
-| FileREST | 44 | 197 | 0 | 182 | 153 | 335 |
+| FileREST | 44 | 197 | 0 | 196 | 153 | 349 |
 | Queue | 17 | 72 | 0 | 49 | 52 | 101 |
 | Table | 19 | 72 | 1 | 65 | 52 | 117 |
-| **Total** | **154** | **756** | **2** | **749** | **592** | **1,341** |
+| **Total** | **154** | **756** | **2** | **763** | **592** | **1,355** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,341-exchange**
+target can record, not Azuifer's advertised scope or the full **1,355-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -215,6 +215,8 @@ from the baseline.
 | F-27 | files + keys (SMB) | SharedKey | Create File with a binary permission header at `2025-01-05`; read the stored permission key; Set File Properties with a different binary permission; read the new key; Create Directory with a binary permission; read the stored key; Set Directory Properties with a different binary permission; read the new key; try a valid binary header at the 8 KiB base64 boundary; try one above the boundary; send SDDL with the binary format header at `2024-11-04`; read that permission back | 12 | pending |
 | F-28 | files + keys + copy | SharedKey | Put Range From URL with a matching source CRC64; Put Range From URL with a wrong source CRC64; verify the destination range is unchanged; Put Range From URL with a matching source-if-match CRC64; Put Range From URL with a source-if-match CRC64 that differs; Put Range From URL with a source-if-none-match CRC64 equal to the source; Put Range From URL with x-ms-source-content-md5 | 7 | pending |
 | F-29 | files + keys + copy | SharedKey | Copy File from a file of a second approved account with a read SAS of that account; read copied bytes; Copy File from the second account without a SAS; Copy File from the second account with a SAS signed by the destination account; Put Range From URL from the second account with a read SAS; Copy File from a share snapshot of the second account | 6 | pending |
+| F-30 | files + keys + copy | Mixed | try Copy File from a share snapshot into a different share of the same account and verify 400 SnapshotAcrossSharesNotSupported; try Put Range From URL from a share snapshot into a different share of the same account; try Copy File from a same-share snapshot with a source SAS and a SharedKey destination and verify 400 FileSnapshotSourceSignedAccessNotSupported; try Put Range From URL from a same-share snapshot with a source SAS and a SharedKey destination; try Copy File from a same-share snapshot with no source SAS and a SAS destination and verify 400 FileSnapshotSourceSignedAccessNotSupported; try Put Range From URL from a same-share snapshot with no source SAS and a SAS destination; Copy File from a same-share snapshot with both source and destination using SAS; read the copied file to confirm snapshot bytes | 8 | pending |
+| F-31 | files + keys | SharedKey | Create Directory with U+FFFE in its name; Create File with U+FFFF in its name inside that directory; Create File with a plain ASCII name in the same directory; List Directories and Files on the share root to verify Encoded="true" only on the U+FFFE directory Name; List Directories and Files inside the U+FFFE directory with a U+FFFF prefix to verify Encoded="true" on EnumerationResults DirectoryPath, Prefix, and the U+FFFF file Name; List Directories and Files inside the U+FFFE directory without prefix to verify the plain sibling Name omits Encoded | 6 | pending |
 
 ### Queue
 

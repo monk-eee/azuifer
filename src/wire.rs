@@ -189,6 +189,21 @@ impl Xml {
         self.close(tag);
     }
 
+    pub(crate) fn element_with(&mut self, tag: &str, attributes: &[(&str, &str)], value: &str) {
+        self.0.push('<');
+        self.0.push_str(tag);
+        for (key, attr_value) in attributes {
+            self.0.push(' ');
+            self.0.push_str(key);
+            self.0.push_str("=\"");
+            self.text(attr_value);
+            self.0.push('"');
+        }
+        self.0.push('>');
+        self.text(value);
+        self.close(tag);
+    }
+
     pub(crate) fn finish(mut self, root: &str, status: StatusCode) -> Response {
         self.close(root);
         let mut response = Response::new(Body::from(self.0));

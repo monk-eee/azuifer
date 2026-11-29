@@ -8,6 +8,8 @@
 
 mod content;
 #[cfg(test)]
+mod edge_tests;
+#[cfg(test)]
 mod model;
 mod nodes;
 mod probe;
