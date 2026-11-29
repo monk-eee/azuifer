@@ -40,6 +40,8 @@ Pin a per-service API baseline in a versioned support manifest. Known `x-ms-vers
 
 One process can host multiple accounts. Each account can configure its name, one or two Shared Keys, enabled services, HNS, versioning and other account features, authentication modes, quotas, persistence backend, and optional fault profile. Account configuration or environment variables can supply credentials; rotating a key does not discard stored data.
 
+Implemented surface ([ADR-0043](../adr.d/0043-per-account-toml-configuration.md)): a `[[accounts]]` entry takes `name`, one or two `keys`, and optionally `hns`, `versioning` and `services`. `hns` and `versioning` join `--hns-accounts` and `--versioning-accounts`; `services` limits the account to a subset of the running services, and a service not enabled for an account answers as an unknown account. Rotate a key with `[k1]`, then `[k1, k2]`, then `[k2]`; stored data is unaffected. `GET /status` and `azuifer status` list each account's name, namespace, versioning and enabled services, never a key.
+
 A built-in local development account should support `UseDevelopmentStorage=true` for Blob, Queue, and Table. Use explicit DFS and FileREST endpoints when a client cannot derive them.
 
 ### Blob

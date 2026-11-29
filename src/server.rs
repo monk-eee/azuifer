@@ -1,5 +1,5 @@
 use crate::{
-    address,
+    account_guard, address,
     blob_auth::{self, Authorization},
     blob_cors,
     blob_exec::{self, Context},
@@ -156,6 +156,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
             Some(faults) => faults.attach(router, service),
             None => router,
         };
+        let router = account_guard::attach(&config, router, service);
         let router = router.layer(axum::middleware::from_fn(crate::wire::drain_unread_body));
         let router = telemetry::instrument(router, &telemetry, service);
         tracing::info!(service = service.name(), %address, "listening");

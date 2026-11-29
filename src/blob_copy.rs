@@ -7,7 +7,7 @@ use crate::{
     blob_auth::{self, Authorization, Credentials, Target},
     blob_sas::{Connection, Need, Public, Resource, Token},
     blob_snapshot::{self, Selector},
-    config::Config,
+    config::{Config, Service},
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Error, Result},
     oauth,
     protocol::parse_query,
@@ -180,6 +180,7 @@ pub(crate) async fn authorize_source(
     let keys = config
         .accounts
         .get(account)
+        .filter(|_| config.serves(Service::Blob, account))
         .ok_or(Error::CopySourceDenied)?;
     let target = Target::Blob(source.key.clone());
     let credentials = match (bearer, &source.sas) {

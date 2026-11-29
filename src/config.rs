@@ -125,14 +125,23 @@ impl Service {
     }
 
     fn parse_list(value: &str) -> Result<BTreeSet<Self>> {
+        Self::parse_names(value.split(',').map(str::trim))
+    }
+
+    /// A non-empty set of known service names, each named once.
+    fn parse_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<BTreeSet<Self>> {
         let mut services = BTreeSet::new();
-        for name in value.split(',').map(str::trim) {
+        for name in names {
             let service = Self::ALL
                 .into_iter()
                 .find(|service| service.name() == name)
                 .with_context(|| format!("unknown service `{name}`"))?;
             ensure!(services.insert(service), "duplicate service `{name}`");
         }
+        ensure!(
+            !services.is_empty(),
+            "services must name at least one service"
+        );
         Ok(services)
     }
 }
@@ -174,11 +183,39 @@ struct FileConfig {
     accounts: Vec<AccountConfig>,
 }
 
+/// One `[[accounts]]` entry (ADR-0043). `hns` and `versioning` join the lists given by
+/// `hns_accounts` and `versioning_accounts`; `services` limits the account to a subset of the
+/// services the process runs.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AccountConfig {
     name: String,
     keys: Vec<String>,
+    #[serde(default)]
+    hns: bool,
+    #[serde(default)]
+    versioning: bool,
+    services: Option<Vec<String>>,
+}
+
+impl AccountConfig {
+    fn new(name: String, keys: Vec<String>) -> Self {
+        Self {
+            name,
+            keys,
+            hns: false,
+            versioning: false,
+            services: None,
+        }
+    }
+}
+
+/// The accounts the configuration defines and what each one enables.
+struct Accounts {
+    keys: HashMap<AccountName, Vec<Vec<u8>>>,
+    hns: HashSet<AccountName>,
+    versioning: HashSet<AccountName>,
+    services: HashMap<AccountName, BTreeSet<Service>>,
 }
 
 #[derive(Deserialize)]
@@ -205,6 +242,8 @@ pub(crate) struct Config {
     pub(crate) skip_api_version_check: bool,
     pub(crate) compat: crate::compat::Policy,
     pub(crate) accounts: HashMap<AccountName, Vec<Vec<u8>>>,
+    /// The services an account is limited to; an account not listed has all of them.
+    pub(crate) account_services: HashMap<AccountName, BTreeSet<Service>>,
     pub(crate) hns_accounts: HashSet<AccountName>,
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
@@ -227,6 +266,28 @@ fn read_file(path: Option<&PathBuf>) -> Result<FileConfig> {
             error.span().map_or(0, |span| span.start)
         )
     })
+}
+
+impl Config {
+    /// Whether `service` answers requests for `account`. An account is limited only by an
+    /// explicit `services` list, so every configured account is served by every running
+    /// service otherwise.
+    pub(crate) fn serves(&self, service: Service, account: &AccountName) -> bool {
+        self.account_services
+            .get(account)
+            .is_none_or(|services| services.contains(&service))
+    }
+
+    /// The services that really answer for `account`: its list, or all of the process's,
+    /// limited to those running, and Data Lake only where the namespace is enabled.
+    pub(crate) fn account_capabilities(&self, account: &AccountName) -> Vec<Service> {
+        Service::ALL
+            .into_iter()
+            .filter(|service| self.services.contains(service))
+            .filter(|service| self.serves(*service, account))
+            .filter(|service| *service != Service::Dfs || self.hns_accounts.contains(account))
+            .collect()
+    }
 }
 
 impl Options {
@@ -353,7 +414,12 @@ impl Config {
             "upload-timeout-seconds must be between 1 and 600"
         );
 
-        let accounts = load_accounts(file.accounts, binding.is_loopback())?;
+        let Accounts {
+            keys: accounts,
+            hns: account_hns,
+            versioning: account_versioning,
+            services: account_services,
+        } = load_accounts(file.accounts, binding.is_loopback())?;
         let mut hns_accounts = HashSet::new();
         if let Some(value) = options.hns_accounts.or(file.hns_accounts)
             && !value.is_empty()
@@ -371,11 +437,14 @@ impl Config {
                 );
             }
         }
-        let versioning_accounts = account_list(
+        hns_accounts.extend(account_hns);
+        let mut versioning_accounts = account_list(
             options.versioning_accounts.or(file.versioning_accounts),
             &accounts,
             "versioning-accounts",
         )?;
+        versioning_accounts.extend(account_versioning);
+        check_service_limits(&account_services, &hns_accounts)?;
         let external_copy_sources = crate::blob_external::Allowlist::parse(
             &options
                 .allow_external_copy_sources
@@ -436,6 +505,7 @@ impl Config {
                     .or(file.compatibility_allow.as_deref()),
             )?,
             accounts,
+            account_services,
             hns_accounts,
             versioning_accounts,
             share_retention_days,
@@ -486,18 +556,15 @@ fn account_list(
     Ok(selected)
 }
 
-fn load_accounts(
-    mut entries: Vec<AccountConfig>,
-    loopback: bool,
-) -> Result<HashMap<AccountName, Vec<Vec<u8>>>> {
+fn load_accounts(mut entries: Vec<AccountConfig>, loopback: bool) -> Result<Accounts> {
     let env_name = env_value("AZUIFER_ACCOUNT_NAME")?;
     if let Some(key) = env_value("AZUIFER_ACCOUNT_KEY")? {
         let name = env_name.unwrap_or_else(|| DEV_ACCOUNT.into());
-        entries.retain(|entry| entry.name != name);
-        entries.push(AccountConfig {
-            name,
-            keys: vec![key],
-        });
+        // The environment supplies the credential only; the file keeps the account's settings.
+        match entries.iter_mut().find(|entry| entry.name == name) {
+            Some(entry) => entry.keys = vec![key],
+            None => entries.push(AccountConfig::new(name, vec![key])),
+        }
     } else {
         ensure!(
             env_name.is_none(),
@@ -505,12 +572,37 @@ fn load_accounts(
         );
     }
     if entries.is_empty() {
-        entries.push(AccountConfig {
-            name: DEV_ACCOUNT.into(),
-            keys: vec![PUBLIC_DEV_KEY.into()],
-        });
+        entries.push(AccountConfig::new(
+            DEV_ACCOUNT.into(),
+            vec![PUBLIC_DEV_KEY.into()],
+        ));
     }
-    let mut result = HashMap::new();
+    build_accounts(entries, loopback)
+}
+
+/// Data Lake runs on the hierarchical namespace, so an account cannot be limited to it
+/// without having one.
+fn check_service_limits(
+    limits: &HashMap<AccountName, BTreeSet<Service>>,
+    hns: &HashSet<AccountName>,
+) -> Result<()> {
+    for (account, services) in limits {
+        ensure!(
+            !services.contains(&Service::Dfs) || hns.contains(account),
+            "account `{}` lists the dfs service but has no hierarchical namespace; set hns = true",
+            account.as_str()
+        );
+    }
+    Ok(())
+}
+
+fn build_accounts(entries: Vec<AccountConfig>, loopback: bool) -> Result<Accounts> {
+    let mut result = Accounts {
+        keys: HashMap::new(),
+        hns: HashSet::new(),
+        versioning: HashSet::new(),
+        services: HashMap::new(),
+    };
     for entry in entries {
         let name =
             AccountName::parse(&entry.name).map_err(|_| anyhow::anyhow!("invalid account name"))?;
@@ -536,8 +628,19 @@ fn load_accounts(
                 Ok(key)
             })
             .collect::<Result<Vec<_>>>()?;
+        if let Some(names) = &entry.services {
+            let services = Service::parse_names(names.iter().map(String::as_str))
+                .with_context(|| format!("invalid services for account `{}`", name.as_str()))?;
+            result.services.insert(name.clone(), services);
+        }
+        if entry.hns {
+            result.hns.insert(name.clone());
+        }
+        if entry.versioning {
+            result.versioning.insert(name.clone());
+        }
         ensure!(
-            result.insert(name, keys).is_none(),
+            result.keys.insert(name, keys).is_none(),
             "duplicate account in configuration"
         );
     }
@@ -549,5 +652,131 @@ fn env_value(name: &str) -> Result<Option<String>> {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => bail!("{name} must be UTF-8"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(byte: u8) -> String {
+        STANDARD.encode([byte; 32])
+    }
+
+    fn accounts(toml: &str) -> Result<Accounts> {
+        let file: FileConfig = toml::from_str(toml).unwrap();
+        build_accounts(file.accounts, true)
+    }
+
+    fn name(text: &str) -> AccountName {
+        AccountName::parse(text).unwrap()
+    }
+
+    #[test]
+    fn an_account_with_only_a_name_and_keys_keeps_every_default() {
+        let parsed = accounts(&format!(
+            "[[accounts]]\nname = \"plain\"\nkeys = [\"{}\"]\n",
+            key(1)
+        ))
+        .unwrap();
+        assert!(parsed.keys.contains_key(&name("plain")));
+        assert!(parsed.hns.is_empty() && parsed.versioning.is_empty());
+        assert!(parsed.services.is_empty(), "no limit unless one is listed");
+    }
+
+    #[test]
+    fn each_account_carries_its_own_namespace_versioning_and_services() {
+        let parsed = accounts(&format!(
+            "[[accounts]]\nname = \"lake\"\nkeys = [\"{0}\"]\nhns = true\nversioning = true\n\
+             services = [\"dfs\", \"blob\"]\n\
+             [[accounts]]\nname = \"queues\"\nkeys = [\"{0}\", \"{1}\"]\nservices = [\"queue\", \"table\"]\n\
+             [[accounts]]\nname = \"off\"\nkeys = [\"{0}\"]\nhns = false\n",
+            key(1),
+            key(2)
+        ))
+        .unwrap();
+        assert_eq!(parsed.keys.len(), 3);
+        assert_eq!(parsed.keys[&name("queues")].len(), 2);
+        assert!(parsed.hns == HashSet::from([name("lake")]));
+        assert!(parsed.versioning == HashSet::from([name("lake")]));
+        assert_eq!(
+            parsed.services[&name("lake")],
+            BTreeSet::from([Service::Blob, Service::Dfs])
+        );
+        assert_eq!(
+            parsed.services[&name("queues")],
+            BTreeSet::from([Service::Queue, Service::Table])
+        );
+        assert!(!parsed.services.contains_key(&name("off")));
+    }
+
+    #[test]
+    fn a_bad_services_list_is_refused_with_the_account_it_belongs_to() {
+        let refused = |services: &str| {
+            let toml = format!(
+                "[[accounts]]\nname = \"acct\"\nkeys = [\"{}\"]\nservices = {services}\n",
+                key(1)
+            );
+            format!("{:#}", accounts(&toml).err().expect("refused"))
+        };
+        assert!(refused("[]").contains("at least one service"));
+        assert!(refused("[\"blob\", \"blob\"]").contains("duplicate service `blob`"));
+        let unknown = refused("[\"blob\", \"smtp\"]");
+        assert!(unknown.contains("unknown service `smtp`"), "{unknown}");
+        assert!(unknown.contains("account `acct`"), "{unknown}");
+    }
+
+    #[test]
+    fn unknown_fields_and_wrong_types_are_refused_not_ignored() {
+        let toml = |extra: &str| {
+            format!(
+                "[[accounts]]\nname = \"acct\"\nkeys = [\"{}\"]\n{extra}\n",
+                key(1)
+            )
+        };
+        for bad in [
+            "hnss = true",
+            "hns = \"yes\"",
+            "versioning = 1",
+            "services = \"blob\"",
+        ] {
+            assert!(
+                toml::from_str::<FileConfig>(&toml(bad)).is_err(),
+                "`{bad}` must not parse"
+            );
+        }
+    }
+
+    #[test]
+    fn accounts_are_unique_and_their_keys_valid() {
+        let entry =
+            |name: &str, keys: &str| format!("[[accounts]]\nname = \"{name}\"\nkeys = {keys}\n");
+        let one = format!("[\"{}\"]", key(1));
+        let duplicate = format!("{}{}", entry("same", &one), entry("same", &one));
+        assert!(format!("{:#}", accounts(&duplicate).err().unwrap()).contains("duplicate account"));
+        let three = format!("[\"{0}\", \"{0}\", \"{0}\"]", key(1));
+        assert!(accounts(&entry("many", &three)).is_err(), "one or two keys");
+        assert!(accounts(&entry("none", "[]")).is_err());
+        assert!(
+            accounts(&entry(
+                "short",
+                &format!("[\"{}\"]", STANDARD.encode([1u8; 8]))
+            ))
+            .is_err()
+        );
+        assert!(accounts(&entry("bad", "[\"not base64!\"]")).is_err());
+        assert!(
+            accounts(&entry("Upper_Case", &one)).is_err(),
+            "invalid account name"
+        );
+    }
+
+    #[test]
+    fn data_lake_needs_a_namespace() {
+        let limits = HashMap::from([(name("lake"), BTreeSet::from([Service::Dfs]))]);
+        assert!(check_service_limits(&limits, &HashSet::new()).is_err());
+        assert!(check_service_limits(&limits, &HashSet::from([name("lake")])).is_ok());
+        let blob_only = HashMap::from([(name("lake"), BTreeSet::from([Service::Blob]))]);
+        assert!(check_service_limits(&blob_only, &HashSet::new()).is_ok());
     }
 }
