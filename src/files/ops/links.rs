@@ -6,12 +6,8 @@ use crate::files::{
     model::Posix,
     response::{self, set},
 };
+use crate::versions::Feature;
 use axum::{http::StatusCode, response::Response};
-
-/// First versions of the NFS link operations: hard links with NFS over REST, symbolic links
-/// two versions later.
-const HARD_LINK_VERSION: &str = "2025-05-05";
-const SYMBOLIC_LINK_VERSION: &str = "2025-07-05";
 
 /// A share snapshot is read-only; the link operations that write refuse one.
 fn refuse_snapshot(ctx: &Context<'_>) -> Result<()> {
@@ -22,7 +18,7 @@ fn refuse_snapshot(ctx: &Context<'_>) -> Result<()> {
 }
 
 pub(super) async fn create_hard_link(ctx: &Context<'_>) -> Result<Response> {
-    ctx.require_version(HARD_LINK_VERSION)?;
+    ctx.require_feature(Feature::NfsHardLinks)?;
     refuse_snapshot(ctx)?;
     match ctx.headers.required("x-ms-type")? {
         value if value.eq_ignore_ascii_case("file") => {}
@@ -40,7 +36,7 @@ pub(super) async fn create_hard_link(ctx: &Context<'_>) -> Result<Response> {
 }
 
 pub(super) async fn create_symbolic_link(ctx: &Context<'_>) -> Result<Response> {
-    ctx.require_version(SYMBOLIC_LINK_VERSION)?;
+    ctx.require_feature(Feature::NfsSymlinks)?;
     refuse_snapshot(ctx)?;
     let text = ctx.headers.required("x-ms-link-text")?.to_owned();
     let mut smb = ctx.headers.smb(true, &ctx.version)?;
@@ -65,7 +61,7 @@ pub(super) async fn create_symbolic_link(ctx: &Context<'_>) -> Result<Response> 
 }
 
 pub(super) async fn read_symbolic_link(ctx: &Context<'_>) -> Result<Response> {
-    ctx.require_version(SYMBOLIC_LINK_VERSION)?;
+    ctx.require_feature(Feature::NfsSymlinks)?;
     let node = ctx
         .app
         .store

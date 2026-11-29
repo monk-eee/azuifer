@@ -25,7 +25,7 @@
   - Refusals keep each service's existing answer: `400 InvalidHeaderValue`, and `UnsupportedRestVersion` on Data Lake.
 - **Reported version.** `reports` is `baseline` for Blob, Data Lake, Queue and Files, which stamp their baseline, and `requested` for Table, which stamps the requested version when it is at or below the baseline and the baseline otherwise. This records today's behavior; it does not change it. Only Table reads the field to decide the stamp, so loading refuses `requested` for any other service rather than let the data say something the code does not do.
 - **One warning.** Serving a newer version logs one structured warning per service and version, with `service`, `requested_api_version` and `effective_api_version`, never a credential. At most 64 pairs are remembered, so a client that invents versions cannot grow the set or the log. The three per-request `info` lines are removed.
-- **Feature gates read the manifest.** `versions::feature_enabled` answers "is this request's version at or above the start of this feature". The Files permission-format header now uses it.
+- **Feature gates read the manifest.** `versions::feature_enabled` answers "is this request's version at or above the start of this feature". Every Files gate uses it: the permission format on Create and Get Permission, the permission-format header, and the hard-link and symbolic-link operations. No Files request-version gate holds a literal; the signing-string thresholds in `files/auth.rs` belong to SAS versions, which stay out of scope.
 - **`azuifer conformance export`** carries the policy: JSON `api_versions` (source, published list, the three rules, and per service its baseline, `reports` and feature starts) and a Markdown `API versions` section.
 
 ## Unverified
@@ -41,7 +41,6 @@
 - **A per-service `published` list.** Rejected until there is evidence that the lists differ; one list is what Learn publishes.
 - **Accept every published version above the baseline in strict mode.** Rejected: it would claim support Azuifer does not have, and it would turn the Files version gates on for strict clients. Strict mode stays the mode for testing a client pinned to the baseline.
 - **Make Table stamp the baseline like the others.** Rejected here: it changes a response header with no evidence for the change. The field makes the difference visible so it can be decided separately.
-- **Three Files version gates still use a literal.** `src/files/ops/shares.rs` (`binary_permission_create`) and `src/files/ops/links.rs` (`nfs_hard_links`, `nfs_symlinks`) still hold their start version as a literal, because ADR-0046's work is changing those files at the same time. A unit test requires each literal to equal the manifest until a follow-up replaces them with `feature_enabled` and deletes the test.
 - **Consequence:** a client that sent an unpublished older date, which every service used to serve, now gets `400`. The five SDK suites and the Azure CLI matrix in CI send only published versions. AzCopy and Storage Explorer were not rerun against this change, so a client of theirs that sends an unpublished date is now refused, with or without `--skip-api-version-check`.
 
 ## Verification criteria

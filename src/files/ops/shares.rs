@@ -10,6 +10,7 @@ use crate::files::{
     store::{ListSharesRequest, NfsShareSettings, ShareOptions},
     xml,
 };
+use crate::versions::Feature;
 use axum::{body::Body, http::StatusCode, response::Response};
 
 const MAX_QUOTA_GIB: u64 = 102_400;
@@ -150,7 +151,10 @@ pub(super) async fn create_permission(ctx: &Context<'_>, body: Body) -> Result<R
     ctx.deny_on_nfs().await?;
     let bytes = read_small(ctx, body).await?;
     let (permission, format) = xml::parse_permission(&bytes)?;
-    let sddl = match format.as_deref().filter(|_| ctx.at_least("2024-11-04")) {
+    let sddl = match format
+        .as_deref()
+        .filter(|_| ctx.at_least(Feature::BinaryPermissionCreate))
+    {
         None | Some("sddl") => permission,
         Some("binary") => sd::sddl_from_binary(&permission)?,
         Some(_) => return Err(Error::InvalidInput),
@@ -166,7 +170,7 @@ pub(super) async fn create_permission(ctx: &Context<'_>, body: Body) -> Result<R
 pub(super) async fn get_permission(ctx: &Context<'_>) -> Result<Response> {
     ctx.deny_on_nfs().await?;
     let key = ctx.headers.required("x-ms-file-permission-key")?.to_owned();
-    let versioned = ctx.at_least("2024-11-04");
+    let versioned = ctx.at_least(Feature::BinaryPermissionCreate);
     let format = if versioned {
         ctx.headers.get("x-ms-file-permission-format")?
     } else {
