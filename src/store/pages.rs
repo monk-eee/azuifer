@@ -413,7 +413,7 @@ impl Store {
             )?;
             let mut reclaim = Reclaim::default();
             reclaim.add_blob(&tx, &key)?;
-            let mut discard = remove_staged(&tx, &key)?;
+            let mut discard = remove_staged(&tx, mode, &key)?;
             let length = ContentLength(creation.length());
             let entity = save_row(&tx, &key, &options, length, None, None, now)?;
             set_kind(&tx, &key, kind)?;
@@ -575,7 +575,7 @@ impl Store {
             )?;
             let mut reclaim = Reclaim::default();
             reclaim.add_blob(&tx, &dest)?;
-            let mut discard = remove_staged(&tx, &dest)?;
+            let mut discard = remove_staged(&tx, mode, &dest)?;
             let entity = save_row(&tx, &dest, &options, src.info.length, None, None, now)?;
             set_kind(&tx, &dest, kind)?;
             let created = snapshots::Created::new(&options.tags, protection);

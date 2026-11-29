@@ -27,6 +27,8 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 
 mod access;
 mod create;
+#[cfg(test)]
+mod model;
 
 pub(crate) use access::{Caller, Need};
 pub(super) use access::{ancestors, check_access};

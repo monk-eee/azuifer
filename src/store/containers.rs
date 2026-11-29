@@ -108,7 +108,8 @@ pub(super) fn erase(
         let mut statement = tx
             .prepare(
                 "SELECT id FROM blobs WHERE account=?1 AND container=?2
-                 UNION ALL SELECT id FROM staged_blocks WHERE account=?1 AND container=?2",
+                 UNION ALL SELECT id FROM staged_blocks WHERE account=?1 AND container=?2
+                 UNION ALL SELECT DISTINCT extent FROM dfs_staged WHERE account=?1 AND container=?2",
             )
             .map_err(db_error)?;
         statement
@@ -128,6 +129,7 @@ pub(super) fn erase(
     )
     .map_err(db_error)?;
     reclaimed.extend(super::page_history::free(tx, mode, history_ranges)?);
+    let _ = super::dfs_data::free_extents(tx, mode, std::iter::empty())?;
     Ok(Erased {
         reclaimed,
         retained,

@@ -9,8 +9,8 @@
 //! tables, so a rename carries them and a Blob-created path simply has the defaults.
 
 use crate::store::{
-    Content, Mode, blob, blob_params, blobs::guard_write, container, db_error, dfs_data, namespace,
-    pages, remove_staged, save_blob, snapshots, write_lease,
+    Content, Mode, blob, blob_params, blobs::guard_write, container, db_error, namespace, pages,
+    remove_staged, save_blob, snapshots, write_lease,
 };
 use crate::{
     blob_lifecycle::Lifecycle,
@@ -174,10 +174,9 @@ pub(in crate::store) fn create_file(
     let parent = ensure_parents(tx, &key, default_owner.as_deref(), now)?;
     let old = blob(tx, &key, now)?;
     guard_write(&guard, old.as_ref(), true, now)?;
-    let mut discard = remove_staged(tx, &key)?;
+    let mut discard = remove_staged(tx, mode, &key)?;
     if let Some(old) = &old {
         discard.extend(pages::retire(tx, mode, &key, old.info.kind)?);
-        discard.extend(dfs_data::drop_staged(tx, mode, &key)?);
         discard.push(old.info.entity.id);
     }
     let attributes = match located(tx, &key.container, name)? {

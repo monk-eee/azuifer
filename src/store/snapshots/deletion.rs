@@ -269,7 +269,7 @@ pub(in crate::store) fn expire(
     if !versioned && row.info.lifecycle.protection.check_delete(now).is_err() {
         return Ok(());
     }
-    released.extend(remove_staged(db, key)?);
+    released.extend(remove_staged(db, mode, key)?);
     let ranges = page_history::extents_where(
         db,
         "b.account=?1 AND b.container=?2 AND b.name=?3 AND b.kind=1
@@ -345,7 +345,7 @@ pub(in crate::store) fn delete_current(
             Deletion::Permanent
         });
     }
-    released.extend(remove_staged(db, key)?);
+    released.extend(remove_staged(db, mode, key)?);
     retire_current(db, mode, key, &old, true, now, released)
 }
 
@@ -456,7 +456,7 @@ impl Store {
                     match current {
                         Some(row) => {
                             guard_delete(&guard, &row, now)?;
-                            released.extend(remove_staged(&tx, &key)?);
+                            released.extend(remove_staged(&tx, mode, &key)?);
                             retire_current(&tx, mode, &key, &row, false, now, &mut released)?
                         }
                         None => delete_retained(
