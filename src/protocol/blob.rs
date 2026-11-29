@@ -335,8 +335,12 @@ impl Request<'_> {
             }
             (&Method::PUT, Some("tier")) => {
                 self.check(
-                    &["comp"],
-                    &[LEASE, &["x-ms-access-tier", "x-ms-rehydrate-priority"]],
+                    &["comp", "snapshot", "versionid"],
+                    &[
+                        LEASE,
+                        TAG_CONDITION,
+                        &["x-ms-access-tier", "x-ms-rehydrate-priority"],
+                    ],
                     false,
                 )?;
                 if let Some(priority) = header(self.headers, "x-ms-rehydrate-priority")?
@@ -345,7 +349,7 @@ impl Request<'_> {
                     return Err(Error::InvalidHeader);
                 }
                 let tier = header(self.headers, "x-ms-access-tier")?.ok_or(Error::MissingHeader)?;
-                Operation::SetBlobTier(key, AccessTier::parse(tier)?, lease()?)
+                Operation::SetBlobTier(key, selector, AccessTier::parse(tier)?, guard()?)
             }
             (&Method::PUT, Some("lease")) => {
                 self.check(&["comp"], &[LEASE_HEADERS, CONDITIONS], false)?;

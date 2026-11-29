@@ -409,16 +409,43 @@ impl Store {
         .await
     }
 
-    /// Set Blob Tier. Returns true when the blob was archived, which Azure answers
-    /// with 202 because rehydration is asynchronous; here it completes immediately.
+    /// Set Blob Tier on the current blob, a snapshot, or a version (ADR-0052).
+    /// Returns true when the current blob was archived, which Azure answers with
+    /// 202 because rehydration is asynchronous; here it completes immediately.
+    /// Archived snapshots and non-current versions cannot be rehydrated in place.
     pub(crate) async fn set_blob_tier(
         &self,
         key: BlobKey,
+        selector: Option<crate::blob_snapshot::Selector>,
         tier: AccessTier,
-        lease: Option<LeaseId>,
+        guard: Guard,
     ) -> Result<bool> {
+        use crate::blob_snapshot::Selector;
         self.run(move |db, _, now| {
-            let old = require_blob(db, &key, now)?;
+            let tx = db.transaction().map_err(db_error)?;
+            let (old, history) = match selector {
+                None => (require_blob(&tx, &key, now)?, None),
+                Some(Selector::Version(version)) => {
+                    if let Some(row) = blob(&tx, &key, now)?
+                        && row.info.entity.version == Some(version)
+                    {
+                        (row, None)
+                    } else {
+                        let mut row = snapshots::find_version(&tx, &key, version, now)?
+                            .ok_or_else(|| snapshots::missing(&tx, &key))?;
+                        row.info.tags = super::tags::load(&tx, &key, version.0)?;
+                        (row, Some((2_i64, version.0)))
+                    }
+                }
+                Some(Selector::Snapshot(time)) => {
+                    let row = snapshots::find_snapshot(&tx, &key, time, now)?
+                        .ok_or_else(|| snapshots::missing(&tx, &key))?;
+                    (row, Some((1_i64, time.0)))
+                }
+            };
+            if history.is_some() && !old.info.kind.is_block() {
+                return Err(Error::Page(crate::blob_page::PageError::InvalidBlobType));
+            }
             crate::blob_page::check_tier(old.info.kind, Some(tier)).map_err(
                 |error| match error {
                     Error::InvalidHeader => Error::IncompatibleBlobTier,
@@ -426,17 +453,43 @@ impl Store {
                 },
             )?;
             old.lease
-                .check(lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
+                .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
+            guard.conditions.check(Some(old.info.entity), false)?;
+            guard.conditions.check_tags(Some(&old.info.tags))?;
+            let was_archived = matches!(old.info.tier, Some((AccessTier::Archive, _)));
+            if history.is_some() && was_archived && tier != AccessTier::Archive {
+                return Err(Error::BlobArchived);
+            }
             let [account, container, name] = blob_params(&key);
-            let changed = super::seconds(now)?;
-            db.execute(
-                "UPDATE blobs SET access_tier=?1, access_tier_changed=?2
-                 WHERE account=?3 AND container=?4 AND name=?5",
-                params![tier.name(), sqlite_int(changed)?, account, container, name],
-            )
-            .map_err(db_error)?;
-            Ok(matches!(old.info.tier, Some((AccessTier::Archive, _)))
-                && tier != AccessTier::Archive)
+            let changed = sqlite_int(super::seconds(now)?)?;
+            match history {
+                None => {
+                    tx.execute(
+                        "UPDATE blobs SET access_tier=?1, access_tier_changed=?2
+                         WHERE account=?3 AND container=?4 AND name=?5",
+                        params![tier.name(), changed, account, container, name],
+                    )
+                    .map_err(db_error)?;
+                }
+                Some((kind, state_id)) => {
+                    tx.execute(
+                        "UPDATE blob_history SET access_tier=?1, access_tier_changed=?2
+                         WHERE account=?3 AND container=?4 AND name=?5 AND kind=?6 AND state_id=?7",
+                        params![
+                            tier.name(),
+                            changed,
+                            account,
+                            container,
+                            name,
+                            kind,
+                            state_id
+                        ],
+                    )
+                    .map_err(db_error)?;
+                }
+            }
+            tx.commit().map_err(db_error)?;
+            Ok(was_archived && tier != AccessTier::Archive)
         })
         .await
     }

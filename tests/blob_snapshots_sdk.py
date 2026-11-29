@@ -120,6 +120,10 @@ def snapshots(ctx):
     expect(HttpResponseError, "SnapshotsPresent", blob.delete_blob)
     ranged = old.download_blob(offset=1, length=3).readall()
     require(ranged == b"irs", f"ranged snapshot read {ranged}")
+    old.set_standard_blob_tier(StandardBlobTier.Cool)
+    snap_props = old.get_blob_properties()
+    require(snap_props.blob_tier == "Cool" and not snap_props.blob_tier_inferred, f"snapshot tier {snap_props.blob_tier}")
+    require(blob.get_blob_properties().blob_tier == "Hot", "base tier unchanged after snapshot tiering")
 
 
 @check("snapshot listing, delete options, and copy source")
@@ -157,6 +161,10 @@ def versions(ctx):
     require(blob.get_blob_properties().is_current_version is True, "new is current")
     listed = [(b.version_id, b.is_current_version) for b in ctx.container.list_blobs(name_starts_with="versioned", include=["versions"])]
     require(listed == [(id1, None), (id2, True)] or listed == [(id1, False), (id2, True)], f"version listing {listed}")
+    ctx.blob("versioned.txt", version_id=id1).set_standard_blob_tier(StandardBlobTier.Cold)
+    v1_props = blob.get_blob_properties(version_id=id1)
+    require(v1_props.blob_tier == "Cold" and not v1_props.blob_tier_inferred, f"version tier {v1_props.blob_tier}")
+    require(blob.get_blob_properties().blob_tier == "Hot", "current version tier unchanged")
     blob.delete_blob()
     expect(HttpResponseError, "BlobNotFound", blob.get_blob_properties)
     require(blob.download_blob(version_id=id1).readall() == b"v1", "versions survive delete")

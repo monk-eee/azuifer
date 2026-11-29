@@ -92,7 +92,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Answered on the primary endpoint and on the '<account>-secondary' path form with Status live and the current time as LastSyncTime. There is no geo-replication; the secondary form accepts GET only."
+      "notes": "Answered only on the read-only -secondary endpoint ('<account>-secondary' host or path form) with Status live and the current time as LastSyncTime; requests on the primary endpoint return 403 InsufficientAccountPermissions (ADR-0052; live verification pending in T-09 and T-17). There is no geo-replication; the secondary form accepts GET reads and OPTIONS CORS preflights."
     },
     {
       "name": "Insert Entity",
@@ -209,7 +209,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 10,
-    "target_exchanges": 124,
+    "target_exchanges": 126,
     "recorded_exchanges": 48,
     "matched_exchanges": 48,
     "matched_operation_auth": {

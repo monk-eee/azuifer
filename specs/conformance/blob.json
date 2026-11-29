@@ -603,7 +603,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Stores Hot, Cool, Cold, or Archive for block blobs and P4 to P80 for page blobs (stored and reported only). The bearer cassette verifies Cool and rejection of a premium tier on a block blob with a correlated InvalidHeaderValue and header echo. Leaving Archive answers 202 but completes at once, with no rehydration priority or pending state. Archived blobs cannot be read (BlobArchived)."
+      "notes": "Stores Hot, Cool, Cold, or Archive for block blobs (including snapshots via ?snapshot= and versions via ?versionid=, directly or inside Submit Batch; ADR-0052) and P4 to P80 for current page blobs (stored and reported only). Honors x-ms-lease-id and x-ms-if-tags. The bearer cassette verifies Cool and rejection of a premium tier on a block blob with a correlated InvalidHeaderValue and header echo. Leaving Archive on the current blob answers 202 and completes at once, while rehydrating an archived snapshot or non-current version in place returns 409 BlobArchived and page/append snapshots return 409 InvalidBlobType (live verification pending in B-53). Archived blobs, snapshots, and versions cannot be read (BlobArchived)."
     },
     {
       "name": "Set Container ACL",
@@ -692,7 +692,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 34,
-    "target_exchanges": 566,
+    "target_exchanges": 572,
     "recorded_exchanges": 187,
     "matched_exchanges": 187,
     "matched_operation_auth": {

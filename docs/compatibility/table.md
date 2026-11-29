@@ -1,6 +1,6 @@
 # Table wire compatibility
 
-The Table service runs on its own listener (`--table-port`, default 10002; ephemeral when `--port 0`) with API baseline `2023-11-03`, path-style (`http://127.0.0.1:10002/{account}/...`) and host-style (`http://{account}.table.localhost:10002/...`) endpoints, and JSON entity payloads. Of the 19 operations in the [manifest](../../specs/conformance/table.json), 18 are implemented; Atom payloads are an unsupported boundary. Ten reviewed cassettes match 48 of 124 planned [exchanges](azure-recording-plan.md#table). They cover scoped Bearer catalog, entity, and transaction paths and anonymous preflight failures, not all auth modes or account settings.
+The Table service runs on its own listener (`--table-port`, default 10002; ephemeral when `--port 0`) with API baseline `2023-11-03`, path-style (`http://127.0.0.1:10002/{account}/...`) and host-style (`http://{account}.table.localhost:10002/...`) endpoints, and JSON entity payloads. Of the 19 operations in the [manifest](../../specs/conformance/table.json), 18 are implemented; Atom payloads are an unsupported boundary. Ten reviewed cassettes match 48 of 126 planned [exchanges](azure-recording-plan.md#table). They cover scoped Bearer catalog, entity, and transaction paths and anonymous preflight failures, not all auth modes or account settings.
 
 The behavior follows [ADR-0014](../adr.d/0014-evaluate-table-queries-in-rust-over-typed-entities.md): entities are typed values in SQLite, `$filter` is parsed to an AST and evaluated in Rust, and batches commit in one transaction.
 
@@ -17,7 +17,7 @@ The behavior follows [ADR-0014](../adr.d/0014-evaluate-table-queries-in-rust-ove
 | `PUT`, `MERGE`, `PATCH`, `DELETE /{table}(PartitionKey='p',RowKey='r')` | Update, Merge, Delete; without `If-Match`, Insert Or Replace and Insert Or Merge |
 | `POST /$batch` | Entity Group Transactions (one change set, or one query) |
 
-`POST` with `X-HTTP-Method: MERGE | PATCH | PUT | DELETE` is accepted as an override. The `-secondary` account suffix (`/{account}-secondary/...` or the host `{account}-secondary.table.{domain}`) answers `GET` only.
+`POST` with `X-HTTP-Method: MERGE | PATCH | PUT | DELETE` is accepted as an override. The `-secondary` account suffix (`/{account}-secondary/...` or the host `{account}-secondary.table.{domain}`) answers `GET` reads and `OPTIONS` CORS preflights; `Get Table Service Stats` is served only on `-secondary` and returns 403 `InsufficientAccountPermissions` on the primary endpoint ([ADR-0052](../adr.d/0052-blob-history-tiers-and-table-secondary-stats.md); live verification pending in T-09 and T-17).
 
 ## Addressing
 

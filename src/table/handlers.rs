@@ -28,6 +28,7 @@ pub(super) struct Context<'a> {
     pub(super) credential: &'a Credential,
     pub(super) request_id: &'a str,
     pub(super) now: SystemTime,
+    pub(super) secondary: bool,
 }
 
 pub(super) fn text_header(response: &mut Response, name: &'static str, value: &str) -> Result<()> {
@@ -215,7 +216,12 @@ pub(super) async fn execute(ctx: &Context<'_>, request: Request) -> Result<Respo
             store.update_service_properties(account, updates).await?;
             Ok(empty(StatusCode::ACCEPTED))
         }
-        Operation::GetServiceStats => Ok(service::stats_response(ctx.now)),
+        Operation::GetServiceStats => {
+            if !ctx.secondary {
+                return Err(TableError::new(Kind::InsufficientAccountPermissions));
+            }
+            Ok(service::stats_response(ctx.now))
+        }
         Operation::QueryTables(query) => {
             let page = store
                 .query_tables(account, query.filter, query.top, query.after)

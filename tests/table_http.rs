@@ -87,6 +87,16 @@ impl Server {
     fn send(&self, call: Call) -> Reply {
         let (path, query) = call.target.split_once('?').unwrap_or((call.target, ""));
         let full = format!("/{ACCOUNT}{path}");
+        self.send_full(call, &full, query)
+    }
+
+    fn send_raw(&self, call: Call) -> Reply {
+        let (full, query) = call.target.split_once('?').unwrap_or((call.target, ""));
+        let full = full.to_owned();
+        self.send_full(call, &full, query)
+    }
+
+    fn send_full(&self, call: Call, full: &str, query: &str) -> Reply {
         let url = if query.is_empty() {
             format!("{}{full}", self.url)
         } else {
@@ -1329,8 +1339,15 @@ fn acl_and_service_properties_round_trip() {
         .header("content-type", "application/xml");
     invalid.body = b"<StorageServiceProperties><Bogus/></StorageServiceProperties>".to_vec();
     assert_eq!(server.send(invalid).status, 400);
-    let stats = server.get("/?restype=service&comp=stats");
-    assert!(stats.text.contains("<Status>live</Status>"));
+    let primary_stats = server.get("/?restype=service&comp=stats");
+    assert_eq!(primary_stats.status, 403, "{}", primary_stats.text);
+    assert_eq!(primary_stats.error_code(), "InsufficientAccountPermissions");
+    let secondary_stats = server.send_raw(Call::new(
+        "GET",
+        &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
+    ));
+    assert_eq!(secondary_stats.status, 200, "{}", secondary_stats.text);
+    assert!(secondary_stats.text.contains("<Status>live</Status>"));
     server.stop();
 }
 
@@ -2163,6 +2180,69 @@ fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
         )
         .status,
         403
+    );
+
+    server.stop();
+}
+
+#[test]
+fn secondary_stats_require_secondary_and_cors_preflight_works_on_secondary() {
+    let server = Server::start(None);
+    let port = server.url.rsplit(':').next().unwrap().to_owned();
+    let secondary_host = format!("{ACCOUNT}-secondary.table.localhost:{port}");
+
+    // Primary endpoint refuses Get Table Service Stats with 403 InsufficientAccountPermissions.
+    let primary = server.get("/?restype=service&comp=stats");
+    assert_eq!(primary.status, 403, "{}", primary.text);
+    assert_eq!(primary.error_code(), "InsufficientAccountPermissions");
+
+    // Path-style and host-style -secondary serve Get Table Service Stats.
+    let path_stats = server.send_raw(Call::new(
+        "GET",
+        &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
+    ));
+    assert_eq!(path_stats.status, 200, "{}", path_stats.text);
+    assert!(path_stats.text.contains("<Status>live</Status>"));
+
+    let host_stats = server
+        .send_raw(Call::new("GET", "/?restype=service&comp=stats").header("host", &secondary_host));
+    assert_eq!(host_stats.status, 200, "{}", host_stats.text);
+    assert!(host_stats.text.contains("<Status>live</Status>"));
+
+    // Configure CORS and verify OPTIONS preflight succeeds on both host-style and path-style -secondary.
+    let rules = "<StorageServiceProperties><Cors><CorsRule>\
+        <AllowedOrigins>http://app.example</AllowedOrigins>\
+        <AllowedMethods>GET</AllowedMethods><MaxAgeInSeconds>60</MaxAgeInSeconds>\
+        <ExposedHeaders>x-ms-request-id</ExposedHeaders><AllowedHeaders>accept</AllowedHeaders>\
+        </CorsRule></Cors></StorageServiceProperties>";
+    let mut set = Call::new("PUT", "/?restype=service&comp=properties")
+        .header("content-type", "application/xml");
+    set.body = rules.as_bytes().to_vec();
+    assert_eq!(server.send(set).status, 202);
+
+    let path_preflight = server.send_raw(
+        Call::new("OPTIONS", &format!("/{ACCOUNT}-secondary/Tables"))
+            .header("origin", "http://app.example")
+            .header("access-control-request-method", "GET")
+            .auth(Auth::None),
+    );
+    assert_eq!(path_preflight.status, 200, "{}", path_preflight.text);
+    assert_eq!(
+        path_preflight.header("access-control-allow-origin"),
+        Some("http://app.example")
+    );
+
+    let host_preflight = server.send_raw(
+        Call::new("OPTIONS", "/Tables")
+            .header("host", &secondary_host)
+            .header("origin", "http://app.example")
+            .header("access-control-request-method", "GET")
+            .auth(Auth::None),
+    );
+    assert_eq!(host_preflight.status, 200, "{}", host_preflight.text);
+    assert_eq!(
+        host_preflight.header("access-control-allow-origin"),
+        Some("http://app.example")
     );
 
     server.stop();

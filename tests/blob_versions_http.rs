@@ -6,6 +6,8 @@
 mod creation_immutability;
 #[path = "support/query_avro.rs"]
 mod query_avro;
+#[path = "blob_versions_http/tier_history.rs"]
+mod tier_history;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -1199,13 +1201,30 @@ fn tags_are_set_read_counted_conditioned_and_validated() {
         b"",
     );
     assert_eq!(malformed.status(), 400);
-    let unsupported = server.send(
+    let tier_mismatch = server.send(
+        Method::PUT,
+        &format!("{}?comp=tier", blob("a")),
+        &[
+            ("x-ms-access-tier", "Cool"),
+            ("x-ms-if-tags", "\"Status\" = 'Draft'"),
+        ],
+        b"",
+    );
+    assert_eq!(tier_mismatch.status(), 412);
+    let tier_match = server.send(
         Method::PUT,
         &format!("{}?comp=tier", blob("a")),
         &[
             ("x-ms-access-tier", "Cool"),
             ("x-ms-if-tags", "\"Status\" = 'Final'"),
         ],
+        b"",
+    );
+    assert_eq!(tier_match.status(), 200);
+    let unsupported = server.send(
+        Method::PUT,
+        &format!("{}?comp=undelete", blob("a")),
+        &[("x-ms-if-tags", "\"Status\" = 'Final'")],
         b"",
     );
     assert_eq!(unsupported.status(), 501);
