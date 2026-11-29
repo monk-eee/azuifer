@@ -119,6 +119,13 @@ impl Gauges {
         self.leases.get(kind).copied()
     }
 
+    #[cfg(test)]
+    pub(crate) fn queue_depth(&self, account: &str, queue: &str) -> Option<(u64, u64)> {
+        self.queues
+            .get(&(account.to_owned(), queue.to_owned()))
+            .copied()
+    }
+
     pub(crate) fn queue(&mut self, account: &str, queue: &str, visible: u64, invisible: u64) {
         let depth = self
             .queues
