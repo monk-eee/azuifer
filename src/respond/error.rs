@@ -353,6 +353,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "AllBatchSubRequestsShouldBeSameApi",
             "All batch subrequests should be the same api.",
         ),
+        Error::CorsHeaderMissing => (
+            S::BAD_REQUEST,
+            "InvalidHeaderValue",
+            "A required CORS header is not present.",
+        ),
         Error::CorsPreflight => (
             S::FORBIDDEN,
             "CorsPreflightFailure",

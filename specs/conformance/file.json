@@ -208,7 +208,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Returns the stored HourMetrics, MinuteMetrics, CORS rules and SMB multichannel setting, with Azure's defaults for a new account. Metrics are never collected, CORS rules are stored but not applied to requests, and multichannel has no effect."
+      "notes": "Returns the stored HourMetrics, MinuteMetrics, CORS rules and SMB multichannel setting, with Azure's defaults for a new account. Metrics are never collected, CORS rules are applied to preflights and to requests that carry an Origin (ADR-0048), and multichannel has no effect."
     },
     {
       "name": "Get Permission",
@@ -336,6 +336,14 @@
       "notes": "Supports prefix, marker, maxresults, include=metadata and include=snapshots; markers are opaque local tokens. include=deleted adds soft-deleted shares, when --share-retention-days is above zero (otherwise there are none to add), with Deleted, Version, DeletedTime and RemainingRetentionDays. NFS: Adds RootSquash and EnableSnapshotVirtualDirectoryAccess for NFS shares. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
     },
     {
+      "name": "Preflight File Request",
+      "state": "known-difference",
+      "authorization": [
+        "Anonymous"
+      ],
+      "notes": "OPTIONS answered before authentication, the API version and compatibility checks, from the CORS rules stored by Set File Service Properties (ADR-0048). 200 with Access-Control-Allow-Origin, -Methods, -Headers, -Max-Age and, for a specific origin, -Credentials and Vary: Origin; 403 CorsPreflightFailure when no rule matches or there are none; 400 InvalidHeaderValue when Origin or Access-Control-Request-Method is missing. The Azure status codes are from Learn; the error codes and bodies are copied from the recorded Queue and Table answers and are unverified for Files. Origins match exactly and case-sensitively, or with one * standing for a subdomain. The first rule matching origin and method is the one used: if it refuses a requested header the preflight fails and later rules are not tried (Learn). Nothing about a successful or refused Files preflight is recorded from Azure."
+    },
+    {
       "name": "Put Range",
       "state": "known-difference",
       "authorization": [
@@ -461,7 +469,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Validates and stores metrics, at most five CORS rules and the SMB multichannel flag; sections left out of the body keep their stored values. Answers 202. Nothing stored is acted on."
+      "notes": "Validates and stores metrics, at most five CORS rules and the SMB multichannel flag; sections left out of the body keep their stored values. Answers 202. Stored CORS rules are applied to preflights and to requests that carry an Origin (ADR-0048); metrics and multichannel are not acted on."
     },
     {
       "name": "Set Share ACL",
@@ -510,7 +518,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 0,
-    "target_exchanges": 349,
+    "target_exchanges": 358,
     "recorded_exchanges": 0,
     "matched_exchanges": 0,
     "matched_operation_auth": {},

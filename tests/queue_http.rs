@@ -1393,6 +1393,17 @@ fn service_properties_stats_and_cors() {
     assert_http_date(tag(&stats, "LastSyncTime"));
 
     server.create_queue("corsq");
+    assert_eq!(
+        server
+            .call(
+                Method::PUT,
+                "/corsq?comp=metadata",
+                &[("x-ms-meta-owner", "ops")],
+                "",
+            )
+            .status(),
+        204
+    );
     let preflight = |origin: &str, method: &str, headers: &str| {
         let mut request = server
             .client
@@ -1447,9 +1458,10 @@ fn service_properties_stats_and_cors() {
         actual.headers()["access-control-allow-origin"],
         "http://app.example"
     );
+    // The pattern is expanded to the response headers it matches.
     assert_eq!(
         actual.headers()["access-control-expose-headers"],
-        "x-ms-meta-*"
+        "x-ms-meta-owner"
     );
     let other = server.call(
         Method::GET,

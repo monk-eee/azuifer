@@ -1,88 +1,49 @@
+//! CORS for the Queue service: the rules stored by Set Queue Service Properties, matched
+//! by the evaluation every service shares (ADR-0048). Queue keeps its own rule record, so
+//! it only supplies the `Rule` view and the error shapes.
+
 use super::{
     error::{QueueError, Result},
     model::CorsRule,
     protocol::Preflight,
 };
+use crate::cors::{self, Rule};
 use axum::{
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::Response,
 };
 
-fn list(value: &str) -> impl Iterator<Item = &str> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-}
-
-fn origin_allowed(rule: &CorsRule, origin: &str) -> bool {
-    list(&rule.allowed_origins)
-        .any(|allowed| allowed == "*" || allowed.eq_ignore_ascii_case(origin))
-}
-
-fn method_allowed(rule: &CorsRule, method: &str) -> bool {
-    list(&rule.allowed_methods).any(|allowed| allowed.eq_ignore_ascii_case(method))
-}
-
-/// Header names match exactly or by a trailing-`*` prefix pattern such as `x-ms-meta-*`.
-fn header_allowed(rule: &CorsRule, name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    list(&rule.allowed_headers).any(|pattern| {
-        let pattern = pattern.to_ascii_lowercase();
-        match pattern.strip_suffix('*') {
-            Some(prefix) => name.starts_with(prefix),
-            None => pattern == name,
-        }
-    })
-}
-
-fn rule_header(name: &'static str, value: &str) -> Result<(HeaderName, HeaderValue)> {
-    Ok((
-        HeaderName::from_static(name),
-        HeaderValue::from_str(value).map_err(|_| QueueError::Internal)?,
-    ))
-}
-
-fn allow_origin<'a>(rule: &'a CorsRule, origin: &'a str) -> (&'a str, bool) {
-    if list(&rule.allowed_origins).any(|allowed| allowed == "*") {
-        ("*", false)
-    } else {
-        (origin, true)
+impl Rule for CorsRule {
+    fn allowed_origins(&self) -> &str {
+        &self.allowed_origins
+    }
+    fn allowed_methods(&self) -> &str {
+        &self.allowed_methods
+    }
+    fn allowed_headers(&self) -> &str {
+        &self.allowed_headers
+    }
+    fn exposed_headers(&self) -> &str {
+        &self.exposed_headers
+    }
+    fn max_age_seconds(&self) -> u32 {
+        self.max_age
     }
 }
 
 /// Answers an OPTIONS preflight from the stored rules, or fails like Azure does.
 pub(super) fn preflight(rules: &[CorsRule], request: &Preflight) -> Result<Response> {
-    let rule = rules
-        .iter()
-        .find(|rule| {
-            origin_allowed(rule, &request.origin)
-                && method_allowed(rule, &request.method)
-                && request
-                    .headers
-                    .iter()
-                    .all(|name| header_allowed(rule, name))
-        })
+    let headers = request.headers.as_deref();
+    let rule = cors::find(rules, &request.origin, &request.method, headers)
         .ok_or(QueueError::CorsPreflightFailure)?;
-    let (origin, credentials) = allow_origin(rule, &request.origin);
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::OK;
-    let headers = response.headers_mut();
-    let mut add = |name, value: &str| -> Result<()> {
-        let (name, value) = rule_header(name, value)?;
-        headers.insert(name, value);
-        Ok(())
-    };
-    add("access-control-allow-origin", origin)?;
-    add("access-control-allow-methods", &request.method)?;
-    add("access-control-max-age", &rule.max_age.to_string())?;
-    if !request.headers.is_empty() {
-        add("access-control-allow-headers", &request.headers.join(","))?;
-    }
-    if credentials {
-        add("access-control-allow-credentials", "true")?;
-        add("vary", "Origin")?;
-    }
+    response.headers_mut().extend(cors::preflight(
+        rule,
+        &request.origin,
+        &request.method,
+        headers,
+    ));
     Ok(response)
 }
 
@@ -93,34 +54,13 @@ pub(super) fn decorate(
     method: &str,
     response: &mut Response,
 ) {
-    let Some(origin) = request.get("origin").and_then(|value| value.to_str().ok()) else {
-        return;
-    };
-    let Some(rule) = rules
-        .iter()
-        .find(|rule| origin_allowed(rule, origin) && method_allowed(rule, method))
-    else {
-        return;
-    };
-    let (allowed, credentials) = allow_origin(rule, origin);
-    let mut set = |name, value: &str| {
-        if let Ok((name, value)) = rule_header(name, value) {
-            response.headers_mut().insert(name, value);
-        }
-    };
-    set("access-control-allow-origin", allowed);
-    if !rule.exposed_headers.is_empty() {
-        set("access-control-expose-headers", &rule.exposed_headers);
-    }
-    if credentials {
-        set("access-control-allow-credentials", "true");
-        set("vary", "Origin");
-    }
+    cors::decorate(rules, request, method, response.headers_mut());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
 
     fn rule(origins: &str, methods: &str, headers: &str) -> CorsRule {
         CorsRule {
@@ -136,7 +76,7 @@ mod tests {
         Preflight {
             origin: origin.into(),
             method: method.into(),
-            headers: headers.iter().map(|h| (*h).into()).collect(),
+            headers: (!headers.is_empty()).then(|| headers.join(",")),
         }
     }
 
@@ -150,7 +90,7 @@ mod tests {
         let ok = preflight(
             &rules,
             &request(
-                "HTTP://A.example",
+                "http://a.example",
                 "put",
                 &["X-MS-META-foo", "Content-Type"],
             ),
@@ -159,12 +99,14 @@ mod tests {
         assert_eq!(ok.status(), 200);
         assert_eq!(
             ok.headers()["access-control-allow-origin"],
-            "HTTP://A.example"
+            "http://a.example"
         );
         assert_eq!(ok.headers()["access-control-max-age"], "60");
         assert_eq!(ok.headers()["access-control-allow-credentials"], "true");
         for bad in [
             request("http://b.example", "GET", &[]),
+            // Origins match exactly, case included.
+            request("HTTP://A.example", "GET", &[]),
             request("http://a.example", "DELETE", &[]),
             request("http://a.example", "GET", &["authorization"]),
         ] {
@@ -185,11 +127,14 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("origin", HeaderValue::from_static("http://any.example"));
         let mut response = Response::new(axum::body::Body::empty());
+        response
+            .headers_mut()
+            .insert("x-ms-request-id", HeaderValue::from_static("id"));
         decorate(&rules, &headers, "GET", &mut response);
         assert_eq!(response.headers()["access-control-allow-origin"], "*");
         assert_eq!(
             response.headers()["access-control-expose-headers"],
-            "x-ms-*"
+            "x-ms-request-id"
         );
         assert!(
             !response

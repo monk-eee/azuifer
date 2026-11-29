@@ -81,6 +81,7 @@ pub(crate) enum Error {
     CopySourceMissing,
     CopySourceRange,
     CorsPreflight,
+    CorsHeaderMissing,
     SourceConditionNotMet,
     Page(crate::blob_page::PageError),
     Ext(crate::blob_lifecycle::LifecycleError),

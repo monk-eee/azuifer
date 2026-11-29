@@ -17,6 +17,7 @@ use crate::{
     blob_sas::Connection,
     clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
+    cors,
     domain::{ContainerCreate, Error, Metadata, PublicAccess, Result},
     store::{Append, Caller, Store},
     telemetry,
@@ -132,7 +133,10 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     let (parts, body) = request.into_parts();
     let head = parts.method == Method::HEAD;
     let client_request_id = parts.headers.get("x-ms-client-request-id").cloned();
-    let mut response =
+    let preflight = parts.method == Method::OPTIONS;
+    let mut response = if preflight {
+        cors_preflight(&app, &parts).await
+    } else {
         match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
             Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
                 Ok(mut response) => {
@@ -144,7 +148,8 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
                 Err(error) => error_response(error),
             },
             _ => error_response(Error::Busy.into()),
-        };
+        }
+    };
     let headers = response.headers_mut();
     headers.insert("x-ms-version", app.version.clone());
     if let Some(id) = client_request_id {
@@ -156,11 +161,54 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     {
         return error_response(Error::Internal.into());
     }
+    // After the standard headers, so an exposed `x-ms-*` pattern covers them.
+    if !preflight {
+        add_cors(&app, &parts, &mut response).await;
+    }
     if head {
         *response.body_mut() = Body::empty();
     }
     tracing::info!(%request_id, status = response.status().as_u16(), "dfs request");
     response
+}
+
+/// The CORS rules of the account's Blob service, which the Data Lake endpoint reads: it
+/// has no rules of its own (ADR-0048). Empty when the account has none.
+async fn cors_rules(app: &App, parts: &Parts) -> Vec<crate::service_props::CorsRule> {
+    let Some(account) = cors::account_of("dfs", parts) else {
+        return Vec::new();
+    };
+    match app.store.service_properties(account).await {
+        Ok(properties) => properties.cors.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Answers a browser preflight, anonymously, from the account's Blob CORS rules.
+async fn cors_preflight(app: &App, parts: &Parts) -> Response {
+    let rules = cors_rules(app, parts).await;
+    match cors::answer(&parts.headers, &rules) {
+        Ok(headers) => {
+            let mut response = empty(StatusCode::OK);
+            response.headers_mut().extend(headers);
+            response
+        }
+        Err(cors::Refusal::Malformed(_)) => error_response(Error::CorsHeaderMissing.into()),
+        Err(cors::Refusal::NoRule) => error_response(Error::CorsPreflight.into()),
+    }
+}
+
+/// Adds `Access-Control-*` headers when a rule allows the request's origin and method.
+async fn add_cors(app: &App, parts: &Parts, response: &mut Response) {
+    if parts.headers.contains_key("origin") {
+        let rules = cors_rules(app, parts).await;
+        cors::decorate(
+            &rules,
+            &parts.headers,
+            parts.method.as_str(),
+            response.headers_mut(),
+        );
+    }
 }
 
 /// Authenticates, authorizes and runs one request.

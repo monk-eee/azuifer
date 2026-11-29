@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     address,
-    auth::{Query, header},
+    auth::Query,
     blob_sas,
     compat::{self, Relax},
     domain::{AccountName, PageRequest, xml_safe},
@@ -37,7 +37,7 @@ pub(super) struct PutOptions {
 pub(super) struct Preflight {
     pub(super) origin: String,
     pub(super) method: String,
-    pub(super) headers: Vec<String>,
+    pub(super) headers: Option<String>,
 }
 
 pub(super) enum Operation {
@@ -409,23 +409,12 @@ fn list_options(query: &Query) -> Result<ListOptions> {
 }
 
 fn preflight(headers: &HeaderMap) -> Result<Preflight> {
-    let text = |name: &'static str| {
-        header(headers, name)?
-            .map(str::to_owned)
-            .ok_or(QueueError::MissingCorsHeader(name))
-    };
+    let ask = crate::cors::Preflight::parse(headers)
+        .map_err(|missing| QueueError::MissingCorsHeader(missing.name()))?;
     Ok(Preflight {
-        origin: text("Origin")?,
-        method: text("Access-Control-Request-Method")?,
-        headers: header(headers, "access-control-request-headers")?
-            .map(|value| {
-                value
-                    .split(',')
-                    .map(|item| item.trim().to_owned())
-                    .filter(|item| !item.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        origin: ask.origin.to_owned(),
+        method: ask.method.to_owned(),
+        headers: ask.headers.map(str::to_owned),
     })
 }
 
@@ -735,7 +724,7 @@ mod tests {
         else {
             panic!("preflight");
         };
-        assert_eq!(p.headers, ["x-ms-version", "content-type"]);
+        assert_eq!(p.headers.as_deref(), Some("x-ms-version, content-type"));
         assert!(matches!(
             parse_request("OPTIONS", "/devstoreaccount1/myq", &[]),
             Err(QueueError::MissingCorsHeader("Origin"))

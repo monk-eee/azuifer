@@ -1,12 +1,11 @@
 use crate::{
     account_guard, address,
     blob_auth::{self, Authorization},
-    blob_cors,
     blob_exec::{self, Context},
     blob_sas::Connection,
     clock::{self, Clock},
     config::{Config, PERMIT_WAIT, Service},
-    dfs,
+    cors, dfs,
     domain::{AccountName, Error, Result},
     faults::{self, Faults},
     files, oauth, protocol, queue,
@@ -24,7 +23,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, request::Parts},
+    http::{HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
 };
 use futures_util::StreamExt as _;
@@ -291,12 +290,13 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
     let (parts, body) = request.into_parts();
     let head = parts.method == Method::HEAD;
     let client_request_id = parts.headers.get("x-ms-client-request-id").cloned();
+    let mut decorate = false;
     let mut response = if app.config.test_clock && parts.uri.path().starts_with("/_azuifer/") {
         clock::endpoint(&app.clock, &parts)
     } else if parts.method == Method::OPTIONS {
         preflight(&app, &parts).await
     } else {
-        let mut response =
+        let response =
             match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
                 Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
                     Ok(mut response) => {
@@ -321,7 +321,7 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
                 },
                 _ => error_response(Error::Busy),
             };
-        add_cors(&app, &parts, &mut response).await;
+        decorate = true;
         response
     };
     if response
@@ -347,6 +347,10 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
         .is_err()
     {
         return error_response(Error::Internal);
+    }
+    // After the standard headers, so an exposed `x-ms-*` pattern covers them.
+    if decorate {
+        add_cors(&app, &parts, &mut response).await;
     }
     if head {
         *response.body_mut() = Body::empty();
@@ -409,10 +413,6 @@ fn account_of(parts: &Parts) -> Option<AccountName> {
     })
 }
 
-fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
-}
-
 async fn cors_rules(app: &App, parts: &Parts) -> Option<Vec<crate::service_props::CorsRule>> {
     let account = account_of(parts)?;
     let properties = app.store.service_properties(account).await.ok()?;
@@ -421,36 +421,29 @@ async fn cors_rules(app: &App, parts: &Parts) -> Option<Vec<crate::service_props
 
 /// Answers a browser preflight from the account's stored CORS rules.
 async fn preflight(app: &App, parts: &Parts) -> Response {
-    let headers = &parts.headers;
-    let (Some(origin), Some(method)) = (
-        header_text(headers, "origin"),
-        header_text(headers, "access-control-request-method"),
-    ) else {
-        return error_response(Error::CorsPreflight);
-    };
-    let requested = header_text(headers, "access-control-request-headers");
     let rules = cors_rules(app, parts).await.unwrap_or_default();
-    match blob_cors::find(&rules, origin, method, requested) {
-        Some(rule) => {
+    match cors::answer(&parts.headers, &rules) {
+        Ok(headers) => {
             let mut response = respond::empty(StatusCode::OK);
-            response
-                .headers_mut()
-                .extend(blob_cors::preflight(rule, origin, method, requested));
+            response.headers_mut().extend(headers);
             response
         }
-        None => error_response(Error::CorsPreflight),
+        Err(cors::Refusal::Malformed(_)) => error_response(Error::CorsHeaderMissing),
+        Err(cors::Refusal::NoRule) => error_response(Error::CorsPreflight),
     }
 }
 
 /// Adds `Access-Control-*` headers when a rule allows the request's origin.
 async fn add_cors(app: &App, parts: &Parts, response: &mut Response) {
-    let Some(origin) = header_text(&parts.headers, "origin") else {
+    if !parts.headers.contains_key("origin") {
         return;
-    };
-    let Some(rules) = cors_rules(app, parts).await else {
-        return;
-    };
-    if let Some(rule) = blob_cors::find(&rules, origin, parts.method.as_str(), None) {
-        blob_cors::apply(rule, origin, response.headers_mut());
+    }
+    if let Some(rules) = cors_rules(app, parts).await {
+        cors::decorate(
+            &rules,
+            &parts.headers,
+            parts.method.as_str(),
+            response.headers_mut(),
+        );
     }
 }

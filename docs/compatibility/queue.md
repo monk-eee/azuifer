@@ -20,7 +20,7 @@ Both styles work: `http://127.0.0.1:10001/{account}/{queue}/messages` and `http:
 | --- | --- | --- |
 | Get / Set Queue Service Properties | `GET`/`PUT /{account}?restype=service&comp=properties` | 200 / 202 |
 | Get Queue Service Stats | `GET /{account}?restype=service&comp=stats` | 200 |
-| Preflight Queue Request | `OPTIONS` on any queue URL | 200 |
+| Preflight Queue Request | `OPTIONS` on any queue URL; rules are evaluated as on every service ([ADR-0048](../adr.d/0048-enforce-cors-across-all-five-services.md)) | 200 |
 | List Queues | `GET /{account}?comp=list` (`prefix`, `marker`, `maxresults`, `include=metadata`) | 200 |
 | Create Queue | `PUT /{account}/{queue}` | 201, or 204 for identical metadata |
 | Delete Queue | `DELETE /{account}/{queue}` | 204 |

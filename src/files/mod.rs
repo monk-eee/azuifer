@@ -1,6 +1,7 @@
 //! Azure Files (FileREST) service: its own namespace, store, leases, and handles (ADR-0016).
 
 mod auth;
+mod cors;
 mod error;
 mod lease;
 mod model;
@@ -82,9 +83,14 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     let request_id = Uuid::new_v4().simple().to_string();
     let (parts, body) = request.into_parts();
     let head = parts.method == Method::HEAD;
-    let mut response = match handle(&app, &parts, body, &request_id).await {
-        Ok(response) => response,
-        Err(error) => error_response(error),
+    let preflight = parts.method == Method::OPTIONS;
+    let mut response = if preflight {
+        cors::preflight(&app, &parts).await
+    } else {
+        match handle(&app, &parts, body, &request_id).await {
+            Ok(response) => response,
+            Err(error) => error_response(error),
+        }
     };
     let headers = response.headers_mut();
     headers.insert("x-ms-version", app.version.clone());
@@ -95,6 +101,10 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     }
     if let Some(client_id) = parts.headers.get("x-ms-client-request-id") {
         headers.insert("x-ms-client-request-id", client_id.clone());
+    }
+    // After the standard headers, so an exposed `x-ms-*` pattern covers them.
+    if !preflight {
+        cors::decorate(&app, &parts, &mut response).await;
     }
     if head {
         *response.body_mut() = Body::empty();

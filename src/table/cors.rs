@@ -1,6 +1,6 @@
 //! CORS for the Table service: the rules stored by Set Table Service Properties are matched
 //! for `OPTIONS` preflights and added to responses of requests that carry an `Origin`,
-//! with the matching code shared with Blob (ADR-0019).
+//! with the matching code shared by every service (ADR-0019, ADR-0048).
 
 use super::{
     App,
@@ -8,7 +8,7 @@ use super::{
     handlers, protocol,
 };
 use crate::{
-    blob_cors,
+    cors as shared,
     service_props::{self, CorsRule},
     xml_tree,
 };
@@ -67,13 +67,13 @@ pub(super) async fn preflight(
     };
     let requested = header_text(headers, "access-control-request-headers");
     let rules = rules(app, parts).await;
-    match blob_cors::find(&rules, origin, method, requested) {
+    match shared::find(&rules, origin, method, requested) {
         Some(rule) => {
             let mut response = Response::new(axum::body::Body::empty());
             *response.status_mut() = StatusCode::OK;
             response
                 .headers_mut()
-                .extend(blob_cors::preflight(rule, origin, method, requested));
+                .extend(shared::preflight(rule, origin, method, requested));
             response
         }
         None => handlers::cors_error_response(
@@ -91,8 +91,8 @@ pub(super) async fn decorate(app: &App, parts: &Parts, response: &mut Response) 
         return;
     };
     let rules = rules(app, parts).await;
-    if let Some(rule) = blob_cors::find(&rules, origin, parts.method.as_str(), None) {
-        blob_cors::apply(rule, origin, response.headers_mut());
+    if let Some(rule) = shared::find(&rules, origin, parts.method.as_str(), None) {
+        shared::apply(rule, origin, response.headers_mut());
     }
 }
 

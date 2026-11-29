@@ -8,10 +8,10 @@ The target is the five Azure Storage REST services, using the operations and aut
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 319 | 244 | 563 |
 | DFS | 19 | 112 | 0 | 134 | 91 | 225 |
-| FileREST | 44 | 197 | 0 | 196 | 153 | 349 |
+| FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
 | Queue | 17 | 72 | 0 | 49 | 52 | 101 |
 | Table | 19 | 72 | 1 | 72 | 52 | 124 |
-| **Total** | **154** | **756** | **2** | **770** | **592** | **1,362** |
+| **Total** | **155** | **757** | **2** | **780** | **591** | **1,371** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,362-exchange**
+target can record, not Azuifer's advertised scope or the full **1,371-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -217,6 +217,7 @@ from the baseline.
 | F-29 | files + keys + copy | SharedKey | Copy File from a file of a second approved account with a read SAS of that account; read copied bytes; Copy File from the second account without a SAS; Copy File from the second account with a SAS signed by the destination account; Put Range From URL from the second account with a read SAS; Copy File from a share snapshot of the second account | 6 | pending |
 | F-30 | files + keys + copy | Mixed | try Copy File from a share snapshot into a different share of the same account and verify 400 SnapshotAcrossSharesNotSupported; try Put Range From URL from a share snapshot into a different share of the same account; try Copy File from a same-share snapshot with a source SAS and a SharedKey destination and verify 400 FileSnapshotSourceSignedAccessNotSupported; try Put Range From URL from a same-share snapshot with a source SAS and a SharedKey destination; try Copy File from a same-share snapshot with no source SAS and a SAS destination and verify 400 FileSnapshotSourceSignedAccessNotSupported; try Put Range From URL from a same-share snapshot with no source SAS and a SAS destination; Copy File from a same-share snapshot with both source and destination using SAS; read the copied file to confirm snapshot bytes | 8 | pending |
 | F-31 | files + keys | SharedKey | Create Directory with U+FFFE in its name; Create File with U+FFFF in its name inside that directory; Create File with a plain ASCII name in the same directory; List Directories and Files on the share root to verify Encoded="true" only on the U+FFFE directory Name; List Directories and Files inside the U+FFFE directory with a U+FFFF prefix to verify Encoded="true" on EnumerationResults DirectoryPath, Prefix, and the U+FFFF file Name; List Directories and Files inside the U+FFFE directory without prefix to verify the plain sibling Name omits Encoded | 6 | pending |
+| F-32 | files + config | Mixed | `Set File Service Properties@Bearer` with an isolated CORS rule that has one exact origin, two methods and an allowed and exposed header pattern; `Preflight File Request@Anonymous` with a matching origin, method and request headers; preflight with a denied origin; preflight with a denied method; preflight with a denied request header; preflight without Origin; preflight without Access-Control-Request-Method; List Shares with an Origin header to verify the Access-Control response headers and Vary; Set File Service Properties to restore the original properties; Get File Service Properties to verify the restored empty rules | 10 | pending |
 
 ### Queue
 

@@ -1,6 +1,6 @@
 # Azure Files (FileREST) wire compatibility
 
-Azuifer serves Azure Files FileREST on its own listener (default port `10004`, `--file-port`, or an ephemeral port when `--port 0`). It targets API version `2023-11-03` with path-style (`http://127.0.0.1:10004/{account}/...`) and host-style (`http://{account}.file.localhost:10004/...`) endpoints. The [FileREST manifest](../../specs/conformance/file.json) lists 44 locally implemented operations. There are no reviewed FileREST recordings yet; the [349 planned exchanges](azure-recording-plan.md#filerest) include separate SMB and NFS profiles.
+Azuifer serves Azure Files FileREST on its own listener (default port `10004`, `--file-port`, or an ephemeral port when `--port 0`). It targets API version `2023-11-03` with path-style (`http://127.0.0.1:10004/{account}/...`) and host-style (`http://{account}.file.localhost:10004/...`) endpoints. The [FileREST manifest](../../specs/conformance/file.json) lists 45 locally implemented operations. There are no reviewed FileREST recordings yet; the [358 planned exchanges](azure-recording-plan.md#filerest) include separate SMB and NFS profiles.
 
 ```sh
 azuifer serve --services file --in-memory
@@ -17,10 +17,14 @@ Clients keep their storage client and set only the file endpoint, for example th
 | Directories | Create, Get Properties, Set Properties, Get/Set Metadata, Delete, List Directories and Files, Rename, List Handles, Force Close Handles |
 | Files | Create, Get, Get Properties, Set Properties, Get/Set Metadata, Delete, Put Range (update and clear), Put Range From URL (a file on this instance), List Ranges (including `prevsharesnapshot` diffs), Copy, Abort Copy, Lease, Rename, List/Force Close Handles |
 | NFS only | Create Hard Link, Create Symbolic Link, Read Symbolic Link ([NFS shares](#nfs-shares)) |
-| Service | Get/Set File Service Properties: metrics, CORS rules and the SMB multichannel flag are validated and stored per account and returned on request, but never acted on |
+| Service | Get/Set File Service Properties: metrics, CORS rules and the SMB multichannel flag are validated and stored per account and returned on request; metrics and multichannel are never acted on, and the CORS rules answer preflights and decorate requests ([CORS](#cors)) |
 | Soft delete | Restore Share and `include=deleted` in List Shares, when `--share-retention-days` (`AZUIFER_SHARE_RETENTION_DAYS`, 0 to 365, default 0) is above zero: Delete Share then keeps the share and its snapshots hidden for that many days on the injected clock ([ADR-0026](../adr.d/0026-keep-deleted-shares-under-a-hidden-name.md)). Azure keeps this setting in the management plane, and the restore version here is the deletion time in milliseconds |
 
 Share, directory and file URIs are `/{account}/{share}/{path}`. Resources are selected by `restype` and `comp` exactly as in the Microsoft reference; an unknown combination returns `InvalidQueryParameterValue` and a known one with the wrong verb returns `UnsupportedHttpVerb`.
+
+## CORS
+
+Preflight File Request (`OPTIONS` on any file URL) and requests with an `Origin` header are evaluated against the rules stored by Set File Service Properties, with the same evaluation Blob, Queue, Table and Data Lake use ([ADR-0048](../adr.d/0048-enforce-cors-across-all-five-services.md)). A preflight is answered before authentication, the API version and the compatibility checks, as Azure answers it anonymously: `200` with the `Access-Control-*` headers when a rule matches, `403 CorsPreflightFailure` when none does or there are no rules, and `400 InvalidHeaderValue` when `Origin` or `Access-Control-Request-Method` is missing. The status codes are from Learn; the error codes and bodies are copied from the recorded Queue and Table answers and are *unverified* for Files (recording plan row F-32). The first rule matching origin and method is the one used, origins match exactly and case-sensitively (one `*` may stand for a subdomain), and an exposed `x-ms-*` pattern lists the response headers it matches, including `x-ms-request-id`.
 
 ## Authentication and versions
 

@@ -27,6 +27,8 @@ errors! {
     AuthorizationPermissionMismatch(StatusCode::FORBIDDEN, "AuthorizationPermissionMismatch", "This request is not authorized to perform this operation using this permission."),
     AuthorizationSourceIPMismatch(StatusCode::FORBIDDEN, "AuthorizationSourceIPMismatch", "This request is not authorized to perform this operation using this source IP address."),
     MissingRequiredHeader(StatusCode::BAD_REQUEST, "MissingRequiredHeader", "An HTTP header that's mandatory for this request is not specified."),
+    CorsPreflightFailure(StatusCode::FORBIDDEN, "CorsPreflightFailure", "CORS not enabled or no matching rule found for this request."),
+    MissingCorsHeader(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "A required CORS header is not present."),
     InvalidHeaderValue(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
     InvalidQueryParameterValue(StatusCode::BAD_REQUEST, "InvalidQueryParameterValue", "Value for one of the query parameters specified in the request URI is invalid."),
     InvalidUri(StatusCode::BAD_REQUEST, "InvalidUri", "The requested URI does not represent any resource on the server."),

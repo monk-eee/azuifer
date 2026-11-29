@@ -9,11 +9,11 @@ use std::{collections::BTreeMap, path::Path};
 
 const VERSION: &str = "2023-11-03";
 
-fn key(byte: u8) -> String {
+pub(super) fn key(byte: u8) -> String {
     STANDARD.encode([byte; 32])
 }
 
-fn write_config(dir: &Path, name: &str, text: &str) -> String {
+pub(super) fn write_config(dir: &Path, name: &str, text: &str) -> String {
     let path = dir.join(name);
     std::fs::write(&path, text).unwrap();
     path.to_str().unwrap().to_owned()
@@ -21,20 +21,20 @@ fn write_config(dir: &Path, name: &str, text: &str) -> String {
 
 /// A client that signs with `account`'s `key`: Shared Key for Blob, Data Lake, Queue and
 /// Files, Shared Key Lite for Table.
-struct Signer<'a> {
+pub(super) struct Signer<'a> {
     http: Client,
     server: &'a Server,
 }
 
 impl<'a> Signer<'a> {
-    fn new(server: &'a Server) -> Self {
+    pub(super) fn new(server: &'a Server) -> Self {
         Self {
             http: client(),
             server,
         }
     }
 
-    fn send(
+    pub(super) fn send(
         &self,
         service: &str,
         (account, key): (&str, &str),
@@ -63,7 +63,13 @@ impl<'a> Signer<'a> {
             body.len().to_string()
         };
         let signed = if table {
-            format!("{}\n/{account}{}", headers["x-ms-date"], url.path())
+            // Shared Key Lite signs the `comp` parameter, and no other, with the resource.
+            let comp = url
+                .query_pairs()
+                .find(|(name, _)| name == "comp")
+                .map(|(_, value)| format!("?comp={value}"))
+                .unwrap_or_default();
+            format!("{}\n/{account}{}{comp}", headers["x-ms-date"], url.path())
         } else {
             let canonical: String = headers
                 .iter()

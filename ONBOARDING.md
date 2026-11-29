@@ -17,7 +17,7 @@ Azure Files serves a separate share namespace, with [NFS properties and links an
 
 ## Read the evidence
 
-Run `azuifer conformance export --format markdown` to see which of the 154 recognized operations are implemented (152) and which have recorded Azure scenarios. The [recording plan](docs/compatibility/azure-recording-plan.md) tracks pending account profiles and the [Azure cassette guide](docs/compatibility/azure-contracts.md) explains what a match proves. The five official SDK suites and four-version Azure CLI matrix in [CI](.github/workflows/rust.yml) test clients against Azuifer; they do not add live Azure matches.
+Run `azuifer conformance export --format markdown` to see which of the 155 recognized operations are implemented (153) and which have recorded Azure scenarios. The [recording plan](docs/compatibility/azure-recording-plan.md) tracks pending account profiles and the [Azure cassette guide](docs/compatibility/azure-contracts.md) explains what a match proves. The five official SDK suites and four-version Azure CLI matrix in [CI](.github/workflows/rust.yml) test clients against Azuifer; they do not add live Azure matches.
 
 ## First contribution
 
@@ -37,6 +37,7 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | Blob and DFS (one shared namespace) | [store/](src/store), [dfs/](src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](src/blob_copy.rs) and [blob_lifecycle.rs](src/blob_lifecycle.rs), [blob_query/](src/blob_query) |
 | Content and ranges | [ranges/](src/ranges), [extent_readers.rs](src/extent_readers.rs), [checksum.rs](src/checksum.rs) |
 | Leases and time | [lease/](src/lease), [clock.rs](src/clock.rs), [stamp.rs](src/stamp.rs) |
+| CORS (all five services) | [cors.rs](src/cors.rs) ([ADR-0048](docs/adr.d/0048-enforce-cors-across-all-five-services.md)); each service's own `cors.rs` or dispatch adds its error shapes |
 | API version policy | [versions.rs](src/versions.rs) and [specs/versions.json](specs/versions.json) ([ADR-0045](docs/adr.d/0045-data-driven-api-version-policy.md)) |
 | Per-account service limits | [account_guard.rs](src/account_guard.rs) (`services` on `[[accounts]]`, [ADR-0043](docs/adr.d/0043-per-account-toml-configuration.md)) |
 | Opt-in admin fault injection | [faults.rs](src/faults.rs) (`--fault-injection`, `/_admin/faults`, [ADR-0042](docs/adr.d/0042-opt-in-admin-fault-injection.md)) |

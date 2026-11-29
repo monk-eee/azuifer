@@ -90,18 +90,6 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
             error.into_response(&request_id, app.clock.now_millis())
         }
     };
-    if parts.method != Method::OPTIONS
-        && parts.headers.contains_key("origin")
-        && let Some(account) = protocol::account_of(&parts)
-        && let Ok(properties) = app.store.service_properties(account).await
-    {
-        cors::decorate(
-            &properties.cors,
-            &parts.headers,
-            parts.method.as_str(),
-            &mut response,
-        );
-    }
     let headers = response.headers_mut();
     headers.insert("x-ms-version", app.version.clone());
     let date = httpdate::fmt_http_date(app.clock.now());
@@ -117,6 +105,19 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
     {
         headers.insert("x-ms-client-request-id", client_id.clone());
     }
+    // After the standard headers, so an exposed `x-ms-*` pattern covers them.
+    if parts.method != Method::OPTIONS
+        && parts.headers.contains_key("origin")
+        && let Some(account) = protocol::account_of(&parts)
+        && let Ok(properties) = app.store.service_properties(account).await
+    {
+        cors::decorate(
+            &properties.cors,
+            &parts.headers,
+            parts.method.as_str(),
+            &mut response,
+        );
+    }
     if parts.method == Method::HEAD {
         *response.body_mut() = Body::empty();
     }
@@ -125,7 +126,10 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
 }
 
 async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
-    check_version(app, parts)?;
+    // A preflight is anonymous and answered from the rules alone, whatever version it names.
+    if parts.method != Method::OPTIONS {
+        check_version(app, parts)?;
+    }
     let request = protocol::parse(parts)?;
     if let Operation::Preflight(preflight) = &request.operation {
         let properties = app
