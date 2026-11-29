@@ -26,14 +26,14 @@ use anyhow::Context as _;
 use axum::{
     Router,
     body::Body,
-    extract::{ConnectInfo, Request, State},
+    extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
 };
 use error::{DfsError, error_response};
 use futures_util::StreamExt as _;
 use request::{DELETE_BATCH, Operation, View};
-use std::{net::SocketAddr, sync::Arc};
+use std::sync::Arc;
 use token::Continuation;
 use tokio::sync::Semaphore;
 use tracing::Instrument as _;
@@ -180,10 +180,7 @@ async fn handle(
         let parsed = request::parse(parts, &authenticated, &app.config, &caller, request_id)?;
         let connection = Connection {
             now,
-            client_ip: parts
-                .extensions
-                .get::<ConnectInfo<SocketAddr>>()
-                .map(|info| info.0.ip()),
+            client_ip: crate::sas::peer_ip(parts),
             https: app.config.tls.is_some(),
         };
         blob_auth::authorize(

@@ -2,7 +2,45 @@ use crate::{
     auth::{self, Query},
     domain::{Error, Result},
 };
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use axum::{
+    extract::{ConnectInfo, connect_info::Connected},
+    http::request::Parts,
+    serve::IncomingStream,
+};
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+/// Peer IP attached to requests by both plain-TCP and TLS Axum listeners (ADR-0047).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Peer(pub(crate) IpAddr);
+
+impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
+        Self(stream.remote_addr().ip())
+    }
+}
+
+impl Connected<IncomingStream<'_, crate::tls::TlsListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, crate::tls::TlsListener>) -> Self {
+        Self(stream.remote_addr().ip())
+    }
+}
+
+/// Extracts the caller's peer IP address from Axum's `ConnectInfo` extension.
+pub(crate) fn peer_ip(parts: &Parts) -> Option<IpAddr> {
+    parts
+        .extensions
+        .get::<ConnectInfo<Peer>>()
+        .map(|info| info.0.0)
+        .or_else(|| {
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|info| info.0.ip())
+        })
+}
 
 /// Service-independent view of a Shared Access Signature (ADR-0011).
 ///
@@ -53,6 +91,11 @@ impl Sas {
         check_window(self.start, self.expiry, now)
     }
 
+    /// Enforces `sip` against the caller's peer address (ADR-0047).
+    pub(crate) fn check_ip(&self, client_ip: Option<IpAddr>) -> Result<()> {
+        check_ip(self.field("sip"), client_ip)
+    }
+
     /// True when `sp` grants every letter in `required`.
     pub(crate) fn allows(&self, required: &str) -> bool {
         let granted = self.field("sp");
@@ -80,6 +123,45 @@ pub(crate) fn check_window(
         return Err(Error::AuthenticationFailed);
     }
     Ok(())
+}
+
+/// Checks an optional SAS signed IP or inclusive `start-end` IP range (`sip`) against
+/// the caller's peer address (ADR-0047).
+///
+/// Malformed addresses, mixed address families, and reversed ranges (`end < start`)
+/// fail with [`Error::AuthenticationFailed`] even when `client_ip` is absent. A valid
+/// `sip` that excludes `client_ip` fails with [`Error::SourceIpMismatch`]. IPv4-mapped
+/// IPv6 addresses (`::ffff:a.b.c.d`) are canonicalized to IPv4 before comparison.
+pub(crate) fn check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()> {
+    if sip.is_empty() {
+        return Ok(());
+    }
+    let canonical = |text: &str| {
+        text.parse::<IpAddr>()
+            .map(|ip| ip.to_canonical())
+            .map_err(|_| Error::AuthenticationFailed)
+    };
+    let client = client_ip.map(|ip| ip.to_canonical());
+    let allowed = match sip.split_once('-') {
+        Some((low, high)) => match (canonical(low)?, canonical(high)?) {
+            (IpAddr::V4(low), IpAddr::V4(high)) if low <= high => client.is_none_or(|client| {
+                matches!(client, IpAddr::V4(ip) if (u32::from(low)..=u32::from(high)).contains(&u32::from(ip)))
+            }),
+            (IpAddr::V6(low), IpAddr::V6(high)) if low <= high => client.is_none_or(|client| {
+                matches!(client, IpAddr::V6(ip) if (u128::from(low)..=u128::from(high)).contains(&u128::from(ip)))
+            }),
+            _ => return Err(Error::AuthenticationFailed),
+        },
+        None => {
+            let expected = canonical(sip)?;
+            client.is_none_or(|client| client == expected)
+        }
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(Error::SourceIpMismatch)
+    }
 }
 
 /// Parses the ISO 8601 UTC forms SAS tokens use: `YYYY-MM-DD`,
@@ -278,5 +360,66 @@ mod tests {
                 assert_eq!(secs(&format_time(time)), seconds, "{text:?}");
             }
         }
+    }
+
+    #[test]
+    fn check_ip_enforces_single_ranges_ipv6_canonicalization_and_malformed_inputs() {
+        let ip = |text: &str| Some(text.parse::<IpAddr>().unwrap());
+
+        assert_eq!(check_ip("", ip("127.0.0.1")), Ok(()));
+        assert_eq!(check_ip("127.0.0.1", ip("127.0.0.1")), Ok(()));
+        assert_eq!(
+            check_ip("127.0.0.1", ip("203.0.113.10")),
+            Err(Error::SourceIpMismatch)
+        );
+        // Inclusive range boundaries.
+        assert_eq!(check_ip("10.0.0.1-10.0.0.9", ip("10.0.0.1")), Ok(()));
+        assert_eq!(check_ip("10.0.0.1-10.0.0.9", ip("10.0.0.5")), Ok(()));
+        assert_eq!(check_ip("10.0.0.1-10.0.0.9", ip("10.0.0.9")), Ok(()));
+        assert_eq!(
+            check_ip("10.0.0.1-10.0.0.9", ip("10.0.0.0")),
+            Err(Error::SourceIpMismatch)
+        );
+        assert_eq!(
+            check_ip("10.0.0.1-10.0.0.9", ip("10.0.0.10")),
+            Err(Error::SourceIpMismatch)
+        );
+        // IPv6 and IPv4-mapped IPv6 canonicalization.
+        assert_eq!(check_ip("::1", ip("::1")), Ok(()));
+        assert_eq!(check_ip("::1-::5", ip("::3")), Ok(()));
+        assert_eq!(check_ip("::1-::5", ip("::9")), Err(Error::SourceIpMismatch));
+        assert_eq!(check_ip("127.0.0.1", ip("::ffff:127.0.0.1")), Ok(()));
+        assert_eq!(check_ip("::ffff:127.0.0.1", ip("127.0.0.1")), Ok(()));
+        assert_eq!(
+            check_ip("127.0.0.0-127.0.0.255", ip("::ffff:127.0.0.42")),
+            Ok(())
+        );
+        // Family mismatch between valid sip and peer is SourceIpMismatch.
+        assert_eq!(
+            check_ip("127.0.0.1", ip("::1")),
+            Err(Error::SourceIpMismatch)
+        );
+        // Malformed, reversed, extra-dash, or mixed-family ranges are AuthenticationFailed even without client_ip.
+        for bad in [
+            "not-an-ip",
+            "10.0.0.9-10.0.0.1",
+            "::5-::1",
+            "10.0.0.1-::1",
+            "10.0.0.1-10.0.0.2-10.0.0.3",
+            "10.0.0.1-",
+            "-10.0.0.1",
+        ] {
+            assert_eq!(
+                check_ip(bad, ip("10.0.0.5")),
+                Err(Error::AuthenticationFailed),
+                "{bad}"
+            );
+            assert_eq!(
+                check_ip(bad, None),
+                Err(Error::AuthenticationFailed),
+                "{bad} without client_ip"
+            );
+        }
+        assert_eq!(check_ip("10.0.0.1-10.0.0.9", None), Ok(()));
     }
 }

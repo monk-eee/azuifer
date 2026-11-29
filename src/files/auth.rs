@@ -17,7 +17,7 @@ use crate::{
     sas::Sas,
 };
 use axum::http::{HeaderMap, Method};
-use std::{collections::BTreeMap, time::SystemTime};
+use std::{collections::BTreeMap, net::IpAddr, time::SystemTime};
 
 /// How a request is credentialed, before any signature is checked.
 pub(super) enum Credentials {
@@ -94,6 +94,7 @@ pub(super) struct Signed<'a> {
     /// The share named in the path and the decoded entry path, for SAS resource strings.
     pub(super) share: Option<&'a str>,
     pub(super) path: &'a str,
+    pub(super) client_ip: Option<IpAddr>,
 }
 
 /// Verifies a Shared Key or Shared Key Lite header.
@@ -296,6 +297,11 @@ pub(super) fn verify_sas(request: &Signed<'_>, policy: Option<&AccessPolicy>) ->
         .map_err(|_| Error::AuthenticationFailed)?;
     sas.check_window(request.now)
         .map_err(|_| Error::AuthenticationFailed)?;
+    sas.check_ip(request.client_ip)
+        .map_err(|error| match error {
+            crate::domain::Error::SourceIpMismatch => Error::AuthorizationSourceIPMismatch,
+            _ => Error::AuthenticationFailed,
+        })?;
     let overrides = [
         ("rscc", "cache-control"),
         ("rscd", "content-disposition"),
@@ -393,6 +399,7 @@ mod tests {
             now: crate::sas::parse_time("2015-06-26T23:40:00Z").unwrap(),
             share: Some("music"),
             path: "intro.mp3",
+            client_ip: None,
         }
     }
 

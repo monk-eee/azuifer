@@ -13,7 +13,7 @@ use crate::{
     sas::Sas,
 };
 use axum::http::{HeaderMap, Method};
-use std::time::SystemTime;
+use std::{net::IpAddr, time::SystemTime};
 
 /// What a request is allowed to do, established once the signature is verified.
 #[derive(Debug)]
@@ -158,6 +158,7 @@ pub(super) struct Presented<'a> {
     pub(super) now: SystemTime,
     /// Whether the listener terminates TLS, so an HTTPS-only SAS can match.
     pub(super) https: bool,
+    pub(super) client_ip: Option<IpAddr>,
 }
 
 /// Validates an Authorization: Bearer header, or returns None when the request
@@ -375,6 +376,7 @@ async fn sas(store: &Store, request: &Presented<'_>) -> Result<Credential> {
     token.check_window(request.now)?;
     let message = service_sas_string_to_sign(request.account.as_str(), &table.key(), query);
     token.verify(request.keys, &message)?;
+    token.check_ip(request.client_ip)?;
     let boundary = |partition: &str, row: &str| -> Result<Option<(String, Option<String>)>> {
         match (field(query, partition), field(query, row)) {
             ("", "") => Ok(None),
@@ -399,6 +401,7 @@ fn account_sas(request: &Presented<'_>) -> Result<Credential> {
     token.check_window(request.now)?;
     let message = account_sas_string_to_sign(request.account.as_str(), request.query);
     token.verify(request.keys, &message)?;
+    token.check_ip(request.client_ip)?;
     Ok(Credential::AccountSas {
         services: token.field("ss").to_owned(),
         resource_types: token.field("srt").to_owned(),
@@ -519,6 +522,7 @@ mod tests {
             table,
             now: crate::sas::parse_time("2025-06-01").unwrap(),
             https: false,
+            client_ip: None,
         }
     }
 

@@ -2931,16 +2931,32 @@ fn a_sas_limited_to_https_is_refused_over_plain_http() {
     server.file("f.txt", b"data");
     let file = format!("{LAKE}/f.txt");
     let expiry = in_seconds(&server, 600);
-    let read = |protocol: &str| {
-        // `sip` is signed but not enforced on any listener (docs/compatibility/blob.md), so
-        // only the protocol restriction is exercised here.
-        let sas = Auth::Sas(restricted_sas("f.txt", "", protocol, &expiry));
+    let read = |address: &str, protocol: &str| {
+        let sas = Auth::Sas(restricted_sas("f.txt", address, protocol, &expiry));
         server.dfs_as(&sas, "GET", &file, &[])
     };
-    assert_eq!(read("").status(), 200);
-    assert_eq!(read("https,http").status(), 200);
-    dfs_error(read("https"), 403, "AuthorizationProtocolMismatch");
+    assert_eq!(read("", "").status(), 200);
+    assert_eq!(read("", "https,http").status(), 200);
+    dfs_error(read("", "https"), 403, "AuthorizationProtocolMismatch");
+    assert_eq!(read("127.0.0.1", "").status(), 200);
+    assert_eq!(read("127.0.0.0-127.0.0.255", "").status(), 200);
+    dfs_error(
+        read("203.0.113.10", ""),
+        403,
+        "AuthorizationSourceIPMismatch",
+    );
+    dfs_error(
+        read("10.0.0.1-10.0.0.5", ""),
+        403,
+        "AuthorizationSourceIPMismatch",
+    );
+    dfs_error(
+        read("127.0.0.10-127.0.0.1", ""),
+        403,
+        "AuthorizationFailure",
+    );
 }
+
 #[test]
 fn lease_conflicts_report_the_documented_codes_and_an_expired_lease_is_lost() {
     let server = Emulator::start(&["--test-clock"]);

@@ -15,6 +15,7 @@ pub(super) enum QueueError {
     PermissionMismatch,
     ServiceMismatch,
     ResourceTypeMismatch,
+    SourceIpMismatch,
     ProtocolMismatch,
     InvalidUri,
     UnsupportedVerb,
@@ -73,6 +74,11 @@ impl QueueError {
                 S::FORBIDDEN,
                 "AuthorizationResourceTypeMismatch",
                 "This request is not authorized to perform this operation using this resource type.",
+            ),
+            Self::SourceIpMismatch => (
+                S::FORBIDDEN,
+                "AuthorizationSourceIPMismatch",
+                "This request is not authorized to perform this operation using this source IP address.",
             ),
             Self::ProtocolMismatch => (
                 S::FORBIDDEN,
@@ -245,6 +251,7 @@ impl From<domain::Error> for QueueError {
     fn from(error: domain::Error) -> Self {
         match error {
             domain::Error::AuthenticationFailed => Self::AuthenticationFailed,
+            domain::Error::SourceIpMismatch => Self::SourceIpMismatch,
             domain::Error::InvalidHeader => Self::MalformedHeaders,
             domain::Error::InvalidVersion => Self::InvalidVersion(String::new()),
             domain::Error::Busy => Self::Busy,

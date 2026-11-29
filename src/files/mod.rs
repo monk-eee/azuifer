@@ -122,6 +122,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     let headers = Headers(&parts.headers);
     let (path, host) = address::resolve("file", parts);
     let target = Target::parse(&path, headers.flag("x-ms-allow-trailing-dot")?)?;
+    let client_ip = crate::sas::peer_ip(parts);
     let (operation, overrides, is_sas) = async {
         let keys = app
             .config
@@ -143,6 +144,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
             now: app.clock.now(),
             share: target.share.as_ref().map(name::ShareName::as_str),
             path: &target.decoded,
+            client_ip,
         };
         let overrides = match &credentials {
             Credentials::Sas => {
@@ -181,6 +183,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
         headers,
         overrides,
         is_sas,
+        client_ip,
     };
     let copy = match operation {
         Operation::CopyFile | Operation::PutRangeFromUrl => {

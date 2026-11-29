@@ -23,7 +23,7 @@ use anyhow::Context as _;
 use axum::{
     Router,
     body::Body,
-    extract::{ConnectInfo, Request, State},
+    extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
 };
@@ -192,14 +192,20 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                 let shutdown = stop.cancelled_owned();
                 match acceptor {
                     Some(acceptor) => {
-                        axum::serve(TlsListener::new(listener, acceptor)?, router)
-                            .with_graceful_shutdown(shutdown)
-                            .await
+                        axum::serve(
+                            TlsListener::new(listener, acceptor)?,
+                            router.into_make_service_with_connect_info::<crate::sas::Peer>(),
+                        )
+                        .with_graceful_shutdown(shutdown)
+                        .await
                     }
                     None => {
-                        axum::serve(listener, router)
-                            .with_graceful_shutdown(shutdown)
-                            .await
+                        axum::serve(
+                            listener,
+                            router.into_make_service_with_connect_info::<crate::sas::Peer>(),
+                        )
+                        .with_graceful_shutdown(shutdown)
+                        .await
                     }
                 }
             }
@@ -361,10 +367,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     let now = app.clock.now();
     let connection = Connection {
         now,
-        client_ip: parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|info| info.0.ip()),
+        client_ip: crate::sas::peer_ip(parts),
         https: app.config.tls.is_some(),
     };
     let parsed = async {

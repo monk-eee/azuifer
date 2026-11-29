@@ -173,6 +173,7 @@ async fn handle(
         table: target.table(),
         now,
         https: app.config.tls.is_some(),
+        client_ip: crate::sas::peer_ip(parts),
     };
     let authenticate = telemetry::authenticate_span();
     let credential = async {

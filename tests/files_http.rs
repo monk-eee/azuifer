@@ -2874,3 +2874,90 @@ fn put_range_from_url_accepts_percent_encoded_slashes_in_copy_source() {
     expect(call(&encoded_read), 201);
     assert_eq!(get(&emulator, "src", "d1/out.bin", None).body, b"hello");
 }
+
+#[test]
+fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
+    let emulator = Emulator::start(None, &[]);
+    share(&emulator, "ipshare");
+    file(&emulator, "ipshare", "doc.txt", 4);
+    put(&emulator, "ipshare", "doc.txt", 0, b"data");
+    let expiry = "2099-01-01T00:00:00Z";
+
+    let acct_sip = |sip: &str| {
+        let msg = format!("{ACCOUNT}\nl\nf\ns\n\n{expiry}\n{sip}\n\n{VERSION}\n\n");
+        format!(
+            "sv={VERSION}&ss=f&srt=s&sp=l&se={expiry}&sip={}&sig={}",
+            utf8_percent_encode(sip, NON_ALPHANUMERIC),
+            utf8_percent_encode(&sign(&msg, &KEY), NON_ALPHANUMERIC),
+        )
+    };
+    let svc_sip = |sip: &str| {
+        let msg = format!(
+            "r\n\n{expiry}\n/file/{ACCOUNT}/ipshare/doc.txt\n\n{sip}\n\n{VERSION}\n\n\n\n\n"
+        );
+        format!(
+            "sv={VERSION}&sr=f&sp=r&se={expiry}&sip={}&sig={}",
+            utf8_percent_encode(sip, NON_ALPHANUMERIC),
+            utf8_percent_encode(&sign(&msg, &KEY), NON_ALPHANUMERIC),
+        )
+    };
+
+    for sip in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
+        expect(
+            emulator.send_raw(
+                "GET",
+                &format!("/{ACCOUNT}?comp=list&{}", acct_sip(sip)),
+                &[],
+            ),
+            200,
+        );
+        expect(
+            emulator.send_raw(
+                "GET",
+                &format!("/{ACCOUNT}/ipshare/doc.txt?{}", svc_sip(sip)),
+                &[],
+            ),
+            200,
+        );
+    }
+    for sip in ["203.0.113.10", "10.0.0.1-10.0.0.5"] {
+        expect_error(
+            emulator.send_raw(
+                "GET",
+                &format!("/{ACCOUNT}?comp=list&{}", acct_sip(sip)),
+                &[],
+            ),
+            403,
+            "AuthorizationSourceIPMismatch",
+        );
+        expect_error(
+            emulator.send_raw(
+                "GET",
+                &format!("/{ACCOUNT}/ipshare/doc.txt?{}", svc_sip(sip)),
+                &[],
+            ),
+            403,
+            "AuthorizationSourceIPMismatch",
+        );
+    }
+    for sip in ["not-an-ip", "127.0.0.10-127.0.0.1"] {
+        expect_error(
+            emulator.send_raw(
+                "GET",
+                &format!("/{ACCOUNT}?comp=list&{}", acct_sip(sip)),
+                &[],
+            ),
+            403,
+            "AuthenticationFailed",
+        );
+        expect_error(
+            emulator.send_raw(
+                "GET",
+                &format!("/{ACCOUNT}/ipshare/doc.txt?{}", svc_sip(sip)),
+                &[],
+            ),
+            403,
+            "AuthenticationFailed",
+        );
+    }
+}

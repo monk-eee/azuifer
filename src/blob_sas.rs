@@ -330,14 +330,7 @@ impl Token {
             "" | "https" | "https,http" | "http,https" => (),
             _ => return Err(Error::AuthenticationFailed),
         }
-        let range = self.sas.field("sip");
-        if !range.is_empty()
-            && let Some(client) = connection.client_ip
-            && !ip_in_range(range, client)
-        {
-            return Err(Error::SourceIpMismatch);
-        }
-        Ok(())
+        self.sas.check_ip(connection.client_ip)
     }
 }
 
@@ -349,25 +342,6 @@ fn signed_directory(path: &str, depth: &str) -> Result<String> {
         return Err(Error::AuthenticationFailed);
     }
     Ok(parts.join("/"))
-}
-
-fn ip_in_range(range: &str, client: IpAddr) -> bool {
-    let parse = |text: &str| text.parse::<IpAddr>().ok();
-    match range.split_once('-') {
-        Some((low, high)) => match (parse(low), parse(high)) {
-            (Some(low), Some(high)) => match (low, high, client) {
-                (IpAddr::V4(low), IpAddr::V4(high), IpAddr::V4(client)) => {
-                    (u32::from(low)..=u32::from(high)).contains(&u32::from(client))
-                }
-                (IpAddr::V6(low), IpAddr::V6(high), IpAddr::V6(client)) => {
-                    (u128::from(low)..=u128::from(high)).contains(&u128::from(client))
-                }
-                _ => false,
-            },
-            _ => false,
-        },
-        None => parse(range) == Some(client),
-    }
 }
 
 /// Account SAS string-to-sign. Version 2020-12-06 added the encryption scope.
@@ -596,7 +570,7 @@ mod tests {
 
     #[test]
     fn source_address_and_protocol_are_enforced() {
-        let range = |text, ip: &str| ip_in_range(text, ip.parse().unwrap());
+        let range = |text, ip: &str| sas::check_ip(text, Some(ip.parse().unwrap())).is_ok();
         assert!(range("10.0.0.1", "10.0.0.1"));
         assert!(!range("10.0.0.1", "10.0.0.2"));
         assert!(range("10.0.0.1-10.0.0.9", "10.0.0.5"));
