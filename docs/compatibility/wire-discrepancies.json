@@ -882,6 +882,28 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-041",
+      "service": "dfs",
+      "operation": "Append Data (Path - Update action=append, flush=true)",
+      "category": "sdk_vs_docs",
+      "summary": "Learn lists 200 OK for an append whose data was flushed; the Python Data Lake SDK accepts only 202 for action=append.",
+      "expected_by_docs_or_sdk": "The Path - Update status table lists 200 OK with the text that the data was flushed, and 202 Accepted for data that was uploaded but not flushed.",
+      "observed_behavior": "The generated append_data raises on any status other than 202, and its own live tests call it with flush=True, so Azure appears to answer 202 for an append that flushes. Azuifer answers 202 with the new ETag (ADR-0050). Learn's 200 text may describe action=flush. Recording-plan row D-18 will record the live status and headers.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "The status table lists 200 OK when data was flushed and 202 Accepted when it was uploaded but not flushed."
+        },
+        {
+          "kind": "sdk",
+          "reference": "https://github.com/Azure/azure-sdk-for-python/blob/ad0ec934c880bbe3afc2d3ebf21ccf65666c1c39/sdk/storage/azure-storage-file-datalake/azure/storage/filedatalake/_generated/operations/_operations.py",
+          "detail": "append_data (line 3757) raises unless response.status_code is 202 (line 3895)."
+        }
+      ],
+      "status": "awaiting_live_recording"
     }
   ],
   "observations": [

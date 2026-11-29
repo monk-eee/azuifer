@@ -46,6 +46,7 @@ byte[] Crc64Nvme(byte[] data)
     return BitConverter.GetBytes(crc ^ ulong.MaxValue);
 }
 var suffix = Guid.NewGuid().ToString("N")[..8];
+var admin = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:10005") };
 
 // ---------------- Blob
 var blobSvc = new BlobServiceClient(new Uri("http://127.0.0.1:10000" + $"/{account}"), cred);
@@ -227,6 +228,39 @@ await Step("blob: per-version WORM immutability policy and legal hold (ADR-0039)
     await v1.SetLegalHoldAsync(false);
     await v1.DeleteAsync();
 });
+await Step("blob: creation-time immutability policy and legal hold (ADR-0041)", async () =>
+{
+    var b = container.GetBlobClient("worm-create.txt");
+    var until = DateTimeOffset.UtcNow.AddHours(1);
+    await b.UploadAsync(new BinaryData("protected"), new BlobUploadOptions
+    {
+        ImmutabilityPolicy = new BlobImmutabilityPolicy { ExpiresOn = until, PolicyMode = BlobImmutabilityPolicyMode.Unlocked },
+        LegalHold = true,
+    });
+    var props = (await b.GetPropertiesAsync()).Value;
+    Check(props.ImmutabilityPolicy.PolicyMode == BlobImmutabilityPolicyMode.Unlocked && props.ImmutabilityPolicy.ExpiresOn != null && props.HasLegalHold, "WORM props set by the upload itself");
+    try { await b.DeleteAsync(); throw new Exception("expected a refused delete"); }
+    catch (RequestFailedException e) { Check(e.Status == 409 && (e.ErrorCode == "BlobImmutableDueToPolicy" || e.ErrorCode == "BlobImmutableDueToLegalHold"), $"{e.Status} {e.ErrorCode}"); }
+    await b.SetLegalHoldAsync(false);
+    try { await b.DeleteAsync(); throw new Exception("expected a refused delete"); }
+    catch (RequestFailedException e) { Check(e.Status == 409 && e.ErrorCode == "BlobImmutableDueToPolicy", $"{e.Status} {e.ErrorCode}"); }
+    await b.DeleteImmutabilityPolicyAsync();
+    await b.DeleteAsync();
+});
+await Step("blob: SDK retry policy recovers from one injected 503 (ADR-0042)", async () =>
+{
+    var b = container.GetBlobClient("fault-retry.txt");
+    try
+    {
+        var rule = new StringContent($"{{\"service\":\"blob\",\"method\":\"PUT\",\"path_prefix\":\"/{account}/{container.Name}/fault-retry.txt\",\"remaining\":1,\"status\":503,\"error_code\":\"ServerBusy\",\"retry_after_secs\":0}}", Encoding.UTF8, "application/json");
+        Check((int)(await admin.PostAsync("/_admin/faults", rule)).StatusCode == 201, "fault rule accepted");
+        await b.UploadAsync(new BinaryData("after retry"), overwrite: true);
+        Check((await b.DownloadContentAsync()).Value.Content.ToString() == "after retry", "uploaded after the retry");
+        var left = await admin.GetStringAsync("/_admin/faults");
+        Check(left.Contains("\"rules\":[]"), "the single-use rule expired: " + left);
+    }
+    finally { await admin.DeleteAsync("/_admin/faults"); }
+});
 await Step("blob: delete container", async () => await container.DeleteAsync());
 
 // ---------------- Queue
@@ -298,6 +332,14 @@ await Step("table: transaction batch", async () =>
     }
     Check(!(await table.GetEntityIfExistsAsync<TableEntity>("b", "rolledBack")).HasValue, "no partial insert");
     Check((await table.GetEntityAsync<TableEntity>("b", "2")).Value.GetInt32("v") == 20, "failed action did not overwrite");
+});
+await Step("table: RowKey order is UTF-16 code units (ADR-0049)", async () =>
+{
+    await table.AddEntityAsync(new TableEntity("u", "\uE000"));
+    await table.AddEntityAsync(new TableEntity("u", "\U0001F600"));
+    await table.AddEntityAsync(new TableEntity("u", "a"));
+    var keys = table.Query<TableEntity>(x => x.PartitionKey == "u").Select(x => x.RowKey).ToList();
+    Check(keys.SequenceEqual(new[] { "a", "\U0001F600", "\uE000" }), string.Join(",", keys.Select(k => string.Join("+", k.Select(c => ((int)c).ToString("X"))))));
 });
 await Step("table: list tables and delete", async () =>
 {
@@ -392,6 +434,19 @@ await Step("files nfs: share, posix properties, hard and symbolic links", async 
     await nfs.DeleteAsync();
 });
 
+await Step("files: names with U+FFFE and U+FFFF list back decoded (ADR-0046)", async () =>
+{
+    var sh = fsvc.GetShareClient("dnx" + suffix);
+    await sh.CreateAsync();
+    var dir = sh.GetRootDirectoryClient();
+    var names = new[] { "a\uFFFEb.txt", "c\uFFFFd.txt", "plain.txt" };
+    foreach (var n in names) await dir.GetFileClient(n).CreateAsync(1);
+    var listed = new List<string>();
+    await foreach (var i in dir.GetFilesAndDirectoriesAsync()) listed.Add(i.Name);
+    foreach (var n in names) Check(listed.Contains(n), "missing " + n + " in " + string.Join(",", listed.Select(x => string.Join("+", x.Select(c => ((int)c).ToString("X"))))));
+    await sh.DeleteAsync();
+});
+
 await Step("files: service properties round trip", async () =>
 {
     var props = (await fsvc.GetPropertiesAsync()).Value;
@@ -469,6 +524,16 @@ await Step("dfs: set path expiry, listPaths timestamps, and NeverExpire (ADR-003
     Check(listed != null && listed.CreatedOn != null && listed.ExpiresOn != null, "List Paths reports CreatedOn and ExpiresOn");
     await f.ScheduleDeletionAsync(new DataLakeFileScheduleDeletionOptions());
     Check((await f.GetPropertiesAsync()).Value.ExpiresOn == default, "NeverExpire clears ExpiresOn");
+});
+await Step("dfs: single-request append with flush=true reads back at once (ADR-0050)", async () =>
+{
+    var f = fs.GetFileClient("dir2/flushed.txt");
+    await f.CreateAsync();
+    await f.AppendAsync(new MemoryStream(Encoding.UTF8.GetBytes("one request")), 0, new DataLakeFileAppendOptions { Flush = true });
+    Check((await f.GetPropertiesAsync()).Value.ContentLength == 11, "length after a flushing append");
+    Check((await f.ReadContentAsync()).Value.Content.ToString() == "one request", "DFS bytes");
+    var bc = new BlobServiceClient(new Uri($"http://127.0.0.1:10000/{account}"), cred).GetBlobContainerClient(fs.Name).GetBlobClient("dir2/flushed.txt");
+    Check((await bc.DownloadContentAsync()).Value.Content.ToString() == "one request", "Blob bytes");
 });
 await Step("dfs: lease, delete directory recursive, delete filesystem", async () =>
 {

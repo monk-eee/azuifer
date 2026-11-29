@@ -44,6 +44,7 @@ import com.azure.storage.file.datalake.models.FileExpirationOffset;
 import com.azure.storage.file.datalake.models.ListPathsOptions;
 import com.azure.storage.file.datalake.models.PathAccessControlEntry;
 import com.azure.storage.file.datalake.models.PathItem;
+import com.azure.storage.file.datalake.options.DataLakeFileAppendOptions;
 import com.azure.storage.file.datalake.options.FileScheduleDeletionOptions;
 import com.azure.storage.file.datalake.options.PathSetAccessControlRecursiveOptions;
 import com.azure.storage.file.share.ShareClient;
@@ -63,6 +64,10 @@ import com.azure.storage.queue.models.QueueMessageItem;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -266,6 +271,40 @@ public class Probe {
             v1.setLegalHold(false);
             v1.delete();
         });
+        step("blob: creation-time immutability policy and legal hold (ADR-0041)", () -> {
+            BlobClient b = cont.getBlobClient("worm-create.txt");
+            b.uploadWithResponse(new BlobParallelUploadOptions(BinaryData.fromString("protected"))
+                .setImmutabilityPolicy(new BlobImmutabilityPolicy().setExpiryTime(OffsetDateTime.now().plusHours(1)).setPolicyMode(BlobImmutabilityPolicyMode.UNLOCKED))
+                .setLegalHold(true), null, null);
+            var props = b.getProperties();
+            check(props.getImmutabilityPolicy() != null
+                && props.getImmutabilityPolicy().getPolicyMode() == BlobImmutabilityPolicyMode.UNLOCKED
+                && props.getImmutabilityPolicy().getExpiryTime() != null
+                && Boolean.TRUE.equals(props.hasLegalHold()), "WORM props set by the upload itself");
+            try { b.delete(); throw new IllegalStateException("expected a refused delete"); }
+            catch (BlobStorageException e) { check(e.getStatusCode() == 409 && String.valueOf(e.getErrorCode()).startsWith("BlobImmutableDue"), e.getStatusCode() + " " + e.getErrorCode()); }
+            b.setLegalHold(false);
+            try { b.delete(); throw new IllegalStateException("expected a refused delete"); }
+            catch (BlobStorageException e) { check(e.getStatusCode() == 409 && "BlobImmutableDueToPolicy".equals(String.valueOf(e.getErrorCode())), e.getStatusCode() + " " + e.getErrorCode()); }
+            b.deleteImmutabilityPolicy();
+            b.delete();
+        });
+        step("blob: SDK retry policy recovers from one injected 503 (ADR-0042)", () -> {
+            HttpClient http = HttpClient.newHttpClient();
+            URI faults = URI.create("http://" + host + ":10005/_admin/faults");
+            BlobClient b = cont.getBlobClient("fault-retry.txt");
+            try {
+                String rule = "{\"service\":\"blob\",\"method\":\"PUT\",\"path_prefix\":\"/" + account + "/" + cont.getBlobContainerName() + "/fault-retry.txt\",\"remaining\":1,\"status\":503,\"error_code\":\"ServerBusy\",\"retry_after_secs\":0}";
+                var created = http.send(HttpRequest.newBuilder(faults).header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofString(rule)).build(), HttpResponse.BodyHandlers.ofString());
+                check(created.statusCode() == 201, "fault rule accepted " + created.statusCode());
+                b.upload(BinaryData.fromString("after retry"), true);
+                check("after retry".equals(b.downloadContent().toString()), "uploaded after the retry");
+                String left = http.send(HttpRequest.newBuilder(faults).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+                check(left.replace(" ", "").contains("\"rules\":[]"), "the single-use rule expired: " + left);
+            } finally {
+                http.send(HttpRequest.newBuilder(faults).DELETE().build(), HttpResponse.BodyHandlers.discarding());
+            }
+        });
         step("blob: delete container", () -> cont.delete());
 
         // ---- Queue
@@ -304,6 +343,17 @@ public class Probe {
                 new TableTransactionAction(TableTransactionActionType.CREATE, new TableEntity("b", "1").addProperty("v", 1)),
                 new TableTransactionAction(TableTransactionActionType.CREATE, new TableEntity("b", "2").addProperty("v", 2))));
             check(result.getTransactionActionResponses().size() == 2, "tx");
+            tsvc.deleteTable(name);
+        });
+
+        step("table: RowKey order is UTF-16 code units (ADR-0049)", () -> {
+            String name = "jvu" + sfx;
+            tsvc.createTable(name);
+            TableClient tc = tsvc.getTableClient(name);
+            for (String rowKey : new String[] { "\uE000", "\uD83D\uDE00", "a" }) tc.createEntity(new TableEntity("u", rowKey));
+            List<String> keys = new ArrayList<>();
+            for (var e : tc.listEntities()) keys.add(e.getRowKey());
+            check(keys.equals(List.of("a", "\uD83D\uDE00", "\uE000")), keys.toString());
             tsvc.deleteTable(name);
         });
 
@@ -351,6 +401,16 @@ public class Probe {
             ByteArrayOutputStream rangedOut = new ByteArrayOutputStream();
             dstFile.download(rangedOut);
             check(Arrays.equals(rangedOut.toByteArray(), rangeBytes), "range-from-url bytes");
+            share.delete();
+        });
+        step("files: names with U+FFFE and U+FFFF list back decoded (ADR-0046)", () -> {
+            ShareClient share = fsvc.getShareClient("jvx" + sfx);
+            share.create();
+            List<String> names = List.of("a\uFFFEb.txt", "c\uFFFFd.txt", "plain.txt");
+            for (String n : names) share.getFileClient(n).create(1);
+            List<String> listed = new ArrayList<>();
+            share.getRootDirectoryClient().listFilesAndDirectories().forEach(i -> listed.add(i.getName()));
+            for (String n : names) check(listed.contains(n), "missing " + n + " in " + listed);
             share.delete();
         });
         step("files: NFS share, hard link, symbolic link", () -> {
@@ -453,6 +513,17 @@ public class Probe {
             Thread.sleep(5000);
             check(!f.exists(), "gone after the deadline");
             check(!viaBlob.exists(), "gone for blob too");
+        });
+        step("dfs: single-request append with flush=true reads back at once (ADR-0050)", () -> {
+            DataLakeFileClient f = fs.getFileClient("dir2/flushed.txt");
+            f.create();
+            byte[] data = "one request".getBytes(StandardCharsets.UTF_8);
+            f.appendWithResponse(new ByteArrayInputStream(data), 0, data.length, new DataLakeFileAppendOptions().setFlush(true), null, Context.NONE);
+            check(f.getProperties().getFileSize() == data.length, "length after a flushing append");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            f.read(out);
+            check("one request".equals(out.toString(StandardCharsets.UTF_8)), "DFS bytes");
+            check("one request".equals(blobSvc.getBlobContainerClient(fs.getFileSystemName()).getBlobClient("dir2/flushed.txt").downloadContent().toString()), "Blob bytes");
         });
         step("dfs: delete recursive and filesystem", () -> {
             fs.getDirectoryClient("dir2").deleteWithResponse(true, null, null, null);
