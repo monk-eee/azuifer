@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      ghcr_image: ${{ steps.ghcr.outputs.image }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -30,6 +31,11 @@ jobs:
             version=$(python3 packaging/release.py version)
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: ghcr
+        shell: bash
+        run: |
+          image=$(python3 packaging/release.py ghcr-image --repository "$GITHUB_REPOSITORY")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
 
   verify:
     needs: metadata
@@ -155,6 +161,133 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --title "Azuifer $RELEASE_VERSION" "${flags[@]}" dist/*
+
+  ghcr-build:
+    name: Build the Azure Linux image for GHCR (${{ matrix.platform }})
+    needs: [metadata, publish]
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GHCR_IMAGE: ${{ needs.metadata.outputs.ghcr_image }}
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
+            org.opencontainers.image.licenses=MIT OR Apache-2.0
+          annotations: |
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.revision=${{ github.sha }}
+            index:org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
+            index:org.opencontainers.image.licenses=MIT OR Apache-2.0
+          sbom: true
+          provenance: mode=max
+      - name: Record the pushed platform digest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          IMAGE_ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "unexpected platform image digest: $IMAGE_DIGEST" >&2
+            exit 1
+          fi
+          mkdir -p digests
+          printf '%s\n' "$IMAGE_DIGEST" > "digests/${IMAGE_ARCH}.digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ghcr-digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}.digest
+          if-no-files-found: error
+          retention-days: 1
+
+  ghcr:
+    name: Publish the Azure Linux image to GHCR
+    needs: [metadata, ghcr-build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      GHCR_IMAGE: ${{ needs.metadata.outputs.ghcr_image }}
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: ghcr-digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: image
+        name: Assemble and tag the multi-architecture index
+        shell: bash
+        run: |
+          amd64=$(tr -d '[:space:]' < digests/amd64.digest)
+          arm64=$(tr -d '[:space:]' < digests/arm64.digest)
+          for digest in "$amd64" "$arm64"; do
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "unexpected platform image digest: $digest" >&2
+              exit 1
+            fi
+          done
+          docker buildx imagetools create \
+            --tag "${GHCR_IMAGE}:${RELEASE_VERSION}" \
+            --annotation "index:org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --annotation "index:org.opencontainers.image.version=${RELEASE_VERSION}" \
+            --annotation "index:org.opencontainers.image.licenses=MIT OR Apache-2.0" \
+            --metadata-file metadata.json \
+            "${GHCR_IMAGE}@${amd64}" \
+            "${GHCR_IMAGE}@${arm64}"
+          digest=$(python3 packaging/release.py index-digest --metadata metadata.json)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools inspect "${GHCR_IMAGE}@${digest}"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.GHCR_IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
   docker-hub:
     name: Publish the Azure Linux image to Docker Hub

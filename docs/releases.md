@@ -12,6 +12,18 @@ The same Linux build stage supplies the executable for the [Azure Linux image](.
 
 Verify a downloaded archive from the public repo with `gh attestation verify <archive> --repo monk-eee/azuifer`. Attestations are not Windows Authenticode signatures or macOS notarization. Verify the checksum against `SHA256SUMS` before extracting.
 
+## GitHub Container Registry
+
+Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds. Each platform builds natively on its matching Linux runner, attaches BuildKit SBOM and max-level provenance, and is assembled into a single OCI image index signed with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
+
+On the first tag push for a personal GitHub account, GHCR creates the new `azuifer` container package as **Private** even when the repository is public and linked via `org.opencontainers.image.source`. Change the package visibility to **Public** once in GitHub package settings; subsequent version tags inherit public visibility.
+
+Verify a published GHCR image before running it:
+
+```sh
+gh attestation verify oci://ghcr.io/monk-eee/azuifer:<version> --repo monk-eee/azuifer
+```
+
 ## Opt in to Docker Hub
 
 Create a public Docker Hub repository in your namespace. In GitHub Actions settings, set these repository variables:
@@ -23,4 +35,4 @@ Create a public Docker Hub repository in your namespace. In GitHub Actions setti
 
 Set `DOCKERHUB_TOKEN` as a secret in the `dockerhub` GitHub environment. Use a scoped access token with write access to the chosen repository. Do not put it in a workflow, a command-line example, or version control. Add a deployment approval to the environment if you want to review the image publish separately.
 
-With the destination configured, the tag workflow publishes `linux/amd64` and `linux/arm64` under one version tag after the GitHub release succeeds. Buildx attaches image SBOM and provenance; GitHub also attests the published image digest. The workflow does not overwrite a `latest` tag. Without a Docker Hub destination, only the GitHub release is published.
+With the destination configured, the tag workflow also publishes `linux/amd64` and `linux/arm64` to Docker Hub under one version tag after the GitHub release succeeds. Buildx attaches image SBOM and provenance; GitHub also attests the published image digest. The workflow does not overwrite a `latest` tag. Without a Docker Hub destination, only the GitHub release and GHCR image are published.
