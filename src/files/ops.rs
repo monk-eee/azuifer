@@ -579,7 +579,11 @@ fn local_source(ctx: &Context<'_>, url: &str) -> Result<(Target, Query)> {
         .unwrap_or((path_and_query.as_str(), ""));
     let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?
         || ctx.headers.flag("x-ms-allow-trailing-dot")?;
-    let source = Target::parse(path, keep).map_err(|_| Error::InvalidHeaderValue)?;
+    // Java's ShareFileClient encodes every `/` in x-ms-copy-source as `%2F` (including
+    // the separator after the share name). Neither share names nor path components may
+    // contain `/`, so `%2F`/`%2f` in the source path is always a segment separator.
+    let normalized = path.replace("%2F", "/").replace("%2f", "/");
+    let source = Target::parse(&normalized, keep).map_err(|_| Error::InvalidHeaderValue)?;
     Ok((source, Query::parse(Some(query))?))
 }
 
