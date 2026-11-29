@@ -20,6 +20,8 @@ use std::{
 };
 
 mod contracts;
+#[path = "tls_auth_http/file_intent.rs"]
+mod file_intent;
 
 const ACCOUNT: &str = "devstoreaccount1";
 const VERSION: &str = "2023-11-03";
@@ -204,7 +206,11 @@ fn list_requests(server: &Server) -> Vec<ListRequest> {
             format!("{}/Tables", account("table")),
             vec![("accept", "application/json;odata=nometadata")],
         ),
-        ("file", format!("{}?comp=list", account("file")), vec![]),
+        (
+            "file",
+            format!("{}?comp=list", account("file")),
+            vec![("x-ms-file-request-intent", "backup")],
+        ),
         (
             "dfs",
             format!("{}?resource=account", account("dfs")),
@@ -613,12 +619,16 @@ fn reduced_validation_accepts_unsigned_tokens_on_every_service() {
         .send()
         .unwrap();
     assert_eq!(table.status(), 204);
-    let share = call(
-        &trusting,
-        Method::PUT,
-        &format!("{}/{ACCOUNT}/docs?restype=share", server.url("file")),
-        Some(&token),
-    );
+    let share = trusting
+        .put(format!(
+            "{}/{ACCOUNT}/docs?restype=share",
+            server.url("file")
+        ))
+        .header("x-ms-version", VERSION)
+        .header("x-ms-file-request-intent", "backup")
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .unwrap();
     assert_eq!(share.status(), 201);
     let filesystem = trusting
         .put(format!(
@@ -784,7 +794,13 @@ fn validated_mode_checks_signature_issuer_audience_and_roles() {
     assert_eq!(table_list.status(), 200);
     let share = format!("{}/{ACCOUNT}/share1?restype=share", server.url("file"));
     let file_reader = with(&["Storage File Data SMB Share Reader"]);
-    let denied = call(&trusting, Method::PUT, &share, Some(&file_reader));
+    let denied = trusting
+        .put(&share)
+        .header("x-ms-version", VERSION)
+        .header("x-ms-file-request-intent", "backup")
+        .header("authorization", format!("Bearer {file_reader}"))
+        .send()
+        .unwrap();
     assert_eq!(denied.status(), 403);
 }
 

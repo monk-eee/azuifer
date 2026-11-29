@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "files_http/header_contracts.rs"]
+mod header_contracts;
+
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";
 const KEY: [u8; 32] = [41; 32];

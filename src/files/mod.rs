@@ -133,7 +133,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     let (path, host) = address::resolve("file", parts);
     let target = Target::parse(&path, headers.flag("x-ms-allow-trailing-dot")?)?;
     let client_ip = crate::sas::peer_ip(parts);
-    let (operation, overrides, is_sas) = async {
+    let (operation, overrides, is_sas, bearer) = async {
         let keys = app
             .config
             .accounts
@@ -156,6 +156,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
             path: &target.decoded,
             client_ip,
         };
+        let bearer = matches!(credentials, Credentials::Bearer(_));
         let overrides = match &credentials {
             Credentials::Sas => {
                 let policy = stored_policy(app, &target, &query).await?;
@@ -172,17 +173,18 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
                 auth::Overrides::default()
             }
         };
-        Ok::<_, Error>((operation, overrides, is_sas))
+        Ok::<_, Error>((operation, overrides, is_sas, bearer))
     }
     .instrument(telemetry::authenticate_span())
     .await?;
-    let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
-    operation.check(&query, &parts.headers, is_sas, &relax)?;
     let version = headers
         .get("x-ms-version")?
         .or_else(|| query.get("sv"))
         .unwrap_or(app.config.versions.baseline(Service::File).as_str())
         .to_owned();
+    headers.check_request_intent(&version, bearer)?;
+    let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
+    operation.check(&query, &parts.headers, is_sas, &relax)?;
     let context = ops::Context {
         app,
         version,

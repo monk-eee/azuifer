@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "files_nfs_http/trailing_dots.rs"]
+mod trailing_dots;
+
 const ACCOUNT: &str = "testaccount";
 /// The version NFS clients speak; links need 2025-05-05 and 2025-07-05.
 const NFS_VERSION: &str = "2025-07-05";

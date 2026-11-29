@@ -8,10 +8,10 @@ The target is the five Azure Storage REST services, using the operations and aut
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 352 | 244 | 596 |
 | DFS | 19 | 112 | 0 | 166 | 91 | 257 |
-| FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
+| FileREST | 45 | 198 | 0 | 229 | 152 | 381 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **852** | **591** | **1,443** |
+| **Total** | **155** | **757** | **2** | **875** | **591** | **1,466** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,443-exchange**
+target can record, not Azuifer's advertised scope or the full **1,466-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -226,6 +226,8 @@ from the baseline.
 | F-30 | files + keys + copy | Mixed | try Copy File from a share snapshot into a different share of the same account and verify 400 SnapshotAcrossSharesNotSupported; try Put Range From URL from a share snapshot into a different share of the same account; try Copy File from a same-share snapshot with a source SAS and a SharedKey destination and verify 400 FileSnapshotSourceSignedAccessNotSupported; try Put Range From URL from a same-share snapshot with a source SAS and a SharedKey destination; try Copy File from a same-share snapshot with no source SAS and a SAS destination and verify 400 FileSnapshotSourceSignedAccessNotSupported; try Put Range From URL from a same-share snapshot with no source SAS and a SAS destination; Copy File from a same-share snapshot with both source and destination using SAS; read the copied file to confirm snapshot bytes | 8 | pending |
 | F-31 | files + keys | SharedKey | Create Directory with U+FFFE in its name; Create File with U+FFFF in its name inside that directory; Create File with a plain ASCII name in the same directory; List Directories and Files on the share root to verify Encoded="true" only on the U+FFFE directory Name; List Directories and Files inside the U+FFFE directory with a U+FFFF prefix to verify Encoded="true" on EnumerationResults DirectoryPath, Prefix, and the U+FFFF file Name; List Directories and Files inside the U+FFFE directory without prefix to verify the plain sibling Name omits Encoded | 6 | pending |
 | F-32 | files + config | Mixed | `Set File Service Properties@Bearer` with an isolated CORS rule that has one exact origin, two methods and an allowed and exposed header pattern; `Preflight File Request@Anonymous` with a matching origin, method and request headers; preflight with a denied origin; preflight with a denied method; preflight with a denied request header; preflight without Origin; preflight without Access-Control-Request-Method; List Shares with an Origin header to verify the Access-Control response headers and Vary; Set File Service Properties to restore the original properties; Get File Service Properties to verify the restored empty rules | 10 | pending |
+| F-33 | files + keys | Mixed | List Shares with a bearer token and no x-ms-file-request-intent and record the status and code; List Shares with a bearer token and intent backup; List Shares with a bearer token and intent bogus; Create File on a disposable share with a bearer token and no intent; Create File with a bearer token and intent backup; Create File with a bearer token and intent Backup; Create File with a bearer token and an empty intent; Get File Properties with Shared Key and intent bogus; Get File Properties with Shared Key and intent backup; List Shares with a bearer token at 2021-10-04 and no intent | 10 | pending |
+| F-34 | files + keys + copy | SharedKey | Create File `src` and File `src.` with `x-ms-allow-trailing-dot` true and different bytes; Copy File of `src.` to a new dotted name with only `x-ms-allow-trailing-dot` true; read the copy and the destination name; Copy File with only `x-ms-source-allow-trailing-dot` true; read the copy and the destination name; Put Range From URL from `src.` with only the destination header; Put Range From URL with only the source header; Rename File of `src.` with only the destination header; Rename File with only the source header; Rename Directory of a dotted directory with only the destination header; Rename Directory with only the source header; Create File with a trailing dot on an NFS share without either header; read it back by its dotted name | 13 | pending |
 
 ### Queue
 

@@ -150,6 +150,8 @@ fn a_newer_version_is_warned_about_once_and_the_set_is_bounded() {
 
 #[test]
 fn feature_thresholds_come_from_the_manifest() {
+    assert!(!feature_enabled(Feature::RequestIntent, "2021-12-02"));
+    assert!(feature_enabled(Feature::RequestIntent, "2022-11-02"));
     assert!(!feature_enabled(Feature::NfsHardLinks, "2025-01-05"));
     assert!(feature_enabled(Feature::NfsHardLinks, "2025-05-05"));
     assert!(!feature_enabled(Feature::NfsSymlinks, "2025-05-05"));

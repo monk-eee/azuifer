@@ -170,10 +170,16 @@ fn all_services_export_correlated_request_phases_and_copy_spans() {
     let bearer = bearer();
     let url = |service, path| format!("{}/{ACCOUNT}{path}", server.url(service));
     let send = |method, service, path| {
-        client
+        let request = client
             .request(method, url(service, path))
             .header("x-ms-version", VERSION)
-            .bearer_auth(&bearer)
+            .bearer_auth(&bearer);
+        // A bearer request to Azure Files names its intent.
+        if service == "file" {
+            request.header("x-ms-file-request-intent", "backup")
+        } else {
+            request
+        }
     };
     let account_path = format!("/{ACCOUNT}");
     let (date, shared) = shared_key_get(&key, &account_path, "comp:list");

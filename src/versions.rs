@@ -24,6 +24,7 @@ const WARNED_LIMIT: usize = 64;
 /// manifest's `file.features`.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Feature {
+    RequestIntent,
     BinaryPermissionCreate,
     BinaryPermissionHeaders,
     NfsHardLinks,
@@ -31,7 +32,8 @@ pub(crate) enum Feature {
 }
 
 impl Feature {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
+        Self::RequestIntent,
         Self::BinaryPermissionCreate,
         Self::BinaryPermissionHeaders,
         Self::NfsHardLinks,
@@ -40,6 +42,7 @@ impl Feature {
 
     fn key(self) -> &'static str {
         match self {
+            Self::RequestIntent => "request_intent",
             Self::BinaryPermissionCreate => "binary_permission_create",
             Self::BinaryPermissionHeaders => "binary_permission_headers",
             Self::NfsHardLinks => "nfs_hard_links",

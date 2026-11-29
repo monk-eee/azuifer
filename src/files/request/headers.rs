@@ -52,6 +52,20 @@ impl Headers<'_> {
         }
     }
 
+    /// `x-ms-file-request-intent`: `backup` is the only value, and a bearer-token caller must
+    /// send it. Before 2022-11-02 the header does not exist, so it is not read.
+    pub(in crate::files) fn check_request_intent(&self, version: &str, bearer: bool) -> Result<()> {
+        if !feature_enabled(Feature::RequestIntent, version) {
+            return Ok(());
+        }
+        match self.get("x-ms-file-request-intent")? {
+            Some(value) if value.eq_ignore_ascii_case("backup") => Ok(()),
+            Some(_) => Err(Error::InvalidHeaderValue),
+            None if bearer => Err(Error::MissingRequiredHeader),
+            None => Ok(()),
+        }
+    }
+
     pub(in crate::files) fn lease_id(&self, name: &str) -> Result<Option<String>> {
         self.get(name)?.map(lease::parse_id).transpose()
     }
