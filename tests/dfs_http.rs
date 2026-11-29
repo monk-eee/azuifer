@@ -1467,6 +1467,52 @@ fn rename(
 }
 
 #[test]
+fn rename_sources_may_encode_separators_but_never_double_decode() {
+    let server = Emulator::start(&[]);
+    server.filesystem();
+    for (index, source) in [
+        "/lake/dir%2Fa.txt",
+        "/lake/dir%2fa.txt",
+        "%2Flake%2Fdir%2Fa.txt",
+    ]
+    .iter()
+    .enumerate()
+    {
+        server.file("dir/a.txt", b"alpha");
+        let renamed = server.dfs(
+            "PUT",
+            &format!("{LAKE}/dir/moved{index}.txt"),
+            &[("x-ms-rename-source", source)],
+            b"",
+        );
+        assert_eq!(renamed.status(), 201, "{source}");
+        let read = server.dfs("GET", &format!("{LAKE}/dir/moved{index}.txt"), &[], b"");
+        assert_eq!(read.bytes().unwrap().as_ref(), b"alpha");
+    }
+    // `%252F` is one decode away from `%2F`, a name, not a separator.
+    server.file("dir/a.txt", b"alpha");
+    dfs_error(
+        server.dfs(
+            "PUT",
+            &format!("{LAKE}/dir/none"),
+            &[("x-ms-rename-source", "/lake/dir%252Fa.txt")],
+            b"",
+        ),
+        404,
+        "SourcePathNotFound",
+    );
+    for bad in ["/lake/dir%2F..%2Fdir%2Fa.txt", "/lake/dir%2F%00a.txt"] {
+        let refused = server.dfs(
+            "PUT",
+            &format!("{LAKE}/dir/bad"),
+            &[("x-ms-rename-source", bad)],
+            b"",
+        );
+        assert_eq!(refused.status(), 400, "{bad}");
+    }
+}
+
+#[test]
 fn rename_moves_files_and_directories_and_rejects_conflicts() {
     let server = Emulator::start(&[]);
     server.filesystem();

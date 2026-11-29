@@ -582,3 +582,44 @@ fn deeply_nested_or_chained_expressions_are_refused_before_they_exhaust_the_stac
         );
     }
 }
+
+#[test]
+fn json_values_keep_their_type_through_projection_and_output() {
+    let row = Row::Json(serde_json::json!({
+        "flag": true, "none": null, "price": 1.5, "count": 3, "name": "x",
+        "nested": {"k": [1, 2]}, "list": [true, null]
+    }));
+    let query = Query::parse(
+        "SELECT s.flag, s.none, s.price, s.count, s.name, s.nested, s.list FROM BlobStorage s",
+    )
+    .unwrap();
+    let out = query.project(&row, &Scope { headers: None }).unwrap();
+    let values: Vec<&Value> = out.iter().map(|(_, value)| value).collect();
+    assert_eq!(values[0], &Value::Bool(true));
+    assert_eq!(values[1], &Value::Null);
+    assert_eq!(values[2], &Value::Float(1.5));
+    assert_eq!(values[3], &Value::Int(3));
+    assert_eq!(values[4], &Value::Str("x".into()));
+    assert_eq!(values[5], &Value::Json(serde_json::json!({"k": [1, 2]})));
+    assert_eq!(values[6], &Value::Json(serde_json::json!([true, null])));
+
+    let json: Vec<_> = values.iter().map(|value| value.to_json()).collect();
+    assert_eq!(json[0], serde_json::json!(true));
+    assert_eq!(json[1], serde_json::Value::Null);
+    assert_eq!(json[2], serde_json::json!(1.5));
+    assert_eq!(json[5], serde_json::json!({"k": [1, 2]}));
+    let text: Vec<_> = values.iter().map(|value| value.to_text()).collect();
+    assert_eq!(
+        text,
+        ["true", "", "1.5", "3", "x", "{\"k\":[1,2]}", "[true,null]"]
+    );
+}
+
+#[test]
+fn a_float_that_json_cannot_hold_is_output_as_null() {
+    assert_eq!(Value::Float(f64::NAN).to_json(), serde_json::Value::Null);
+    assert_eq!(
+        Value::Float(f64::INFINITY).to_json(),
+        serde_json::Value::Null
+    );
+}

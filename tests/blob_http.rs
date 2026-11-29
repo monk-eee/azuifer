@@ -4398,6 +4398,65 @@ fn blob_url(server: &Emulator, path: &str) -> String {
 }
 
 #[test]
+fn copy_sources_may_encode_path_separators_but_never_double_decode() {
+    let server = Emulator::start(None, &[]);
+    server.create_container();
+    let blob = |name: &str| format!("/testaccount/container/{name}");
+    assert_eq!(
+        server.put(&blob("dir/src.txt"), &[], b"hello").status(),
+        201
+    );
+    assert_eq!(server.put(&blob("p%252Fq"), &[], b"percent").status(), 201);
+    let copy = |name: &str, source: &str| {
+        server.request(
+            Method::PUT,
+            &blob(name),
+            &[("x-ms-copy-source", source)],
+            b"",
+        )
+    };
+    let host = server.blob_url();
+    let sources = [
+        format!("{host}/testaccount/container/dir%2Fsrc.txt"),
+        format!("{host}/testaccount/container/dir%2fsrc.txt"),
+        format!("{host}/testaccount%2Fcontainer%2Fdir%2Fsrc.txt"),
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let name = format!("copy{index}");
+        assert_eq!(copy(&name, source).status(), 202, "{source}");
+        let read = server.request(Method::GET, &blob(&name), &[], b"");
+        assert_eq!(read.bytes().unwrap().as_ref(), b"hello");
+    }
+    // `%252F` names a blob whose name holds the text `%2F`.
+    let literal = format!("{host}/testaccount/container/p%252Fq");
+    assert_eq!(copy("literal", &literal).status(), 202);
+    let read = server.request(Method::GET, &blob("literal"), &[], b"");
+    assert_eq!(read.bytes().unwrap().as_ref(), b"percent");
+    let double = format!("{host}/testaccount/container/dir%252Fsrc.txt");
+    assert_eq!(
+        copy("double", &double).status(),
+        404,
+        "decoded once, not twice"
+    );
+    for bad in [
+        "dir%2F..%2Fdir%2Fsrc.txt",
+        "%2E%2E%2Fsrc.txt",
+        "dir%2F%00src.txt",
+    ] {
+        let refused = copy("bad", &format!("{host}/testaccount/container/{bad}"));
+        assert!(
+            matches!(refused.status().as_u16(), 400 | 404),
+            "{bad}: {}",
+            refused.status()
+        );
+        assert_eq!(
+            server.request(Method::GET, &blob("bad"), &[], b"").status(),
+            404
+        );
+    }
+}
+
+#[test]
 fn copy_blob_completes_synchronously_for_same_instance_sources() {
     let server = Emulator::start(None, &[]);
     server.create_container();
