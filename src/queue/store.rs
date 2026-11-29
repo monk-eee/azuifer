@@ -18,6 +18,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 mod messages;
+#[cfg(test)]
+mod model;
 
 pub(crate) const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = "

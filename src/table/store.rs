@@ -29,6 +29,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(test)]
+mod model;
+
 pub(crate) const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS tables (
