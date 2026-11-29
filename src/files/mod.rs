@@ -185,6 +185,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
         query,
         headers,
         overrides,
+        is_sas,
     };
     let copy = match operation {
         Operation::CopyFile | Operation::PutRangeFromUrl => {

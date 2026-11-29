@@ -120,6 +120,44 @@ pub(super) fn parse_permission(body: &[u8]) -> Result<(String, Option<String>)> 
         .map_err(|_| Error::InvalidInput)
 }
 
+/// True for Unicode scalar values that XML 1.0 Fifth Edition §2.2 forbids (`U+FFFE`, `U+FFFF`,
+/// and control characters other than tab, LF, and CR).
+fn is_xml_illegal(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0000}'..='\u{0008}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000E}'..='\u{001F}'
+            | '\u{FFFE}'
+            | '\u{FFFF}'
+    )
+}
+
+/// Percent-encodes a FileREST XML listing value (`Name`, `Prefix`, or `DirectoryPath`) when
+/// it contains any character invalid in XML 1.0 (ADR-0046). Returns `None` when the value
+/// needs no encoding so callers omit `Encoded="true"`.
+pub(super) fn encode_xml_value(value: &str, keep_slash: bool) -> Option<String> {
+    if !value.chars().any(is_xml_illegal) {
+        return None;
+    }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        let keep = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'~')
+            || (keep_slash && *byte == b'/');
+        if keep {
+            out.push(*byte as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +231,28 @@ mod tests {
             ("AQ==".to_owned(), Some("binary".to_owned()))
         );
         assert_eq!(parse_permission(b"nope"), Err(Error::InvalidInput));
+    }
+
+    #[test]
+    fn encode_xml_value_only_encodes_values_with_xml_illegal_characters() {
+        assert_eq!(encode_xml_value("plain-file_1.txt", false), None);
+        assert_eq!(encode_xml_value("café/résumé.txt", true), None);
+        assert_eq!(
+            encode_xml_value("a\u{FFFE}b\u{FFFF}%+.txt", false).as_deref(),
+            Some("a%EF%BF%BEb%EF%BF%BF%25%2B.txt")
+        );
+        assert_eq!(
+            encode_xml_value("dir\u{FFFE}a/sub\u{FFFF}b", true).as_deref(),
+            Some("dir%EF%BF%BEa/sub%EF%BF%BFb")
+        );
+        assert_eq!(
+            encode_xml_value("dir\u{FFFE}a/sub", false).as_deref(),
+            Some("dir%EF%BF%BEa%2Fsub")
+        );
+        assert_eq!(
+            encode_xml_value("ctrl\u{0001}x", false).as_deref(),
+            Some("ctrl%01x")
+        );
     }
 
     #[test]

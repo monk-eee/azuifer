@@ -114,6 +114,11 @@ impl Gauges {
         *self.leases.entry(kind).or_default() += count;
     }
 
+    #[cfg(test)]
+    pub(crate) fn lease_count(&self, kind: &str) -> Option<u64> {
+        self.leases.get(kind).copied()
+    }
+
     pub(crate) fn queue(&mut self, account: &str, queue: &str, visible: u64, invisible: u64) {
         let depth = self
             .queues
