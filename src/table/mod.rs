@@ -15,7 +15,13 @@ mod service;
 mod store;
 pub(crate) use store::SCHEMA_VERSION;
 
-use crate::{auth::header, clock::Clock, config::Config, domain::ApiVersion, telemetry};
+use crate::{
+    auth::header,
+    clock::Clock,
+    config::{Config, Service},
+    domain::ApiVersion,
+    telemetry,
+};
 use anyhow::Context as _;
 use axum::{
     Router,
@@ -63,18 +69,15 @@ pub(crate) async fn router(
 
 /// The version echoed in `x-ms-version`: the requested one when supported, else the baseline.
 fn effective_version(parts: &Parts, config: &Config) -> Result<String> {
-    let baseline = config.api_version.as_str().to_owned();
     let Some(requested) = header(&parts.headers, "x-ms-version")? else {
-        return Ok(baseline);
+        return Ok(config.versions.baseline(Service::Table).as_str().to_owned());
     };
     let requested = ApiVersion::parse(requested)?;
-    if requested <= config.api_version {
-        return Ok(requested.as_str().to_owned());
-    }
-    if config.skip_api_version_check {
-        return Ok(baseline);
-    }
-    Err(TableError::new(Kind::InvalidHeaderValue))
+    config
+        .versions
+        .admit(Service::Table, &requested)
+        .map(str::to_owned)
+        .ok_or_else(|| TableError::new(Kind::InvalidHeaderValue))
 }
 
 async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
@@ -95,7 +98,13 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
         .extensions()
         .get::<NoDataServiceVersion>()
         .is_none();
-    let version = version.unwrap_or_else(|_| app.config.api_version.as_str().to_owned());
+    let version = version.unwrap_or_else(|_| {
+        app.config
+            .versions
+            .baseline(Service::Table)
+            .as_str()
+            .to_owned()
+    });
     let client_request_id = parts
         .headers
         .get("x-ms-client-request-id")

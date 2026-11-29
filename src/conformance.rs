@@ -146,6 +146,10 @@ fn load(service: Service, data: &str) -> Result<Manifest> {
         ApiVersion::parse(&manifest.api_version).is_ok(),
         "invalid {name} API version"
     );
+    ensure!(
+        manifest.api_version == crate::versions::baseline_of(service)?,
+        "{name}: the manifest's API version differs from the baseline in specs/versions.json"
+    );
     ensure!(!manifest.operations.is_empty(), "{name} manifest is empty");
     let evidence = &manifest.live_azure_evidence;
     ensure!(
@@ -287,6 +291,7 @@ struct JsonReport<'a> {
     operation_summary: OperationSummary,
     live_azure_evidence: EvidenceSummary,
     compatibility: compat::Description,
+    api_versions: crate::versions::Description,
 }
 
 fn json_report<'a>(catalog: &'a Catalog, policy: &compat::Policy) -> Result<JsonReport<'a>> {
@@ -328,6 +333,7 @@ fn json_report<'a>(catalog: &'a Catalog, policy: &compat::Policy) -> Result<Json
         operation_summary,
         live_azure_evidence,
         compatibility: policy.description(),
+        api_versions: crate::versions::describe()?,
     })
 }
 
@@ -335,6 +341,7 @@ fn markdown_report(
     output: &mut impl Write,
     catalog: &Catalog,
     policy: &compat::Policy,
+    versions: &crate::versions::Description,
 ) -> io::Result<()> {
     fn cell(text: &str) -> String {
         text.replace('\\', "\\\\")
@@ -394,6 +401,7 @@ fn markdown_report(
         )?;
     }
     policy.description().write_markdown(output)?;
+    versions.write_markdown(output)?;
     for (service, manifest) in catalog {
         writeln!(output, "\n## {service} (`{}`)\n", manifest.api_version)?;
         writeln!(
@@ -429,7 +437,9 @@ pub(crate) fn export(format: Format, policy: &compat::Policy) -> Result<()> {
             serde_json::to_writer_pretty(&mut output, &json_report(&catalog, policy)?)?;
             writeln!(output)?;
         }
-        Format::Markdown => markdown_report(&mut output, &catalog, policy)?,
+        Format::Markdown => {
+            markdown_report(&mut output, &catalog, policy, &crate::versions::describe()?)?;
+        }
     }
     output.flush().context("could not write conformance report")
 }

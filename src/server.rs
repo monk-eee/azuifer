@@ -369,14 +369,6 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     };
     let parsed = async {
         let parsed = protocol::parse(parts, &app.config, now, request_id)?;
-        if parsed.requested_version != app.config.api_version {
-            tracing::info!(
-                %request_id,
-                requested_api_version = parsed.requested_version.as_str(),
-                effective_api_version = app.config.api_version.as_str(),
-                "using the configured Blob protocol baseline"
-            );
-        }
         blob_auth::authorize(
             &app.store,
             Authorization {

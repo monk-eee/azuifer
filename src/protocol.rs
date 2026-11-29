@@ -9,7 +9,7 @@ use crate::{
     checksum::Checksum,
     compat::Relax,
     conditions::{Conditions, Guard},
-    config::Config,
+    config::{Config, Service},
     domain::{
         AccessTier, AccountName, ApiVersion, BlobKey, BlobPath, BlobRead, BlobWrite, BlockId,
         BlockListKind, ByteRange, ContainerCreate, ContainerKey, ContainerName, ContentHeaders,
@@ -211,7 +211,6 @@ pub(crate) struct UploadOptions {
 
 pub(crate) struct ParsedRequest {
     pub(crate) operation: Operation,
-    pub(crate) requested_version: ApiVersion,
     pub(crate) target: Target,
     pub(crate) credentials: Credentials,
     pub(crate) need: Need,
@@ -328,7 +327,11 @@ fn parse_with(
         None if inherited.is_some() => ApiVersion::parse(inherited.unwrap_or_default())?,
         None => return Err(Error::InvalidVersion),
     };
-    if !requested_version.is_served(&config.api_version, config.skip_api_version_check) {
+    if config
+        .versions
+        .admit(Service::Blob, &requested_version)
+        .is_none()
+    {
         return Err(Error::InvalidVersion);
     }
     let mut query = parse_query(parts.uri.query())?;
@@ -378,7 +381,6 @@ fn parse_with(
     Ok(ParsedRequest {
         need: operation.need(),
         operation,
-        requested_version,
         target,
         credentials,
     })

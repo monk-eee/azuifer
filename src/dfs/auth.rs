@@ -7,7 +7,7 @@ use crate::{
     auth::{Query, header},
     blob_auth::{self, Credentials, Presented, Target},
     blob_sas,
-    config::Config,
+    config::{Config, Service},
     domain::{ApiVersion, BlobKey, BlobPath, Error, Result},
     protocol,
 };
@@ -15,7 +15,6 @@ use axum::http::request::Parts;
 use std::time::SystemTime;
 
 pub(super) struct Authenticated {
-    pub(super) requested_version: ApiVersion,
     pub(super) target: Target,
     /// The request's query parameters, without SAS fields.
     pub(super) query: Query,
@@ -41,11 +40,15 @@ pub(super) fn authenticate(
         Some(version) => ApiVersion::parse(version)?,
         // SAS and anonymous requests may omit the version; signed requests may not.
         None if !headers.contains_key("authorization") => {
-            ApiVersion::parse(config.api_version.as_str())?
+            ApiVersion::parse(config.versions.baseline(Service::Dfs).as_str())?
         }
         None => return Err(Error::InvalidVersion),
     };
-    if !requested_version.is_served(&config.api_version, config.skip_api_version_check) {
+    if config
+        .versions
+        .admit(Service::Dfs, &requested_version)
+        .is_none()
+    {
         return Err(Error::InvalidVersion);
     }
     let mut query = protocol::parse_query(parts.uri.query())?;
@@ -73,7 +76,6 @@ pub(super) fn authenticate(
     }
     protocol::check_hns_path(&target, config)?;
     Ok(Authenticated {
-        requested_version,
         target,
         query,
         credentials,

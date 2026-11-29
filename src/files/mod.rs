@@ -18,7 +18,7 @@ mod xml;
 use crate::{
     address,
     clock::Clock,
-    config::{Config, PERMIT_WAIT},
+    config::{Config, PERMIT_WAIT, Service},
     domain::ApiVersion,
     telemetry::{self, CopyTrace},
 };
@@ -41,8 +41,6 @@ use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-/// The Azure Files REST API version this service implements.
-pub(crate) const API_VERSION: &str = "2023-11-03";
 const MAX_HEADER_COUNT: usize = 100;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 
@@ -52,7 +50,6 @@ pub(super) struct App {
     clock: Clock,
     address: SocketAddr,
     version: HeaderValue,
-    baseline: ApiVersion,
     permits: Arc<Semaphore>,
 }
 
@@ -61,9 +58,8 @@ pub(crate) async fn router(
     address: SocketAddr,
     clock: Clock,
 ) -> anyhow::Result<Router> {
-    let version = HeaderValue::from_static(API_VERSION);
-    let baseline = ApiVersion::parse(API_VERSION)
-        .map_err(|_| anyhow::anyhow!("invalid Files API version constant"))?;
+    let version = HeaderValue::from_str(config.versions.baseline(Service::File).as_str())
+        .context("invalid HTTP version in the version manifest")?;
     let (location, limit, store_clock) =
         (config.location.clone(), config.memory_limit, clock.clone());
     let store =
@@ -77,7 +73,6 @@ pub(crate) async fn router(
         clock,
         address,
         version,
-        baseline,
         permits: Arc::new(Semaphore::new(16)),
     });
     Ok(Router::new().fallback(dispatch).with_state(app))
@@ -174,7 +169,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     let version = headers
         .get("x-ms-version")?
         .or_else(|| query.get("sv"))
-        .unwrap_or(API_VERSION)
+        .unwrap_or(app.config.versions.baseline(Service::File).as_str())
         .to_owned();
     let context = ops::Context {
         app,
@@ -237,7 +232,12 @@ fn check_version(app: &App, headers: &Headers<'_>, sas: bool) -> Result<()> {
         };
     };
     let requested = ApiVersion::parse(value).map_err(|_| Error::InvalidHeaderValue)?;
-    if !requested.is_served(&app.baseline, app.config.skip_api_version_check) {
+    if app
+        .config
+        .versions
+        .admit(Service::File, &requested)
+        .is_none()
+    {
         return Err(Error::InvalidHeaderValue);
     }
     Ok(())

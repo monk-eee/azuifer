@@ -218,11 +218,6 @@ struct Accounts {
     services: HashMap<AccountName, BTreeSet<Service>>,
 }
 
-#[derive(Deserialize)]
-struct Manifest {
-    api_version: String,
-}
-
 pub(crate) struct Config {
     pub(crate) services: BTreeSet<Service>,
     pub(crate) blob: SocketAddr,
@@ -239,7 +234,7 @@ pub(crate) struct Config {
     pub(crate) test_clock: bool,
     pub(crate) fault_injection: bool,
     pub(crate) upload_timeout: Duration,
-    pub(crate) skip_api_version_check: bool,
+    pub(crate) versions: crate::versions::Versions,
     pub(crate) compat: crate::compat::Policy,
     pub(crate) accounts: HashMap<AccountName, Vec<Vec<u8>>>,
     /// The services an account is limited to; an account not listed has all of them.
@@ -251,6 +246,7 @@ pub(crate) struct Config {
     pub(crate) tls: Option<crate::tls::Settings>,
     pub(crate) oauth: crate::oauth::OAuth,
     pub(crate) delegation: crate::delegation::Keys,
+    /// The Blob baseline, for the services and helpers that report it.
     pub(crate) api_version: ApiVersion,
     pub(crate) telemetry: telemetry::Settings,
 }
@@ -473,10 +469,14 @@ impl Config {
             !fault_injection || binding.is_loopback(),
             "--fault-injection requires loopback binding"
         );
-        let manifest: Manifest =
-            serde_json::from_str(CONFORMANCE).context("invalid embedded protocol manifest")?;
-        let api_version = ApiVersion::parse(&manifest.api_version)
-            .map_err(|_| anyhow::anyhow!("invalid Blob API version in the protocol manifest"))?;
+        let versions = crate::versions::Versions::load(
+            options
+                .skip_api_version_check
+                .or(file.skip_api_version_check)
+                .unwrap_or(false),
+        )?;
+        let api_version = ApiVersion::parse(versions.baseline(Service::Blob).as_str())
+            .map_err(|_| anyhow::anyhow!("invalid Blob API version in the version manifest"))?;
         Ok(Self {
             blob: address(Service::Blob),
             queue: address(Service::Queue),
@@ -493,10 +493,7 @@ impl Config {
             test_clock,
             fault_injection,
             upload_timeout: Duration::from_secs(upload_timeout),
-            skip_api_version_check: options
-                .skip_api_version_check
-                .or(file.skip_api_version_check)
-                .unwrap_or(false),
+            versions,
             compat: crate::compat::Policy::resolve(
                 options.compatibility_mode.or(file.compatibility_mode),
                 options

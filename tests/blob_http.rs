@@ -822,18 +822,25 @@ fn newer_version_fallback_is_opt_in_and_does_not_change_auth_or_operations() {
         501,
         "NotImplemented",
     );
-    for version in ["2009-09-18", "2026-02-29", "2026-4-06", "nonsense"] {
+    for version in [
+        "2009-09-18",
+        "2014-12-01",
+        "2021-01-01",
+        "2026-02-29",
+        "2026-4-06",
+        "nonsense",
+    ] {
         error(
             compatible.request(Method::GET, CONTAINER, &[("x-ms-version", version)], b""),
             400,
             "InvalidHeaderValue",
         );
     }
-    // Older versions are served with baseline behavior, in strict mode too.
+    // Older published versions are served with baseline behavior, in strict mode too.
     let older = compatible.request(
         Method::GET,
         CONTAINER,
-        &[("x-ms-version", "2014-12-01")],
+        &[("x-ms-version", "2014-02-14")],
         b"",
     );
     assert_eq!(older.status(), 200);
@@ -842,11 +849,22 @@ fn newer_version_fallback_is_opt_in_and_does_not_change_auth_or_operations() {
         strict.request(
             Method::GET,
             CONTAINER,
-            &[("x-ms-version", "2014-12-01")],
+            &[("x-ms-version", "2014-02-14")],
             b"",
         ),
         404,
         "ContainerNotFound",
+    );
+    // A date Azure never published is refused in strict mode too.
+    error(
+        strict.request(
+            Method::GET,
+            CONTAINER,
+            &[("x-ms-version", "2014-12-01")],
+            b"",
+        ),
+        400,
+        "InvalidHeaderValue",
     );
 }
 

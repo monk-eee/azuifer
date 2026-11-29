@@ -12,6 +12,7 @@ use crate::files::{
     store::{CopyBy, NfsCopy},
     time,
 };
+use crate::versions::{Feature, feature_enabled};
 use axum::http::HeaderMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -153,8 +154,8 @@ impl Headers<'_> {
             (Some("inherit"), None) => PermissionSpec::Inherit,
             (Some("preserve"), None) => PermissionSpec::Preserve,
             (Some(text), None) => {
-                // The format header exists from 2025-01-05; before that it is ignored.
-                let format = if version >= "2025-01-05" {
+                // The format header exists from a later version; before that it is ignored.
+                let format = if feature_enabled(Feature::BinaryPermissionHeaders, version) {
                     self.get("x-ms-file-permission-format")?
                 } else {
                     None
