@@ -218,9 +218,16 @@ pub(crate) fn doctor(options: Options) -> Result<()> {
     Ok(())
 }
 
+/// The URL a client on this machine can reach `address` at. A wildcard listener is probed on
+/// the loopback of its own family: `[::]` is not reachable through `127.0.0.1` everywhere.
 fn probe_address(address: SocketAddr) -> String {
     if address.ip().is_unspecified() {
-        format!("http://127.0.0.1:{}", address.port())
+        let loopback = if address.is_ipv6() {
+            "[::1]"
+        } else {
+            "127.0.0.1"
+        };
+        format!("http://{loopback}:{}", address.port())
     } else {
         format!("http://{address}")
     }
@@ -645,7 +652,8 @@ mod tests {
     fn a_wildcard_listener_is_probed_on_loopback() {
         let probe = |address: &str| probe_address(address.parse().unwrap());
         assert_eq!(probe("0.0.0.0:10005"), "http://127.0.0.1:10005");
-        assert_eq!(probe("[::]:10005"), "http://127.0.0.1:10005");
+        assert_eq!(probe("[::]:10005"), "http://[::1]:10005");
+        assert_eq!(probe("[::1]:10005"), "http://[::1]:10005");
         assert_eq!(probe("192.168.1.5:10005"), "http://192.168.1.5:10005");
     }
 
