@@ -398,6 +398,7 @@ impl Store {
             container(&tx, &key.container)?;
             let old = blob(&tx, &key, now)?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
+            let protection = options.protection.resolve(now)?;
             ensure_parents(&tx, &key, hierarchical, now)?;
             let kind = creation.kind();
             check_tier(kind, options.tier)?;
@@ -415,7 +416,8 @@ impl Store {
             let length = ContentLength(creation.length());
             let entity = save_row(&tx, &key, &options, length, None, None, now)?;
             set_kind(&tx, &key, kind)?;
-            let entity = snapshots::finish_write(&tx, &key, entity, version, Some(&options.tags))?;
+            let created = snapshots::Created::new(&options.tags, protection);
+            let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             discard.extend(reclaim.finish(&tx, mode)?);
             check_memory_quota(&tx, mode, 0, 0)?;
             tx.commit().map_err(db_error)?;
@@ -542,6 +544,7 @@ impl Store {
             let old = blob(&tx, &dest, now)?;
             let options = make(&src.info);
             guard_write(&options.guard, old.as_ref(), true, now)?;
+            let protection = options.protection.resolve(now)?;
             ensure_parents(&tx, &dest, hierarchical, now)?;
             let kind = match src.info.kind {
                 BlobKind::Append { committed, .. } => BlobKind::Append {
@@ -573,7 +576,8 @@ impl Store {
             let mut discard = remove_staged(&tx, &dest)?;
             let entity = save_row(&tx, &dest, &options, src.info.length, None, None, now)?;
             set_kind(&tx, &dest, kind)?;
-            let entity = snapshots::finish_write(&tx, &dest, entity, version, Some(&options.tags))?;
+            let created = snapshots::Created::new(&options.tags, protection);
+            let entity = snapshots::finish_write(&tx, &dest, entity, version, Some(created))?;
             save_window(&tx, &dest, &RangeMap::new(src.info.length.0), &rows)?;
             discard.extend(reclaim.finish(&tx, mode)?);
             check_memory_quota(&tx, mode, 0, 0)?;

@@ -412,14 +412,33 @@ pub(super) fn begin_write(
     Ok(new)
 }
 
+/// What a content write records beyond its row: the tags it replaces the blob's with and
+/// the protection the blob is created with.
+pub(super) struct Created<'a> {
+    tags: &'a Tags,
+    protection: Protection,
+}
+
+impl<'a> Created<'a> {
+    pub(super) fn new(tags: &'a Tags, protection: Protection) -> Self {
+        Self { tags, protection }
+    }
+
+    /// For writers whose operation defines no creation-time policy or legal hold.
+    pub(super) fn unprotected(tags: &'a Tags) -> Self {
+        Self::new(tags, Protection::default())
+    }
+}
+
 /// Runs right after the blob row was written: records its version id and, for a
-/// content write, its tags.
+/// content write, its tags and protection, in the writer's transaction so a new blob
+/// is never visible without them.
 pub(super) fn finish_write(
     db: &Connection,
     key: &BlobKey,
     mut entity: Entity,
     version: Option<Ticks>,
-    tags: Option<&Tags>,
+    created: Option<Created<'_>>,
 ) -> Result<Entity> {
     let [account, container, name] = blob_params(key);
     db.execute(
@@ -432,8 +451,11 @@ pub(super) fn finish_write(
         ],
     )
     .map_err(db_error)?;
-    if let Some(tags) = tags {
-        tags::replace(db, key, 0, tags)?;
+    if let Some(created) = created {
+        tags::replace(db, key, 0, created.tags)?;
+        if created.protection != Protection::default() {
+            super::expiry::set_protection(db, key, &created.protection)?;
+        }
     }
     entity.version = version;
     Ok(entity)

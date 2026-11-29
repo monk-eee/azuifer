@@ -49,6 +49,12 @@ const CONDITIONS: &[&str] = &[
 const DATE_CONDITIONS: &[&str] = &["if-modified-since", "if-unmodified-since"];
 const LEASE: &[&str] = &["x-ms-lease-id"];
 const TAGS: &[&str] = &["x-ms-tags"];
+/// What Put Blob, Put Block List, and Copy Blob accept to protect the blob they create.
+const PROTECTION: &[&str] = &[
+    "x-ms-immutability-policy-until-date",
+    "x-ms-immutability-policy-mode",
+    "x-ms-legal-hold",
+];
 const TAG_CONDITION: &[&str] = &["x-ms-if-tags"];
 const CHECKSUMS: &[&str] = &["content-md5", "x-ms-content-crc64"];
 const BLOB_PROPERTIES: &[&str] = &[

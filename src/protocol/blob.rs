@@ -6,7 +6,7 @@ use super::headers::{
 };
 use super::{
     BLOB_PROPERTIES, CHECKSUMS, CONDITIONS, LEASE, LEASE_HEADERS, MAX_BLOCK_LIST_BYTES,
-    MAX_XML_BODY_BYTES, Operation, PLAIN_PROPERTIES, Request, SOURCE, SOURCE_BEARER,
+    MAX_XML_BODY_BYTES, Operation, PLAIN_PROPERTIES, PROTECTION, Request, SOURCE, SOURCE_BEARER,
     SOURCE_CHECKSUMS, SOURCE_MD5, SourceRequest, TAG_CONDITION, TAGS,
 };
 use crate::{
@@ -99,6 +99,7 @@ impl Request<'_> {
                                 "x-ms-seal-blob",
                             ],
                             TAGS,
+                            PROTECTION,
                             SOURCE,
                             CONDITIONS,
                             LEASE,
@@ -164,6 +165,7 @@ impl Request<'_> {
                         BLOB_PROPERTIES,
                         CHECKSUMS,
                         TAGS,
+                        PROTECTION,
                         &["x-ms-access-tier"],
                     ],
                     true,
@@ -201,6 +203,7 @@ impl Request<'_> {
                         PLAIN_PROPERTIES,
                         CHECKSUMS,
                         TAGS,
+                        PROTECTION,
                         &["x-ms-blob-type", "x-ms-access-tier"],
                     ],
                     true,

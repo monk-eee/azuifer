@@ -39,6 +39,7 @@ async fn put(store: &Store, name: &str, bytes: &[u8]) {
         copy: None,
         md5: None,
         tags: Tags::new(),
+        protection: Default::default(),
     };
     store.put_blob(key(name), options, upload).await.unwrap();
 }
@@ -91,6 +92,7 @@ pub(super) fn options() -> BlobWrite {
         copy: None,
         md5: None,
         tags: Tags::new(),
+        protection: Default::default(),
     }
 }
 

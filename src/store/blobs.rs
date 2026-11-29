@@ -204,6 +204,7 @@ impl Store {
             }
             let old = blob(&tx, &key, now)?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
+            let protection = options.protection.resolve(now)?;
             let mut discard = remove_staged(&tx, &key)?;
             // A snapshot or version keeps the old ranges, so retire them only after it archived.
             let version = snapshots::begin_write(
@@ -229,7 +230,8 @@ impl Store {
                 computed_md5: Some(upload.checksums.md5),
             };
             let entity = save_blob(&tx, mode, &key, &options, content, now)?;
-            let entity = snapshots::finish_write(&tx, &key, entity, version, Some(&options.tags))?;
+            let created = snapshots::Created::new(&options.tags, protection);
+            let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
                 reclaim(mode, old.info.entity.id);

@@ -151,6 +151,35 @@ pub(super) fn clear(db: &Connection, key: &BlobKey) -> Result<()> {
     Ok(())
 }
 
+/// Records the immutability policy and legal hold a blob is created with, leaving its other
+/// lifecycle state as it is.
+pub(super) fn set_protection(
+    db: &Connection,
+    key: &BlobKey,
+    protection: &Protection,
+) -> Result<()> {
+    let [account, container, name] = blob_params(key);
+    db.prepare_cached(
+        "INSERT INTO blob_lifecycle (account, container, name, immutable_until,
+            immutability_mode, legal_hold)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(account, container, name) DO UPDATE SET
+            immutable_until=excluded.immutable_until,
+            immutability_mode=excluded.immutability_mode, legal_hold=excluded.legal_hold",
+    )
+    .map_err(db_error)?
+    .execute(params![
+        account,
+        container,
+        name,
+        protection.until,
+        protection.mode.map_or("", PolicyMode::name),
+        i64::from(protection.legal_hold),
+    ])
+    .map_err(db_error)?;
+    Ok(())
+}
+
 /// Clears only the immutability policy and legal hold of the current blob after
 /// a versioned write retires the previous version into `blob_history` (ADR-0039).
 pub(super) fn clear_protection(db: &Connection, key: &BlobKey) -> Result<()> {

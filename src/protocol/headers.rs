@@ -243,6 +243,7 @@ pub(super) fn blob_write(headers: &HeaderMap, plain: bool) -> Result<BlobWrite> 
             .map(crate::blob_tags::from_header)
             .transpose()?
             .unwrap_or_default(),
+        protection: crate::blob_immutability::Requested::parse(headers)?,
     })
 }
 

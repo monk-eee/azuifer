@@ -441,6 +441,7 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         copy: None,
         md5,
         tags: old.info.tags.clone(),
+        protection: Default::default(),
     };
     for (slot, new) in [
         (&mut options.headers.content_type, &headers.content_type),
@@ -501,7 +502,13 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
             None,
             now,
         )?;
-        entity = snapshots::finish_write(&tx, &key, saved, version, Some(&options.tags))?;
+        entity = snapshots::finish_write(
+            &tx,
+            &key,
+            saved,
+            version,
+            Some(snapshots::Created::unprotected(&options.tags)),
+        )?;
         tx.execute(
             "UPDATE blobs SET created=?1 WHERE account=?2 AND container=?3 AND name=?4",
             params![sqlite_int(old.info.created)?, account, container_name, name],
