@@ -112,6 +112,28 @@ pub(crate) fn status(admin_url: &str, json: bool, ready: bool) -> Result<()> {
     if status.otlp {
         println!("OTLP:      exporting traces and metrics");
     }
+    if !status.accounts.is_empty() {
+        println!("Accounts:");
+        for account in &status.accounts {
+            let mut features = Vec::new();
+            if account.hns {
+                features.push("hns");
+            }
+            if account.versioning {
+                features.push("versioning");
+            }
+            let features = if features.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", features.join(", "))
+            };
+            println!(
+                "  {:<24} {}{features}",
+                account.name,
+                account.services.join(", ")
+            );
+        }
+    }
     if let Some(compatibility) = &status.compatibility {
         let ignored: Vec<&str> = compatibility
             .ignored_headers

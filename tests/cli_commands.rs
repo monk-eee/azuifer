@@ -5,6 +5,8 @@ use std::{
     process::{Child, Command, Output, Stdio},
 };
 
+#[path = "cli_commands/accounts.rs"]
+mod accounts;
 #[path = "cli_commands/compat.rs"]
 mod compat;
 #[path = "cli_commands/doctor_edges.rs"]

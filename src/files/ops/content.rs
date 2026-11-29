@@ -174,6 +174,11 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) ->
         .config
         .accounts
         .get(&source.account)
+        .filter(|_| {
+            ctx.app
+                .config
+                .serves(crate::config::Service::File, &source.account)
+        })
         .ok_or(Error::CopySourceNotAuthorized)?;
     let policy = stored_policy(ctx.app, source, query)
         .await

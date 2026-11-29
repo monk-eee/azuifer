@@ -20,6 +20,16 @@ pub(crate) struct ServiceStatus {
     pub(crate) url: String,
 }
 
+/// What one configured account is, never its keys (ADR-0043).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct AccountStatus {
+    pub(crate) name: String,
+    pub(crate) hns: bool,
+    pub(crate) versioning: bool,
+    /// The running services that answer for the account.
+    pub(crate) services: Vec<String>,
+}
+
 /// The JSON served at `GET /status` and read by `azuifer status`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Status {
@@ -39,6 +49,9 @@ pub(crate) struct Status {
     /// that predates the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) compatibility: Option<compat::Report>,
+    /// The configured accounts and what each enables, by name. Absent from an older instance.
+    #[serde(default)]
+    pub(crate) accounts: Vec<AccountStatus>,
 }
 
 #[derive(Clone)]
@@ -79,10 +92,30 @@ impl Admin {
                 otlp: telemetry.otlp_enabled(),
                 fault_injection: config.fault_injection,
                 compatibility: Some(config.compat.report()),
+                accounts: account_statuses(config),
             }),
             metrics: telemetry.prometheus(),
         })
     }
+}
+
+fn account_statuses(config: &Config) -> Vec<AccountStatus> {
+    let mut accounts: Vec<AccountStatus> = config
+        .accounts
+        .keys()
+        .map(|account| AccountStatus {
+            name: account.as_str().to_owned(),
+            hns: config.hns_accounts.contains(account),
+            versioning: config.versioning_accounts.contains(account),
+            services: config
+                .account_capabilities(account)
+                .into_iter()
+                .map(|service| service.name().to_owned())
+                .collect(),
+        })
+        .collect();
+    accounts.sort_by(|a, b| a.name.cmp(&b.name));
+    accounts
 }
 
 pub(crate) fn router(admin: Admin) -> Router {

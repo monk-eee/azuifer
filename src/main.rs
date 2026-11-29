@@ -1,3 +1,4 @@
+mod account_guard;
 mod acl;
 mod address;
 mod admin;
