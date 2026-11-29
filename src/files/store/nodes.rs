@@ -541,7 +541,7 @@ impl Store {
                         Error::RenameDirectoryOperationNotSupported
                     });
                 }
-                if node.directory || !flags.replace {
+                if !flags.replace {
                     return Err(Error::ResourceAlreadyExists);
                 }
                 if existing.attributes.contains(Attributes::READ_ONLY) && !flags.ignore_readonly {
@@ -676,8 +676,15 @@ impl Store {
             if is_symlink(&node) && length.is_some_and(|length| length != node.length) {
                 return Err(Error::XNfs4FileTypeUnsupportedException);
             }
+            let smb = for_share(&share, smb);
+            let clearing_read_only = smb
+                .attributes
+                .is_some_and(|attrs| !attrs.contains(Attributes::READ_ONLY));
             let mut reclaim = content::Reclaim::default();
             if let Some(length) = length.filter(|length| *length != node.length) {
+                if !clearing_read_only {
+                    check_not_read_only(&node)?;
+                }
                 let old = content::load_map(&tx, share.id, node.file_id, node.length)?;
                 let mut new = old.clone();
                 new.resize(length);
@@ -690,7 +697,6 @@ impl Store {
                 node.http = file_http(http);
             }
             let inherited = node.permission_key.clone();
-            let smb = for_share(&share, smb);
             apply_smb(&tx, &target, &mut node, &smb, &inherited, now)?;
             if let Some(nfs) = node.nfs.as_mut() {
                 nfs.update(posix);
