@@ -11,6 +11,8 @@ mod accounts;
 mod compat;
 #[path = "cli_commands/doctor_edges.rs"]
 mod doctor_edges;
+#[path = "cli_commands/versions.rs"]
+mod versions;
 
 fn azuifer() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));

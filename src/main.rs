@@ -54,6 +54,7 @@ mod store;
 mod table;
 mod telemetry;
 mod tls;
+mod versions;
 mod wire;
 mod xml_tree;
 

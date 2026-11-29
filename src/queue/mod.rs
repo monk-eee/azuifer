@@ -17,7 +17,7 @@ mod xml;
 use crate::{
     auth::header,
     clock::Clock,
-    config::Config,
+    config::{Config, Service},
     domain::{ApiVersion, Page},
     telemetry,
 };
@@ -32,28 +32,19 @@ use axum::{
 use error::{QueueError, Result};
 use model::{MAX_MESSAGE_BYTES, Metadata};
 use protocol::Operation;
-use serde::Deserialize;
 use std::{net::SocketAddr, sync::Arc};
 use store::{Created, NewMessage, QueueListing, Store};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-const MANIFEST: &str = include_str!("../../specs/conformance/queue.json");
-
 // A 64 KiB message may grow to six bytes per character once XML-escaped.
 const MESSAGE_BODY_LIMIT: usize = MAX_MESSAGE_BYTES * 6 + 1024;
 const SMALL_BODY_LIMIT: usize = 64 * 1024;
-
-#[derive(Deserialize)]
-struct Manifest {
-    api_version: String,
-}
 
 struct App {
     config: Arc<Config>,
     store: Store,
     clock: Clock,
-    baseline: ApiVersion,
     version: HeaderValue,
     address: SocketAddr,
 }
@@ -77,17 +68,12 @@ fn build(
     clock: Clock,
     store: Store,
 ) -> anyhow::Result<Router> {
-    let manifest: Manifest =
-        serde_json::from_str(MANIFEST).context("invalid embedded Queue manifest")?;
-    let baseline = ApiVersion::parse(&manifest.api_version)
-        .map_err(|_| anyhow::anyhow!("invalid API version in the Queue manifest"))?;
-    let version = HeaderValue::from_str(baseline.as_str())
-        .context("invalid HTTP version in the Queue manifest")?;
+    let version = HeaderValue::from_str(config.versions.baseline(Service::Queue).as_str())
+        .context("invalid HTTP version in the version manifest")?;
     let app = Arc::new(App {
         config,
         store,
         clock,
-        baseline,
         version,
         address,
     });
@@ -168,18 +154,13 @@ fn check_version(app: &App, parts: &Parts) -> Result<()> {
     };
     let invalid = || QueueError::InvalidVersion(value.chars().take(64).collect());
     let requested = ApiVersion::parse(value).map_err(|_| invalid())?;
-    if requested == app.baseline {
-        return Ok(());
-    }
-    if !requested.is_served(&app.baseline, app.config.skip_api_version_check) {
+    if app
+        .config
+        .versions
+        .admit(Service::Queue, &requested)
+        .is_none()
+    {
         return Err(invalid());
-    }
-    if requested > app.baseline {
-        tracing::info!(
-            requested_api_version = requested.as_str(),
-            effective_api_version = app.baseline.as_str(),
-            "using the configured Queue protocol baseline"
-        );
     }
     Ok(())
 }

@@ -16,7 +16,7 @@ use crate::{
     blob_auth::{self, Authorization, Credentials},
     blob_sas::Connection,
     clock::Clock,
-    config::{Config, PERMIT_WAIT},
+    config::{Config, PERMIT_WAIT, Service},
     domain::{ContainerCreate, Error, Metadata, PublicAccess, Result},
     store::{Append, Caller, Store},
     telemetry,
@@ -56,7 +56,7 @@ pub(crate) fn router(
     clock: Clock,
     blob: Arc<crate::server::App>,
 ) -> anyhow::Result<Router> {
-    let version = HeaderValue::from_str(config.api_version.as_str())
+    let version = HeaderValue::from_str(config.versions.baseline(Service::Dfs).as_str())
         .context("invalid HTTP version in the protocol manifest")?;
     let app = App {
         config,
@@ -175,14 +175,6 @@ async fn handle(
         let authenticated = auth::authenticate(parts, &app.config, now)?;
         if matches!(authenticated.credentials, Credentials::Anonymous) {
             return Err(Error::AuthenticationFailed.into());
-        }
-        if authenticated.requested_version != app.config.api_version {
-            tracing::info!(
-                %request_id,
-                requested_api_version = authenticated.requested_version.as_str(),
-                effective_api_version = app.config.api_version.as_str(),
-                "using the configured DFS protocol baseline"
-            );
         }
         let caller = authenticated.credentials.dfs_caller();
         let parsed = request::parse(parts, &authenticated, &app.config, &caller, request_id)?;

@@ -22,6 +22,8 @@ mod faults;
 mod runtime;
 #[path = "ops_http/traces.rs"]
 mod traces;
+#[path = "ops_http/versions.rs"]
+mod versions;
 
 struct Server {
     child: Child,
