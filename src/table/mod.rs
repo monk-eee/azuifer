@@ -229,6 +229,7 @@ async fn handle(
         credential: &credential,
         request_id,
         now,
+        secondary,
     };
     let catalog = matches!(
         &request.operation,

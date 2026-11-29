@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 322 | 244 | 566 |
+| Blob | 55 | 303 | 1 | 328 | 244 | 572 |
 | DFS | 19 | 112 | 0 | 151 | 91 | 242 |
 | FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
-| Table | 19 | 72 | 1 | 72 | 52 | 124 |
-| **Total** | **155** | **757** | **2** | **805** | **591** | **1,396** |
+| Table | 19 | 72 | 1 | 74 | 52 | 126 |
+| **Total** | **155** | **757** | **2** | **813** | **591** | **1,404** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,396-exchange**
+target can record, not Azuifer's advertised scope or the full **1,404-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -137,6 +137,7 @@ profile.
 | B-50 | config | Bearer | Put Blob with x-ms-immutability-policy-until-date, x-ms-immutability-policy-mode unlocked, and x-ms-legal-hold true on a container with version-level immutability; read Get Blob Properties to verify the policy and hold headers; Put Blob with only x-ms-immutability-policy-until-date to observe the default mode; Put Blob with only x-ms-immutability-policy-mode locked to observe the refusal status and error code; Put Blob with a past x-ms-immutability-policy-until-date to observe the refusal and read the name to confirm no blob exists; Put Block List with the policy and legal-hold headers; Copy Blob with the policy and legal-hold headers; read Get Blob Properties on the copy destination; read Get Blob Properties on the copy source to verify it is unprotected; Put Blob From URL with x-ms-legal-hold true to observe whether Azure accepts, ignores, or refuses it; Append Block with x-ms-legal-hold true to observe the same; Put Page with x-ms-legal-hold true to observe the same; try Delete Blob on the protected blob while the legal hold is active; clear the legal hold; delete the unlocked policy; delete the now-unprotected blob | 16 | pending |
 | B-51 | flat + keys | Mixed | Put Blob with a create-only SAS on a new block blob; try Put Blob with the same create-only SAS on that existing blob and verify 403 AuthorizationPermissionMismatch; read the blob to confirm original bytes and ETag are unchanged; Snapshot Blob with the create-only SAS on the existing blob; try Put Block with the create-only SAS on the existing blob; try Put Block List with the create-only SAS on the existing blob; try Copy Blob with the create-only SAS onto the existing blob; try Put Blob From URL with the create-only SAS onto the existing blob; try Put Blob with a stored-access-policy create-only SAS onto the existing blob; overwrite the blob with a write SAS | 10 | pending |
 | B-52 | geo | Bearer | Read a blob through the secondary endpoint; try Put Blob on the secondary endpoint and record the refusal status and error code; try Get Blob Service Stats on the primary endpoint | 3 | pending |
+| B-53 | history | Bearer | Set Blob Tier to Cool on a block blob snapshot; read snapshot properties via HEAD to verify x-ms-access-tier and x-ms-access-tier-change-time; Set Blob Tier to Cold on a retired blob version via versionid; list blobs with include=snapshots,versions to verify per-entry AccessTier; archive the snapshot and try rehydrating it back to Hot to record the refusal; submit a Submit Batch Set Blob Tier targeting a snapshot and a historical version | 6 | pending |
 
 ### DFS and Blob/DFS
 
@@ -257,6 +258,7 @@ from the baseline.
 | T-14 | table + config-read | Mixed | `Get Table Service Properties@Bearer` with CORS off; `Get Table ACL@Bearer` on a fresh table with XML Accept; `Preflight Table Request@Anonymous` without a matching rule and with XML Accept; reject missing request method; reject missing origin | 5 | [fixture](../../tests/contracts/cassettes/table-read-only-settings.json) |
 | T-15 | table | Bearer | Submit a `$batch` changeset exceeding 4 MiB and record status and error code; submit a `$batch` changeset with an embedded HTTP `Content-ID` on a malformed sub-request and record whether `Content-ID` is echoed in the 202 error part | 2 | pending |
 | T-16 | table + keys | Mixed | Query Entities over U+D7FF, U+1F600, and U+E000 keys to confirm UTF-16 sort order; page with `$top=1` continuation headers; query with `$filter` PartitionKey range U+1F600 through U+E000; query with `$filter` on an Edm.String property; query with a Service SAS spanning spk=U+1F600 through epk=U+E000 | 5 | pending |
+| T-17 | table + geo | Bearer | Try Get Table Service Stats on the primary endpoint and record the refusal status and error code; send an OPTIONS CORS preflight to the secondary endpoint | 2 | pending |
 
 ## Collection sequence
 

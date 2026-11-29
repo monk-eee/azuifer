@@ -195,7 +195,7 @@ pub(crate) enum Operation {
         crate::blob_page::PropertyChange,
     ),
     SetBlobMetadata(BlobKey, Metadata, Guard),
-    SetBlobTier(BlobKey, AccessTier, Option<LeaseId>),
+    SetBlobTier(BlobKey, Option<Selector>, AccessTier, Guard),
     LeaseBlob(BlobKey, LeaseAction, Conditions),
     CopyBlob(BlobKey, BlobWrite, SourceRequest),
     AbortCopy(BlobKey, String, Option<LeaseId>),

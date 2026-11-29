@@ -301,8 +301,8 @@ pub(crate) async fn execute(
             );
             Ok(response)
         }
-        Operation::SetBlobTier(key, tier, lease) => {
-            let rehydrating = store.set_blob_tier(key, tier, lease).await?;
+        Operation::SetBlobTier(key, selector, tier, guard) => {
+            let rehydrating = store.set_blob_tier(key, selector, tier, guard).await?;
             Ok(empty(if rehydrating {
                 StatusCode::ACCEPTED
             } else {
