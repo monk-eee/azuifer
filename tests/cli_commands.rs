@@ -7,6 +7,8 @@ use std::{
 
 #[path = "cli_commands/compat.rs"]
 mod compat;
+#[path = "cli_commands/doctor_edges.rs"]
+mod doctor_edges;
 
 fn azuifer() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));

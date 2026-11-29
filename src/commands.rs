@@ -620,6 +620,30 @@ mod tests {
     }
 
     #[test]
+    fn a_wildcard_listener_is_probed_on_loopback() {
+        let probe = |address: &str| probe_address(address.parse().unwrap());
+        assert_eq!(probe("0.0.0.0:10005"), "http://127.0.0.1:10005");
+        assert_eq!(probe("[::]:10005"), "http://127.0.0.1:10005");
+        assert_eq!(probe("192.168.1.5:10005"), "http://192.168.1.5:10005");
+    }
+
+    #[test]
+    fn the_report_counts_each_outcome_and_only_failures_fail_it() {
+        let mut report = Report::default();
+        report.add(Outcome::Pass, "a", "ok");
+        report.add(Outcome::Warn, "b", "careful");
+        report.add(Outcome::Warn, "c", "careful");
+        report.add(Outcome::Fail, "d", "broken");
+        assert_eq!((report.passed, report.warned, report.failed), (1, 2, 1));
+    }
+
+    #[test]
+    fn a_path_that_is_not_there_is_not_a_mount_point() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_mount_point(&dir.path().join("missing")));
+    }
+
+    #[test]
     fn remove_tree_keeps_locked_files_until_released() {
         let dir = tempfile::tempdir().unwrap();
         let queue = dir.path().join("queue");

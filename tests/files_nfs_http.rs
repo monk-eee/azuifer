@@ -737,6 +737,42 @@ fn an_nfs_listing_has_only_ids_names_and_lengths() {
 }
 
 #[test]
+fn a_hard_link_target_may_encode_its_path_separators() {
+    let emulator = Emulator::start(None);
+    nfs_share(&emulator, "links");
+    directory(&emulator, "links", "a", &[]);
+    file(&emulator, "links", "a/one.txt", 10, &[]);
+    file(&emulator, "links", "a/p%252Fq", 10, &[]);
+    for (index, target) in [
+        "a%2Fone.txt".to_owned(),
+        "a%2fone.txt".to_owned(),
+        "/a%2Fone.txt".to_owned(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let link = format!("link{index}.txt");
+        let made = expect(hard_link(&emulator, "links", &link, target), 201);
+        assert_eq!(
+            made.header("x-ms-file-id"),
+            properties(&emulator, "links", "a/one.txt").header("x-ms-file-id")
+        );
+    }
+    // Only the separator is decoded: `%252F` names a file whose name holds `%2F`.
+    let literal = expect(
+        hard_link(&emulator, "links", "literal.txt", "a/p%252Fq"),
+        201,
+    );
+    assert_eq!(literal.header("x-ms-link-count"), "2");
+    let missing = hard_link(&emulator, "links", "none.txt", "a%252Fone.txt");
+    assert_eq!(missing.status, 404, "{}", missing.text());
+    for bad in ["a%2F..%2Fa%2Fone.txt", "a%2F%00one.txt"] {
+        let refused = hard_link(&emulator, "links", "bad.txt", bad);
+        assert_eq!(refused.status, 400, "{bad}: {}", refused.text());
+    }
+}
+
+#[test]
 fn hard_links_are_names_of_one_file() {
     let emulator = Emulator::start(None);
     nfs_share(&emulator, "links");

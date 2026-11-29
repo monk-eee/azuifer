@@ -286,4 +286,61 @@ mod tests {
             StatusCode::CONFLICT
         );
     }
+
+    #[test]
+    fn every_error_a_client_can_cause_has_azures_status_and_code() {
+        let wire = [
+            (Kind::InvalidBearer, 401, "InvalidAuthenticationInfo"),
+            (Kind::MethodNotAllowed, 405, "MethodNotAllowed"),
+            (Kind::JsonFormatNotSupported, 415, "JsonFormatNotSupported"),
+            (Kind::AtomFormatNotSupported, 415, "AtomFormatNotSupported"),
+            (Kind::NotImplemented, 501, "NotImplemented"),
+            (Kind::RequestBodyTooLarge, 413, "RequestBodyTooLarge"),
+            (Kind::CorsPreflightFailure, 403, "CorsPreflightFailure"),
+            (Kind::Internal, 500, "InternalError"),
+        ];
+        for (kind, status, code) in wire {
+            let error = TableError::new(kind);
+            assert_eq!(error.status().as_u16(), status, "{code}");
+            assert_eq!(error.code(), code);
+            let body: serde_json::Value =
+                serde_json::from_str(&error.body(None, "rid", "now")).unwrap();
+            assert_eq!(body["odata.error"]["code"], code);
+            let message = body["odata.error"]["message"]["value"].as_str().unwrap();
+            assert!(
+                message.ends_with("\nRequestId:rid\nTime:now") && message.len() > 30,
+                "{code}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn domain_errors_map_to_the_table_error_a_client_sees() {
+        let kind = |error: Error| TableError::from(error).kind();
+        assert_eq!(kind(Error::InvalidQuery), Kind::InvalidQueryParameterValue);
+        assert_eq!(kind(Error::InvalidName), Kind::InvalidResourceName);
+        assert_eq!(kind(Error::InvalidVersion), Kind::InvalidHeaderValue);
+        assert_eq!(kind(Error::Unsupported), Kind::NotImplemented);
+        assert_eq!(kind(Error::TooLarge), Kind::RequestBodyTooLarge);
+        for internal in [Error::Internal, Error::Busy, Error::Timeout] {
+            assert_eq!(kind(internal), Kind::Internal);
+        }
+        assert_eq!(kind(Error::MissingLength), Kind::InvalidInput);
+    }
+
+    #[test]
+    fn a_backend_failure_is_reported_as_the_generic_internal_error() {
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        );
+        for error in [internal("a store invariant broke"), db_error(busy)] {
+            assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(error.code(), "InternalError");
+            assert!(
+                !error.body(None, "rid", "now").contains("busy"),
+                "the cause is logged, never sent"
+            );
+        }
+    }
 }

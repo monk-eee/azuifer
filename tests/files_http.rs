@@ -1112,6 +1112,78 @@ fn clear_range_list_ranges_and_snapshot_diffs() {
 }
 
 #[test]
+fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
+    let emulator = Emulator::start(None, &[]);
+    share(&emulator, "enc");
+    directory(&emulator, "enc", "d");
+    file(&emulator, "enc", "d/a.txt", 5);
+    put(&emulator, "enc", "d/a.txt", 0, b"hello");
+    file(&emulator, "enc", "d/p%252Fq", 3);
+    let base = &emulator.base;
+    let encoded = [
+        format!("{base}/{ACCOUNT}/enc/d%2Fa.txt"),
+        format!("{base}/{ACCOUNT}/enc/d%2fa.txt"),
+        format!("{base}/{ACCOUNT}%2Fenc%2Fd%2Fa.txt"),
+        format!("/{ACCOUNT}/enc/d%2Fa.txt"),
+    ];
+    for (index, source) in encoded.iter().enumerate() {
+        let copy = emulator.send(
+            "PUT",
+            &format!("/{ACCOUNT}/enc/d/copy{index}.txt"),
+            &[("x-ms-copy-source", source)],
+            b"",
+        );
+        expect(copy, 202);
+        assert_eq!(
+            get(&emulator, "enc", &format!("d/copy{index}.txt"), None).body,
+            b"hello"
+        );
+    }
+    for (index, source) in encoded.iter().enumerate() {
+        file(&emulator, "enc", &format!("d/mv{index}.txt"), 1);
+        let renamed = emulator.send(
+            "PUT",
+            &format!("/{ACCOUNT}/enc/d/moved{index}.txt?comp=rename"),
+            &[(
+                "x-ms-file-rename-source",
+                &source.replace("a.txt", &format!("mv{index}.txt")),
+            )],
+            b"",
+        );
+        expect(renamed, 200);
+    }
+    // `%252F` is a name holding the text `%2F`, not a separator and not decoded twice.
+    let literal = format!("{base}/{ACCOUNT}/enc/d/p%252Fq");
+    let copied = emulator.send(
+        "PUT",
+        &format!("/{ACCOUNT}/enc/d/literal-copy"),
+        &[("x-ms-copy-source", &literal)],
+        b"",
+    );
+    expect(copied, 202);
+    let wrong = format!("{base}/{ACCOUNT}/enc/d%252Fa.txt");
+    let missing = emulator.send(
+        "PUT",
+        &format!("/{ACCOUNT}/enc/d/none"),
+        &[("x-ms-copy-source", &wrong)],
+        b"",
+    );
+    assert_ne!(
+        missing.status, 202,
+        "a doubly encoded separator is not a separator"
+    );
+    for bad in ["d%2F..%2Fd%2Fa.txt", "d%2F%00a.txt"] {
+        let refused = emulator.send(
+            "PUT",
+            &format!("/{ACCOUNT}/enc/d/bad"),
+            &[("x-ms-copy-source", &format!("{base}/{ACCOUNT}/enc/{bad}"))],
+            b"",
+        );
+        expect_error(refused, 400, "InvalidHeaderValue");
+    }
+}
+
+#[test]
 fn rename_and_copy_move_content_without_changing_it() {
     let emulator = Emulator::start(None, &[]);
     share(&emulator, "move");
