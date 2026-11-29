@@ -17,6 +17,7 @@ use super::{
     },
     time, xml,
 };
+use crate::versions::{Feature, feature_enabled};
 use axum::{
     body::{Body, Bytes, to_bytes},
     http::StatusCode,
@@ -50,15 +51,15 @@ pub(super) struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// Whether the request's `x-ms-version` is at least `minimum` (dates compare as text).
-    fn at_least(&self, minimum: &str) -> bool {
-        self.version.as_str() >= minimum
+    /// Whether the request's `x-ms-version` is at or after the start of `feature`.
+    fn at_least(&self, feature: Feature) -> bool {
+        feature_enabled(feature, &self.version)
     }
 
     /// Operations that exist only from a given version answer as a service that does not
     /// know the `restype` would.
-    fn require_version(&self, minimum: &str) -> Result<()> {
-        if self.version.as_str() < minimum {
+    fn require_feature(&self, feature: Feature) -> Result<()> {
+        if !self.at_least(feature) {
             return Err(Error::InvalidQueryParameterValue);
         }
         Ok(())

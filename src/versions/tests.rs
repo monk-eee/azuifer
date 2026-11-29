@@ -168,32 +168,6 @@ fn feature_thresholds_come_from_the_manifest() {
     ));
 }
 
-/// Three version-gated Files sites still hold their threshold as a literal, because
-/// ADR-0046's work owns those files. This keeps them equal to the manifest until they
-/// call `feature_enabled`; delete it with the last literal.
-#[test]
-fn the_literals_left_in_files_code_equal_the_manifest() {
-    let start = |feature| -> String {
-        document()
-            .ok()
-            .and_then(|document| document.services.get(&Service::File))
-            .and_then(|policy| policy.features.get(&feature))
-            .cloned()
-            .unwrap_or_default()
-    };
-    let shares = include_str!("../files/ops/shares.rs");
-    let create = start(Feature::BinaryPermissionCreate);
-    assert!(shares.contains(&format!("ctx.at_least(\"{create}\")")));
-    let links = include_str!("../files/ops/links.rs");
-    for (name, feature) in [
-        ("HARD_LINK_VERSION", Feature::NfsHardLinks),
-        ("SYMBOLIC_LINK_VERSION", Feature::NfsSymlinks),
-    ] {
-        let line = format!("const {name}: &str = \"{}\";", start(feature));
-        assert!(links.contains(&line), "{line}");
-    }
-}
-
 #[test]
 fn a_manifest_that_lists_versions_out_of_order_or_twice_is_refused() {
     let out_of_order =
