@@ -95,14 +95,15 @@ impl Run {
         let store = open(root.as_ref().map(|root| root.path()), &clock);
         let account = key("x").container.account;
         match config {
-            Config::Soft => store
+            Config::Soft | Config::SoftPermanent => store
                 .set_service_properties(
                     account,
                     ServiceProperties {
                         delete_retention: Some(Retention {
                             enabled: true,
                             days: Some(2),
-                            allow_permanent_delete: None,
+                            allow_permanent_delete: (config == Config::SoftPermanent)
+                                .then_some(true),
                         }),
                         ..Default::default()
                     },
@@ -223,7 +224,7 @@ impl Run {
             }
             87..=91 => self.create_container(&at).await,
             92..=95 => self.restore_a_container(&at).await,
-            _ => self.put(name, &at).await,
+            _ => self.permanent_delete_a_snapshot(&at).await,
         }
         self.check(&at).await;
     }
@@ -272,6 +273,32 @@ impl Run {
             "{at}: only a live snapshot is found"
         );
         same(real, expected, at);
+    }
+
+    async fn permanent_delete_a_snapshot(&mut self, at: &str) {
+        let mut candidates = Vec::new();
+        if let Some(container) = &self.world.live {
+            for (name, blob) in &container.blobs {
+                for snap in &blob.snaps {
+                    if let Some(time) = snap.time {
+                        candidates.push((*name, time));
+                    }
+                }
+            }
+        }
+        let Some(&(name, time)) = candidates.get(self.rng.below(candidates.len() as u64) as usize)
+        else {
+            return;
+        };
+        let real = self
+            .store
+            .permanent_delete_blob(key(name), Guard::default(), Some(Selector::Snapshot(time)))
+            .await
+            .map(|deletion| match deletion {
+                Deletion::Permanent => Removed::Permanently,
+                Deletion::Retained => Removed::Kept,
+            });
+        same(real, self.world.permanent_delete_snapshot(name, time), at);
     }
 
     async fn delete_a_version(&mut self, at: &str) {
@@ -519,14 +546,24 @@ async fn walk(seeds: std::ops::RangeInclusive<u64>, config: Config, disk: bool, 
 
 #[tokio::test]
 async fn random_operations_agree_with_the_oracle_in_memory() {
-    for config in [Config::Plain, Config::Soft, Config::Versioned] {
+    for config in [
+        Config::Plain,
+        Config::Soft,
+        Config::SoftPermanent,
+        Config::Versioned,
+    ] {
         walk(1..=8, config, false, 50).await;
     }
 }
 
 #[tokio::test]
 async fn random_operations_agree_with_the_oracle_on_disk_including_extents_and_restarts() {
-    for config in [Config::Plain, Config::Soft, Config::Versioned] {
+    for config in [
+        Config::Plain,
+        Config::Soft,
+        Config::SoftPermanent,
+        Config::Versioned,
+    ] {
         walk(1..=2, config, true, 40).await;
     }
 }

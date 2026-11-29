@@ -34,12 +34,29 @@ pub(crate) enum DeleteSnapshots {
     Only,
 }
 
+/// `deletetype`: ordinary delete (soft-deletes when retention is enabled) or
+/// `deletetype=permanent` (permanently deletes a soft-deleted snapshot or version, ADR-0055).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DeleteType {
+    #[default]
+    Standard,
+    Permanent,
+}
+
 /// What Delete Blob removes: the blob (and per `snapshots` its snapshots), one
 /// snapshot, or one version.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Removal {
     pub(crate) selector: Option<Selector>,
     pub(crate) snapshots: DeleteSnapshots,
+}
+
+pub(crate) fn delete_type(query: &Query) -> Result<DeleteType> {
+    match query.get("deletetype").map(String::as_str) {
+        None => Ok(DeleteType::Standard),
+        Some(value) if value.eq_ignore_ascii_case("permanent") => Ok(DeleteType::Permanent),
+        Some(_) => Err(Error::InvalidQuery),
+    }
 }
 
 pub(crate) fn selector(query: &Query) -> Result<Option<Selector>> {

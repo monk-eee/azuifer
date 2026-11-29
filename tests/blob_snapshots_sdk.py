@@ -246,6 +246,23 @@ def soft_delete(ctx):
         blob.delete_blob(delete_snapshots="include")
         blob.undelete_blob()
         require(blob.download_blob().readall() == b"precious", "second undelete")
+
+        # Permanent delete of a soft-deleted snapshot via AllowPermanentDelete + deletetype=Permanent (ADR-0055).
+        perm_policy = RetentionPolicy(enabled=True, days=1)
+        perm_policy.allow_permanent_delete = True
+        ctx.service.set_service_properties(delete_retention_policy=perm_policy)
+        perm_snap = blob.create_snapshot()["snapshot"]
+        snap_client = ctx.blob("soft.txt", snapshot=perm_snap)
+        snap_client.delete_blob()
+        snap_client.delete_blob(blob_delete_type="Permanent")
+        remaining = [
+            b.snapshot
+            for b in ctx.container.list_blobs(
+                name_starts_with="soft", include=["deleted", "snapshots"]
+            )
+            if b.snapshot == perm_snap
+        ]
+        require(remaining == [], f"permanently deleted snapshot still listed: {remaining}")
     finally:
         ctx.service.set_service_properties(delete_retention_policy=RetentionPolicy(enabled=False))
 
