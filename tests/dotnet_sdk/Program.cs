@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Azure;
 using Azure.Data.Tables;
@@ -34,6 +35,16 @@ void Check(bool ok, string what) { if (!ok) throw new Exception("check failed: "
 
 var rnd = new Random(5);
 byte[] Bytes(int n) { var b = new byte[n]; rnd.NextBytes(b); return b; }
+byte[] Crc64Nvme(byte[] data)
+{
+    ulong crc = ulong.MaxValue;
+    foreach (var b in data)
+    {
+        crc ^= b;
+        for (int i = 0; i < 8; i++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0x9A6C9329AC4BC9B5UL : crc >> 1;
+    }
+    return BitConverter.GetBytes(crc ^ ulong.MaxValue);
+}
 var suffix = Guid.NewGuid().ToString("N")[..8];
 
 // ---------------- Blob
@@ -156,6 +167,66 @@ await Step("blob: conditional request fails with 409", async () =>
     try { await b.UploadAsync(new BinaryData("x"), new BlobUploadOptions { Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All } }); throw new Exception("expected failure"); }
     catch (RequestFailedException e) { Check(e.Status == 409 && e.ErrorCode == "BlobAlreadyExists", e.ErrorCode ?? "?"); }
 });
+await Step("blob: From-URL source MD5 and sealed append copy (ADR-0036)", async () =>
+{
+    var srcBytes = Encoding.UTF8.GetBytes("checksum-verified-block");
+    var src = container.GetBlockBlobClient("src-url.bin");
+    await src.UploadAsync(new MemoryStream(srcBytes));
+    var srcSas = src.GenerateSasUri(BlobSasPermissions.Read, DateTimeOffset.UtcNow.AddHours(1));
+    var dst = container.GetBlockBlobClient("dst-url.bin");
+    var blockId = Convert.ToBase64String(Encoding.UTF8.GetBytes("blk00001"));
+    var badMd5 = MD5.HashData(Encoding.UTF8.GetBytes("wrong-bytes"));
+    try
+    {
+        await dst.StageBlockFromUriAsync(srcSas, blockId, new StageBlockFromUriOptions { SourceContentHash = badMd5 });
+        throw new Exception("expected Md5Mismatch");
+    }
+    catch (RequestFailedException e) { Check(e.Status == 400 && e.ErrorCode == "Md5Mismatch", e.ErrorCode ?? "?"); }
+    await dst.StageBlockFromUriAsync(srcSas, blockId, new StageBlockFromUriOptions { SourceContentHash = MD5.HashData(srcBytes) });
+    await dst.CommitBlockListAsync(new[] { blockId });
+    Check((await dst.DownloadContentAsync()).Value.Content.ToArray().SequenceEqual(srcBytes), "staged bytes");
+
+    var srcAppend = container.GetAppendBlobClient("src-append.log");
+    await srcAppend.CreateAsync();
+    await srcAppend.AppendBlockAsync(new MemoryStream(Encoding.UTF8.GetBytes("sealed-log")));
+    var srcAppendSas = srcAppend.GenerateSasUri(BlobSasPermissions.Read, DateTimeOffset.UtcNow.AddHours(1));
+    var dstAppend = container.GetAppendBlobClient("dst-sealed.log");
+    var copy = await dstAppend.StartCopyFromUriAsync(srcAppendSas, new BlobCopyFromUriOptions { ShouldSealDestination = true });
+    await copy.WaitForCompletionAsync();
+    Check((await dstAppend.GetPropertiesAsync()).Value.IsSealed, "destination sealed");
+    try
+    {
+        await dstAppend.AppendBlockAsync(new MemoryStream(Encoding.UTF8.GetBytes("more")));
+        throw new Exception("expected BlobIsSealed");
+    }
+    catch (RequestFailedException e) { Check(e.Status == 409 && e.ErrorCode == "BlobIsSealed", $"{e.Status} {e.ErrorCode}"); }
+});
+await Step("blob: per-version WORM immutability policy and legal hold (ADR-0039)", async () =>
+{
+    var b = container.GetBlobClient("worm-ver.txt");
+    var v1Info = (await b.UploadAsync(new BinaryData("v1"), overwrite: true)).Value;
+    var v1Id = v1Info.VersionId;
+    Check(!string.IsNullOrEmpty(v1Id), "v1 versionId");
+    await b.UploadAsync(new BinaryData("v2"), overwrite: true);
+
+    var v1 = b.WithVersion(v1Id);
+    var until = DateTimeOffset.UtcNow.AddHours(1);
+    await v1.SetImmutabilityPolicyAsync(new BlobImmutabilityPolicy { ExpiresOn = until, PolicyMode = BlobImmutabilityPolicyMode.Unlocked });
+    await v1.SetLegalHoldAsync(true);
+    var props = (await v1.GetPropertiesAsync()).Value;
+    Check(props.ImmutabilityPolicy.PolicyMode == BlobImmutabilityPolicyMode.Unlocked && props.ImmutabilityPolicy.ExpiresOn != null && props.HasLegalHold, "v1 WORM props");
+    Check(!(await b.GetPropertiesAsync()).Value.HasLegalHold, "current v2 unaffected");
+
+    try { await v1.DeleteAsync(); throw new Exception("expected WORM refusal"); }
+    catch (RequestFailedException e) { Check(e.Status == 409, $"status {e.Status} {e.ErrorCode}"); }
+
+    await v1.DeleteImmutabilityPolicyAsync();
+    try { await v1.DeleteAsync(); throw new Exception("expected legal hold refusal"); }
+    catch (RequestFailedException e) { Check(e.Status == 409 && e.ErrorCode == "BlobImmutableDueToLegalHold", $"{e.Status} {e.ErrorCode}"); }
+
+    await v1.SetLegalHoldAsync(false);
+    await v1.DeleteAsync();
+});
 await Step("blob: delete container", async () => await container.DeleteAsync());
 
 // ---------------- Queue
@@ -255,7 +326,7 @@ await Step("files: share, directory, file upload and download", async () =>
     await foreach (var i in dir.GetFilesAndDirectoriesAsync()) names.Add(i.Name);
     Check(names.Contains("f.bin"), "list");
 });
-await Step("files: metadata, ranges, delete share", async () =>
+await Step("files: metadata, ranges, Put Range From URL CRC64, delete share (ADR-0037)", async () =>
 {
     var f = share.GetDirectoryClient("d1").GetFileClient("f.bin");
     await f.SetMetadataAsync(new Dictionary<string, string> { ["a"] = "b" });
@@ -263,6 +334,26 @@ await Step("files: metadata, ranges, delete share", async () =>
     Check(props.Metadata["a"] == "b", "meta");
     var ranges = (await f.GetRangeListAsync(new HttpRange())).Value.Ranges.ToList();
     Check(ranges.Count >= 1, "ranges");
+
+    var srcData = Encoding.UTF8.GetBytes("files-range-from-url");
+    var srcFile = share.GetDirectoryClient("d1").GetFileClient("src-range.bin");
+    await srcFile.CreateAsync(srcData.Length);
+    await srcFile.UploadRangeAsync(new HttpRange(0, srcData.Length), new MemoryStream(srcData));
+    var readSas = srcFile.GenerateSasUri(ShareFileSasPermissions.Read, DateTimeOffset.UtcNow.AddHours(1));
+    var writeSas = srcFile.GenerateSasUri(ShareFileSasPermissions.Write, DateTimeOffset.UtcNow.AddHours(1));
+    var dstFile = share.GetDirectoryClient("d1").GetFileClient("dst-range.bin");
+    await dstFile.CreateAsync(srcData.Length);
+    try
+    {
+        await dstFile.UploadRangeFromUriAsync(writeSas, new HttpRange(0, srcData.Length), new HttpRange(0, srcData.Length));
+        throw new Exception("expected 403 CannotVerifyCopySource");
+    }
+    catch (RequestFailedException e) { Check(e.Status == 403 && e.ErrorCode == "CannotVerifyCopySource", e.ErrorCode ?? "?"); }
+    var res = await dstFile.UploadRangeFromUriAsync(readSas, new HttpRange(0, srcData.Length), new HttpRange(0, srcData.Length), new ShareFileUploadRangeFromUriOptions { FileLastWrittenMode = FileLastWrittenMode.Preserve });
+    Check(res.GetRawResponse().Headers.TryGetValue("x-ms-content-crc64", out var crcHdr) && crcHdr == Convert.ToBase64String(Crc64Nvme(srcData)), $"x-ms-content-crc64 header ({crcHdr})");
+    var ms = new MemoryStream();
+    await (await dstFile.DownloadAsync()).Value.Content.CopyToAsync(ms);
+    Check(ms.ToArray().SequenceEqual(srcData), "range-from-url bytes");
     await share.DeleteAsync();
 });
 
@@ -363,6 +454,21 @@ await Step("dfs: blob API sees the same bytes", async () =>
     var bc = new BlobServiceClient(new Uri($"http://127.0.0.1:10000/{account}"), cred).GetBlobContainerClient(fs.Name).GetBlobClient("dir2/renamed.txt");
     var s = (await bc.DownloadContentAsync()).Value.Content.ToString();
     Check(s == "hello dfs", s);
+});
+await Step("dfs: set path expiry, listPaths timestamps, and NeverExpire (ADR-0035)", async () =>
+{
+    var f = fs.GetFileClient("dir2/renamed.txt");
+    await f.ScheduleDeletionAsync(new DataLakeFileScheduleDeletionOptions(TimeSpan.FromSeconds(60), DataLakeFileExpirationOrigin.Now));
+    var props = (await f.GetPropertiesAsync()).Value;
+    Check(props.ExpiresOn > DateTimeOffset.UtcNow, $"HEAD reports ExpiresOn ({props.ExpiresOn})");
+    PathItem? listed = null;
+    await foreach (var item in fs.GetPathsAsync("dir2", true, false, default))
+    {
+        if (item.Name == "dir2/renamed.txt") listed = item;
+    }
+    Check(listed != null && listed.CreatedOn != null && listed.ExpiresOn != null, "List Paths reports CreatedOn and ExpiresOn");
+    await f.ScheduleDeletionAsync(new DataLakeFileScheduleDeletionOptions());
+    Check((await f.GetPropertiesAsync()).Value.ExpiresOn == default, "NeverExpire clears ExpiresOn");
 });
 await Step("dfs: lease, delete directory recursive, delete filesystem", async () =>
 {

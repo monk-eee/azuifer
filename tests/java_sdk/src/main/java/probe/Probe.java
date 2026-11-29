@@ -4,7 +4,9 @@
 // needs a host-style URL on port 80 (map devstoreaccount1.file.localhost to the server).
 package probe;
 
+import com.azure.core.http.HttpHeaderName;
 import com.azure.core.util.BinaryData;
+import com.azure.core.util.Context;
 import com.azure.data.tables.TableClient;
 import com.azure.data.tables.TableServiceClient;
 import com.azure.data.tables.TableServiceClientBuilder;
@@ -15,17 +17,22 @@ import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
 import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.blob.BlobServiceClientBuilder;
+import com.azure.storage.blob.models.BlobImmutabilityPolicy;
+import com.azure.storage.blob.models.BlobImmutabilityPolicyMode;
 import com.azure.storage.blob.models.BlobItem;
 import com.azure.storage.blob.models.BlobHttpHeaders;
 import com.azure.storage.blob.models.BlobRange;
+import com.azure.storage.blob.models.BlobStorageException;
 import com.azure.storage.blob.models.ListBlobsOptions;
 import com.azure.storage.blob.models.ParallelTransferOptions;
+import com.azure.storage.blob.options.BlobBeginCopyOptions;
 import com.azure.storage.blob.options.BlobParallelUploadOptions;
 import com.azure.storage.blob.sas.BlobSasPermission;
 import com.azure.storage.blob.sas.BlobServiceSasSignatureValues;
 import com.azure.storage.blob.specialized.AppendBlobClient;
 import com.azure.storage.blob.specialized.BlobLeaseClient;
 import com.azure.storage.blob.specialized.BlobLeaseClientBuilder;
+import com.azure.storage.blob.specialized.BlockBlobClient;
 import com.azure.storage.blob.specialized.PageBlobClient;
 import com.azure.storage.common.StorageSharedKeyCredential;
 import com.azure.storage.file.datalake.DataLakeDirectoryClient;
@@ -33,15 +40,22 @@ import com.azure.storage.file.datalake.DataLakeFileClient;
 import com.azure.storage.file.datalake.DataLakeFileSystemClient;
 import com.azure.storage.file.datalake.DataLakeServiceClient;
 import com.azure.storage.file.datalake.DataLakeServiceClientBuilder;
+import com.azure.storage.file.datalake.models.FileExpirationOffset;
 import com.azure.storage.file.datalake.models.ListPathsOptions;
 import com.azure.storage.file.datalake.models.PathAccessControlEntry;
 import com.azure.storage.file.datalake.models.PathItem;
+import com.azure.storage.file.datalake.options.FileScheduleDeletionOptions;
 import com.azure.storage.file.datalake.options.PathSetAccessControlRecursiveOptions;
 import com.azure.storage.file.share.ShareClient;
 import com.azure.storage.file.share.ShareDirectoryClient;
 import com.azure.storage.file.share.ShareFileClient;
 import com.azure.storage.file.share.ShareServiceClient;
 import com.azure.storage.file.share.ShareServiceClientBuilder;
+import com.azure.storage.file.share.models.FileLastWrittenMode;
+import com.azure.storage.file.share.models.ShareStorageException;
+import com.azure.storage.file.share.options.ShareFileUploadRangeFromUrlOptions;
+import com.azure.storage.file.share.sas.ShareFileSasPermission;
+import com.azure.storage.file.share.sas.ShareServiceSasSignatureValues;
 import com.azure.storage.queue.QueueClient;
 import com.azure.storage.queue.QueueServiceClient;
 import com.azure.storage.queue.QueueServiceClientBuilder;
@@ -49,11 +63,15 @@ import com.azure.storage.queue.models.QueueMessageItem;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -79,6 +97,15 @@ public class Probe {
 
     static final Random RND = new Random(5);
     static byte[] bytes(int n) { byte[] b = new byte[n]; RND.nextBytes(b); return b; }
+
+    static byte[] crc64Nvme(byte[] data) {
+        long crc = -1L;
+        for (byte b : data) {
+            crc ^= (b & 0xFFL);
+            for (int i = 0; i < 8; i++) crc = (crc & 1L) != 0 ? (crc >>> 1) ^ 0x9A6C9329AC4BC9B5L : (crc >>> 1);
+        }
+        return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(crc ^ -1L).array();
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length > 0) only = args[0];
@@ -175,9 +202,69 @@ public class Probe {
             try {
                 cont.getBlobClient("small.bin").uploadWithResponse(new BlobParallelUploadOptions(BinaryData.fromString("x")).setRequestConditions(new com.azure.storage.blob.models.BlobRequestConditions().setIfNoneMatch("*")), null, null);
                 throw new IllegalStateException("expected failure");
-            } catch (com.azure.storage.blob.models.BlobStorageException e) {
+            } catch (BlobStorageException e) {
                 check(e.getStatusCode() == 409 && "BlobAlreadyExists".equals(e.getErrorCode().toString()), String.valueOf(e.getErrorCode()));
             }
+        });
+        step("blob: From-URL source MD5 and sealed append copy (ADR-0036)", () -> {
+            byte[] srcBytes = "checksum-verified-block".getBytes(StandardCharsets.UTF_8);
+            BlockBlobClient src = cont.getBlobClient("src-url.bin").getBlockBlobClient();
+            src.upload(new ByteArrayInputStream(srcBytes), srcBytes.length, true);
+            String srcSas = src.generateSas(new BlobServiceSasSignatureValues(OffsetDateTime.now().plusHours(1), BlobSasPermission.parse("r")));
+            String srcUrl = src.getBlobUrl() + "?" + srcSas;
+            BlockBlobClient dst = cont.getBlobClient("dst-url.bin").getBlockBlobClient();
+            String blockId = Base64.getEncoder().encodeToString("blk00001".getBytes(StandardCharsets.UTF_8));
+            byte[] badMd5 = MessageDigest.getInstance("MD5").digest("wrong-bytes".getBytes(StandardCharsets.UTF_8));
+            byte[] goodMd5 = MessageDigest.getInstance("MD5").digest(srcBytes);
+            try {
+                dst.stageBlockFromUrlWithResponse(blockId, srcUrl, null, badMd5, null, null, null, Context.NONE);
+                throw new IllegalStateException("expected Md5Mismatch");
+            } catch (BlobStorageException e) {
+                check(e.getStatusCode() == 400 && "Md5Mismatch".equals(e.getErrorCode().toString()), String.valueOf(e.getErrorCode()));
+            }
+            dst.stageBlockFromUrlWithResponse(blockId, srcUrl, null, goodMd5, null, null, null, Context.NONE);
+            dst.commitBlockList(List.of(blockId));
+            check(Arrays.equals(dst.downloadContent().toBytes(), srcBytes), "staged bytes");
+
+            AppendBlobClient srcAppend = cont.getBlobClient("src-append.log").getAppendBlobClient();
+            srcAppend.create();
+            byte[] logBytes = "sealed-log".getBytes(StandardCharsets.UTF_8);
+            srcAppend.appendBlock(new ByteArrayInputStream(logBytes), logBytes.length);
+            String appendSas = srcAppend.generateSas(new BlobServiceSasSignatureValues(OffsetDateTime.now().plusHours(1), BlobSasPermission.parse("r")));
+            AppendBlobClient dstAppend = cont.getBlobClient("dst-sealed.log").getAppendBlobClient();
+            dstAppend.beginCopy(new BlobBeginCopyOptions(srcAppend.getBlobUrl() + "?" + appendSas)
+                .setPollInterval(Duration.ofMillis(100)).setSealDestination(true)).waitForCompletion();
+            check(Boolean.TRUE.equals(dstAppend.getProperties().isSealed()), "destination sealed");
+            try {
+                dstAppend.appendBlock(new ByteArrayInputStream("more".getBytes(StandardCharsets.UTF_8)), 4);
+                throw new IllegalStateException("expected BlobIsSealed");
+            } catch (BlobStorageException e) {
+                check(e.getStatusCode() == 409 && "BlobIsSealed".equals(e.getErrorCode().toString()), String.valueOf(e.getErrorCode()));
+            }
+        });
+        step("blob: per-version WORM immutability policy and legal hold (ADR-0039)", () -> {
+            BlobClient b = cont.getBlobClient("worm-ver.txt");
+            String v1Id = b.uploadWithResponse(new BlobParallelUploadOptions(BinaryData.fromString("v1")), null, null).getValue().getVersionId();
+            check(v1Id != null && !v1Id.isEmpty(), "v1 versionId");
+            b.upload(BinaryData.fromString("v2"), true);
+            BlobClient v1 = b.getVersionClient(v1Id);
+            v1.setImmutabilityPolicy(new BlobImmutabilityPolicy()
+                .setExpiryTime(OffsetDateTime.now().plusHours(1))
+                .setPolicyMode(BlobImmutabilityPolicyMode.UNLOCKED));
+            v1.setLegalHold(true);
+            var props = v1.getProperties();
+            check(props.getImmutabilityPolicy() != null
+                && props.getImmutabilityPolicy().getPolicyMode() == BlobImmutabilityPolicyMode.UNLOCKED
+                && props.getImmutabilityPolicy().getExpiryTime() != null
+                && Boolean.TRUE.equals(props.hasLegalHold()), "v1 WORM props");
+            check(!Boolean.TRUE.equals(b.getProperties().hasLegalHold()), "v2 unaffected");
+            try { v1.delete(); throw new IllegalStateException("expected WORM refusal"); }
+            catch (BlobStorageException e) { check(e.getStatusCode() == 409, e.getStatusCode() + " " + e.getErrorCode()); }
+            v1.deleteImmutabilityPolicy();
+            try { v1.delete(); throw new IllegalStateException("expected legal hold refusal"); }
+            catch (BlobStorageException e) { check(e.getStatusCode() == 409 && "BlobImmutableDueToLegalHold".equals(e.getErrorCode().toString()), String.valueOf(e.getErrorCode())); }
+            v1.setLegalHold(false);
+            v1.delete();
         });
         step("blob: delete container", () -> cont.delete());
 
@@ -239,6 +326,31 @@ public class Probe {
             check(found, "list");
             f.setMetadata(Map.of("a", "b"));
             check("b".equals(f.getProperties().getMetadata().get("a")), "meta");
+
+            // ADR-0037: Put Range From URL source SAS verification and CRC64 response header.
+            byte[] rangeBytes = "files-range-from-url".getBytes(StandardCharsets.UTF_8);
+            ShareFileClient srcFile = dir.getFileClient("src-range.bin");
+            srcFile.create(rangeBytes.length);
+            srcFile.upload(new ByteArrayInputStream(rangeBytes), rangeBytes.length);
+            String readSas = srcFile.generateSas(new ShareServiceSasSignatureValues(OffsetDateTime.now().plusHours(1), ShareFileSasPermission.parse("r")));
+            String writeSas = srcFile.generateSas(new ShareServiceSasSignatureValues(OffsetDateTime.now().plusHours(1), ShareFileSasPermission.parse("w")));
+            ShareFileClient dstFile = dir.getFileClient("dst-range.bin");
+            dstFile.create(rangeBytes.length);
+            try {
+                dstFile.uploadRangeFromUrlWithResponse(new ShareFileUploadRangeFromUrlOptions(rangeBytes.length, srcFile.getFileUrl() + "?" + writeSas), null, Context.NONE);
+                throw new IllegalStateException("expected 403 CannotVerifyCopySource");
+            } catch (ShareStorageException e) {
+                check(e.getStatusCode() == 403 && "CannotVerifyCopySource".equals(e.getErrorCode().toString()), String.valueOf(e.getErrorCode()));
+            }
+            var rangeRes = dstFile.uploadRangeFromUrlWithResponse(
+                new ShareFileUploadRangeFromUrlOptions(rangeBytes.length, srcFile.getFileUrl() + "?" + readSas)
+                    .setLastWrittenMode(FileLastWrittenMode.PRESERVE),
+                null, Context.NONE);
+            String crcHeader = rangeRes.getHeaders().getValue(HttpHeaderName.fromString("x-ms-content-crc64"));
+            check(Base64.getEncoder().encodeToString(crc64Nvme(rangeBytes)).equals(crcHeader), "x-ms-content-crc64=" + crcHeader);
+            ByteArrayOutputStream rangedOut = new ByteArrayOutputStream();
+            dstFile.download(rangedOut);
+            check(Arrays.equals(rangedOut.toByteArray(), rangeBytes), "range-from-url bytes");
             share.delete();
         });
         step("files: NFS share, hard link, symbolic link", () -> {
@@ -315,6 +427,18 @@ public class Probe {
             List<String> after = new ArrayList<>();
             for (PathItem p : fs.listPaths(new ListPathsOptions().setRecursive(true), null)) after.add(p.getName());
             check(after.contains("dir2/renamed.txt"), String.join(",", after));
+        });
+        step("dfs: set path expiry, listPaths timestamps, and NeverExpire (ADR-0035)", () -> {
+            DataLakeFileClient f = fs.getFileClient("dir2/renamed.txt");
+            f.scheduleDeletion(new FileScheduleDeletionOptions(Duration.ofSeconds(60), FileExpirationOffset.NOW));
+            check(f.getProperties().getExpiresOn() != null, "HEAD reports expiresOn");
+            PathItem listed = null;
+            for (PathItem p : fs.listPaths(new ListPathsOptions().setPath("dir2").setRecursive(true), null)) {
+                if ("dir2/renamed.txt".equals(p.getName())) listed = p;
+            }
+            check(listed != null && listed.getCreationTime() != null && listed.getExpiryTime() != null, "listPaths reports creationTime and expiryTime");
+            f.scheduleDeletion(new FileScheduleDeletionOptions());
+            check(f.getProperties().getExpiresOn() == null, "NeverExpire clears expiresOn");
         });
         step("dfs: create with a scheduled deletion", () -> {
             DataLakeFileClient f = fs.getFileClient("ttl.txt");
