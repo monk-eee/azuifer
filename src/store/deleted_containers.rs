@@ -147,20 +147,21 @@ impl Store {
         &self,
         account: AccountName,
         page: PageRequest,
+        include_system: bool,
     ) -> Result<Page<ListedContainer>> {
         self.run(move |db, _, now| {
             let mut query = db
                 .prepare(&format!(
                     "SELECT {CONTAINER_COLUMNS}, name, name, NULL, NULL, NULL FROM containers
                       WHERE account=?1 AND instr(name, '{HIDDEN}')=0 AND name>?2
-                        AND instr(name, ?3)=1
+                        AND instr(name, ?3)=1 AND (?6 OR name != '$logs')
                      UNION ALL
-                     SELECT {CONTAINER_COLUMNS}, d.name || char(1) || d.version, d.name, d.version,
+                     SELECT {CONTAINER_COLUMNS}, d.name || '!' || d.version, d.name, d.version,
                             d.deleted_at, d.expires_at
                        FROM containers c JOIN deleted_containers d
                          ON d.account=c.account AND d.hidden=c.name
-                      WHERE d.account=?1 AND d.expires_at>?5 AND d.name || char(1) || d.version>?2
-                        AND instr(d.name, ?3)=1
+                      WHERE d.account=?1 AND d.expires_at>?5 AND d.name || '!' || d.version>?2
+                        AND instr(d.name, ?3)=1 AND (?6 OR d.name != '$logs')
                      ORDER BY 11 LIMIT ?4"
                 ))
                 .map_err(db_error)?;
@@ -171,7 +172,8 @@ impl Store {
                         page.after,
                         page.prefix,
                         page.limit + 1,
-                        now
+                        now,
+                        include_system
                     ],
                     |row| {
                         let ContainerRow { info, .. } = container_row(row, now)?;

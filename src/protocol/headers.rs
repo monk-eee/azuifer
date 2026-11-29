@@ -40,6 +40,7 @@ pub(super) fn includes(value: Option<&str>) -> Result<Vec<Include>> {
             "snapshots" => Ok(Include::Snapshots),
             "versions" => Ok(Include::Versions),
             "deleted" => Ok(Include::Deleted),
+            "deletedwithversions" => Ok(Include::DeletedWithVersions),
             "tags" => Ok(Include::Tags),
             "immutabilitypolicy" => Ok(Include::ImmutabilityPolicy),
             "legalhold" => Ok(Include::LegalHold),

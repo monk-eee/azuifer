@@ -300,17 +300,34 @@ impl Store {
         account: AccountName,
         page: PageRequest,
     ) -> Result<Page<ContainerInfo>> {
+        self.list_containers_filtered(account, page, false).await
+    }
+
+    /// Lists live containers; excludes system containers (`$logs`) unless `include_system` is set (ADR-0053).
+    pub(crate) async fn list_containers_filtered(
+        &self,
+        account: AccountName,
+        page: PageRequest,
+        include_system: bool,
+    ) -> Result<Page<ContainerInfo>> {
         self.run(move |db, _, now| {
             let mut query = db
                 .prepare(&format!(
                     "SELECT {CONTAINER_COLUMNS}, name FROM containers
                      WHERE account=?1 AND name>?2 AND instr(name, ?3)=1 AND instr(name, '~')=0
+                       AND (?5 OR name != '$logs')
                      ORDER BY name LIMIT ?4"
                 ))
                 .map_err(db_error)?;
             let rows = query
                 .query_map(
-                    params![account.as_str(), page.after, page.prefix, page.limit + 1],
+                    params![
+                        account.as_str(),
+                        page.after,
+                        page.prefix,
+                        page.limit + 1,
+                        include_system
+                    ],
                     |row| Ok((row.get(10)?, container_row(row, now)?.info)),
                 )
                 .map_err(db_error)?

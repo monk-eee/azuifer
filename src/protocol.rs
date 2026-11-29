@@ -152,8 +152,11 @@ pub(crate) struct BatchRequest {
 }
 
 pub(crate) enum Operation {
-    /// The flags ask for container metadata and for soft-deleted containers.
-    ListContainers(AccountName, PageRequest, bool, bool),
+    ListContainers(
+        AccountName,
+        PageRequest,
+        crate::domain::ContainerListOptions,
+    ),
     GetServiceProperties(AccountName),
     SetServiceProperties(AccountName, UploadOptions),
     UserDelegationKey(AccountName, UploadOptions),

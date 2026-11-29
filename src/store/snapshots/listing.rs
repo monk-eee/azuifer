@@ -19,6 +19,7 @@ pub(crate) struct ListedBlob {
     pub(crate) snapshot: Option<Ticks>,
     pub(crate) version: Option<Ticks>,
     pub(crate) current_version: bool,
+    pub(crate) has_versions_only: bool,
     pub(crate) deleted: Option<DeletedInfo>,
     pub(crate) tags: Tags,
 }
@@ -99,10 +100,11 @@ impl Store {
                 .lease
                 .check(lease, LeaseNeed::Optional, LeaseOwner::Container, now)?;
             let has = |include| request.include.contains(&include);
-            let (snapshots, versions, deleted, with_tags) = (
+            let (snapshots, versions, deleted, deleted_with_versions, with_tags) = (
                 has(Include::Snapshots),
                 has(Include::Versions),
                 has(Include::Deleted),
+                has(Include::DeletedWithVersions),
                 has(Include::Tags),
             );
             let limit = request.page.limit as usize;
@@ -110,6 +112,27 @@ impl Store {
             let cursor = Cursor::parse(&request.page.after);
             let lifecycle =
                 crate::store::expiry::load_container(db, key.account.as_str(), key.name.as_str())?;
+            let deleted_versions_leg = if deleted_with_versions {
+                format!(
+                    " UNION ALL
+                      SELECT {HISTORY_BLOB}, h.name, 4, 9223372036854775807, h.state_id, NULL, NULL,
+                             NULL, '', 0
+                        FROM blob_history h
+                       WHERE h.account=?1 AND h.container=?2 AND h.name>=?3
+                         AND instr(h.name, ?4)=1 AND h.kind=2 AND h.deleted_at IS NULL
+                         AND NOT EXISTS (
+                             SELECT 1 FROM blobs b
+                              WHERE b.account=h.account AND b.container=h.container AND b.name=h.name
+                         )
+                         AND h.state_id = (
+                             SELECT MAX(h2.state_id) FROM blob_history h2
+                              WHERE h2.account=h.account AND h2.container=h.container AND h2.name=h.name
+                                AND h2.kind=2 AND h2.deleted_at IS NULL
+                         )"
+                )
+            } else {
+                String::new()
+            };
             let sql = format!(
                 "SELECT {BLOB_COLUMNS}, name, 0, 9223372036854775807, version_id, NULL, NULL,
                         NULL, '', 0
@@ -121,6 +144,7 @@ impl Store {
                         immutable_until, immutability_mode, legal_hold
                    FROM blob_history WHERE account=?1 AND container=?2 AND name>=?3
                     AND instr(name, ?4)=1 AND (deleted_at IS NULL OR expires_at > ?5)
+                 {deleted_versions_leg}
                  ORDER BY {}, {}, {}",
                 BLOB_COLUMN_COUNT + 1,
                 BLOB_COLUMN_COUNT + 3,
@@ -158,6 +182,7 @@ impl Store {
                     (2, None) => versions,
                     (2, Some(_)) => deleted && versions,
                     (3, _) => deleted,
+                    (4, _) => deleted_with_versions,
                     _ => false,
                 };
                 if !shown {
@@ -217,6 +242,7 @@ impl Store {
                     snapshot: (kind == 1).then_some(Ticks(state)),
                     version,
                     current_version: current && version.is_some(),
+                    has_versions_only: kind == 4,
                     deleted: tombstone.zip(expires).map(|(at, expires)| DeletedInfo {
                         at: u64::try_from(at / 1000).unwrap_or(0),
                         remaining_days: u64::try_from((expires - now + DAY_MS - 1) / DAY_MS)

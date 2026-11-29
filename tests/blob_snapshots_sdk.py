@@ -390,6 +390,56 @@ def creation_immutability(ctx):
         expect(HttpResponseError, "BlobNotFound", blob.get_blob_properties)
 
 
+@check("list containers include_system and list blobs deletedwithversions")
+def list_include_system_and_deletedwithversions(ctx):
+    logs = ctx.service.get_container_client("$logs")
+    created_logs = False
+    try:
+        logs.create_container(metadata={"kind": "sys"})
+        created_logs = True
+    except HttpResponseError as err:
+        if err.error_code != "ContainerAlreadyExists":
+            raise
+    try:
+        plain_names = [c.name for c in ctx.service.list_containers()]
+        require("$logs" not in plain_names, f"$logs leaked into plain list: {plain_names}")
+        with_sys = {
+            c.name: c
+            for c in ctx.service.list_containers(include_system=True, include_metadata=True)
+        }
+        require("$logs" in with_sys, f"$logs missing with include_system: {list(with_sys)}")
+        if created_logs:
+            require(
+                with_sys["$logs"].metadata == {"kind": "sys"},
+                f"$logs metadata {with_sys['$logs'].metadata}",
+            )
+    finally:
+        if created_logs:
+            logs.delete_container()
+
+    if not ctx.versioned:
+        return
+    blob = ctx.blob("dwv-sdk.txt")
+    v1 = blob.upload_blob(b"one", overwrite=True)["version_id"]
+    v2 = blob.upload_blob(b"two", overwrite=True)["version_id"]
+    blob.delete_blob()
+    plain = [b.name for b in ctx.container.list_blobs(name_starts_with="dwv-sdk")]
+    require(plain == [], f"deleted blob appeared in plain list: {plain}")
+    dwv = list(
+        ctx.container.list_blobs(name_starts_with="dwv-sdk", include=["deletedwithversions"])
+    )
+    require(
+        len(dwv) == 1 and dwv[0].name == "dwv-sdk.txt" and dwv[0].has_versions_only is True,
+        f"unexpected deletedwithversions result: {[(b.name, b.has_versions_only) for b in dwv]}",
+    )
+    blob.delete_blob(version_id=v1)
+    blob.delete_blob(version_id=v2)
+    after = list(
+        ctx.container.list_blobs(name_starts_with="dwv-sdk", include=["deletedwithversions"])
+    )
+    require(after == [], f"blob still listed after all versions deleted: {[b.name for b in after]}")
+
+
 @check("clean up")
 def cleanup(ctx):
     ctx.container.delete_container()

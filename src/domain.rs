@@ -602,6 +602,13 @@ pub(crate) struct BlobRead {
     pub(crate) range_checksum: Option<RangeChecksum>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ContainerListOptions {
+    pub(crate) metadata: bool,
+    pub(crate) deleted: bool,
+    pub(crate) system: bool,
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Include {
     Metadata,
@@ -610,6 +617,7 @@ pub(crate) enum Include {
     Snapshots,
     Versions,
     Deleted,
+    DeletedWithVersions,
     Tags,
     ImmutabilityPolicy,
     LegalHold,

@@ -332,18 +332,18 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "Flat and hierarchical (delimiter with BlobPrefix) listings with prefix, marker, maxresults, and include of metadata, copy, uncommittedblobs, snapshots, versions, deleted, tags, immutabilitypolicy, and legalhold; snapshots, versions, deleted, and tags cannot be combined with uncommittedblobs. Within a name, snapshots and versions list oldest first and the current blob last, with per-entry ImmutabilityPolicyUntilDate, ImmutabilityPolicyMode, and LegalHold elements. Reports BlobType and, for page and append blobs, the sequence number and sealed state. Blob ETags in the XML are unquoted. Uncommitted blobs list with minimal properties. The permissions include answers NotImplemented. Anonymous access requires container-level public access. Markers are opaque local tokens; a nonempty request marker is echoed in the response."
+      "notes": "Flat and hierarchical (delimiter with BlobPrefix) listings with prefix, marker, maxresults, and include of metadata, copy, uncommittedblobs, snapshots, versions, deleted, deletedwithversions, tags, immutabilitypolicy, and legalhold; snapshots, versions, deleted, deletedwithversions, and tags cannot be combined with uncommittedblobs. Within a name, snapshots and versions list oldest first and the current blob last, with per-entry ImmutabilityPolicyUntilDate, ImmutabilityPolicyMode, and LegalHold elements. include=deletedwithversions surfaces deleted root blobs that still have active versions with <HasVersionsOnly>true</HasVersionsOnly> as a direct child of <Blob> and properties from the newest active version (ADR-0053; live verification pending in B-55). Reports BlobType and, for page and append blobs, the sequence number and sealed state. Blob ETags in the XML are unquoted. Uncommitted blobs list with minimal properties. The permissions include answers NotImplemented. Anonymous access requires container-level public access. Markers are opaque local tokens; a nonempty request marker is echoed in the response."
     },
     {
       "name": "List Containers",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Supports prefix, marker, maxresults, and include=metadata,deleted; the listing carries lease state and public access. include=system answers NotImplemented. Markers are opaque local tokens, and a nonempty request marker is echoed in the response."
+      "notes": "Supports prefix, marker, maxresults, and include=metadata,deleted,system; the listing carries lease state and public access. $root and $web appear in plain listings, while the system container $logs is omitted unless include=system is requested (ADR-0053; live verification pending in B-54). Markers are opaque local tokens, and a nonempty request marker is echoed in the response."
     },
     {
       "name": "Preflight Blob Request",
@@ -692,7 +692,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 34,
-    "target_exchanges": 572,
+    "target_exchanges": 582,
     "recorded_exchanges": 187,
     "matched_exchanges": 187,
     "matched_operation_auth": {
