@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 328 | 244 | 572 |
+| Blob | 55 | 303 | 1 | 338 | 244 | 582 |
 | DFS | 19 | 112 | 0 | 151 | 91 | 242 |
 | FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **813** | **591** | **1,404** |
+| **Total** | **155** | **757** | **2** | **823** | **591** | **1,414** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,404-exchange**
+target can record, not Azuifer's advertised scope or the full **1,414-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -138,6 +138,8 @@ profile.
 | B-51 | flat + keys | Mixed | Put Blob with a create-only SAS on a new block blob; try Put Blob with the same create-only SAS on that existing blob and verify 403 AuthorizationPermissionMismatch; read the blob to confirm original bytes and ETag are unchanged; Snapshot Blob with the create-only SAS on the existing blob; try Put Block with the create-only SAS on the existing blob; try Put Block List with the create-only SAS on the existing blob; try Copy Blob with the create-only SAS onto the existing blob; try Put Blob From URL with the create-only SAS onto the existing blob; try Put Blob with a stored-access-policy create-only SAS onto the existing blob; overwrite the blob with a write SAS | 10 | pending |
 | B-52 | geo | Bearer | Read a blob through the secondary endpoint; try Put Blob on the secondary endpoint and record the refusal status and error code; try Get Blob Service Stats on the primary endpoint | 3 | pending |
 | B-53 | history | Bearer | Set Blob Tier to Cool on a block blob snapshot; read snapshot properties via HEAD to verify x-ms-access-tier and x-ms-access-tier-change-time; Set Blob Tier to Cold on a retired blob version via versionid; list blobs with include=snapshots,versions to verify per-entry AccessTier; archive the snapshot and try rehydrating it back to Hot to record the refusal; submit a Submit Batch Set Blob Tier targeting a snapshot and a historical version | 6 | pending |
+| B-54 | config | Bearer | List Containers without include=system on an account with $logs, $root, and $web to confirm $logs is omitted; List Containers with include=system to confirm $logs appears; List Containers with include=metadata,system to verify $logs metadata; List Containers with include=deleted,system to verify soft-deleted container behavior alongside system containers | 4 | pending |
+| B-55 | history | Bearer | List Blobs without include on a versioned container containing a deleted blob with retained versions to confirm the deleted blob is omitted; List Blobs with include=deletedwithversions to record the HasVersionsOnly root entry and its Properties elements; List Blobs with include=deletedwithversions and delimiter to verify BlobPrefix collapsing; List Blobs with include=versions,deletedwithversions to observe whether Azure returns versions alongside HasVersionsOnly; delete all remaining versions of that blob and List Blobs with include=deletedwithversions to confirm it is omitted; List Blobs with include=deletedwithversions on a non-versioned container with a soft-deleted blob to confirm no HasVersionsOnly entry appears | 6 | pending |
 
 ### DFS and Blob/DFS
 

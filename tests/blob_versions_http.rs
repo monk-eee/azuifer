@@ -4,6 +4,8 @@
 
 #[path = "blob_versions_http/creation_immutability.rs"]
 mod creation_immutability;
+#[path = "blob_versions_http/list_includes.rs"]
+mod list_includes;
 #[path = "support/query_avro.rs"]
 mod query_avro;
 #[path = "blob_versions_http/tier_history.rs"]

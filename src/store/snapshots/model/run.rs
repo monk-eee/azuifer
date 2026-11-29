@@ -313,7 +313,7 @@ impl Run {
         self.world.start();
         let listed = self
             .store
-            .list_containers_with_deleted(container_key().account, page())
+            .list_containers_with_deleted(container_key().account, page(), false)
             .await
             .unwrap();
         let deleted: Vec<_> = listed
@@ -478,7 +478,7 @@ impl Run {
     async fn check_containers_and_extents(&mut self, at: &str) {
         let listed = self
             .store
-            .list_containers_with_deleted(container_key().account, page())
+            .list_containers_with_deleted(container_key().account, page(), false)
             .await
             .unwrap();
         let deleted = listed

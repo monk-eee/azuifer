@@ -645,10 +645,21 @@ fn listing_uses_opaque_markers_and_rejects_unimplemented_options() {
             .status(),
         200
     );
+    assert_eq!(
+        server
+            .request(
+                Method::GET,
+                "/testaccount/?comp=list&include=system",
+                &[],
+                b"",
+            )
+            .status(),
+        200
+    );
     error(
         server.request(
             Method::GET,
-            "/testaccount/?comp=list&include=system",
+            "/testaccount/?comp=list&include=unknown",
             &[],
             b"",
         ),
@@ -5608,7 +5619,19 @@ fn root_and_logs_containers_are_ordinary_and_the_root_has_an_implicit_path() {
         .request(Method::GET, "/testaccount?comp=list", &[], b"")
         .text()
         .unwrap();
-    assert!(account.contains("<Name>$root</Name>") && account.contains("<Name>$logs</Name>"));
+    assert!(account.contains("<Name>$root</Name>") && !account.contains("<Name>$logs</Name>"));
+    let with_system = server
+        .request(
+            Method::GET,
+            "/testaccount?comp=list&include=system",
+            &[],
+            b"",
+        )
+        .text()
+        .unwrap();
+    assert!(
+        with_system.contains("<Name>$root</Name>") && with_system.contains("<Name>$logs</Name>")
+    );
     assert_eq!(
         server
             .request(

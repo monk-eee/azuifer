@@ -76,7 +76,11 @@ pub(crate) fn is_extended(include: &[Include]) -> bool {
     include.iter().any(|item| {
         matches!(
             item,
-            Include::Snapshots | Include::Versions | Include::Deleted | Include::Tags
+            Include::Snapshots
+                | Include::Versions
+                | Include::Deleted
+                | Include::DeletedWithVersions
+                | Include::Tags
         )
     })
 }
@@ -157,6 +161,9 @@ fn list_response(mut xml: Xml, listing: ExtendedListing, include: &[Include]) ->
                     xml.open("Tags");
                     blob_tags::write_tag_set(&mut xml, &blob.tags);
                     xml.close("Tags");
+                }
+                if blob.has_versions_only {
+                    xml.element("HasVersionsOnly", "true");
                 }
                 xml.close("Blob");
             }

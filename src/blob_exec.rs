@@ -80,15 +80,19 @@ pub(crate) async fn execute(
     }
     let store = &app.store;
     match op {
-        Operation::ListContainers(account, page, metadata, deleted) => {
+        Operation::ListContainers(account, page, options) => {
             let endpoint = storage_endpoint(app, account.as_str());
             let xml = respond::container_list_xml(&endpoint, &page);
-            if deleted {
-                let page = store.list_containers_with_deleted(account, page).await?;
-                return lifecycle::list_containers(xml, page, metadata);
+            if options.deleted {
+                let page = store
+                    .list_containers_with_deleted(account, page, options.system)
+                    .await?;
+                return lifecycle::list_containers(xml, page, options.metadata);
             }
-            let page = store.list_containers(account, page).await?;
-            respond::list_containers(xml, page, metadata)
+            let page = store
+                .list_containers_filtered(account, page, options.system)
+                .await?;
+            respond::list_containers(xml, page, options.metadata)
         }
         Operation::GetServiceProperties(account) => {
             let properties = store.service_properties(account).await?;

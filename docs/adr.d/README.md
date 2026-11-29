@@ -56,6 +56,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0050: Append Data with `flush=true`](0050-dfs-append-flush.md) | Proposed |
 | [ADR-0051: Read-only `-secondary` endpoints for Queue and Blob, and Queue `Update Message` visibility cap](0051-secondary-endpoints-and-queue-update-visibility.md) | Proposed |
 | [ADR-0052: Blob `Set Blob Tier` on snapshots and versions, and Table secondary-only `Get Table Service Stats`](0052-blob-history-tiers-and-table-secondary-stats.md) | Proposed |
+| [ADR-0053: `List Containers` `include=system` and `List Blobs` `include=deletedwithversions`](0053-blob-list-include-system-and-deletedwithversions.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

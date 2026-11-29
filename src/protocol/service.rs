@@ -10,7 +10,10 @@ use crate::{
     blob_batch,
     blob_tags::TagFilter,
     conditions::{Guard, lease_id},
-    domain::{AccountName, ContainerCreate, ContainerKey, Error, ListRequest, Result},
+    domain::{
+        AccountName, ContainerCreate, ContainerKey, ContainerListOptions, Error, ListRequest,
+        Result,
+    },
 };
 use axum::http::Method;
 
@@ -24,16 +27,17 @@ impl Request<'_> {
                     &[],
                     false,
                 )?;
-                let (mut metadata, mut deleted) = (false, false);
+                let mut options = ContainerListOptions::default();
                 for item in self.param("include").unwrap_or_default().split(',') {
-                    match item {
+                    match item.to_ascii_lowercase().as_str() {
                         "" => (),
-                        "metadata" => metadata = true,
-                        "deleted" => deleted = true,
+                        "metadata" => options.metadata = true,
+                        "deleted" => options.deleted = true,
+                        "system" => options.system = true,
                         _ => return Err(Error::Unsupported),
                     }
                 }
-                Operation::ListContainers(account, self.listing()?, metadata, deleted)
+                Operation::ListContainers(account, self.listing()?, options)
             }
             (&Method::GET, Some("service"), Some("properties")) => {
                 self.check(&["restype", "comp"], &[], false)?;
