@@ -115,7 +115,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Appending to a missing path creates it, which is unverified against Azure."
+      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path returns 404 PathNotFound (matching Azure and .NET SDK AppendDataAsync_Error), a missing filesystem returns 404 FilesystemNotFound, and an existing directory returns 409 ResourceTypeMismatch (ADR-0044; unverified by a local cassette until D-17 is recorded)."
     },
     {
       "name": "Flush Data",
@@ -250,7 +250,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 0,
-    "target_exchanges": 220,
+    "target_exchanges": 225,
     "recorded_exchanges": 0,
     "matched_exchanges": 0,
     "matched_operation_auth": {},

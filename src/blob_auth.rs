@@ -72,6 +72,15 @@ impl Credentials {
         }
     }
 
+    /// Whether a blob-creating operation may overwrite an existing blob (ADR-0044).
+    /// A SAS holding `c` without `w` may create a new blob but cannot overwrite.
+    pub(crate) fn allows_overwrite(&self) -> bool {
+        match self {
+            Self::Sas(token) => token.allows_overwrite(),
+            Self::Key | Self::Bearer(_) | Self::Anonymous => true,
+        }
+    }
+
     /// How HNS POSIX access checks treat the caller: Shared Key and key-backed SAS
     /// bypass ACLs (a user-delegation SAS carries the delegating user), and so do
     /// bearer tokens with a data role; a bearer token without one is checked against
@@ -331,5 +340,79 @@ mod tests {
         let stale = "Fri, 26 Jun 2015 23:39:12 GMT";
         let stale_signed = signed.replace(&date, stale);
         assert!(lite(stale, "/testaccount/", &stale_signed).is_err());
+    }
+
+    #[test]
+    fn credentials_allows_overwrite_tracks_write_permission_and_stored_policy() {
+        assert!(Credentials::Key.allows_overwrite());
+        assert!(Credentials::Anonymous.allows_overwrite());
+        let account = AccountName::parse("testaccount").unwrap();
+        let resource = Resource {
+            account: &account,
+            container: Some("box"),
+            blob: Some("a.txt"),
+        };
+        let create_need = Need {
+            service: Some("wc"),
+            account: Some(('o', "wc")),
+            public: Public::Never,
+        };
+        let conn = Connection {
+            now: crate::sas::parse_time("2029-01-01T00:00:00Z").unwrap(),
+            client_ip: None,
+            https: true,
+        };
+        let make_query = |pairs: &[(&str, &str)], signed: &str| {
+            let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
+            mac.update(signed.as_bytes());
+            let sig = STANDARD.encode(mac.finalize().into_bytes());
+            let mut q: Query = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            q.insert("sig".into(), sig);
+            q
+        };
+        for (sp, expected) in [("c", false), ("w", true), ("cw", true)] {
+            let signed = format!(
+                "{sp}\n\n2030-01-01T00:00:00Z\n/blob/testaccount/box/a.txt\n\n\n\n2023-11-03\nb\n\n\n\n\n\n\n"
+            );
+            let q = make_query(
+                &[
+                    ("sv", "2023-11-03"),
+                    ("sr", "b"),
+                    ("sp", sp),
+                    ("se", "2030-01-01T00:00:00Z"),
+                ],
+                &signed,
+            );
+            let token = Token::verify(&q, &resource, &[KEY.to_vec()], &Keys::default())
+                .unwrap()
+                .unwrap();
+            assert_eq!(token.authorize(&create_need, None, &conn), Ok(()));
+            let creds = Credentials::Sas(Box::new(token));
+            assert_eq!(creds.allows_overwrite(), expected, "sp={sp}");
+        }
+        let signed = "\n\n\n/blob/testaccount/box\npol\n\n\n2023-11-03\nc\n\n\n\n\n\n\n";
+        let q = make_query(&[("sv", "2023-11-03"), ("sr", "c"), ("si", "pol")], signed);
+        let token = Token::verify(&q, &resource, &[KEY.to_vec()], &Keys::default())
+            .unwrap()
+            .unwrap();
+        let policy = |perm: &str| crate::domain::SignedIdentifier {
+            id: "pol".into(),
+            start: None,
+            expiry: Some("2030-01-01T00:00:00Z".into()),
+            permission: Some(perm.into()),
+        };
+        assert_eq!(
+            token.authorize(&create_need, Some(&policy("c")), &conn),
+            Ok(())
+        );
+        assert!(!token.allows_overwrite());
+        assert_eq!(
+            token.authorize(&create_need, Some(&policy("cw")), &conn),
+            Ok(())
+        );
+        assert!(token.allows_overwrite());
     }
 }

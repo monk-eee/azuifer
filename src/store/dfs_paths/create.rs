@@ -149,7 +149,6 @@ pub(in crate::store) fn create_file(
     mode: &Mode,
     request: CreatePath,
     now: i64,
-    pending: bool,
 ) -> PathResult<(Created, Vec<Uuid>)> {
     let CreatePath {
         key,
@@ -198,6 +197,7 @@ pub(in crate::store) fn create_file(
         md5: None,
         tags: Tags::new(),
         protection: Default::default(),
+        create_only: false,
     };
     let content = Content {
         length: ContentLength(0),
@@ -233,13 +233,6 @@ pub(in crate::store) fn create_file(
             ..Lifecycle::default()
         };
         crate::store::expiry::write(tx, &key, &lifecycle)?;
-    }
-    if pending {
-        tx.execute(
-            "UPDATE blobs SET dfs_pending=id WHERE account=?1 AND container=?2 AND name=?3",
-            blob_params(&key),
-        )
-        .map_err(db_error)?;
     }
     let mut lease_id = None;
     if let Some((duration, proposed)) = lease {

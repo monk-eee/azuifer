@@ -25,7 +25,8 @@ pub(super) async fn execute(
 ) -> Result<Response> {
     let store = &app.store;
     match operation {
-        PageOperation::Create(key, options, creation) => {
+        PageOperation::Create(key, mut options, creation) => {
+            options.create_only = !ctx.credentials.allows_overwrite();
             let entity = store.create_paged(key, options, creation).await?;
             encrypted(entity_response(StatusCode::CREATED, entity)?)
         }

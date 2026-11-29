@@ -1017,22 +1017,51 @@ fn append_flush_flow(server: &Emulator) {
         "Md5Mismatch",
     );
 
-    // Uploading without overwriting appends to a missing path and flushes under If-None-Match.
+    // Appending to a missing path is 404 PathNotFound; Create Path must precede Append Data (ADR-0044).
     let fresh = format!("{LAKE}/fresh/new.bin");
-    let created = server.dfs(
-        "PATCH",
-        &format!("{fresh}?action=append&position=0"),
-        &[],
-        b"fresh",
+    dfs_error(
+        server.dfs(
+            "PATCH",
+            &format!("{fresh}?action=append&position=0"),
+            &[],
+            b"fresh",
+        ),
+        404,
+        "PathNotFound",
     );
-    assert_eq!(created.status(), 202);
-    let first = server.dfs(
-        "PATCH",
-        &format!("{fresh}?action=flush&position=5"),
-        &[("if-none-match", "*")],
-        b"",
+    assert_eq!(
+        server
+            .dfs(
+                "PUT",
+                &format!("{fresh}?resource=file"),
+                &[("if-none-match", "*")],
+                b""
+            )
+            .status(),
+        201
     );
-    assert_eq!(first.status(), 200);
+    assert_eq!(
+        server
+            .dfs(
+                "PATCH",
+                &format!("{fresh}?action=append&position=0"),
+                &[],
+                b"fresh",
+            )
+            .status(),
+        202
+    );
+    assert_eq!(
+        server
+            .dfs(
+                "PATCH",
+                &format!("{fresh}?action=flush&position=5"),
+                &[],
+                b""
+            )
+            .status(),
+        200
+    );
     dfs_error(
         server.dfs(
             "PATCH",
@@ -3548,5 +3577,109 @@ fn set_path_expiry_enforces_posix_acls_for_bearer_and_user_delegation_sas() {
             .dfs("HEAD", &format!("{LAKE}/d/f.txt"), &[], b"")
             .headers()
             .contains_key("x-ms-expiry-time")
+    );
+}
+
+#[test]
+fn append_data_rejects_missing_paths_and_directories_without_creating_extents() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Emulator::start_on_disk(dir.path(), &[]);
+    server.filesystem();
+    server.directory("folder");
+
+    // Missing filesystem -> 404 FilesystemNotFound.
+    dfs_error(
+        server.dfs(
+            "PATCH",
+            &format!("/{ACCOUNT}/no-such-fs/a.bin?action=append&position=0"),
+            &[],
+            b"abc",
+        ),
+        404,
+        "FilesystemNotFound",
+    );
+
+    // Missing top-level and nested files -> 404 PathNotFound, creating no file, parent, or extents.
+    for path in ["absent.bin", "missing-dir/nested.bin"] {
+        dfs_error(
+            server.dfs(
+                "PATCH",
+                &format!("{LAKE}/{path}?action=append&position=0"),
+                &[],
+                b"payload",
+            ),
+            404,
+            "PathNotFound",
+        );
+        dfs_error(
+            server.dfs("HEAD", &format!("{LAKE}/{path}"), &[], b""),
+            404,
+            "PathNotFound",
+        );
+    }
+    dfs_error(
+        server.dfs("HEAD", &format!("{LAKE}/missing-dir"), &[], b""),
+        404,
+        "PathNotFound",
+    );
+
+    // Existing directory -> 409 ResourceTypeMismatch.
+    dfs_error(
+        server.dfs(
+            "PATCH",
+            &format!("{LAKE}/folder?action=append&position=0"),
+            &[],
+            b"payload",
+        ),
+        409,
+        "ResourceTypeMismatch",
+    );
+
+    // No extent or staging files should remain on disk from rejected appends.
+    let content_dir = dir.path().join("content");
+    if content_dir.exists() {
+        let entries: Vec<_> = std::fs::read_dir(&content_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "rejected appends must not leave extents or staging files: {entries:?}"
+        );
+    }
+
+    // Creating the file first lets Append Data + Flush Data succeed normally.
+    let real = format!("{LAKE}/folder/created.bin");
+    assert_eq!(
+        server
+            .dfs("PUT", &format!("{real}?resource=file"), &[], b"")
+            .status(),
+        201
+    );
+    assert_eq!(
+        server
+            .dfs(
+                "PATCH",
+                &format!("{real}?action=append&position=0"),
+                &[],
+                b"hello"
+            )
+            .status(),
+        202
+    );
+    assert_eq!(
+        server
+            .dfs(
+                "PATCH",
+                &format!("{real}?action=flush&position=5"),
+                &[],
+                b""
+            )
+            .status(),
+        200
+    );
+    assert_eq!(
+        server.dfs("GET", &real, &[], b"").bytes().unwrap().as_ref(),
+        b"hello"
     );
 }

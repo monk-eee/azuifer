@@ -7,7 +7,7 @@
 
 use super::{
     BlobRow, ContentSource, Mode, Store, Uploaded, UploadedData, blob, blob_params,
-    blobs::{ensure_parents, guard_write, touch},
+    blobs::{check_overwrite, ensure_parents, guard_write, touch},
     check_memory_quota, container, db_error, internal, remove_staged, require_blob, row_uint,
     save_row, snapshots, sqlite_int,
 };
@@ -397,6 +397,7 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             container(&tx, &key.container)?;
             let old = blob(&tx, &key, now)?;
+            check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
             ensure_parents(&tx, &key, hierarchical, now)?;
@@ -543,6 +544,7 @@ impl Store {
             container(&tx, &dest.container)?;
             let old = blob(&tx, &dest, now)?;
             let options = make(&src.info);
+            check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
             ensure_parents(&tx, &dest, hierarchical, now)?;

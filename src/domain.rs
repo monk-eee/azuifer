@@ -522,6 +522,9 @@ pub(crate) struct BlobWrite {
     /// The policy and legal hold the new blob is created with; none for every writer
     /// that does not define the headers.
     pub(crate) protection: crate::blob_immutability::Requested,
+    /// When true (create-only SAS `sp=c` without `w`), overwriting an existing live
+    /// blob is refused atomically with `403 AuthorizationPermissionMismatch` (ADR-0044).
+    pub(crate) create_only: bool,
 }
 
 pub(crate) struct BlobInfo {

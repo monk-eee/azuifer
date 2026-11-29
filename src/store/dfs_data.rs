@@ -12,15 +12,14 @@ use super::{
     BlobRow, ContentSource, Mode, Store, Uploaded, UploadedData, blob_params,
     blobs::touch,
     check_memory_quota, container, db_error,
-    dfs_paths::{CreatePath, PathError, PathResult, create_file},
+    dfs_paths::{PathError, PathResult},
     expiry, extent, internal, io_error, namespace, open_extent, read_memory_slice, reclaim,
     require_blob, row_uint, save_row, snapshots, sqlite_int, staging_file, write_lease,
 };
 use crate::{
     conditions::Guard,
-    domain::{BlobKey, BlobWrite, ContentHeaders, ContentLength, Entity, Error, Metadata, Result},
+    domain::{BlobKey, BlobWrite, ContentLength, Entity, Error, Result},
     lease::{LeaseAction, LeaseDuration, LeaseId, LeaseNeed, LeaseOwner, StoredLease},
-    posix::{Creation, PathKind},
     ranges::{Mapping, RangeMap},
 };
 use rusqlite::{Connection, params};
@@ -273,8 +272,6 @@ pub(crate) struct Append {
     pub(crate) lease: LeaseUse,
     /// The largest file size a flush may publish.
     pub(crate) limit: u64,
-    /// The owner of a file this append creates, when the path does not exist yet.
-    pub(crate) owner: Option<String>,
 }
 
 pub(crate) struct Flush {
@@ -289,10 +286,11 @@ pub(crate) struct Flush {
 }
 
 impl Store {
-    /// Append Data: stages `upload` at `position`. Overlapping staged data is replaced,
-    /// so a retried chunk is harmless. A missing file is created empty, which is how the
-    /// SDKs upload without overwriting. Data staged before the committed length never
-    /// publishes: a flush only commits what follows the committed bytes.
+    /// Append Data: stages `upload` at `position` on an existing file (ADR-0044).
+    /// Overlapping staged data is replaced, so a retried chunk is harmless. A missing
+    /// path is `404 PathNotFound` and a directory is `409 ResourceTypeMismatch`. Data
+    /// staged before the committed length never publishes: a flush only commits what
+    /// follows the committed bytes.
     pub(crate) async fn append_path(&self, request: Append) -> PathResult<Option<LeaseId>> {
         self.run_path(move |db, mode, now| {
             let Append {
@@ -302,31 +300,10 @@ impl Store {
                 guard,
                 lease,
                 limit,
-                owner,
             } = request;
             let length = upload.length.0;
             let tx = db.transaction().map_err(db_error)?;
-            let row = match data_target(&tx, &key, now) {
-                Err(PathError::Shared(Error::BlobMissing)) => {
-                    let create = CreatePath {
-                        key: key.clone(),
-                        kind: PathKind::File,
-                        guard: Guard::default(),
-                        headers: ContentHeaders {
-                            content_type: "application/octet-stream".into(),
-                            ..ContentHeaders::default()
-                        },
-                        properties: Metadata::new(),
-                        creation: Creation::default(),
-                        default_owner: owner.clone(),
-                        lease: None,
-                        expiry: None,
-                    };
-                    create_file(&tx, mode, create, now, true)?;
-                    data_target(&tx, &key, now)?
-                }
-                other => other?,
-            };
+            let row = data_target(&tx, &key, now)?;
             let plan = LeasePlan::begin(&row, &guard, lease, now)?;
             guard.conditions.check(Some(row.info.entity), false)?;
             let end = position
@@ -442,6 +419,7 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         md5,
         tags: old.info.tags.clone(),
         protection: Default::default(),
+        create_only: false,
     };
     for (slot, new) in [
         (&mut options.headers.content_type, &headers.content_type),

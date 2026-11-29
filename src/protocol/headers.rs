@@ -244,6 +244,7 @@ pub(super) fn blob_write(headers: &HeaderMap, plain: bool) -> Result<BlobWrite> 
             .transpose()?
             .unwrap_or_default(),
         protection: crate::blob_immutability::Requested::parse(headers)?,
+        create_only: false,
     })
 }
 
