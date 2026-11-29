@@ -776,6 +776,8 @@ func main() {
 		return err
 	})
 
+	runADRProbes(ctx, host, sfx, key, bc)
+
 	if failures == 0 {
 		fmt.Println("ALL PASSED")
 	} else {

@@ -45,7 +45,7 @@ MUTATIONS = [
      "u32::from_str_radix(value, 10)"),
     ("link operations ignore the request's version",
      "src/files/ops.rs",
-     "if self.version.as_str() < minimum {",
+     "if !self.at_least(feature) {",
      "if false {"),
     ("SMB-only operations work on NFS shares",
      "src/files/ops.rs",

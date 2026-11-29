@@ -149,6 +149,29 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
     await v1.setLegalHold(false);
     await v1.delete();
   });
+  await step("blob: creation-time immutability policy and legal hold (ADR-0041)", async () => {
+    const b = cont.getBlockBlobClient("worm-create.txt");
+    await b.upload("protected", 9, { immutabilityPolicy: { expiriesOn: new Date(Date.now() + 3600e3), policyMode: "Unlocked" }, legalHold: true });
+    const props = await b.getProperties();
+    check(props.immutabilityPolicyMode === "unlocked" && props.immutabilityPolicyExpiresOn instanceof Date && props.legalHold === true, "WORM props set by the upload itself");
+    await assert.rejects(() => b.delete(), (e) => e.statusCode === 409 && /^BlobImmutableDue/.test(e.code));
+    await b.setLegalHold(false);
+    await assert.rejects(() => b.delete(), (e) => e.statusCode === 409 && e.code === "BlobImmutableDueToPolicy");
+    await b.deleteImmutabilityPolicy();
+    await b.delete();
+  });
+  await step("blob: SDK retry policy recovers from one injected 503 (ADR-0042)", async () => {
+    const adminUrl = "http://127.0.0.1:10005/_admin/faults";
+    const b = cont.getBlockBlobClient("fault-retry.txt");
+    try {
+      const rule = await fetch(adminUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service: "blob", method: "PUT", path_prefix: `/${account}/${cont.containerName}/fault-retry.txt`, remaining: 1, status: 503, error_code: "ServerBusy", retry_after_secs: 0 }) });
+      check(rule.status === 201, "fault rule accepted " + rule.status);
+      await b.upload("after retry", 11);
+      check((await b.downloadToBuffer()).toString() === "after retry", "uploaded after the retry");
+      const left = await (await fetch(adminUrl)).json();
+      check(left.rules.length === 0, "the single-use rule expired: " + JSON.stringify(left));
+    } finally { await fetch(adminUrl, { method: "DELETE" }); }
+  });
   await step("blob: delete container", async () => { await cont.delete(); });
 
   const qs = new QueueServiceClient(`http://127.0.0.1:10001/${account}`, new QKey(account, key));
@@ -179,6 +202,11 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
     await tc.updateEntity({ partitionKey: "p", rowKey: "r1", s: "gamma" }, "Replace");
     await tc.upsertEntity({ partitionKey: "p", rowKey: "r3", n: 3 }, "Merge");
     await tc.deleteEntity("p", "r2");
+  });
+  await step("table: RowKey order is UTF-16 code units (ADR-0049)", async () => {
+    for (const rowKey of ["\uE000", "\u{1F600}", "a"]) await tc.createEntity({ partitionKey: "u", rowKey });
+    const keys = []; for await (const x of tc.listEntities({ queryOptions: { filter: odata`PartitionKey eq 'u'` } })) keys.push(x.rowKey);
+    check(JSON.stringify(keys) === JSON.stringify(["a", "\u{1F600}", "\uE000"]), JSON.stringify(keys));
   });
   await step("table: transaction", async () => {
     const r = await tc.submitTransaction([["create", { partitionKey: "b", rowKey: "1", v: 1 }], ["create", { partitionKey: "b", rowKey: "2", v: 2 }], ["upsert", { partitionKey: "b", rowKey: "3", v: 3 }]]);
@@ -275,6 +303,14 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
     await sh.delete();
   });
 
+  await step("files: names with U+FFFE and U+FFFF list back decoded (ADR-0046)", async () => {
+    const sh = fsvc.getShareClient("jsx" + sfx); await sh.create();
+    const names = ["a\uFFFEb.txt", "c\uFFFFd.txt", "plain.txt"];
+    for (const n of names) await sh.rootDirectoryClient.getFileClient(n).create(1);
+    const listed = []; for await (const i of sh.rootDirectoryClient.listFilesAndDirectories()) listed.push(i.name);
+    for (const n of names) check(listed.includes(n), `missing ${JSON.stringify(n)} in ${JSON.stringify(listed)}`);
+    await sh.delete();
+  });
   await step("files: service properties round trip", async () => {
     const props = await fsvc.getProperties();
     check(props.hourMetrics && props.hourMetrics.enabled, "default hour metrics");
@@ -284,6 +320,7 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
   });
   const dsvc = new DataLakeServiceClient(`http://${account}.dfs.localhost:20003`, new DKey(account, key));
   const fs = dsvc.getFileSystemClient("jsf" + sfx);
+  const cont2 = blobSvc.getContainerClient("jsf" + sfx);
   await step("dfs: filesystem, directory, file", async () => {
     await fs.create(); const dir = fs.getDirectoryClient("dir1"); await dir.create();
     const f = dir.getFileClient("hello.txt"); await f.create();
@@ -319,6 +356,14 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
     check(listed && listed.createdOn instanceof Date && listed.expiresOn instanceof Date, "listPaths parses FILETIME createdOn and expiresOn");
     await f.setExpiry("NeverExpire");
     check((await f.getProperties()).expiresOn === undefined, "NeverExpire clears expiresOn");
+  });
+  await step("dfs: single-request append with flush=true reads back at once (ADR-0050)", async () => {
+    const f = fs.getFileClient("dir2/flushed.txt"); await f.create();
+    await f.append("one request", 0, 11, { flush: true });
+    check((await f.getProperties()).contentLength === 11, "length after a flushing append");
+    check((await toBuf((await f.read()).readableStreamBody)).toString() === "one request", "DFS bytes");
+    const blob = cont2.getBlobClient("dir2/flushed.txt");
+    check((await blob.downloadToBuffer()).toString() === "one request", "Blob bytes");
   });
   await step("dfs: delete recursive and filesystem", async () => { await fs.getDirectoryClient("dir2").delete(true); await fs.delete(); });
 
