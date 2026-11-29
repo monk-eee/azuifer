@@ -1925,3 +1925,245 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
     }
     server.stop();
 }
+
+#[test]
+fn batch_enforces_4mib_payload_limit_and_content_id_rules() {
+    let server = Server::start(None);
+    server.create_table("b4m");
+
+    // 1. A $batch payload of valid entities exceeding 4 MiB (below 5 MiB) must fail with 413.
+    let val = "x".repeat(30 * 1024);
+    let mut oversized =
+        String::from("--batch_1\r\nContent-Type: multipart/mixed; boundary=changeset_1\r\n\r\n");
+    for i in 0..75 {
+        oversized.push_str(&format!(
+            "--changeset_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n\
+             POST http://127.0.0.1/{ACCOUNT}/b4m HTTP/1.1\r\nContent-Type: application/json\r\nAccept: application/json;odata=nometadata\r\nPrefer: return-no-content\r\n\r\n\
+             {{\"PartitionKey\":\"p\",\"RowKey\":\"r{i:03}\",\"A\":\"{val}\",\"B\":\"{val}\"}}\r\n"
+        ));
+    }
+    oversized.push_str("--changeset_1--\r\n--batch_1--\r\n");
+    assert!(
+        oversized.len() > 4 * 1024 * 1024 && oversized.len() < 5 * 1024 * 1024,
+        "len={}",
+        oversized.len()
+    );
+    let mut call =
+        Call::new("POST", "/$batch").header("content-type", "multipart/mixed; boundary=batch_1");
+    call.body = oversized.into_bytes();
+    let too_large = server.send(call);
+    assert_eq!(
+        (too_large.status, too_large.error_code().as_str()),
+        (413, "RequestBodyTooLarge"),
+        "{}",
+        too_large.text
+    );
+
+    // 2. An embedded HTTP Content-ID is echoed even when the sub-request fails at parse time.
+    let parse_fail = send_batch(
+        &server,
+        &[("POST", "/b4m".into(), "Content-ID: 17\r\n", "{broken")],
+    );
+    assert_eq!(parse_fail.status, 202, "{}", parse_fail.text);
+    assert!(
+        parse_fail
+            .text
+            .contains("HTTP/1.1 400 Bad Request\r\nContent-ID: 17\r\n"),
+        "expected embedded Content-ID on parse failure: {}",
+        parse_fail.text
+    );
+    assert!(parse_fail.text.contains("0:"));
+
+    // 3. MIME-wrapper-only Content-ID on a changeset is accepted and NOT echoed (live Azure WD-032).
+    let mime_only = format!(
+        "--batch_1\r\nContent-Type: multipart/mixed; boundary=changeset_1\r\n\r\n\
+         --changeset_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: 9\r\n\r\n\
+         POST http://127.0.0.1/{ACCOUNT}/b4m HTTP/1.1\r\nContent-Type: application/json\r\nAccept: application/json;odata=nometadata\r\nPrefer: return-no-content\r\n\r\n\
+         {{\"PartitionKey\":\"p\",\"RowKey\":\"m1\"}}\r\n\
+         --changeset_1--\r\n--batch_1--\r\n"
+    );
+    let mut call =
+        Call::new("POST", "/$batch").header("content-type", "multipart/mixed; boundary=batch_1");
+    call.body = mime_only.into_bytes();
+    let reply = server.send(call);
+    assert_eq!(reply.status, 202, "{}", reply.text);
+    assert_eq!(status_lines(&reply), ["HTTP/1.1 204 No Content"]);
+    assert!(
+        !reply.text.contains("Content-ID:"),
+        "MIME-only Content-ID must not be echoed on changesets (WD-032): {}",
+        reply.text
+    );
+    server.stop();
+}
+
+#[test]
+fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(Some(dir.path()));
+    server.create_table("u16");
+
+    // In UTF-16 code-unit order: U+D7FF (0xD7FF) < U+1F600 (0xD83D 0xDE00) < U+E000 (0xE000).
+    // In UTF-8 byte order, U+E000 (0xEE ...) sorts before U+1F600 (0xF0 ...).
+    let low = "\u{D7FF}";
+    let emoji = "\u{1F600}";
+    let pua = "\u{E000}";
+
+    // Insert in reverse/mixed order so insertion order cannot mask sort bugs.
+    for (pk, rk, tag) in [
+        (pua, "r", pua),
+        (emoji, pua, emoji),
+        (emoji, emoji, "a"),
+        (low, "r", low),
+    ] {
+        server.insert(
+            "u16",
+            &json!({ "PartitionKey": pk, "RowKey": rk, "Tag": tag }),
+        );
+    }
+
+    let expected = vec![
+        (low.to_owned(), "r".to_owned()),
+        (emoji.to_owned(), emoji.to_owned()),
+        (emoji.to_owned(), pua.to_owned()),
+        (pua.to_owned(), "r".to_owned()),
+    ];
+    let pairs = |reply: &Reply| -> Vec<(String, String)> {
+        reply.json()["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["PartitionKey"].as_str().unwrap().to_owned(),
+                    e["RowKey"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+
+    // 1. Full Query Entities order.
+    let full = server.get("/u16()");
+    assert_eq!(full.status, 200);
+    assert_eq!(
+        pairs(&full),
+        expected,
+        "Query Entities must use UTF-16 order"
+    );
+
+    // 2. $top=1 continuation paging across a server restart.
+    let first = server.get("/u16()?$top=1");
+    assert_eq!(pairs(&first), vec![expected[0].clone()]);
+    let mut next_pk = first
+        .header("x-ms-continuation-nextpartitionkey")
+        .unwrap()
+        .to_owned();
+    let mut next_rk = first
+        .header("x-ms-continuation-nextrowkey")
+        .unwrap()
+        .to_owned();
+    server.stop();
+
+    let server = Server::start(Some(dir.path()));
+    let mut paged = vec![expected[0].clone()];
+    loop {
+        let page = server.get(&format!(
+            "/u16()?$top=1&NextPartitionKey={}&NextRowKey={}",
+            encode(&next_pk),
+            encode(&next_rk)
+        ));
+        assert_eq!(page.status, 200, "{}", page.text);
+        paged.extend(pairs(&page));
+        match (
+            page.header("x-ms-continuation-nextpartitionkey"),
+            page.header("x-ms-continuation-nextrowkey"),
+        ) {
+            (Some(pk), Some(rk)) => {
+                next_pk = pk.to_owned();
+                next_rk = rk.to_owned();
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(paged, expected, "UTF-16 continuation must survive restart");
+
+    // 3. $filter comparisons on PartitionKey, RowKey, and user Edm.String properties.
+    let lt_pua = server.get(&format!(
+        "/u16()?$filter={}",
+        encode(&format!("PartitionKey lt '{pua}'"))
+    ));
+    assert_eq!(pairs(&lt_pua), expected[..3]);
+
+    let between = server.get(&format!(
+        "/u16()?$filter={}",
+        encode(&format!(
+            "PartitionKey ge '{emoji}' and PartitionKey le '{pua}'"
+        ))
+    ));
+    assert_eq!(
+        pairs(&between),
+        expected[1..],
+        "KeyBounds must not reject UTF-16 range [U+1F600, U+E000] as empty"
+    );
+
+    let single_part = server.get(&format!(
+        "/u16()?$filter={}",
+        encode(&format!("PartitionKey eq '{emoji}' and RowKey lt '{pua}'"))
+    ));
+    assert_eq!(pairs(&single_part), vec![expected[1].clone()]);
+
+    let user_string = server.get(&format!(
+        "/u16()?$filter={}",
+        encode(&format!("Tag lt '{pua}'"))
+    ));
+    assert_eq!(pairs(&user_string), expected[..3]);
+
+    // 4. Table Service SAS spk/epk bounds in UTF-16 order.
+    let expiry = "2099-01-01T00:00:00Z";
+    let sts = format!("r\n\n{expiry}\n/table/{ACCOUNT}/u16\n\n\n\n2023-11-03\n{emoji}\n\n{pua}\n");
+    let sas = format!(
+        "sv=2023-11-03&tn=u16&sp=r&se={}&spk={}&epk={}&sig={}",
+        encode(expiry),
+        encode(emoji),
+        encode(pua),
+        encode(&sign(&KEY, &sts))
+    );
+    let sas_query = anonymous(&server, "GET", &format!("/u16()?{sas}"), None);
+    assert_eq!(sas_query.status, 200, "{}", sas_query.text);
+    assert_eq!(pairs(&sas_query), expected[1..]);
+    assert_eq!(
+        anonymous(
+            &server,
+            "GET",
+            &format!(
+                "/u16(PartitionKey='{}',RowKey='{}')?{sas}",
+                encode(emoji),
+                encode(emoji)
+            ),
+            None
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        anonymous(
+            &server,
+            "GET",
+            &format!("/u16(PartitionKey='{}',RowKey='r')?{sas}", encode(pua)),
+            None
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        anonymous(
+            &server,
+            "GET",
+            &format!("/u16(PartitionKey='{}',RowKey='r')?{sas}", encode(low)),
+            None
+        )
+        .status,
+        403
+    );
+
+    server.stop();
+}

@@ -7,7 +7,7 @@ use super::{
     filter::Expr,
     model::{
         Entity, EntityKey, KeyRange, KeyValue, Precondition, Properties, TableName, Value,
-        check_entity_limits,
+        check_entity_limits, cmp_key_pair, cmp_utf16,
     },
     service::AccessPolicy,
 };
@@ -19,9 +19,10 @@ use crate::{
     },
 };
 use anyhow::Context as _;
-use rusqlite::{Connection, OptionalExtension as _, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use std::{
     borrow::Cow,
+    cmp::Ordering,
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     path::Path,
@@ -457,20 +458,29 @@ fn scan_entities(
     let mut partition_max = bounds.partition_max;
     if let Some(range) = &scan.range {
         if let Some(min) = range.partition_min()
-            && partition_min.as_deref().is_none_or(|m| m < min)
+            && partition_min
+                .as_deref()
+                .is_none_or(|m| cmp_utf16(m, min) == Ordering::Less)
         {
             partition_min = Some(min.to_owned());
         }
         if let Some(max) = range.partition_max()
-            && partition_max.as_deref().is_none_or(|m| m > max)
+            && partition_max
+                .as_deref()
+                .is_none_or(|m| cmp_utf16(m, max) == Ordering::Greater)
         {
             partition_max = Some(max.to_owned());
         }
     }
+    if let (Some(min), Some(max)) = (&partition_min, &partition_max)
+        && cmp_utf16(min, max) == Ordering::Greater
+    {
+        return Ok(page);
+    }
     // Row-key bounds only narrow the scan inside a single partition.
     let single = partition_min.is_some() && partition_min == partition_max;
     let mut lower = (
-        partition_min.unwrap_or_default(),
+        partition_min.clone().unwrap_or_default(),
         if single {
             bounds.row_min.unwrap_or_default()
         } else {
@@ -478,39 +488,84 @@ fn scan_entities(
         },
     );
     if let Some(start) = &scan.start
-        && *start > lower
+        && cmp_key_pair((&start.0, &start.1), (&lower.0, &lower.1)) == Ordering::Greater
     {
         lower = start.clone();
     }
-    let mut sql = String::from(
-        "SELECT pk, rk, timestamp, props FROM entities
-         WHERE account=? AND tbl=? AND (pk, rk) >= (?, ?)",
-    );
-    let mut args = vec![account.to_owned(), tbl.to_owned(), lower.0, lower.1];
-    if let Some(max) = partition_max {
-        sql.push_str(" AND pk <= ?");
-        args.push(max);
-    }
-    if single && let Some(max) = bounds.row_max {
-        sql.push_str(" AND rk <= ?");
-        args.push(max);
-    }
-    sql.push_str(" ORDER BY pk, rk");
-    let mut statement = conn.prepare(&sql).map_err(db_error)?;
-    let mut rows = statement.query(params_from_iter(args)).map_err(db_error)?;
-    while let Some(row) = rows.next().map_err(db_error)? {
-        let pk: String = row.get(0).map_err(db_error)?;
-        let rk: String = row.get(1).map_err(db_error)?;
-        let timestamp: i64 = row.get(2).map_err(db_error)?;
-        let props: Vec<u8> = row.get(3).map_err(db_error)?;
-        let entity = build_entity(&pk, &rk, timestamp, &props)?;
+    // Read only covering (pk, rk) keys from SQLite, filter and sort in UTF-16 code-unit
+    // order (ADR-0049), then load property blobs only until the page is satisfied.
+    let mut keys = Vec::new();
+    let collect = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(String, String)> {
+        Ok((row.get(0)?, row.get(1)?))
+    };
+    let mut push = |pair: rusqlite::Result<(String, String)>| -> Result<()> {
+        let (pk, rk) = pair.map_err(db_error)?;
+        if cmp_key_pair((&pk, &rk), (&lower.0, &lower.1)) == Ordering::Less {
+            return Ok(());
+        }
+        if partition_max
+            .as_deref()
+            .is_some_and(|max| cmp_utf16(&pk, max) == Ordering::Greater)
+        {
+            return Ok(());
+        }
+        if single
+            && bounds
+                .row_max
+                .as_deref()
+                .is_some_and(|max| cmp_utf16(&rk, max) == Ordering::Greater)
+        {
+            return Ok(());
+        }
         if scan
             .range
             .as_ref()
-            .is_some_and(|range| !range.contains(&entity.key))
+            .is_some_and(|range| !range.contains_str(&pk, &rk))
         {
-            continue;
+            return Ok(());
         }
+        keys.push((pk, rk));
+        Ok(())
+    };
+    if let Some(exact_pk) = partition_min.as_deref().filter(|_| single) {
+        let mut statement = conn
+            .prepare("SELECT pk, rk FROM entities WHERE account=?1 AND tbl=?2 AND pk=?3")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(params![account, tbl, exact_pk], collect)
+            .map_err(db_error)?;
+        for row in rows {
+            push(row)?;
+        }
+    } else {
+        let mut statement = conn
+            .prepare("SELECT pk, rk FROM entities WHERE account=?1 AND tbl=?2")
+            .map_err(db_error)?;
+        let rows = statement
+            .query_map(params![account, tbl], collect)
+            .map_err(db_error)?;
+        for row in rows {
+            push(row)?;
+        }
+    }
+    keys.sort_by(|a, b| cmp_key_pair((&a.0, &a.1), (&b.0, &b.1)));
+    let mut load = conn
+        .prepare(
+            "SELECT timestamp, props FROM entities
+             WHERE account=?1 AND tbl=?2 AND pk=?3 AND rk=?4",
+        )
+        .map_err(db_error)?;
+    for (pk, rk) in keys {
+        let Some((timestamp, props)) = load
+            .query_row(params![account, tbl, &pk, &rk], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .optional()
+            .map_err(db_error)?
+        else {
+            continue;
+        };
+        let entity = build_entity(&pk, &rk, timestamp, &props)?;
         let matched = scan.filter.as_ref().is_none_or(|filter| {
             filter.matches(&|name| match name {
                 "PartitionKey" => Some(Cow::Owned(Value::String(pk.clone()))),

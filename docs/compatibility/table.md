@@ -1,6 +1,6 @@
 # Table wire compatibility
 
-The Table service runs on its own listener (`--table-port`, default 10002; ephemeral when `--port 0`) with API baseline `2023-11-03`, path-style (`http://127.0.0.1:10002/{account}/...`) and host-style (`http://{account}.table.localhost:10002/...`) endpoints, and JSON entity payloads. Of the 19 operations in the [manifest](../../specs/conformance/table.json), 18 are implemented; Atom payloads are an unsupported boundary. Ten reviewed cassettes match 48 of 117 planned [exchanges](azure-recording-plan.md#table). They cover scoped Bearer catalog, entity, and transaction paths and anonymous preflight failures, not all auth modes or account settings.
+The Table service runs on its own listener (`--table-port`, default 10002; ephemeral when `--port 0`) with API baseline `2023-11-03`, path-style (`http://127.0.0.1:10002/{account}/...`) and host-style (`http://{account}.table.localhost:10002/...`) endpoints, and JSON entity payloads. Of the 19 operations in the [manifest](../../specs/conformance/table.json), 18 are implemented; Atom payloads are an unsupported boundary. Ten reviewed cassettes match 48 of 124 planned [exchanges](azure-recording-plan.md#table). They cover scoped Bearer catalog, entity, and transaction paths and anonymous preflight failures, not all auth modes or account settings.
 
 The behavior follows [ADR-0014](../adr.d/0014-evaluate-table-queries-in-rust-over-typed-entities.md): entities are typed values in SQLite, `$filter` is parsed to an AST and evaluated in Rust, and batches commit in one transaction.
 
@@ -39,7 +39,7 @@ Known differences: the SAS signed IP range (`sip`) is enforced against the peer 
 | Values | strings up to 32K UTF-16 characters, binary up to 64 KiB, entity up to about 1 MiB |
 | `$filter` | at most 15 comparisons |
 | Page size | `$top` up to 1000 (default 1000) |
-| Batch | 100 operations, one table, one partition, each row key once; request body up to 5 MiB |
+| Batch | 100 operations, one table, one partition, each row key once; payload up to 4 MiB ([ADR-0049](../adr.d/0049-table-batch-content-id-and-utf16-ordering.md)) |
 | `DateTime` | 1601-01-01 through 9999-12-31, 100 ns resolution |
 
 ## Representation
@@ -52,10 +52,10 @@ The [entity lifecycle](../../tests/contracts/cassettes/table-entity-lifecycle.js
 
 ## Known differences
 
-- Comparisons in `$filter` need identical Edm types. An unsuffixed integer outside the Int32 range is an `Int64` literal. A missing property satisfies only `ne`. Key ordering uses UTF-8 bytes, not UTF-16.
+- Comparisons in `$filter` need identical Edm types. An unsuffixed integer outside the Int32 range is an `Int64` literal. A missing property satisfies only `ne`. Key ordering, continuation tokens, `$filter` string comparisons, and service SAS `spk`/`srk`/`epk`/`erk` ranges use UTF-16 code-unit order ([ADR-0049](../adr.d/0049-table-batch-content-id-and-utf16-ordering.md); live verification pending in T-16).
 - No 5 second query timeout, no short pages at partition boundaries, and no `$orderby`, `$skip`, `$expand`, `$count` or filter functions (these return 501 or 400).
 - Logging and metrics settings are stored and returned but do not produce analytics data. CORS rules are validated when set and enforced. With no CORS rules, the [read-only settings cassette](../../tests/contracts/cassettes/table-read-only-settings.json) verifies 403 `CorsPreflightFailure` for an anonymous preflight and 400 `InvalidHeaderValue` if a required header is missing. With XML Accept, both errors use OData XML and carry `x-ms-error-code`. The cassette also checks the XML service properties and empty ACL responses without `DataServiceVersion`. Successful preflights with configured rules are not recorded. Service stats are always `live`.
-- Batches parse and validate every operation before executing, so error index precedence can differ from Azure when several operations are invalid. The [transaction cassette](../../tests/contracts/cassettes/table-entity-transactions.json) verifies commit, stale-ETag rollback and mixed-partition rejection. Changesets echo `Content-ID` only when supplied in the embedded HTTP request, not in the MIME wrapper.
+- Batches parse and validate every operation before executing, so error index precedence can differ from Azure when several operations are invalid. The [transaction cassette](../../tests/contracts/cassettes/table-entity-transactions.json) verifies commit, stale-ETag rollback, mixed-partition rejection, and that MIME-wrapper-only `Content-ID` headers are not echoed on changesets ([`WD-032`](wire-discrepancies.json)). Embedded HTTP `Content-ID` headers are echoed on committed responses and failures (including parse-time failures), and `$batch` payloads above 4 MiB return 413 `RequestBodyTooLarge` ([ADR-0049](../adr.d/0049-table-batch-content-id-and-utf16-ordering.md); live verification pending in T-15).
 - Atom payloads are rejected with 415 `AtomFormatNotSupported`. An [Atom Accept header](../../tests/contracts/cassettes/table-atom-accept.json) or [Atom `$format` override](../../tests/contracts/cassettes/table-atom-format.json) gets an OData XML error. An [Atom request body with JSON Accept](../../tests/contracts/cassettes/table-atom-content.json) gets a negotiated OData JSON error. These recorded errors carry the code in the body, not in `x-ms-error-code`.
 - An [incomplete entity filter](../../tests/contracts/cassettes/table-incomplete-filter.json) returns 400 `InvalidInput` in negotiated OData JSON with the position and expression. That recording does not cover successful entity queries, filter functions, or entity authorization.
 - Published `x-ms-version` values at or below the baseline are accepted and echoed, an unpublished date is refused ([ADR-0045](../adr.d/0045-data-driven-api-version-policy.md)); newer values are accepted (and the baseline reported) only with `--skip-api-version-check`.

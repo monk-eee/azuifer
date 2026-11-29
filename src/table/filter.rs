@@ -3,7 +3,7 @@
 use super::{
     datetime::Ticks,
     error::{Kind, Result, TableError},
-    model::Value,
+    model::{Value, cmp_utf16},
 };
 use std::{borrow::Cow, cmp::Ordering};
 use uuid::Uuid;
@@ -348,7 +348,7 @@ fn typed(prefix: &str, text: &str) -> Result<Value> {
 
 fn compare(left: &Value, right: &Value) -> Option<Ordering> {
     match (left, right) {
-        (Value::String(a), Value::String(b)) => Some(a.cmp(b)),
+        (Value::String(a), Value::String(b)) => Some(cmp_utf16(a, b)),
         (Value::Boolean(a), Value::Boolean(b)) => Some(a.cmp(b)),
         (Value::Int32(a), Value::Int32(b)) => Some(a.cmp(b)),
         (Value::Int64(a), Value::Int64(b)) => Some(a.cmp(b)),
@@ -392,12 +392,12 @@ impl Expr {
         let mut bounds = KeyBounds::default();
         self.collect_bounds(&mut bounds);
         if let (Some(min), Some(max)) = (&bounds.partition_min, &bounds.partition_max)
-            && min > max
+            && cmp_utf16(min, max) == Ordering::Greater
         {
             bounds.empty = true;
         }
         if let (Some(min), Some(max)) = (&bounds.row_min, &bounds.row_max)
-            && min > max
+            && cmp_utf16(min, max) == Ordering::Greater
         {
             bounds.empty = true;
         }
@@ -416,10 +416,18 @@ impl Expr {
                     "RowKey" => (&mut bounds.row_min, &mut bounds.row_max),
                     _ => return,
                 };
-                if matches!(op, Op::Eq | Op::Gt | Op::Ge) && min.as_ref().is_none_or(|m| m < text) {
+                if matches!(op, Op::Eq | Op::Gt | Op::Ge)
+                    && min
+                        .as_ref()
+                        .is_none_or(|m| cmp_utf16(m, text) == Ordering::Less)
+                {
                     *min = Some(text.clone());
                 }
-                if matches!(op, Op::Eq | Op::Lt | Op::Le) && max.as_ref().is_none_or(|m| m > text) {
+                if matches!(op, Op::Eq | Op::Lt | Op::Le)
+                    && max
+                        .as_ref()
+                        .is_none_or(|m| cmp_utf16(m, text) == Ordering::Greater)
+                {
                     *max = Some(text.clone());
                 }
             }
@@ -600,6 +608,18 @@ mod tests {
             .unwrap()
             .key_bounds();
         assert!(conflict.empty);
+
+        // UTF-16 order: U+1F600 (0xD83D 0xDE00) < U+E000 (0xE000).
+        let valid_utf16 = parse("PartitionKey ge '\u{1F600}' and PartitionKey le '\u{E000}'")
+            .unwrap()
+            .key_bounds();
+        assert!(!valid_utf16.empty);
+        let reversed_utf16 = parse("PartitionKey ge '\u{E000}' and PartitionKey le '\u{1F600}'")
+            .unwrap()
+            .key_bounds();
+        assert!(reversed_utf16.empty);
+        assert!(eval("S lt '\u{E000}'", &[("S", s("\u{1F600}"))]));
+        assert!(!eval("S gt '\u{E000}'", &[("S", s("\u{1F600}"))]));
     }
 
     #[test]
