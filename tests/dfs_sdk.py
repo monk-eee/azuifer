@@ -167,6 +167,44 @@ def lifecycle_flow(server):
     return service, fs
 
 
+def append_flush_flow(server, fs):
+    """Append Data with flush=True, the one-request upload (ADR-0050)."""
+    client = fs.get_file_client("archive/single.txt")
+    client.create_file()
+    response = client.append_data(b"hello ", offset=0, length=6, flush=True)
+    check("append with flush returns an etag", bool(response.get("etag")))
+    check("flush=True publishes without flush_data", client.get_file_properties().size == 6)
+    client.append_data(b"world", offset=6, length=5)
+    check("an append without flush stays unpublished", client.get_file_properties().size == 6)
+    last = client.append_data(b"!", offset=11, length=1, flush=True, validate_content=True)
+    check("the last chunk publishes them all", client.download_file().readall() == b"hello world!")
+    blob = BlobServiceClient(server.url("blob"), credential=CREDENTIAL)
+    blob_client = blob.get_blob_client("lake", "archive/single.txt")
+    check("blob reads the flushed bytes", blob_client.download_blob().readall() == b"hello world!")
+    check("blob etag is the append's etag", blob_client.get_blob_properties().etag == last["etag"])
+
+    leased = fs.get_file_client("archive/leased-append.txt")
+    leased.create_file()
+    lease_id = "5a2c8f10-0d3e-4b5f-9a61-1c2d3e4f5a6b"
+    acquired = leased.append_data(
+        b"abc", offset=0, length=3, flush=True,
+        lease_action="acquire", lease_duration=-1, lease=lease_id)
+    check("append acquires a lease", acquired.get("lease_id") == lease_id
+          or leased.get_file_properties().lease.state == "leased")
+    leased.append_data(b"def", offset=3, length=3, flush=True, lease_action="release", lease=lease_id)
+    properties = leased.get_file_properties()
+    check("append with release publishes and releases",
+          properties.size == 6 and properties.lease.state == "available")
+    try:
+        leased.append_data(b"x", offset=100, length=1, flush=True)
+        check("a gap is rejected with flush", False)
+    except HttpResponseError as error:
+        check("a gap is rejected with flush",
+              getattr(error, "error_code", None) == "InvalidFlushPosition",
+              getattr(error, "error_code", None))
+    check("the rejected append staged nothing", leased.download_file().readall() == b"abcdef")
+
+
 def acl_flow(fs):
     directory = fs.get_directory_client("archive")
     oid = "11111111-2222-3333-4444-555555555555"
@@ -367,6 +405,7 @@ def main():
         service, fs = lifecycle_flow(server)
         acl_flow(fs)
         expiry_flow(server, service, fs)
+        append_flush_flow(server, fs)
         delete_flow(service, fs)
         if not arguments.skip_az:
             az_flow(server, arguments.az)

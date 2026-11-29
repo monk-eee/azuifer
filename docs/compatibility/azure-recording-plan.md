@@ -7,11 +7,11 @@ The target is the five Azure Storage REST services, using the operations and aut
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 319 | 244 | 563 |
-| DFS | 19 | 112 | 0 | 134 | 91 | 225 |
+| DFS | 19 | 112 | 0 | 151 | 91 | 242 |
 | FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
 | Queue | 17 | 72 | 0 | 49 | 52 | 101 |
 | Table | 19 | 72 | 1 | 72 | 52 | 124 |
-| **Total** | **155** | **757** | **2** | **780** | **591** | **1,371** |
+| **Total** | **155** | **757** | **2** | **797** | **591** | **1,388** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,371-exchange**
+target can record, not Azuifer's advertised scope or the full **1,388-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -167,6 +167,7 @@ verifier to read the ACLs on unreachable entries. D-16 tracks
 | D-15 | hns | Bearer | Set Access Control Recursive with `forceFlag=false` on a tree with an intermediate directory at mode `0600` and record the first denial; verify an unvisited sibling's ACL; repeat on an equivalent tree with `forceFlag=true` and record failed entries, diagnostics and continuation; verify a blocked child's ACL; verify a reachable sibling's ACL; recursively set an ACL that removes execute on the requested directory of a fresh tree; verify the child ACL from that same call; repeat with the requested directory now not searchable; check the child's ACL after the repeat | 9 | pending |
 | D-16 | hns | Bearer | `Set Path Expiry` on a file with RelativeToNow; read x-ms-expiry-time and x-ms-creation-time through DFS HEAD; read x-ms-expiry-time and x-ms-creation-time through DFS HEAD action=getStatus; list the filesystem with DFS List Paths to record expiryTime and creationTime on the expiring file, a plain file, and a directory; send PUT ?comp=expiry against an existing directory and record the status and error code; deny PUT ?comp=expiry for a non-role bearer caller with read-only ACL on the file; after granting file write ACL, set an Absolute expiry as that bearer caller; deny PUT ?comp=expiry for a write user-delegation SAS after revoking file write ACL; clear expiry with NeverExpire after restoring write ACL; verify x-ms-expiry-time is absent on DFS HEAD; list the filesystem with DFS List Paths to verify cleared expiryTime representation; after setting a short expiry and waiting past the deadline, verify DFS HEAD returns not found | 12 | pending |
 | D-17 | hns | Bearer | try Append Data on a missing top-level file path and verify 404 PathNotFound; HEAD that missing file path to confirm no file was created; try Append Data under a missing parent directory and verify 404 PathNotFound; HEAD that missing parent directory to confirm no directory was created; try Append Data on an existing directory and verify 409 ResourceTypeMismatch | 5 | pending |
+| D-18 | hns | Bearer | Create Path for an empty file; Append Data with flush=true at position 0 and record the status and response headers; read the file through DFS GET; read the file through Blob GET and compare the bytes and the ETag; Append Data with flush=false at the end of the file; read the file through DFS GET to verify the data is not published; Append Data with flush=true that continues the staged chunk; read the file through DFS GET to verify both chunks are published; Append Data with flush=maybe; Append Data with flush=true at a position that leaves a gap; read the file through DFS GET to verify nothing changed; Append Data with flush=true and a wrong Content-MD5; Append Data with flush=true and x-ms-lease-action acquire; Append Data with flush=true and x-ms-lease-action release with the lease id; Append Data with x-ms-lease-action release and flush=false; Append Data with flush=true and x-ms-content-type; Append Data with flush=true and close=true | 17 | pending |
 
 ### FileREST
 

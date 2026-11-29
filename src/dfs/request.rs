@@ -93,6 +93,8 @@ pub(super) struct AppendRequest {
     pub(super) upload: UploadOptions,
     pub(super) guard: Guard,
     pub(super) lease: LeaseUse,
+    /// `flush=true`: publish the data with the append, in one transaction.
+    pub(super) flush: bool,
 }
 
 /// Which attributes a HEAD returns besides the common properties.
@@ -470,7 +472,7 @@ impl Input<'_> {
             }
             (&Method::PATCH, None, Some("append")) => {
                 self.check(
-                    &["action", "position"],
+                    &["action", "position", "flush"],
                     &[
                         CONDITIONS,
                         LEASE,
@@ -479,12 +481,19 @@ impl Input<'_> {
                     ],
                 )?;
                 let upload = protocol::upload_options(self.headers, MAX_APPEND_BYTES)?;
+                let flush = boolean(self.param("flush"))?.unwrap_or(false);
+                let lease = lease_use(self.headers)?;
+                // Releasing the lease belongs to a flush (Learn, and the SDK's documentation).
+                if matches!(lease, LeaseUse::Release) && !flush {
+                    return Err(Error::InvalidHeader.into());
+                }
                 Ok(parsed(
                     Operation::Append(Box::new(AppendRequest {
                         position: position(self.query)?,
                         upload,
                         guard: Guard::parse(self.headers)?,
-                        lease: lease_use(self.headers)?,
+                        lease,
+                        flush,
                         key,
                     })),
                     sas(Some("w"), ('o', "w")),

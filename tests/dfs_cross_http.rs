@@ -645,6 +645,79 @@ fn a_blob_write_discards_unflushed_dfs_data() {
     );
 }
 
+fn append_with_flush_is_one_atomic_step_for_blob_readers(server: &Emulator) {
+    server.filesystem();
+    let file = format!("{LAKE}/atomic.txt");
+    let created = server.dfs("PUT", &format!("{file}?resource=file"), &[], b"");
+    let empty = etag(&created);
+
+    // Data appended without a flush is invisible to Blob, with an unchanged ETag.
+    let staged = server.dfs(
+        "PATCH",
+        &format!("{file}?action=append&position=0&flush=false"),
+        &[],
+        b"hel",
+    );
+    assert_eq!(staged.status(), 202);
+    let before = server.blob("GET", &file, &[], b"");
+    assert_eq!(etag(&before), empty);
+    assert!(before.bytes().unwrap().is_empty());
+
+    // The flush=true request publishes the staged and the new bytes together.
+    let flushed = server.dfs(
+        "PATCH",
+        &format!("{file}?action=append&position=3&flush=true"),
+        &[],
+        b"lo",
+    );
+    assert_eq!(flushed.status(), 202);
+    let tag = etag(&flushed);
+    assert_ne!(tag, empty);
+    let get = server.blob("GET", &file, &[], b"");
+    assert_eq!(etag(&get), tag, "the ETag of the append is the Blob ETag");
+    assert_eq!(header(&get, "x-ms-blob-type"), "BlockBlob");
+    assert_eq!(get.bytes().unwrap().as_ref(), b"hello");
+    let head = server.blob("HEAD", &file, &[], b"");
+    assert_eq!(
+        (etag(&head), header(&head, "content-length")),
+        (tag.clone(), "5".into())
+    );
+    let dfs = server.dfs("GET", &file, &[], b"");
+    assert_eq!(etag(&dfs), tag);
+    assert_eq!(dfs.bytes().unwrap().as_ref(), b"hello");
+
+    // A conditional Blob read of that ETag agrees, and a Blob write is seen by the next append.
+    let same = server.blob("GET", &file, &[("if-none-match", &tag)], b"");
+    assert_eq!(same.status(), 304);
+    server.put_blob("atomic.txt", &[], b"blob");
+    let after = server.dfs(
+        "PATCH",
+        &format!("{file}?action=append&position=4&flush=true"),
+        &[],
+        b"+dfs",
+    );
+    assert_eq!(after.status(), 202);
+    assert_eq!(
+        server
+            .blob("GET", &file, &[], b"")
+            .bytes()
+            .unwrap()
+            .as_ref(),
+        b"blob+dfs"
+    );
+}
+
+#[test]
+fn append_with_flush_reaches_blob_readers_at_once_in_memory() {
+    append_with_flush_is_one_atomic_step_for_blob_readers(&Emulator::start(None));
+}
+
+#[test]
+fn append_with_flush_reaches_blob_readers_at_once_on_disk() {
+    let location = tempfile::tempdir().unwrap();
+    append_with_flush_is_one_atomic_step_for_blob_readers(&Emulator::start(Some(location.path())));
+}
+
 #[test]
 fn a_directory_rename_is_never_partly_visible_to_blob_listings() {
     const FILES: usize = 150;
