@@ -63,6 +63,81 @@ pub(crate) fn logical_path(host_account: Option<&AccountName>, path: &str) -> St
     }
 }
 
+/// A resolved request address: logical path-style URI (with any `-secondary`
+/// suffix removed from the account segment), host header when host-style, and
+/// whether the request targeted the read-only `-secondary` endpoint.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Resolved<'a> {
+    pub(crate) path: String,
+    pub(crate) host: Option<&'a str>,
+    pub(crate) secondary: bool,
+}
+
+/// Resolves host-style (`{account}[-secondary].{service}.{domain}`) or
+/// path-style (`/{account}[-secondary]/...`) addressing for `service`.
+pub(crate) fn resolve_endpoint<'a>(service: &str, parts: &'a Parts) -> Resolved<'a> {
+    let host = request_host(parts);
+    if let Some(label) = host_label(service, host) {
+        let (name, secondary) = label
+            .strip_suffix(SECONDARY)
+            .map_or((label.as_str(), false), |primary| (primary, true));
+        if let Ok(account) = AccountName::parse(name) {
+            return Resolved {
+                path: logical_path(Some(&account), parts.uri.path()),
+                host,
+                secondary,
+            };
+        }
+    }
+    let raw = parts.uri.path();
+    if let Some(rest) = raw.strip_prefix('/') {
+        let (first, tail) = rest
+            .split_once('/')
+            .map_or((rest, None), |(a, b)| (a, Some(b)));
+        if let Some(primary) = first.strip_suffix(SECONDARY)
+            && let Ok(account) = AccountName::parse(primary)
+        {
+            let path = match tail {
+                Some(tail) => format!("/{}/{tail}", account.as_str()),
+                None => format!("/{}", account.as_str()),
+            };
+            return Resolved {
+                path,
+                host: None,
+                secondary: true,
+            };
+        }
+    }
+    Resolved {
+        path: raw.to_owned(),
+        host: None,
+        secondary: false,
+    }
+}
+
+/// The account a request addresses on `service`, stripping any `-secondary` suffix
+/// on either a host-style authority or a path-style first segment.
+pub(crate) fn account_of_or_secondary(service: &str, parts: &Parts) -> Option<AccountName> {
+    host_account_or_secondary(service, request_host(parts)).or_else(|| {
+        let first = parts.uri.path().trim_start_matches('/').split('/').next()?;
+        let first = first.strip_suffix(SECONDARY).unwrap_or(first);
+        AccountName::parse(first).ok()
+    })
+}
+
+/// For a path-style `-secondary` URI (`/{account}-secondary...`), returns the
+/// equivalent primary-account path (`/{account}...`) so Shared Key verification
+/// accepts clients that sign either path form (ADR-0051).
+pub(crate) fn primary_signing_path(account: &AccountName, raw_path: &str) -> Option<String> {
+    let prefix = format!("/{}{SECONDARY}", account.as_str());
+    let rest = raw_path.strip_prefix(&prefix)?;
+    if rest.is_empty() || rest.starts_with('/') {
+        Some(format!("/{}{rest}", account.as_str()))
+    } else {
+        None
+    }
+}
+
 /// The request path in path-style form for `service`, and the host when the
 /// request used host-style addressing.
 pub(crate) fn resolve<'a>(service: &str, parts: &'a Parts) -> (String, Option<&'a str>) {
@@ -155,5 +230,69 @@ mod tests {
         assert_eq!(resolve("queue", &plain), ("/acct1/q".to_owned(), None));
         let other = parts("/acct1/q", Some("acct1.table.localhost:10001"));
         assert_eq!(resolve("queue", &other), ("/acct1/q".to_owned(), None));
+    }
+
+    #[test]
+    fn resolve_endpoint_handles_host_and_path_style_secondary() {
+        let parts = |uri: &str, host: Option<&str>| {
+            let mut request = axum::http::Request::builder().uri(uri);
+            if let Some(host) = host {
+                request = request.header("host", host);
+            }
+            request.body(()).unwrap().into_parts().0
+        };
+        let host_sec = parts("/q/messages", Some("acct1-secondary.queue.localhost:10001"));
+        assert_eq!(
+            resolve_endpoint("queue", &host_sec),
+            Resolved {
+                path: "/acct1/q/messages".into(),
+                host: Some("acct1-secondary.queue.localhost:10001"),
+                secondary: true,
+            }
+        );
+        assert_eq!(
+            account_of_or_secondary("queue", &host_sec)
+                .as_ref()
+                .map(AccountName::as_str),
+            Some("acct1")
+        );
+
+        let path_sec = parts("/acct1-secondary/acct1/blob.txt", Some("127.0.0.1:10000"));
+        assert_eq!(
+            resolve_endpoint("blob", &path_sec),
+            Resolved {
+                path: "/acct1/acct1/blob.txt".into(),
+                host: None,
+                secondary: true,
+            }
+        );
+        assert_eq!(
+            account_of_or_secondary("blob", &path_sec)
+                .as_ref()
+                .map(AccountName::as_str),
+            Some("acct1")
+        );
+
+        let path_root = parts("/acct1-secondary", Some("127.0.0.1:10001"));
+        assert_eq!(
+            resolve_endpoint("queue", &path_root),
+            Resolved {
+                path: "/acct1".into(),
+                host: None,
+                secondary: true,
+            }
+        );
+
+        let acct = AccountName::parse("acct1").unwrap();
+        assert_eq!(
+            primary_signing_path(&acct, "/acct1-secondary/q").as_deref(),
+            Some("/acct1/q")
+        );
+        assert_eq!(
+            primary_signing_path(&acct, "/acct1-secondary").as_deref(),
+            Some("/acct1")
+        );
+        assert_eq!(primary_signing_path(&acct, "/acct1/q"), None);
+        assert_eq!(primary_signing_path(&acct, "/acct1-secondaryextra/q"), None);
     }
 }

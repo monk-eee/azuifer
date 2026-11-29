@@ -17,6 +17,7 @@ pub(super) enum QueueError {
     ResourceTypeMismatch,
     SourceIpMismatch,
     ProtocolMismatch,
+    InsufficientAccountPermissions,
     InvalidUri,
     UnsupportedVerb,
     InvalidResourceName,
@@ -84,6 +85,11 @@ impl QueueError {
                 S::FORBIDDEN,
                 "AuthorizationProtocolMismatch",
                 "This request is not authorized to perform this operation using this protocol.",
+            ),
+            Self::InsufficientAccountPermissions => (
+                S::FORBIDDEN,
+                "InsufficientAccountPermissions",
+                "The account being accessed does not have sufficient permissions to execute this operation.",
             ),
             Self::InvalidUri => (
                 S::BAD_REQUEST,

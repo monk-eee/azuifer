@@ -29,24 +29,30 @@ pub(super) async fn authorize(app: &App, parts: &Parts, request: &Request) -> Re
         (Some(_), true) => Err(QueueError::InvalidAuthenticationInfo),
         (None, false) => Err(QueueError::AuthenticationFailed),
         (Some(value), false) => match value.split_once(' ').map_or(value, |(scheme, _)| scheme) {
-            "SharedKey" => Ok(auth::verify(
-                &request.account,
-                keys,
-                &parts.method,
-                parts.uri.path(),
-                &request.query,
-                &parts.headers,
-                now,
-            )?),
-            "SharedKeyLite" => verify_lite(
-                &request.account,
-                keys,
-                &parts.method,
-                parts.uri.path(),
-                &request.query,
-                &parts.headers,
-                now,
-            ),
+            "SharedKey" => {
+                if request.secondary {
+                    Ok(auth::verify_secondary(
+                        &request.account,
+                        keys,
+                        &parts.method,
+                        parts.uri.path(),
+                        &request.query,
+                        &parts.headers,
+                        now,
+                    )?)
+                } else {
+                    Ok(auth::verify(
+                        &request.account,
+                        keys,
+                        &parts.method,
+                        parts.uri.path(),
+                        &request.query,
+                        &parts.headers,
+                        now,
+                    )?)
+                }
+            }
+            "SharedKeyLite" => verify_lite(request, keys, parts, now),
             scheme if scheme.eq_ignore_ascii_case("bearer") => {
                 authorize_bearer(app, parts, request, value, now)
             }
@@ -84,15 +90,10 @@ fn authorize_bearer(
     }
 }
 
-fn verify_lite(
-    account: &AccountName,
-    keys: &[Vec<u8>],
-    method: &Method,
-    raw_path: &str,
-    query: &Query,
-    headers: &HeaderMap,
-    now: SystemTime,
-) -> Result<()> {
+fn verify_lite(request: &Request, keys: &[Vec<u8>], parts: &Parts, now: SystemTime) -> Result<()> {
+    let account = &request.account;
+    let headers = &parts.headers;
+    let raw_path = parts.uri.path();
     let authorization =
         header(headers, "authorization")?.ok_or(QueueError::AuthenticationFailed)?;
     let (_, credentials) = authorization
@@ -108,8 +109,17 @@ fn verify_lite(
         .or(header(headers, "date")?)
         .ok_or(QueueError::AuthenticationFailed)?;
     auth::check_skew(date, now)?;
-    let message = lite_string(account, method, raw_path, query, headers)?;
-    Ok(auth::verify_signature(keys, &message, signature)?)
+    let message = lite_string(account, &parts.method, raw_path, &request.query, headers)?;
+    if auth::verify_signature(keys, &message, signature).is_ok() {
+        return Ok(());
+    }
+    if request.secondary
+        && let Some(primary) = crate::address::primary_signing_path(account, raw_path)
+    {
+        let message = lite_string(account, &parts.method, &primary, &request.query, headers)?;
+        return Ok(auth::verify_signature(keys, &message, signature)?);
+    }
+    Err(QueueError::AuthenticationFailed)
 }
 
 /// `VERB, Content-MD5, Content-Type, Date, CanonicalizedHeaders` followed by a

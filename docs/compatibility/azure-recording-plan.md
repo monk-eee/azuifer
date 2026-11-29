@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 319 | 244 | 563 |
+| Blob | 55 | 303 | 1 | 322 | 244 | 566 |
 | DFS | 19 | 112 | 0 | 151 | 91 | 242 |
 | FileREST | 45 | 198 | 0 | 206 | 152 | 358 |
-| Queue | 17 | 72 | 0 | 49 | 52 | 101 |
+| Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 72 | 52 | 124 |
-| **Total** | **155** | **757** | **2** | **797** | **591** | **1,388** |
+| **Total** | **155** | **757** | **2** | **805** | **591** | **1,396** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,388-exchange**
+target can record, not Azuifer's advertised scope or the full **1,396-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -136,6 +136,7 @@ profile.
 | B-49 | history + config | Bearer | Set an unlocked immutability policy on a versioned blob via versionid; set a legal hold on that version via versionid; overwrite the blob with Put Blob to retire that version into history; read Get Blob Properties on the new current version to verify it starts unprotected; read Get Blob Properties on the retired historical versionid to verify its policy and legal hold survived retirement; list blobs with include=versions,immutabilitypolicy,legalhold to verify per-version policy and legal-hold XML elements; try Delete Blob on the protected historical versionid while the legal hold is active; clear the legal hold on the historical versionid; try Delete Blob on the historical versionid while the unlocked policy is still active; delete the unlocked policy on the historical versionid; delete the now-unprotected historical versionid; set an unlocked immutability policy on a blob snapshot via snapshot; read Get Blob Properties on that snapshot to verify its independent policy; try Delete Blob with x-ms-delete-snapshots include while the snapshot is protected; delete the snapshot's unlocked policy via snapshot; delete the blob with x-ms-delete-snapshots include | 16 | pending |
 | B-50 | config | Bearer | Put Blob with x-ms-immutability-policy-until-date, x-ms-immutability-policy-mode unlocked, and x-ms-legal-hold true on a container with version-level immutability; read Get Blob Properties to verify the policy and hold headers; Put Blob with only x-ms-immutability-policy-until-date to observe the default mode; Put Blob with only x-ms-immutability-policy-mode locked to observe the refusal status and error code; Put Blob with a past x-ms-immutability-policy-until-date to observe the refusal and read the name to confirm no blob exists; Put Block List with the policy and legal-hold headers; Copy Blob with the policy and legal-hold headers; read Get Blob Properties on the copy destination; read Get Blob Properties on the copy source to verify it is unprotected; Put Blob From URL with x-ms-legal-hold true to observe whether Azure accepts, ignores, or refuses it; Append Block with x-ms-legal-hold true to observe the same; Put Page with x-ms-legal-hold true to observe the same; try Delete Blob on the protected blob while the legal hold is active; clear the legal hold; delete the unlocked policy; delete the now-unprotected blob | 16 | pending |
 | B-51 | flat + keys | Mixed | Put Blob with a create-only SAS on a new block blob; try Put Blob with the same create-only SAS on that existing blob and verify 403 AuthorizationPermissionMismatch; read the blob to confirm original bytes and ETag are unchanged; Snapshot Blob with the create-only SAS on the existing blob; try Put Block with the create-only SAS on the existing blob; try Put Block List with the create-only SAS on the existing blob; try Copy Blob with the create-only SAS onto the existing blob; try Put Blob From URL with the create-only SAS onto the existing blob; try Put Blob with a stored-access-policy create-only SAS onto the existing blob; overwrite the blob with a write SAS | 10 | pending |
+| B-52 | geo | Bearer | Read a blob through the secondary endpoint; try Put Blob on the secondary endpoint and record the refusal status and error code; try Get Blob Service Stats on the primary endpoint | 3 | pending |
 
 ### DFS and Blob/DFS
 
@@ -234,6 +235,7 @@ from the baseline.
 | Q-08 | queue | Bearer | Reject a Put Message visibility timeout of 604801 seconds and verify echoed bounds | 1 | [fixture](../../tests/contracts/cassettes/queue-put-visibility-limit.json) |
 | Q-09 | queue | Bearer | Reject Put Message with 65537 UTF-8 bytes of message text and verify the size limit in the error | 1 | [fixture](../../tests/contracts/cassettes/queue-put-message-size-limit.json) |
 | Q-10 | queue + config-read | Mixed | `Get Queue Service Properties@Bearer` with CORS off; `Get Queue ACL@Bearer` on a fresh queue; `Preflight Queue Request@Anonymous` without a matching rule; reject missing request method; reject missing origin | 5 | [fixture](../../tests/contracts/cassettes/queue-read-only-settings.json) |
+| Q-11 | queue + geo | Bearer | Peek Messages through the secondary endpoint; try Get Messages on the secondary endpoint and record the refusal status and error code; try Put Message on the secondary endpoint; try Get Queue Service Stats on the primary endpoint; Update Message with visibilitytimeout past finite ExpirationTime and record status and x-ms-time-next-visible | 5 | pending |
 
 ### Table
 

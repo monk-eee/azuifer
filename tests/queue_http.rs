@@ -55,6 +55,7 @@ impl Drop for TestProcess {
 struct Emulator {
     process: TestProcess,
     queue: String,
+    admin: String,
     client: Client,
 }
 
@@ -123,12 +124,81 @@ impl Emulator {
             .recv_timeout(Duration::from_secs(10))
             .expect("server bound its ports")
             .expect("read startup addresses");
-        let [queue, _admin]: [String; 2] = lines.try_into().expect("two listener addresses");
+        let [queue, admin]: [String; 2] = lines.try_into().expect("two listener addresses");
         Self {
             process,
             queue: queue.strip_prefix("queue_url=").unwrap().to_owned(),
+            admin: admin.strip_prefix("admin_url=").unwrap().to_owned(),
             client: client(),
         }
+    }
+
+    fn advance(&self, seconds: u64) {
+        let response = self
+            .client
+            .post(format!(
+                "{}/_azuifer/clock/advance?seconds={seconds}",
+                self.admin
+            ))
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 200);
+    }
+
+    fn clock_now(&self) -> SystemTime {
+        let text = self
+            .client
+            .get(format!("{}/_azuifer/clock", self.admin))
+            .send()
+            .unwrap()
+            .text()
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let ms = body["unix_ms"].as_u64().unwrap();
+        std::time::UNIX_EPOCH + Duration::from_millis(ms)
+    }
+
+    fn send_at(
+        &self,
+        method: Method,
+        (url, sign_primary): (Url, bool),
+        extra: &[(&str, &str)],
+        body: &str,
+        scheme: Scheme,
+        now: SystemTime,
+    ) -> Response {
+        let has_body = !body.is_empty();
+        let mut headers: BTreeMap<String, String> = BTreeMap::from([
+            ("x-ms-date".into(), httpdate::fmt_http_date(now)),
+            ("x-ms-version".into(), VERSION.into()),
+        ]);
+        if has_body {
+            headers.insert("content-type".into(), "application/xml".into());
+            headers.insert("content-length".into(), body.len().to_string());
+        }
+        for (name, value) in extra {
+            headers.insert((*name).into(), (*value).into());
+        }
+        let sign_url = if sign_primary {
+            let mut copy = url.clone();
+            let replaced =
+                copy.path()
+                    .replacen(&format!("/{ACCOUNT}-secondary"), &format!("/{ACCOUNT}"), 1);
+            copy.set_path(&replaced);
+            copy
+        } else {
+            url.clone()
+        };
+        let signature = sign(&method, &sign_url, &headers, scheme);
+        headers.insert("authorization".into(), signature);
+        let mut request = self.client.request(method, url);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        if has_body {
+            request = request.body(body.to_owned());
+        }
+        request.send().expect("HTTP request completed")
     }
 
     fn restart(self, location: &Path) -> Self {
@@ -1385,12 +1455,32 @@ fn service_properties_stats_and_cors() {
         "InvalidXmlDocument",
     );
 
-    let stats = server
-        .call(Method::GET, "?restype=service&comp=stats", &[], "")
+    // Get Queue Service Stats is only available on the -secondary endpoint.
+    error(
+        server.call(Method::GET, "?restype=service&comp=stats", &[], ""),
+        403,
+        "InsufficientAccountPermissions",
+    );
+    let secondary_stats = server
+        .send_at(
+            Method::GET,
+            (
+                Url::parse(&format!(
+                    "{}/{ACCOUNT}-secondary?restype=service&comp=stats",
+                    server.queue
+                ))
+                .unwrap(),
+                false,
+            ),
+            &[],
+            "",
+            Scheme::SharedKey(&KEY),
+            SystemTime::now(),
+        )
         .text()
         .unwrap();
-    assert_eq!(tag(&stats, "Status"), "live");
-    assert_http_date(tag(&stats, "LastSyncTime"));
+    assert_eq!(tag(&secondary_stats, "Status"), "live");
+    assert_http_date(tag(&secondary_stats, "LastSyncTime"));
 
     server.create_queue("corsq");
     assert_eq!(
@@ -1632,6 +1722,317 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
             "AuthenticationFailed",
         );
     }
+}
+
+#[test]
+fn secondary_endpoint_is_read_only_for_host_and_path_style_and_stats_require_secondary() {
+    let server = Emulator::start(None, &[]);
+    server.create_queue("secq");
+    let put = server.put("secq", "", "hello-secondary").text().unwrap();
+    let msg_id = tag(&put, "MessageId").to_owned();
+    let receipt = tag(&put, "PopReceipt").to_owned();
+    let encoded_receipt =
+        percent_encoding::utf8_percent_encode(&receipt, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    let port = server.queue.rsplit(':').next().unwrap().to_owned();
+    let secondary_host = format!("{ACCOUNT}-secondary.queue.localhost:{port}");
+
+    // Primary refuses Get Queue Service Stats.
+    error(
+        server.call(Method::GET, "?restype=service&comp=stats", &[], ""),
+        403,
+        "InsufficientAccountPermissions",
+    );
+
+    let host_call = |method: Method, path: &str, body: &str, scheme: Scheme| {
+        let url = Url::parse(&format!("{}{path}", server.queue)).unwrap();
+        server.send_at(
+            method,
+            (url, false),
+            &[("host", secondary_host.as_str())],
+            body,
+            scheme,
+            SystemTime::now(),
+        )
+    };
+    let path_call = |method: Method, path: &str, body: &str, scheme: Scheme, sign_primary: bool| {
+        let url = Url::parse(&format!("{}/{ACCOUNT}-secondary{path}", server.queue)).unwrap();
+        server.send_at(
+            method,
+            (url, sign_primary),
+            &[],
+            body,
+            scheme,
+            SystemTime::now(),
+        )
+    };
+
+    // Host-style and path-style (both raw-path and primary-path SharedKey + SharedKeyLite) reads succeed.
+    for stats in [
+        host_call(
+            Method::GET,
+            "/?restype=service&comp=stats",
+            "",
+            Scheme::SharedKey(&KEY),
+        ),
+        path_call(
+            Method::GET,
+            "/?restype=service&comp=stats",
+            "",
+            Scheme::SharedKey(&KEY),
+            false,
+        ),
+        path_call(
+            Method::GET,
+            "/?restype=service&comp=stats",
+            "",
+            Scheme::SharedKey(&KEY),
+            true,
+        ),
+        path_call(
+            Method::GET,
+            "/?restype=service&comp=stats",
+            "",
+            Scheme::SharedKeyLite(&KEY),
+            true,
+        ),
+    ] {
+        assert_eq!(stats.status(), 200);
+        let body = stats.text().unwrap();
+        assert_eq!(tag(&body, "Status"), "live");
+        assert_http_date(tag(&body, "LastSyncTime"));
+    }
+
+    // All read-only Queue operations succeed on host-style and path-style -secondary.
+    for (method, path) in [
+        (Method::GET, "/?restype=service&comp=properties"),
+        (Method::GET, "/?comp=list"),
+        (Method::GET, "/secq?comp=metadata"),
+        (Method::HEAD, "/secq?comp=metadata"),
+        (Method::GET, "/secq?comp=acl"),
+        (Method::GET, "/secq/messages?peekonly=true"),
+    ] {
+        assert_eq!(
+            host_call(method.clone(), path, "", Scheme::SharedKey(&KEY)).status(),
+            200,
+            "host secondary {method} {path}"
+        );
+        assert_eq!(
+            path_call(method.clone(), path, "", Scheme::SharedKey(&KEY), false).status(),
+            200,
+            "path secondary {method} {path}"
+        );
+    }
+
+    // Account SAS works on -secondary for stats and peek, and refuses writes.
+    let sas_sts = format!("{ACCOUNT}\nrlwpau\nq\nsco\n\n{FAR_FUTURE}\n\n\n{VERSION}\n\n");
+    let sas_sig = hmac(&KEY, &sas_sts);
+    let mut sas_url = Url::parse(&format!(
+        "{}/{ACCOUNT}-secondary?restype=service&comp=stats",
+        server.queue
+    ))
+    .unwrap();
+    sas_url.query_pairs_mut().extend_pairs([
+        ("sv", VERSION),
+        ("ss", "q"),
+        ("srt", "sco"),
+        ("sp", "rlwpau"),
+        ("se", FAR_FUTURE),
+        ("sig", sas_sig.as_str()),
+    ]);
+    assert_eq!(server.client.get(sas_url).send().unwrap().status(), 200);
+
+    // Every mutating operation — including Get Messages (which mutates dequeue count and visibility) — is refused.
+    let update_path =
+        format!("/secq/messages/{msg_id}?popreceipt={encoded_receipt}&visibilitytimeout=5");
+    let delete_path = format!("/secq/messages/{msg_id}?popreceipt={encoded_receipt}");
+    let mutations = [
+        (Method::GET, "/secq/messages".to_owned(), ""),
+        (Method::PUT, "/otherq".to_owned(), ""),
+        (Method::DELETE, "/secq".to_owned(), ""),
+        (Method::PUT, "/secq?comp=metadata".to_owned(), ""),
+        (
+            Method::PUT,
+            "/secq?comp=acl".to_owned(),
+            "<SignedIdentifiers/>",
+        ),
+        (
+            Method::POST,
+            "/secq/messages".to_owned(),
+            "<QueueMessage><MessageText>no</MessageText></QueueMessage>",
+        ),
+        (Method::PUT, update_path, ""),
+        (Method::DELETE, delete_path, ""),
+        (Method::DELETE, "/secq/messages".to_owned(), ""),
+        (
+            Method::PUT,
+            "/?restype=service&comp=properties".to_owned(),
+            "<StorageServiceProperties/>",
+        ),
+    ];
+    for (method, path, body) in &mutations {
+        error(
+            host_call(method.clone(), path, body, Scheme::SharedKey(&KEY)),
+            403,
+            "InsufficientAccountPermissions",
+        );
+        error(
+            path_call(method.clone(), path, body, Scheme::SharedKey(&KEY), false),
+            403,
+            "InsufficientAccountPermissions",
+        );
+    }
+
+    // Confirm the refused Get Messages did NOT hide or mutate the seeded message.
+    let peek = server.messages("secq", "?peekonly=true");
+    assert_eq!(tag(&peek, "MessageText"), "hello-secondary");
+    assert_eq!(tag(&peek, "DequeueCount"), "0");
+}
+
+#[test]
+fn update_message_caps_visibility_timeout_at_finite_expiry() {
+    let server = Emulator::start(None, &["--test-clock"]);
+    server.create_queue("expq");
+
+    // 1. Finite-TTL message (30s): updating with visibilitytimeout=120 caps TimeNextVisible at ExpirationTime.
+    let put = server
+        .put("expq", "?messagettl=30", "finite")
+        .text()
+        .unwrap();
+    let id = tag(&put, "MessageId").to_owned();
+    let expires = httpdate::parse_http_date(tag(&put, "ExpirationTime")).unwrap();
+    let got = server.messages("expq", "?visibilitytimeout=10");
+    let receipt = tag(&got, "PopReceipt").to_owned();
+    let enc = |value: &str| {
+        percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+    };
+
+    let updated = server.call(
+        Method::PUT,
+        &format!(
+            "/expq/messages/{id}?popreceipt={}&visibilitytimeout=120",
+            enc(&receipt)
+        ),
+        &[],
+        &message_xml("finite-updated"),
+    );
+    assert_eq!(updated.status(), 204);
+    let next_visible = httpdate::parse_http_date(
+        updated.headers()["x-ms-time-next-visible"]
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        next_visible, expires,
+        "Update Message must cap x-ms-time-next-visible at ExpirationTime"
+    );
+    let rotated = updated.headers()["x-ms-popreceipt"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // Still invisible and updatable with the rotated receipt before expiry.
+    server.advance(15);
+    let now = server.clock_now();
+    let peek_mid = server.send_at(
+        Method::GET,
+        (server.url("/expq/messages?peekonly=true"), false),
+        &[],
+        "",
+        Scheme::SharedKey(&KEY),
+        now,
+    );
+    assert!(!peek_mid.text().unwrap().contains("<QueueMessage>"));
+
+    let updated_again = server.send_at(
+        Method::PUT,
+        (
+            server.url(&format!(
+                "/expq/messages/{id}?popreceipt={}&visibilitytimeout=120",
+                enc(&rotated)
+            )),
+            false,
+        ),
+        &[],
+        "",
+        Scheme::SharedKey(&KEY),
+        now,
+    );
+    assert_eq!(updated_again.status(), 204);
+    assert_eq!(
+        httpdate::parse_http_date(
+            updated_again.headers()["x-ms-time-next-visible"]
+                .to_str()
+                .unwrap()
+        )
+        .unwrap(),
+        expires
+    );
+    let rotated2 = updated_again.headers()["x-ms-popreceipt"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // Past expiry the message disappears and can no longer be deleted.
+    server.advance(20);
+    let now = server.clock_now();
+    let deleted_late = server.send_at(
+        Method::DELETE,
+        (
+            server.url(&format!(
+                "/expq/messages/{id}?popreceipt={}",
+                enc(&rotated2)
+            )),
+            false,
+        ),
+        &[],
+        "",
+        Scheme::SharedKey(&KEY),
+        now,
+    );
+    error(deleted_late, 404, "MessageNotFound");
+
+    // 2. Infinite-TTL message (messagettl=-1): visibilitytimeout=300 is NOT capped.
+    let put_inf = server
+        .send_at(
+            Method::POST,
+            (server.url("/expq/messages?messagettl=-1"), false),
+            &[],
+            &message_xml("forever"),
+            Scheme::SharedKey(&KEY),
+            now,
+        )
+        .text()
+        .unwrap();
+    let inf_id = tag(&put_inf, "MessageId").to_owned();
+    let inf_receipt = tag(&put_inf, "PopReceipt").to_owned();
+    let upd_inf = server.send_at(
+        Method::PUT,
+        (
+            server.url(&format!(
+                "/expq/messages/{inf_id}?popreceipt={}&visibilitytimeout=300",
+                enc(&inf_receipt)
+            )),
+            false,
+        ),
+        &[],
+        "",
+        Scheme::SharedKey(&KEY),
+        now,
+    );
+    assert_eq!(upd_inf.status(), 204);
+    let inf_visible = httpdate::parse_http_date(
+        upd_inf.headers()["x-ms-time-next-visible"]
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let delta = inf_visible.duration_since(now).unwrap_or_default();
+    assert!(
+        (298..=302).contains(&delta.as_secs()),
+        "infinite-TTL update should stay uncapped (~300s), got {delta:?}"
+    );
 }
 
 impl Emulator {

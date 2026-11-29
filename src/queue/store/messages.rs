@@ -89,6 +89,7 @@ impl Store {
     }
 
     /// Replaces the pop receipt and visibility, and the text when one is given.
+    /// When the message has a finite expiry, visibility is capped at `expires` (ADR-0051).
     pub(in crate::queue) async fn update_message(
         &self,
         account: AccountName,
@@ -99,9 +100,10 @@ impl Store {
         text: Option<String>,
     ) -> Result<(String, i64)> {
         self.run(move |tx, now| {
-            let seq = matching_message(tx, &account, &queue, &id, &receipt, now)?;
+            let (seq, expires) = matching_message(tx, &account, &queue, &id, &receipt, now)?;
             let new = new_receipt();
-            let visible = now + visibility_millis;
+            let requested = now + visibility_millis;
+            let visible = expires.map_or(requested, |expiry| requested.min(expiry));
             tx.execute(
                 "UPDATE messages SET receipt = ?1, visible = ?2, body = COALESCE(?3, body) WHERE seq = ?4",
                 params![new, visible, text, seq],
@@ -119,7 +121,7 @@ impl Store {
         receipt: PopReceipt,
     ) -> Result<()> {
         self.run(move |tx, now| {
-            let seq = matching_message(tx, &account, &queue, &id, &receipt, now)?;
+            let (seq, _) = matching_message(tx, &account, &queue, &id, &receipt, now)?;
             tx.execute("DELETE FROM messages WHERE seq = ?1", params![seq])?;
             Ok(())
         })
@@ -184,7 +186,7 @@ fn read_visible(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Finds the message and checks its current pop receipt.
+/// Finds the message and checks its current pop receipt, returning `(seq, expires)`.
 fn matching_message(
     tx: &Transaction<'_>,
     account: &AccountName,
@@ -192,7 +194,7 @@ fn matching_message(
     id: &str,
     receipt: &PopReceipt,
     now: i64,
-) -> Result<i64> {
+) -> Result<(i64, Option<i64>)> {
     require_queue(tx, account, queue)?;
     let found: Option<(i64, String, Option<i64>)> = tx
         .query_row(
@@ -203,7 +205,7 @@ fn matching_message(
         .optional()?;
     match found {
         Some((_, _, Some(expires))) if expires <= now => Err(QueueError::MessageNotFound),
-        Some((seq, current, _)) if current == receipt.as_str() => Ok(seq),
+        Some((seq, current, expires)) if current == receipt.as_str() => Ok((seq, expires)),
         _ => Err(QueueError::MessageNotFound),
     }
 }

@@ -1221,6 +1221,11 @@ fn an_expiry_too_far_ahead_to_report_is_refused_and_leaves_the_blob_usable() {
 #[test]
 fn service_statistics_exist_only_on_the_secondary_endpoint() {
     let server = Emulator::start(None, &[]);
+    server.create_container();
+    assert_eq!(
+        server.put_block_blob(BLOCK, b"secondary-read").status(),
+        201
+    );
     let port = server.blob.rsplit(':').next().unwrap().to_owned();
     error(
         server.request(
@@ -1233,17 +1238,112 @@ fn service_statistics_exist_only_on_the_secondary_endpoint() {
         "InsufficientAccountPermissions",
     );
     let host = format!("testaccount-secondary.blob.localhost:{port}");
-    let stats = server.request(
+
+    // Both host-style and path-style -secondary serve stats and read operations.
+    for (path, extra) in [
+        (
+            "/?restype=service&comp=stats",
+            vec![("host", host.as_str())],
+        ),
+        ("/testaccount-secondary/?restype=service&comp=stats", vec![]),
+    ] {
+        let stats = server.request(Method::GET, path, &extra, b"");
+        assert_eq!(stats.status(), 200, "{path}");
+        let text = stats.text().unwrap();
+        assert!(
+            text.contains("<GeoReplication><Status>live</Status><LastSyncTime>"),
+            "{text}"
+        );
+    }
+    let host_read = server.request(
         Method::GET,
-        "/?restype=service&comp=stats",
+        "/container/plain.txt",
         &[("host", host.as_str())],
         b"",
     );
-    assert_eq!(stats.status(), 200);
-    let text = stats.text().unwrap();
-    assert!(
-        text.contains("<GeoReplication><Status>live</Status><LastSyncTime>"),
-        "{text}"
+    assert_eq!(host_read.status(), 200);
+    assert_eq!(host_read.bytes().unwrap().as_ref(), b"secondary-read");
+    let path_read = server.request(
+        Method::GET,
+        "/testaccount-secondary/container/plain.txt",
+        &[],
+        b"",
+    );
+    assert_eq!(path_read.status(), 200);
+    assert_eq!(path_read.bytes().unwrap().as_ref(), b"secondary-read");
+    assert_eq!(
+        server
+            .request(
+                Method::HEAD,
+                "/testaccount-secondary/container/plain.txt",
+                &[],
+                b""
+            )
+            .status(),
+        200
+    );
+    assert_eq!(
+        server
+            .request(
+                Method::GET,
+                "/testaccount-secondary/container?restype=container&comp=list",
+                &[],
+                b""
+            )
+            .status(),
+        200
+    );
+
+    // Mutating operations on both host-style and path-style -secondary are refused with 403.
+    for (method, path, extra, body) in [
+        (
+            Method::PUT,
+            "/container/plain.txt",
+            vec![("host", host.as_str()), ("x-ms-blob-type", "BlockBlob")],
+            &b"overwrite"[..],
+        ),
+        (
+            Method::PUT,
+            "/testaccount-secondary/container/plain.txt",
+            vec![("x-ms-blob-type", "BlockBlob")],
+            &b"overwrite"[..],
+        ),
+        (
+            Method::DELETE,
+            "/container/plain.txt",
+            vec![("host", host.as_str())],
+            &b""[..],
+        ),
+        (
+            Method::DELETE,
+            "/testaccount-secondary/container/plain.txt",
+            vec![],
+            &b""[..],
+        ),
+        (
+            Method::PUT,
+            "/newc?restype=container",
+            vec![("host", host.as_str())],
+            &b""[..],
+        ),
+        (
+            Method::PUT,
+            "/testaccount-secondary/container/plain.txt?comp=metadata",
+            vec![("x-ms-meta-k", "v")],
+            &b""[..],
+        ),
+    ] {
+        error(
+            server.request(method, path, &extra, body),
+            403,
+            "InsufficientAccountPermissions",
+        );
+    }
+
+    // Confirm the original blob bytes are untouched.
+    assert_eq!(
+        server.read(BLOCK, None).bytes().unwrap().as_ref(),
+        b"secondary-read"
     );
 }
 

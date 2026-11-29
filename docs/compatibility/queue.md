@@ -1,6 +1,6 @@
 # Queue wire compatibility
 
-Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 17 implemented operations at `2023-11-03`. Seven reviewed cassettes match 35 of 101 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue and message workflows and scoped anonymous preflight failures. SAS policy writes, configured CORS, and geo-secondary stats are not recorded; no operation is rated `exact`.
+Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 17 implemented operations at `2023-11-03`. Seven reviewed cassettes match 35 of 106 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue and message workflows and scoped anonymous preflight failures. SAS policy writes, configured CORS, and geo-secondary stats are not recorded; no operation is rated `exact`.
 
 Start it with `azuifer serve --services queue --in-memory`. Current Azure SDKs and `az` request API versions newer than the baseline, so add `--skip-api-version-check`. Connect with a connection string such as:
 
@@ -19,7 +19,7 @@ Both styles work: `http://127.0.0.1:10001/{account}/{queue}/messages` and `http:
 | Operation | Request | Success |
 | --- | --- | --- |
 | Get / Set Queue Service Properties | `GET`/`PUT /{account}?restype=service&comp=properties` | 200 / 202 |
-| Get Queue Service Stats | `GET /{account}?restype=service&comp=stats` | 200 |
+| Get Queue Service Stats | `GET /{account}-secondary?restype=service&comp=stats` (or `{account}-secondary.queue.{domain}`) | 200 |
 | Preflight Queue Request | `OPTIONS` on any queue URL; rules are evaluated as on every service ([ADR-0048](../adr.d/0048-enforce-cors-across-all-five-services.md)) | 200 |
 | List Queues | `GET /{account}?comp=list` (`prefix`, `marker`, `maxresults`, `include=metadata`) | 200 |
 | Create Queue | `PUT /{account}/{queue}` | 201, or 204 for identical metadata |
@@ -63,8 +63,8 @@ Wrong service, resource type, permission or protocol return `AuthorizationServic
 ## Known differences
 
 - `sip` is enforced against the peer socket address (single IP or inclusive `start-end` range, canonicalizing IPv4-mapped IPv6 addresses; out-of-range callers fail with 403 `AuthorizationSourceIPMismatch` and malformed or reversed ranges with 403 `AuthenticationFailed`; [ADR-0047](../adr.d/0047-enforce-sas-ip-range-across-all-services.md)); `spr=https` is rejected while the listener is plain HTTP and accepted once [TLS](blob.md#tls) is enabled.
-- Logging and metrics settings are stored and returned but no analytics data is produced. Get Queue Service Stats is served on the primary endpoint with a constant `live` status.
-- Deleted queues can be recreated immediately (`QueueBeingDeleted` is not modeled). An Update Message visibility time is not capped at the expiry time.
+- Logging and metrics settings are stored and returned but no analytics data is produced. Read-only Queue operations (`Get Queue Service Stats`, `Get Queue Service Properties`, `List Queues`, `Get Queue Metadata`, `Get Queue ACL`, `Peek Messages`) work on host-style `{account}-secondary.queue.{domain}` and path-style `/{account}-secondary/...` endpoints with a constant `live` geo-replication status; mutating requests (including `Get Messages`) on `-secondary` and `Get Queue Service Stats` on primary return 403 `InsufficientAccountPermissions` ([ADR-0051](../adr.d/0051-secondary-endpoints-and-queue-update-visibility.md); live verification pending in Q-07 and Q-11).
+- Deleted queues can be recreated immediately (`QueueBeingDeleted` is not modeled). On Update Message for a message with finite expiry, `x-ms-time-next-visible` is capped at `ExpirationTime` while infinite-TTL messages (`messagettl=-1`) remain uncapped ([ADR-0051](../adr.d/0051-secondary-endpoints-and-queue-update-visibility.md); live behavior when `visibilitytimeout` exceeds remaining TTL is pending in Q-11).
 - `AuthenticationErrorDetail` is omitted so no signing material is echoed. Pop receipts are opaque Base64 values, not Azure's format, and list markers are local tokens.
 - `x-ms-version` reports the baseline; published older versions are served with baseline behavior, an unpublished date is refused, and newer ones need `--skip-api-version-check` ([ADR-0045](../adr.d/0045-data-driven-api-version-policy.md)).
 - In default `strict` mode, unknown query parameters and unknown `x-ms-*`, conditional, range, checksum, or content headers return `501 NotImplemented`; `--compatibility-mode lenient` (with optional `--compatibility-allow`) relaxes listed benign names and logs them by name only ([ADR-0038](../adr.d/0038-named-compatibility-mode.md), [ADR-0040](../adr.d/0040-strict-unknown-headers-across-all-services.md)).

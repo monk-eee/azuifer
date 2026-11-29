@@ -106,11 +106,7 @@ fn named_account(
     if address::host_label("web", host).is_some() {
         return None;
     }
-    let candidate = address::host_account_or_secondary(service.name(), host).or_else(|| {
-        let first = path.trim_start_matches('/').split('/').next()?;
-        let first = first.strip_suffix(address::SECONDARY).unwrap_or(first);
-        AccountName::parse(first).ok()
-    })?;
+    let candidate = address::account_of_or_secondary(service.name(), parts)?;
     config
         .accounts
         .contains_key(&candidate)

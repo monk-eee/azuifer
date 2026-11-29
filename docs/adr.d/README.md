@@ -54,6 +54,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0048: Evaluate CORS the same way on all five services](0048-enforce-cors-across-all-five-services.md) | Proposed |
 | [ADR-0049: Table `$batch` 4 MiB payload limit, `Content-ID` handling, and UTF-16 key and string ordering](0049-table-batch-content-id-and-utf16-ordering.md) | Proposed |
 | [ADR-0050: Append Data with `flush=true`](0050-dfs-append-flush.md) | Proposed |
+| [ADR-0051: Read-only `-secondary` endpoints for Queue and Blob, and Queue `Update Message` visibility cap](0051-secondary-endpoints-and-queue-update-visibility.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

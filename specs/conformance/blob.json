@@ -190,7 +190,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Answered only on the {account}-secondary host, as in Azure, with GeoReplication always live and the current time as the last sync time. The primary endpoint is rejected; the exact error code there is unverified."
+      "notes": "Answered on both the {account}-secondary host and path-style /{account}-secondary/ endpoints, as in Azure, with GeoReplication always live and the current time as the last sync time. Mutating operations on -secondary and Get Blob Service Stats on primary return 403 InsufficientAccountPermissions (ADR-0051; exact error codes remain unverified until B-52 is recorded)."
     },
     {
       "name": "Get Blob Tags",
@@ -692,7 +692,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 34,
-    "target_exchanges": 563,
+    "target_exchanges": 566,
     "recorded_exchanges": 187,
     "matched_exchanges": 187,
     "matched_operation_auth": {

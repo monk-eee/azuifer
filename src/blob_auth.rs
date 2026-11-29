@@ -115,6 +115,15 @@ pub(crate) struct Presented<'a> {
 
 /// Verifies whichever credential the request carries.
 pub(crate) fn credentials(request: &Presented<'_>) -> Result<Credentials> {
+    credentials_for_endpoint(request, false)
+}
+
+/// Like [`credentials`], accepting either raw or primary-account Shared Key
+/// signing paths when `secondary` is true (ADR-0051).
+pub(crate) fn credentials_for_endpoint(
+    request: &Presented<'_>,
+    secondary: bool,
+) -> Result<Credentials> {
     let account = request.target.account();
     let authorization = header(request.headers, "authorization")?;
     let signed = request.query.contains_key("sig");
@@ -122,19 +131,31 @@ pub(crate) fn credentials(request: &Presented<'_>) -> Result<Credentials> {
         (Some(_), true) => Err(Error::AuthenticationFailed),
         (Some(value), false) => match value.split_once(' ').map(|(scheme, _)| scheme) {
             Some("SharedKey") => {
-                auth::verify(
-                    account,
-                    request.keys,
-                    request.method,
-                    request.signing_path,
-                    request.query,
-                    request.headers,
-                    request.now,
-                )?;
+                if secondary {
+                    auth::verify_secondary(
+                        account,
+                        request.keys,
+                        request.method,
+                        request.signing_path,
+                        request.query,
+                        request.headers,
+                        request.now,
+                    )?;
+                } else {
+                    auth::verify(
+                        account,
+                        request.keys,
+                        request.method,
+                        request.signing_path,
+                        request.query,
+                        request.headers,
+                        request.now,
+                    )?;
+                }
                 Ok(Credentials::Key)
             }
             Some("SharedKeyLite") => {
-                verify_lite(request, value)?;
+                verify_lite(request, value, secondary)?;
                 Ok(Credentials::Key)
             }
             Some(scheme) if scheme.eq_ignore_ascii_case("bearer") => verify_bearer(request, value),
@@ -189,7 +210,7 @@ pub(crate) fn authenticate_bearer(
 
 /// Shared Key Lite signs the verb, `Content-MD5`, `Content-Type`, the date, the
 /// `x-ms-*` headers, and the resource with only its `comp` parameter.
-fn verify_lite(request: &Presented<'_>, authorization: &str) -> Result<()> {
+fn verify_lite(request: &Presented<'_>, authorization: &str, secondary: bool) -> Result<()> {
     let account = request.target.account();
     let (_, credentials) = authorization
         .split_once(' ')
@@ -209,20 +230,30 @@ fn verify_lite(request: &Presented<'_>, authorization: &str) -> Result<()> {
     } else {
         date
     };
-    let mut text = format!(
-        "{}\n{}\n{}\n{own_date}\n{}/{}{}",
-        request.method.as_str(),
-        header(request.headers, "content-md5")?.unwrap_or_default(),
-        header(request.headers, "content-type")?.unwrap_or_default(),
-        auth::canonical_headers(request.headers)?,
-        account.as_str(),
-        request.signing_path,
-    );
-    if let Some(comp) = request.query.get("comp") {
-        text.push_str("?comp=");
-        text.push_str(comp);
+    let build = |path: &str| -> Result<String> {
+        let mut text = format!(
+            "{}\n{}\n{}\n{own_date}\n{}/{}{path}",
+            request.method.as_str(),
+            header(request.headers, "content-md5")?.unwrap_or_default(),
+            header(request.headers, "content-type")?.unwrap_or_default(),
+            auth::canonical_headers(request.headers)?,
+            account.as_str(),
+        );
+        if let Some(comp) = request.query.get("comp") {
+            text.push_str("?comp=");
+            text.push_str(comp);
+        }
+        Ok(text)
+    };
+    if auth::verify_signature(request.keys, &build(request.signing_path)?, signature).is_ok() {
+        return Ok(());
     }
-    auth::verify_signature(request.keys, &text, signature)
+    if secondary
+        && let Some(primary) = crate::address::primary_signing_path(account, request.signing_path)
+    {
+        return auth::verify_signature(request.keys, &build(&primary)?, signature);
+    }
+    Err(Error::AuthenticationFailed)
 }
 
 pub(crate) struct Authorization<'a> {
