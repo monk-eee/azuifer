@@ -14,6 +14,8 @@ mod model;
 mod nodes;
 mod probe;
 mod shares;
+#[cfg(test)]
+mod smb_model;
 mod soft_delete;
 #[cfg(test)]
 mod tests;
