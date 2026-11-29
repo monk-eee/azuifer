@@ -10,6 +10,8 @@ mod list_includes;
 mod permanent_delete;
 #[path = "support/query_avro.rs"]
 mod query_avro;
+#[path = "blob_versions_http/query_sql.rs"]
+mod query_sql;
 #[path = "blob_versions_http/tier_history.rs"]
 mod tier_history;
 

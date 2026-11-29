@@ -14,14 +14,17 @@ fn replay_blob_query_sql_corpus() {
             return false;
         };
         let row = csv(&["7", "alpha"]);
-        let scope = Scope { headers: None };
+        let scope = Scope {
+            headers: None,
+            now_ms: 1_700_000_000_000,
+        };
         query.matches(&row, &scope).is_ok_and(|value| value) && query.project(&row, &scope).is_ok()
     });
 }
 
 fn select(sql: &str, row: &Row, headers: Option<&[String]>) -> Vec<(String, Value)> {
     let query = Query::parse(sql).unwrap();
-    let scope = Scope { headers };
+    let scope = Scope { headers, now_ms: 0 };
     assert!(query.matches(row, &scope).unwrap(), "{sql}");
     query.project(row, &scope).unwrap()
 }
@@ -29,7 +32,13 @@ fn select(sql: &str, row: &Row, headers: Option<&[String]>) -> Vec<(String, Valu
 fn passes(sql: &str, row: &Row) -> bool {
     Query::parse(sql)
         .unwrap()
-        .matches(row, &Scope { headers: None })
+        .matches(
+            row,
+            &Scope {
+                headers: None,
+                now_ms: 0,
+            },
+        )
         .unwrap()
 }
 
@@ -97,7 +106,10 @@ fn json_paths_reach_nested_fields_and_array_items() {
     let query =
         Query::parse("SELECT s.a.b[1] AS second, name FROM BlobStorage s WHERE s.a.b[0] = 10")
             .unwrap();
-    let scope = Scope { headers: None };
+    let scope = Scope {
+        headers: None,
+        now_ms: 0,
+    };
     assert!(query.matches(&row, &scope).unwrap());
     let out = query.project(&row, &scope).unwrap();
     assert_eq!(out[0], ("second".into(), Value::Int(20)));
@@ -110,7 +122,10 @@ fn aggregates_fold_matching_rows() {
         Query::parse("SELECT COUNT(*) AS n, SUM(_1), AVG(_1), MIN(_1), MAX(_1) FROM BlobStorage")
             .unwrap();
     assert!(query.is_aggregate());
-    let scope = Scope { headers: None };
+    let scope = Scope {
+        headers: None,
+        now_ms: 0,
+    };
     let mut accumulators = query.accumulators();
     for value in ["3", "5", "10"] {
         query
@@ -143,14 +158,26 @@ fn bad_sql_is_a_parse_error_and_bad_casts_fail_at_run_time() {
     }
     let query = Query::parse("SELECT CAST(_1 AS INT) FROM BlobStorage").unwrap();
     let error = query
-        .project(&csv(&["abc"]), &Scope { headers: None })
+        .project(
+            &csv(&["abc"]),
+            &Scope {
+                headers: None,
+                now_ms: 0,
+            },
+        )
         .unwrap_err();
     assert_eq!(error.name, "InvalidTypeConversion");
     assert!(!error.fatal);
     let query = Query::parse("SELECT 1 / 0 FROM BlobStorage").unwrap();
     assert_eq!(
         query
-            .project(&csv(&[]), &Scope { headers: None })
+            .project(
+                &csv(&[]),
+                &Scope {
+                    headers: None,
+                    now_ms: 0,
+                },
+            )
             .unwrap_err()
             .name,
         "DivisionByZero"
@@ -159,7 +186,13 @@ fn bad_sql_is_a_parse_error_and_bad_casts_fail_at_run_time() {
 
 fn eval(expr: &str) -> Result<Value, SqlError> {
     let query = Query::parse(&format!("SELECT {expr} FROM BlobStorage"))?;
-    let mut columns = query.project(&csv(&["5", "abc", ""]), &Scope { headers: None })?;
+    let mut columns = query.project(
+        &csv(&["5", "abc", ""]),
+        &Scope {
+            headers: None,
+            now_ms: 0,
+        },
+    )?;
     Ok(columns.remove(0).1)
 }
 
@@ -284,7 +317,10 @@ fn runtime_failures_are_named_and_never_panic() {
 #[test]
 fn rows_resolve_columns_case_insensitively_and_name_their_output() {
     let json = Row::Json(serde_json::json!({"Name": "x", "tags": ["a"], "n": null}));
-    let scope = Scope { headers: None };
+    let scope = Scope {
+        headers: None,
+        now_ms: 0,
+    };
     let run = |sql: &str, row: &Row, scope: &Scope<'_>| {
         Query::parse(sql).unwrap().project(row, scope).unwrap()
     };
@@ -312,6 +348,7 @@ fn rows_resolve_columns_case_insensitively_and_name_their_output() {
     let headers = ["a".to_owned(), String::new()];
     let with_headers = Scope {
         headers: Some(&headers),
+        now_ms: 0,
     };
     let star = run(
         "SELECT * FROM BlobStorage",
@@ -340,7 +377,10 @@ fn rows_resolve_columns_case_insensitively_and_name_their_output() {
 fn aggregates_skip_nulls_and_report_overflow_and_type_errors() {
     let run = |sql: &str, rows: &[Row]| -> Result<Vec<Value>, SqlError> {
         let query = Query::parse(sql).unwrap();
-        let scope = Scope { headers: None };
+        let scope = Scope {
+            headers: None,
+            now_ms: 0,
+        };
         let mut accumulators = query.accumulators();
         for row in rows {
             query.accumulate(&mut accumulators, row, &scope)?;
@@ -474,7 +514,10 @@ fn hostile_text_never_panics() {
     for sql in &inputs {
         if let Ok(query) = Query::parse(sql) {
             for row in &rows {
-                let scope = Scope { headers: None };
+                let scope = Scope {
+                    headers: None,
+                    now_ms: 0,
+                };
                 let _ = query.matches(row, &scope);
                 let _ = query.project(row, &scope);
             }
@@ -562,7 +605,10 @@ fn deeply_nested_or_chained_expressions_are_refused_before_they_exhaust_the_stac
             .spawn(move || {
                 Query::parse(&sql)
                     .map(|query| {
-                        let scope = Scope { headers: None };
+                        let scope = Scope {
+                            headers: None,
+                            now_ms: 0,
+                        };
                         let row = csv(&["1"]);
                         let _ = query.matches(&row, &scope);
                         let _ = query.project(&row, &scope);
@@ -593,7 +639,15 @@ fn json_values_keep_their_type_through_projection_and_output() {
         "SELECT s.flag, s.none, s.price, s.count, s.name, s.nested, s.list FROM BlobStorage s",
     )
     .unwrap();
-    let out = query.project(&row, &Scope { headers: None }).unwrap();
+    let out = query
+        .project(
+            &row,
+            &Scope {
+                headers: None,
+                now_ms: 0,
+            },
+        )
+        .unwrap();
     let values: Vec<&Value> = out.iter().map(|(_, value)| value).collect();
     assert_eq!(values[0], &Value::Bool(true));
     assert_eq!(values[1], &Value::Null);

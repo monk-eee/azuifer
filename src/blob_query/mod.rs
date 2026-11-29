@@ -96,7 +96,7 @@ impl Output {
 }
 
 /// Runs the query over the blob text and returns the Avro stream.
-fn run(request: &Request, text: &str, total: u64, budget: usize) -> Result<Vec<u8>> {
+fn run(request: &Request, text: &str, total: u64, budget: usize, now_ms: i64) -> Result<Vec<u8>> {
     let mut out = Output {
         avro: avro::Writer::new(),
         pending: String::new(),
@@ -109,6 +109,7 @@ fn run(request: &Request, text: &str, total: u64, budget: usize) -> Result<Vec<u
         Ok(input) => {
             let scope = Scope {
                 headers: input.headers.as_deref(),
+                now_ms,
             };
             scan(request, &input.rows, &scope, &mut out)?;
         }
@@ -239,6 +240,7 @@ pub(crate) async fn execute(
         &text,
         content.len() as u64,
         limit.max(CHUNK_BYTES),
+        app.clock.now_millis(),
     )?;
     let headers = response.headers_mut();
     for name in [
@@ -267,10 +269,10 @@ mod tests {
             input: Format::Delimited(format::Delimited::default()),
             output: Format::Delimited(format::Delimited::default()),
         };
-        assert!(run(&request, "x\n", 2, 1024).is_ok());
+        assert!(run(&request, "x\n", 2, 1024, 0).is_ok());
         let data = "x\n".repeat(32);
         assert_eq!(
-            run(&request, &data, data.len() as u64, 1024),
+            run(&request, &data, data.len() as u64, 1024, 0),
             Err(Error::TooLarge)
         );
     }

@@ -1,0 +1,1 @@
+SELECT CASE WHEN _1 = 7 THEN 1 ELSE 0 FROM BlobStorage

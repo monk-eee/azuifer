@@ -1,7 +1,8 @@
 //! Evaluation of a parsed query against rows: lookups, comparison, functions, projection and aggregates.
 
 use super::{
-    Agg, CastType, Expr, Item, Op, Part, Query, SqlError, Value, parse_error, runtime_error,
+    Agg, CastType, DatePart, Expr, Item, Op, Part, Query, SqlError, Timestamp, TrimSide, Value,
+    datetime::invalid_input, parse_error, runtime_error,
 };
 use serde_json::Value as Json;
 use std::cmp::Ordering;
@@ -17,6 +18,7 @@ pub(in crate::blob_query) enum Row {
 /// What a query needs to know about its input besides the row.
 pub(in crate::blob_query) struct Scope<'a> {
     pub(in crate::blob_query) headers: Option<&'a [String]>,
+    pub(in crate::blob_query) now_ms: i64,
 }
 
 fn strip_alias<'a>(path: &'a [Part], alias: Option<&str>) -> &'a [Part] {
@@ -33,10 +35,10 @@ fn lookup(row: &Row, path: &[Part], scope: &Scope<'_>) -> Value {
     match row {
         Row::Csv(fields) => {
             let Some(Part::Key(name)) = path.first() else {
-                return Value::Null;
+                return Value::Missing;
             };
             if path.len() > 1 {
-                return Value::Null;
+                return Value::Missing;
             }
             let positional = name
                 .strip_prefix('_')
@@ -45,10 +47,10 @@ fn lookup(row: &Row, path: &[Part], scope: &Scope<'_>) -> Value {
             if let Some(index) = positional {
                 return fields
                     .get(index - 1)
-                    .map_or(Value::Null, |field| Value::Str(field.clone()));
+                    .map_or(Value::Missing, |field| Value::Str(field.clone()));
             }
             let Some(headers) = scope.headers else {
-                return Value::Null;
+                return Value::Missing;
             };
             let position = headers
                 .iter()
@@ -60,7 +62,7 @@ fn lookup(row: &Row, path: &[Part], scope: &Scope<'_>) -> Value {
                 });
             position
                 .and_then(|index| fields.get(index))
-                .map_or(Value::Null, |field| Value::Str(field.clone()))
+                .map_or(Value::Missing, |field| Value::Str(field.clone()))
         }
         Row::Json(root) => {
             let mut current = root;
@@ -76,7 +78,7 @@ fn lookup(row: &Row, path: &[Part], scope: &Scope<'_>) -> Value {
                 };
                 match next {
                     Some(value) => current = value,
-                    None => return Value::Null,
+                    None => return Value::Missing,
                 }
             }
             Value::from_json(current)
@@ -113,8 +115,19 @@ fn as_f64(number: Number) -> f64 {
 }
 
 fn compare(left: &Value, right: &Value) -> Option<Ordering> {
+    if left.is_null() || right.is_null() {
+        return None;
+    }
     match (left, right) {
-        (Value::Null, _) | (_, Value::Null) | (Value::Json(_), _) | (_, Value::Json(_)) => None,
+        (Value::Json(_), _) | (_, Value::Json(_)) => None,
+        (Value::Timestamp(a), Value::Timestamp(b)) => Some(a.unix_ms.cmp(&b.unix_ms)),
+        (Value::Timestamp(a), Value::Str(b)) => Timestamp::parse_iso8601(b)
+            .ok()
+            .map(|b| a.unix_ms.cmp(&b.unix_ms)),
+        (Value::Str(a), Value::Timestamp(b)) => Timestamp::parse_iso8601(a)
+            .ok()
+            .map(|a| a.unix_ms.cmp(&b.unix_ms)),
+        (Value::Timestamp(_), _) | (_, Value::Timestamp(_)) => None,
         (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
         (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
         (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
@@ -139,36 +152,86 @@ fn truth(value: &Value) -> Option<bool> {
     }
 }
 
-fn like(text: &str, pattern: &str) -> bool {
-    let (text, pattern): (Vec<char>, Vec<char>) =
-        (text.chars().collect(), pattern.chars().collect());
+#[derive(Clone, Copy)]
+enum LikeAtom {
+    AnySeq,
+    AnyOne,
+    Literal(char),
+}
+
+fn like(text: &str, pattern: &str, escape: Option<char>) -> Result<bool, SqlError> {
+    let mut atoms = Vec::with_capacity(pattern.len());
+    let mut pat_chars = pattern.chars();
+    while let Some(c) = pat_chars.next() {
+        if escape == Some(c) {
+            let Some(escaped) = pat_chars.next() else {
+                return invalid_input("LIKE pattern ends with a dangling ESCAPE character");
+            };
+            atoms.push(LikeAtom::Literal(escaped));
+        } else {
+            atoms.push(match c {
+                '%' => LikeAtom::AnySeq,
+                '_' => LikeAtom::AnyOne,
+                other => LikeAtom::Literal(other),
+            });
+        }
+    }
+    let text: Vec<char> = text.chars().collect();
     let (mut t, mut p) = (0, 0);
     let (mut star, mut mark) = (None, 0);
     while t < text.len() {
-        if p < pattern.len() && (pattern[p] == '_' || pattern[p] == text[t]) && pattern[p] != '%' {
-            t += 1;
-            p += 1;
-        } else if p < pattern.len() && pattern[p] == '%' {
-            star = Some(p);
-            mark = t;
-            p += 1;
-        } else if let Some(position) = star {
-            p = position + 1;
-            mark += 1;
-            t = mark;
-        } else {
-            return false;
+        match atoms.get(p) {
+            Some(LikeAtom::AnyOne) => {
+                t += 1;
+                p += 1;
+            }
+            Some(LikeAtom::Literal(c)) if *c == text[t] => {
+                t += 1;
+                p += 1;
+            }
+            Some(LikeAtom::AnySeq) => {
+                star = Some(p);
+                mark = t;
+                p += 1;
+            }
+            _ => {
+                if let Some(position) = star {
+                    p = position + 1;
+                    mark += 1;
+                    t = mark;
+                } else {
+                    return Ok(false);
+                }
+            }
         }
     }
-    while p < pattern.len() && pattern[p] == '%' {
+    while matches!(atoms.get(p), Some(LikeAtom::AnySeq)) {
         p += 1;
     }
-    p == pattern.len()
+    Ok(p == atoms.len())
 }
 
 fn arithmetic(op: Op, left: &Value, right: &Value) -> Result<Value, SqlError> {
-    if matches!(left, Value::Null) || matches!(right, Value::Null) {
+    if left.is_null() || right.is_null() {
         return Ok(Value::Null);
+    }
+    match (op, left, right) {
+        (Op::Add, Value::Timestamp(ts), other) | (Op::Add, other, Value::Timestamp(ts)) => {
+            let Some(days) = number(other) else {
+                return runtime_error("TypeMismatch", "timestamp addition needs a number of days");
+            };
+            return ts.add_days(as_f64(days)).map(Value::Timestamp);
+        }
+        (Op::Sub, Value::Timestamp(ts), other) => {
+            let Some(days) = number(other) else {
+                return runtime_error(
+                    "TypeMismatch",
+                    "timestamp subtraction needs a number of days",
+                );
+            };
+            return ts.add_days(-as_f64(days)).map(Value::Timestamp);
+        }
+        _ => (),
     }
     let (Some(a), Some(b)) = (number(left), number(right)) else {
         return runtime_error("TypeMismatch", "arithmetic needs numbers");
@@ -198,8 +261,20 @@ fn arithmetic(op: Op, left: &Value, right: &Value) -> Result<Value, SqlError> {
     }))
 }
 
+fn to_timestamp_arg(value: &Value) -> Result<Timestamp, SqlError> {
+    match value {
+        Value::Timestamp(ts) => Ok(*ts),
+        Value::Str(text) => Timestamp::parse_iso8601(text),
+        _ => Err(SqlError {
+            name: "InvalidTypeConversion",
+            message: "Invalid timestamp conversion.".into(),
+            fatal: false,
+        }),
+    }
+}
+
 fn cast(value: Value, kind: CastType) -> Result<Value, SqlError> {
-    if matches!(value, Value::Null) {
+    if value.is_null() {
         return Ok(Value::Null);
     }
     let failed = || {
@@ -211,6 +286,7 @@ fn cast(value: Value, kind: CastType) -> Result<Value, SqlError> {
     };
     match kind {
         CastType::Text => Ok(Value::Str(value.to_text())),
+        CastType::Timestamp => to_timestamp_arg(&value).map(Value::Timestamp),
         CastType::Int => match number(&value) {
             Some(Number::Int(int)) => Ok(Value::Int(int)),
             Some(Number::Float(float)) if float.is_finite() => Ok(Value::Int(float.trunc() as i64)),
@@ -227,27 +303,69 @@ fn cast(value: Value, kind: CastType) -> Result<Value, SqlError> {
     }
 }
 
-fn function(name: &str, args: &[Value]) -> Result<Value, SqlError> {
+fn trim_value(side: TrimSide, chars: Option<&str>, text: &str) -> String {
+    match chars {
+        None => match side {
+            TrimSide::Both => text.trim().to_owned(),
+            TrimSide::Leading => text.trim_start().to_owned(),
+            TrimSide::Trailing => text.trim_end().to_owned(),
+        },
+        Some(set) => {
+            let needles: Vec<char> = set.chars().collect();
+            let pred = |c: char| needles.contains(&c);
+            match side {
+                TrimSide::Both => text.trim_matches(pred).to_owned(),
+                TrimSide::Leading => text.trim_start_matches(pred).to_owned(),
+                TrimSide::Trailing => text.trim_end_matches(pred).to_owned(),
+            }
+        }
+    }
+}
+
+fn function(name: &str, args: &[Value], now_ms: i64) -> Result<Value, SqlError> {
     let text = |value: &Value| value.to_text();
     Ok(match name {
+        "utcnow" => Value::Timestamp(Timestamp::from_utc_ms(now_ms)),
         "coalesce" => args
             .iter()
-            .find(|value| !matches!(value, Value::Null))
+            .find(|value| !value.is_null())
             .cloned()
             .unwrap_or(Value::Null),
         "nullif" => {
-            if compare(&args[0], &args[1]) == Some(Ordering::Equal) {
+            if args[0].is_null() || compare(&args[0], &args[1]) == Some(Ordering::Equal) {
                 Value::Null
             } else {
                 args[0].clone()
             }
         }
-        _ if matches!(args[0], Value::Null) => Value::Null,
+        _ if args.iter().any(Value::is_null) => Value::Null,
         "lower" => Value::Str(text(&args[0]).to_lowercase()),
         "upper" => Value::Str(text(&args[0]).to_uppercase()),
-        "trim" => Value::Str(text(&args[0]).trim().to_owned()),
         "char_length" | "character_length" => {
             Value::Int(i64::try_from(text(&args[0]).chars().count()).unwrap_or(i64::MAX))
+        }
+        "to_timestamp" => Value::Timestamp(to_timestamp_arg(&args[0])?),
+        "to_string" => {
+            let ts = to_timestamp_arg(&args[0])?;
+            Value::Str(ts.format(&text(&args[1]))?)
+        }
+        "date_add" => {
+            let Some(part) = DatePart::parse_arith(&text(&args[0])) else {
+                return invalid_input(format!("invalid DATE_ADD date part '{}'", text(&args[0])));
+            };
+            let Some(Number::Int(qty)) = number(&args[1]) else {
+                return runtime_error("TypeMismatch", "DATE_ADD quantity must be a whole number");
+            };
+            let ts = to_timestamp_arg(&args[2])?;
+            Value::Timestamp(ts.add_part(part, qty)?)
+        }
+        "date_diff" => {
+            let Some(part) = DatePart::parse_arith(&text(&args[0])) else {
+                return invalid_input(format!("invalid DATE_DIFF date part '{}'", text(&args[0])));
+            };
+            let start = to_timestamp_arg(&args[1])?;
+            let end = to_timestamp_arg(&args[2])?;
+            Value::Int(Timestamp::diff(part, start, end)?)
         }
         _ => {
             let (Some(Number::Int(start)), length) = (number(&args[1]), args.get(2).map(number))
@@ -310,7 +428,7 @@ impl Eval<'_> {
             }
             Expr::Binary(Op::Concat, left, right) => {
                 let (a, b) = (self.expr(left)?, self.expr(right)?);
-                if matches!(a, Value::Null) || matches!(b, Value::Null) {
+                if a.is_null() || b.is_null() {
                     Value::Null
                 } else {
                     Value::Str(a.to_text() + &b.to_text())
@@ -332,45 +450,21 @@ impl Eval<'_> {
                     })
                 })
             }
-            Expr::Like(value, pattern, negated) => {
-                let (value, pattern) = (self.expr(value)?, self.expr(pattern)?);
-                if matches!(value, Value::Null) || matches!(pattern, Value::Null) {
+            Expr::Like(like_expr) => self.eval_like(like_expr)?,
+            Expr::IsNull(value, negated) => Value::Bool(self.expr(value)?.is_null() != *negated),
+            Expr::IsMissing(value, negated) => {
+                Value::Bool(matches!(self.expr(value)?, Value::Missing) != *negated)
+            }
+            Expr::Between(between) => self.eval_between(between)?,
+            Expr::In(value, list, negated) => self.eval_in(value, list, *negated)?,
+            Expr::Case(case) => self.eval_case(case)?,
+            Expr::Trim(trim) => self.eval_trim(trim)?,
+            Expr::Extract(part, expr) => {
+                let value = self.expr(expr)?;
+                if value.is_null() {
                     Value::Null
                 } else {
-                    Value::Bool(like(&value.to_text(), &pattern.to_text()) != *negated)
-                }
-            }
-            Expr::IsNull(value, negated) => {
-                Value::Bool(matches!(self.expr(value)?, Value::Null) != *negated)
-            }
-            Expr::Between(value, low, high, negated) => {
-                let value = self.expr(value)?;
-                let inside = match (
-                    compare(&value, &self.expr(low)?),
-                    compare(&value, &self.expr(high)?),
-                ) {
-                    (Some(a), Some(b)) => Some(a != Ordering::Less && b != Ordering::Greater),
-                    _ => None,
-                };
-                inside.map_or(Value::Null, |inside| Value::Bool(inside != *negated))
-            }
-            Expr::In(value, list, negated) => {
-                let value = self.expr(value)?;
-                let mut unknown = matches!(value, Value::Null);
-                let mut found = false;
-                for item in list {
-                    match compare(&value, &self.expr(item)?) {
-                        Some(Ordering::Equal) => found = true,
-                        None => unknown = true,
-                        _ => (),
-                    }
-                }
-                if found {
-                    Value::Bool(!negated)
-                } else if unknown {
-                    Value::Null
-                } else {
-                    Value::Bool(*negated)
+                    to_timestamp_arg(&value)?.extract(*part)
                 }
             }
             Expr::Cast(value, kind) => cast(self.expr(value)?, *kind)?,
@@ -379,10 +473,110 @@ impl Eval<'_> {
                     .iter()
                     .map(|arg| self.expr(arg))
                     .collect::<Result<Vec<_>, _>>()?;
-                function(name, &values)?
+                function(name, &values, self.scope.now_ms)?
             }
             Expr::Aggregate(..) => return parse_error("an aggregate is not allowed here"),
         })
+    }
+
+    fn eval_like(&self, like_expr: &super::LikeExpr) -> Result<Value, SqlError> {
+        let (value, pattern) = (self.expr(&like_expr.expr)?, self.expr(&like_expr.pattern)?);
+        let escape_value = like_expr
+            .escape
+            .as_ref()
+            .map(|expr| self.expr(expr))
+            .transpose()?;
+        if value.is_null() || pattern.is_null() || escape_value.as_ref().is_some_and(Value::is_null)
+        {
+            return Ok(Value::Null);
+        }
+        let esc_char = match escape_value {
+            None => None,
+            Some(esc) => {
+                let esc_text = esc.to_text();
+                let mut chars = esc_text.chars();
+                let (Some(ch), None) = (chars.next(), chars.next()) else {
+                    return invalid_input("LIKE ESCAPE must be a single character");
+                };
+                Some(ch)
+            }
+        };
+        Ok(Value::Bool(
+            like(&value.to_text(), &pattern.to_text(), esc_char)? != like_expr.negated,
+        ))
+    }
+
+    fn eval_between(&self, between: &super::BetweenExpr) -> Result<Value, SqlError> {
+        let value = self.expr(&between.expr)?;
+        let inside = match (
+            compare(&value, &self.expr(&between.low)?),
+            compare(&value, &self.expr(&between.high)?),
+        ) {
+            (Some(a), Some(b)) => Some(a != Ordering::Less && b != Ordering::Greater),
+            _ => None,
+        };
+        Ok(inside.map_or(Value::Null, |inside| Value::Bool(inside != between.negated)))
+    }
+
+    fn eval_in(&self, value: &Expr, list: &[Expr], negated: bool) -> Result<Value, SqlError> {
+        let value = self.expr(value)?;
+        let mut unknown = value.is_null();
+        let mut found = false;
+        for item in list {
+            match compare(&value, &self.expr(item)?) {
+                Some(Ordering::Equal) => found = true,
+                None => unknown = true,
+                _ => (),
+            }
+        }
+        Ok(if found {
+            Value::Bool(!negated)
+        } else if unknown {
+            Value::Null
+        } else {
+            Value::Bool(negated)
+        })
+    }
+
+    fn eval_case(&self, case: &super::CaseExpr) -> Result<Value, SqlError> {
+        if let Some(operand_expr) = &case.operand {
+            let target = self.expr(operand_expr)?;
+            if !target.is_null() {
+                for (when_expr, then_expr) in &case.whens {
+                    if compare(&target, &self.expr(when_expr)?) == Some(Ordering::Equal) {
+                        return self.expr(then_expr);
+                    }
+                }
+            }
+        } else {
+            for (cond_expr, then_expr) in &case.whens {
+                if truth(&self.expr(cond_expr)?) == Some(true) {
+                    return self.expr(then_expr);
+                }
+            }
+        }
+        match &case.else_branch {
+            Some(expr) => self.expr(expr),
+            None => Ok(Value::Null),
+        }
+    }
+
+    fn eval_trim(&self, trim: &super::TrimExpr) -> Result<Value, SqlError> {
+        let target = self.expr(&trim.expr)?;
+        let chars = trim
+            .chars
+            .as_ref()
+            .map(|expr| self.expr(expr))
+            .transpose()?;
+        if target.is_null() || chars.as_ref().is_some_and(Value::is_null) {
+            return Ok(Value::Null);
+        }
+        let set = chars.as_ref().map(Value::to_text);
+        Ok(Value::Str(trim_value(
+            trim.side,
+            set.as_deref(),
+            &target.to_text(),
+        )))
     }
 }
 
@@ -451,7 +645,11 @@ impl Query {
                         },
                         _ => format!("_{}", index + 1),
                     });
-                    out.push((name, eval.expr(expr)?));
+                    let value = match eval.expr(expr)? {
+                        Value::Missing => Value::Null,
+                        other => other,
+                    };
+                    out.push((name, value));
                 }
             }
         }
@@ -531,7 +729,7 @@ impl Accumulator {
             self.count += 1;
             return Ok(());
         };
-        if matches!(value, Value::Null) {
+        if value.is_null() {
             return Ok(());
         }
         self.count += 1;

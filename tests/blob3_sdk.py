@@ -348,6 +348,29 @@ def query_contents(ctx):
         output_format=DelimitedTextDialect(),
     )
     require(nested.readall() == b"y\n", "json input")
+    rich = ctx.blob("rich-events.json")
+    rich.upload_blob(
+        b'{"id":1,"name":"111Microsoft222","code":"50%_off","when":"1969-07-20T20:18Z"}\n'
+        b'{"id":2,"note":null,"name":"alpha","code":"50a_off","when":"2018-11-09T00:00+05:30"}\n'
+    )
+    extended = rich.query_blob(
+        "SELECT s.id, CASE WHEN s.note IS MISSING THEN 'absent' WHEN s.note IS NULL THEN 'null' ELSE s.note END, "
+        "TRIM(BOTH '12' FROM s.name), EXTRACT(YEAR FROM s.\"when\") FROM BlobStorage s",
+        blob_format=DelimitedJsonDialect(),
+        output_format=DelimitedTextDialect(),
+    )
+    require(
+        extended.readall() == b"1,absent,Microsoft,1969\n2,null,alpha,2018\n",
+        "CASE, IS MISSING, TRIM(... FROM ...), EXTRACT",
+    )
+    escaped = rich.query_blob(
+        "SELECT SUBSTRING(TRIM(BOTH '12' FROM s.name) FROM 1 FOR 5), "
+        "TO_STRING(CAST(s.\"when\" AS TIMESTAMP), 'MMMM d, y') "
+        "FROM BlobStorage s WHERE s.code LIKE '50!%!_off' ESCAPE '!'",
+        blob_format=DelimitedJsonDialect(),
+        output_format=DelimitedTextDialect(),
+    )
+    require(escaped.readall() == b'Micro,"July 20, 1969"\n', "SUBSTRING FROM/FOR, TO_STRING, LIKE ESCAPE")
     errors = []
     failing = people.query_blob(
         "SELECT CAST(name AS INT) FROM BlobStorage",

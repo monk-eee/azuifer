@@ -1,7 +1,8 @@
 //! Recursive-descent parser from tokens to the syntax tree.
 
 use super::{
-    Agg, CastType, Expr, Item, Op, Part, Query, SqlError, Value, contains_aggregate, parse_error,
+    Agg, BetweenExpr, CaseExpr, CastType, DatePart, Expr, Item, LikeExpr, Op, Part, Query,
+    SqlError, TrimExpr, TrimSide, Value, contains_aggregate, parse_error,
 };
 
 use super::lexer::{Token, tokens};
@@ -25,8 +26,9 @@ const NESTED: usize = 4;
 /// parser and the tree's walk and drop recurse once per level.
 const MAX_DEPTH: usize = 256;
 
-const RESERVED: [&str; 12] = [
+const RESERVED: [&str; 17] = [
     "from", "where", "limit", "and", "or", "not", "as", "like", "between", "in", "is", "select",
+    "case", "when", "then", "else", "end",
 ];
 
 impl Parser {
@@ -223,33 +225,16 @@ impl Parser {
             self.at += 1;
         }
         if self.take_keyword("like") {
-            let pattern = self.concat()?;
-            return Ok(Expr::Like(Box::new(left), Box::new(pattern), negated));
+            return self.like_predicate(left, negated);
         }
         if self.take_keyword("between") {
-            let low = self.concat()?;
-            self.expect_keyword("and")?;
-            let high = self.concat()?;
-            return Ok(Expr::Between(
-                Box::new(left),
-                Box::new(low),
-                Box::new(high),
-                negated,
-            ));
+            return self.between_predicate(left, negated);
         }
         if self.take_keyword("in") {
-            self.expect_symbol("(")?;
-            let mut list = vec![self.concat()?];
-            while self.take_symbol(",") {
-                list.push(self.concat()?);
-            }
-            self.expect_symbol(")")?;
-            return Ok(Expr::In(Box::new(left), list, negated));
+            return self.in_predicate(left, negated);
         }
         if self.take_keyword("is") {
-            let negated = self.take_keyword("not");
-            self.expect_keyword("null")?;
-            return Ok(Expr::IsNull(Box::new(left), negated));
+            return self.is_predicate(left);
         }
         for (symbol, op) in [
             ("=", Op::Eq),
@@ -265,6 +250,54 @@ impl Parser {
             }
         }
         Ok(left)
+    }
+
+    fn like_predicate(&mut self, left: Expr, negated: bool) -> Result<Expr, SqlError> {
+        let pattern = self.concat()?;
+        let escape = if self.take_keyword("escape") {
+            Some(self.concat()?)
+        } else {
+            None
+        };
+        Ok(Expr::Like(Box::new(LikeExpr {
+            expr: left,
+            pattern,
+            escape,
+            negated,
+        })))
+    }
+
+    fn between_predicate(&mut self, left: Expr, negated: bool) -> Result<Expr, SqlError> {
+        let low = self.concat()?;
+        self.expect_keyword("and")?;
+        let high = self.concat()?;
+        Ok(Expr::Between(Box::new(BetweenExpr {
+            expr: left,
+            low,
+            high,
+            negated,
+        })))
+    }
+
+    fn in_predicate(&mut self, left: Expr, negated: bool) -> Result<Expr, SqlError> {
+        self.expect_symbol("(")?;
+        let mut list = vec![self.concat()?];
+        while self.take_symbol(",") {
+            list.push(self.concat()?);
+        }
+        self.expect_symbol(")")?;
+        Ok(Expr::In(Box::new(left), list, negated))
+    }
+
+    fn is_predicate(&mut self, left: Expr) -> Result<Expr, SqlError> {
+        let negated = self.take_keyword("not");
+        if self.take_keyword("null") {
+            return Ok(Expr::IsNull(Box::new(left), negated));
+        }
+        if self.take_keyword("missing") {
+            return Ok(Expr::IsMissing(Box::new(left), negated));
+        }
+        parse_error("expected NULL or MISSING")
     }
 
     fn concat(&mut self) -> Result<Expr, SqlError> {
@@ -353,6 +386,7 @@ impl Parser {
                     "null" => return Ok(Expr::Literal(Value::Null)),
                     "true" => return Ok(Expr::Literal(Value::Bool(true))),
                     "false" => return Ok(Expr::Literal(Value::Bool(false))),
+                    "case" => return self.case_expr(),
                     _ => (),
                 }
                 if self.symbol("(") {
@@ -365,6 +399,39 @@ impl Parser {
             }
             _ => parse_error("expected an expression"),
         }
+    }
+
+    fn case_expr(&mut self) -> Result<Expr, SqlError> {
+        let outer = self.depth;
+        self.deeper(2 * NESTED)?;
+        let operand = if self.keyword("when") {
+            None
+        } else {
+            Some(self.or()?)
+        };
+        let mut whens = Vec::new();
+        while self.take_keyword("when") {
+            self.deeper(CHAIN)?;
+            let cond = self.or()?;
+            self.expect_keyword("then")?;
+            let result = self.or()?;
+            whens.push((cond, result));
+        }
+        if whens.is_empty() {
+            return parse_error("CASE needs at least one WHEN branch");
+        }
+        let else_branch = if self.take_keyword("else") {
+            Some(self.or()?)
+        } else {
+            None
+        };
+        self.expect_keyword("end")?;
+        self.depth = outer;
+        Ok(Expr::Case(Box::new(CaseExpr {
+            operand,
+            whens,
+            else_branch,
+        })))
     }
 
     fn path(&mut self, first: String) -> Result<Expr, SqlError> {
@@ -398,18 +465,12 @@ impl Parser {
 
     fn arguments(&mut self, name: &str) -> Result<Expr, SqlError> {
         self.expect_symbol("(")?;
-        if name == "cast" {
-            let value = self.or()?;
-            self.expect_keyword("as")?;
-            let kind = match self.name()?.to_ascii_lowercase().as_str() {
-                "int" | "integer" | "bigint" => CastType::Int,
-                "float" | "double" | "decimal" | "numeric" | "real" => CastType::Float,
-                "bool" | "boolean" => CastType::Bool,
-                "string" | "varchar" | "char" | "text" => CastType::Text,
-                other => return parse_error(format!("CAST to {other} is not supported")),
-            };
-            self.expect_symbol(")")?;
-            return Ok(Expr::Cast(Box::new(value), kind));
+        match name {
+            "cast" => return self.cast_args(),
+            "extract" => return self.extract_args(),
+            "trim" => return self.trim_args(),
+            "substring" => return self.substring_args(),
+            _ => (),
         }
         let aggregate = match name {
             "count" => Some(Agg::Count),
@@ -420,16 +481,7 @@ impl Parser {
             _ => None,
         };
         if let Some(kind) = aggregate {
-            if kind == Agg::Count && self.take_symbol("*") {
-                self.expect_symbol(")")?;
-                return Ok(Expr::Aggregate(kind, None));
-            }
-            let value = self.or()?;
-            self.expect_symbol(")")?;
-            if contains_aggregate(&value) {
-                return parse_error("aggregates cannot be nested");
-            }
-            return Ok(Expr::Aggregate(kind, Some(Box::new(value))));
+            return self.aggregate_args(kind);
         }
         let mut args = Vec::new();
         if !self.symbol(")") {
@@ -440,9 +492,10 @@ impl Parser {
         }
         self.expect_symbol(")")?;
         let expected: &[usize] = match name {
-            "lower" | "upper" | "trim" | "char_length" | "character_length" => &[1],
-            "substring" => &[2, 3],
-            "nullif" => &[2],
+            "utcnow" => &[0],
+            "lower" | "upper" | "char_length" | "character_length" | "to_timestamp" => &[1],
+            "nullif" | "to_string" => &[2],
+            "date_add" | "date_diff" => &[3],
             "coalesce" => &[1, 2, 3, 4, 5, 6, 7, 8],
             _ => return parse_error(format!("the function {name} is not supported")),
         };
@@ -450,6 +503,113 @@ impl Parser {
             return parse_error(format!("wrong number of arguments for {name}"));
         }
         Ok(Expr::Function(name.to_owned(), args))
+    }
+
+    fn cast_args(&mut self) -> Result<Expr, SqlError> {
+        let value = self.or()?;
+        self.expect_keyword("as")?;
+        let kind = match self.name()?.to_ascii_lowercase().as_str() {
+            "int" | "integer" | "bigint" => CastType::Int,
+            "float" | "double" | "decimal" | "numeric" | "real" => CastType::Float,
+            "bool" | "boolean" => CastType::Bool,
+            "string" | "varchar" | "char" | "text" => CastType::Text,
+            "timestamp" => CastType::Timestamp,
+            other => return parse_error(format!("CAST to {other} is not supported")),
+        };
+        self.expect_symbol(")")?;
+        Ok(Expr::Cast(Box::new(value), kind))
+    }
+
+    fn extract_args(&mut self) -> Result<Expr, SqlError> {
+        let part_name = match self.next() {
+            Some(Token::Word(word)) => word,
+            _ => return parse_error("EXTRACT needs a date part"),
+        };
+        let Some(part) = DatePart::parse_extract(&part_name) else {
+            return parse_error(format!("EXTRACT date part {part_name} is not supported"));
+        };
+        self.expect_keyword("from")?;
+        let value = self.or()?;
+        self.expect_symbol(")")?;
+        Ok(Expr::Extract(part, Box::new(value)))
+    }
+
+    fn aggregate_args(&mut self, kind: Agg) -> Result<Expr, SqlError> {
+        if kind == Agg::Count && self.take_symbol("*") {
+            self.expect_symbol(")")?;
+            return Ok(Expr::Aggregate(kind, None));
+        }
+        let value = self.or()?;
+        self.expect_symbol(")")?;
+        if contains_aggregate(&value) {
+            return parse_error("aggregates cannot be nested");
+        }
+        Ok(Expr::Aggregate(kind, Some(Box::new(value))))
+    }
+
+    fn trim_args(&mut self) -> Result<Expr, SqlError> {
+        let side = match self.peek() {
+            Some(Token::Word(word))
+                if !matches!(self.tokens.get(self.at + 1), Some(Token::Symbol(")"))) =>
+            {
+                match word.to_ascii_lowercase().as_str() {
+                    "leading" => {
+                        self.at += 1;
+                        Some(TrimSide::Leading)
+                    }
+                    "trailing" => {
+                        self.at += 1;
+                        Some(TrimSide::Trailing)
+                    }
+                    "both" => {
+                        self.at += 1;
+                        Some(TrimSide::Both)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (side, chars, expr) = if let Some(side) = side {
+            if self.take_keyword("from") {
+                (side, None, self.or()?)
+            } else {
+                let chars = self.or()?;
+                self.expect_keyword("from")?;
+                (side, Some(chars), self.or()?)
+            }
+        } else {
+            let first = self.or()?;
+            if self.take_keyword("from") {
+                (TrimSide::Both, Some(first), self.or()?)
+            } else {
+                (TrimSide::Both, None, first)
+            }
+        };
+        self.expect_symbol(")")?;
+        Ok(Expr::Trim(Box::new(TrimExpr { side, chars, expr })))
+    }
+
+    fn substring_args(&mut self) -> Result<Expr, SqlError> {
+        let source = self.or()?;
+        if self.take_keyword("from") {
+            let start = self.or()?;
+            let mut args = vec![source, start];
+            if self.take_keyword("for") {
+                args.push(self.or()?);
+            }
+            self.expect_symbol(")")?;
+            return Ok(Expr::Function("substring".to_owned(), args));
+        }
+        let mut args = vec![source];
+        while self.take_symbol(",") {
+            args.push(self.or()?);
+        }
+        self.expect_symbol(")")?;
+        if args.len() != 2 && args.len() != 3 {
+            return parse_error("wrong number of arguments for substring");
+        }
+        Ok(Expr::Function("substring".to_owned(), args))
     }
 }
 
