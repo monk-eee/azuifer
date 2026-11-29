@@ -44,6 +44,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0038: Name a compatibility mode that ignores only listed unknown request names](0038-named-compatibility-mode.md) | Proposed |
 | [ADR-0039: Per-version and per-snapshot Blob immutability policies and legal holds](0039-blob-version-immutability.md) | Proposed |
 | [ADR-0040: Enforce strict unknown-name checks and compatibility mode across all five services](0040-strict-unknown-headers-across-all-services.md) | Proposed |
+| [ADR-0041: Apply immutability policies and legal holds when a blob is created](0041-blob-creation-immutability-headers.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

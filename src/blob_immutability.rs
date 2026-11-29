@@ -68,6 +68,42 @@ pub(crate) fn parse_legal_hold(headers: &HeaderMap) -> Result<bool> {
     }
 }
 
+/// The policy and legal hold a creating request asks for: Put Blob, Put Block List, and
+/// Copy Blob. It carries the same rules as Set Blob Immutability Policy and Set Blob
+/// Legal Hold, so a blob made with it is in the state those operations would have set.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Requested {
+    policy: Option<PolicyRequest>,
+    legal_hold: bool,
+}
+
+impl Requested {
+    /// Reads the three headers; an absent one asks for nothing. A mode without a retain-until
+    /// time is a missing header, exactly as for Set Blob Immutability Policy.
+    pub(crate) fn parse(headers: &HeaderMap) -> Result<Self> {
+        let policy = (headers.contains_key("x-ms-immutability-policy-until-date")
+            || headers.contains_key("x-ms-immutability-policy-mode"))
+        .then(|| PolicyRequest::parse(headers))
+        .transpose()?;
+        let legal_hold = if headers.contains_key("x-ms-legal-hold") {
+            parse_legal_hold(headers)?
+        } else {
+            false
+        };
+        Ok(Self { policy, legal_hold })
+    }
+
+    /// The protection the new blob starts with. A retain-until time that is not in the
+    /// future is refused, so call this before anything is written.
+    pub(crate) fn resolve(self, now: i64) -> Result<Protection> {
+        let protection = match self.policy {
+            Some(request) => Protection::default().set_policy(request, now)?,
+            None => Protection::default(),
+        };
+        Ok(protection.with_legal_hold(self.legal_hold))
+    }
+}
+
 /// The immutability policy and legal hold of a blob.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Protection {
@@ -223,6 +259,50 @@ mod tests {
             .set_policy(request(NOW + 5000, PolicyMode::Locked), NOW)
             .unwrap();
         assert_eq!(locked.mode, Some(PolicyMode::Locked));
+    }
+
+    #[test]
+    fn a_creating_request_asks_only_for_what_it_names() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(Requested::parse(&headers), Ok(Requested::default()));
+        assert_eq!(
+            Requested::default().resolve(NOW),
+            Ok(Protection::default()),
+            "no headers, no protection"
+        );
+
+        headers.insert("x-ms-legal-hold", HeaderValue::from_static("TRUE"));
+        let held = Requested::parse(&headers).unwrap().resolve(NOW).unwrap();
+        assert!(held.legal_hold && !held.has_policy());
+
+        headers.insert(
+            "x-ms-immutability-policy-mode",
+            HeaderValue::from_static("Locked"),
+        );
+        assert_eq!(
+            Requested::parse(&headers),
+            Err(Error::MissingHeader),
+            "a mode needs a retain-until time"
+        );
+        headers.insert(
+            "x-ms-immutability-policy-until-date",
+            HeaderValue::from_static("Sun, 06 Nov 2044 08:49:37 GMT"),
+        );
+        let both = Requested::parse(&headers).unwrap().resolve(NOW).unwrap();
+        assert_eq!(both.mode, Some(PolicyMode::Locked));
+        assert!(both.legal_hold);
+
+        headers.insert(
+            "x-ms-immutability-policy-until-date",
+            HeaderValue::from_static("Sat, 06 Nov 1999 08:49:37 GMT"),
+        );
+        assert_eq!(
+            Requested::parse(&headers).unwrap().resolve(NOW),
+            Err(Error::InvalidHeader),
+            "a time that is not in the future is refused"
+        );
+        headers.insert("x-ms-legal-hold", HeaderValue::from_static("maybe"));
+        assert_eq!(Requested::parse(&headers), Err(Error::InvalidHeader));
     }
 
     #[test]

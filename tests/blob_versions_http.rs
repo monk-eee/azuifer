@@ -2,6 +2,8 @@
 //! and Submit Batch (ADR-0018, ADR-0019). The server is the built binary; the
 //! helpers mirror `blob_http.rs` so the two files merge independently.
 
+#[path = "blob_versions_http/creation_immutability.rs"]
+mod creation_immutability;
 #[path = "support/query_avro.rs"]
 mod query_avro;
 

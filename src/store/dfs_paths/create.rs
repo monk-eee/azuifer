@@ -197,6 +197,7 @@ pub(in crate::store) fn create_file(
         copy: None,
         md5: None,
         tags: Tags::new(),
+        protection: Default::default(),
     };
     let content = Content {
         length: ContentLength(0),
@@ -218,7 +219,13 @@ pub(in crate::store) fn create_file(
         0,
     )?;
     let entity = save_blob(tx, mode, &key, &options, content, now)?;
-    let entity = snapshots::finish_write(tx, &key, entity, version, Some(&options.tags))?;
+    let entity = snapshots::finish_write(
+        tx,
+        &key,
+        entity,
+        version,
+        Some(snapshots::Created::unprotected(&options.tags)),
+    )?;
     save_attributes(tx, &key.container, name, PathKind::File, &attributes)?;
     if deadline.is_some() {
         let lifecycle = Lifecycle {

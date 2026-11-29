@@ -519,6 +519,9 @@ pub(crate) struct BlobWrite {
     pub(crate) md5: Option<[u8; 16]>,
     /// The `x-ms-tags` blob index tags; a write replaces the blob's tags with these.
     pub(crate) tags: Tags,
+    /// The policy and legal hold the new blob is created with; none for every writer
+    /// that does not define the headers.
+    pub(crate) protection: crate::blob_immutability::Requested,
 }
 
 pub(crate) struct BlobInfo {

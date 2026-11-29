@@ -3,7 +3,7 @@
 //! so the block blob operations parse them unchanged.
 
 use super::{
-    BLOB_PROPERTIES, CHECKSUMS, CONDITIONS, LEASE, PLAIN_PROPERTIES, Request, SOURCE,
+    BLOB_PROPERTIES, CHECKSUMS, CONDITIONS, LEASE, PLAIN_PROPERTIES, PROTECTION, Request, SOURCE,
     SOURCE_BEARER, SOURCE_CHECKSUMS, TAGS, UploadOptions, blob_write, upload_options,
 };
 use crate::{
@@ -69,6 +69,7 @@ impl Request<'_> {
                 PLAIN_PROPERTIES,
                 CREATE,
                 TAGS,
+                PROTECTION,
                 &["x-ms-blob-content-length", "x-ms-blob-sequence-number"],
             ],
             true,
@@ -98,6 +99,7 @@ impl Request<'_> {
                 PLAIN_PROPERTIES,
                 CREATE,
                 TAGS,
+                PROTECTION,
             ],
             true,
         )?;

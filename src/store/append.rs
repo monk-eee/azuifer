@@ -168,6 +168,7 @@ mod tests {
             copy: None,
             md5: None,
             tags: Default::default(),
+            protection: Default::default(),
         };
         store
             .create_paged(key.clone(), options, Creation::Append)
@@ -223,6 +224,7 @@ mod tests {
             copy: None,
             md5: None,
             tags: Default::default(),
+            protection: Default::default(),
         };
         store
             .create_paged(key("a/b/log"), options(), Creation::Append)

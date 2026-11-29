@@ -314,6 +314,74 @@ def version_immutability(ctx):
     expect(HttpResponseError, "BlobNotFound", lambda: blob.get_blob_properties(version_id=v1))
 
 
+@check("immutability policies and legal holds set when a blob is created")
+def creation_immutability(ctx):
+    until = (datetime.now(timezone.utc) + timedelta(minutes=10)).replace(microsecond=0)
+    policy = ImmutabilityPolicy(expiry_time=until, policy_mode=BlobImmutabilityPolicyMode.UNLOCKED)
+
+    def protected(blob, label):
+        props = blob.get_blob_properties()
+        require(
+            props.immutability_policy.policy_mode == "unlocked"
+            and props.immutability_policy.expiry_time is not None
+            and props.has_legal_hold is True,
+            f"{label} properties {props.immutability_policy} {props.has_legal_hold}",
+        )
+        expect(HttpResponseError, "BlobImmutableDueToLegalHold", blob.delete_blob)
+
+    upload = ctx.blob("created-upload.txt")
+    upload.upload_blob(b"uploaded", immutability_policy=policy, legal_hold=True)
+    protected(upload, "upload_blob")
+    require(upload.download_blob().readall() == b"uploaded", "protected content")
+
+    committed = ctx.blob("created-blocks.bin")
+    committed.stage_block("AAAA", b"one")
+    committed.stage_block("BBBB", b"two")
+    committed.commit_block_list(
+        [BlobBlock("AAAA"), BlobBlock("BBBB")], immutability_policy=policy, legal_hold=True
+    )
+    protected(committed, "commit_block_list")
+
+    source = ctx.blob("created-source.txt")
+    source.upload_blob(b"source")
+    copied = ctx.blob("created-copy.txt")
+    copied.start_copy_from_url(source.url, immutability_policy=policy, legal_hold=True)
+    protected(copied, "start_copy_from_url")
+    plain = source.get_blob_properties()
+    require(
+        plain.immutability_policy.policy_mode is None and not plain.has_legal_hold,
+        "the copy source stays unprotected",
+    )
+
+    appended = ctx.blob("created-append.log")
+    appended.create_append_blob(immutability_policy=policy, legal_hold=True)
+    protected(appended, "create_append_blob")
+    paged = ctx.blob("created-page.img")
+    paged.create_page_blob(1024, immutability_policy=policy, legal_hold=True)
+    protected(paged, "create_page_blob")
+
+    listed = {
+        item.name: item
+        for item in ctx.container.list_blobs(
+            name_starts_with="created-", include=["immutabilitypolicy", "legalhold"]
+        )
+    }
+    for name in ("created-upload.txt", "created-blocks.bin", "created-copy.txt"):
+        require(
+            listed[name].immutability_policy.policy_mode == "unlocked"
+            and listed[name].has_legal_hold is True,
+            f"listed {name} {listed[name].immutability_policy} {listed[name].has_legal_hold}",
+        )
+    require(listed["created-source.txt"].has_legal_hold is False, "listed source hold")
+
+    # An unlocked policy and a hold can be released, so the container can be deleted afterwards.
+    for blob in (upload, committed, copied, appended, paged):
+        blob.set_legal_hold(False)
+        blob.delete_immutability_policy()
+        blob.delete_blob()
+        expect(HttpResponseError, "BlobNotFound", blob.get_blob_properties)
+
+
 @check("clean up")
 def cleanup(ctx):
     ctx.container.delete_container()
