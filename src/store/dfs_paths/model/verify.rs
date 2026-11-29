@@ -47,6 +47,9 @@ impl Run {
             .await
             .unwrap();
         let mut blob_flat: BTreeMap<String, (bool, u64, bool)> = BTreeMap::new();
+        // Which files Blob reports as held or under a running policy.
+        let mut guarded: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+        let now = self.clock.now_millis();
         for entry in flat.entries {
             match entry {
                 ListEntry::Directory(name, _) => {
@@ -56,6 +59,9 @@ impl Run {
                     );
                 }
                 ListEntry::Blob(name, info) => {
+                    let held = info.lifecycle.protection;
+                    let running = held.mode.is_some() && held.until.is_some_and(|u| u > now);
+                    guarded.insert(name.clone(), (held.legal_hold, running));
                     assert!(
                         blob_flat
                             .insert(
@@ -82,6 +88,19 @@ impl Run {
             })
             .collect();
         assert_eq!(blob_flat, expected_flat, "Blob flat list mismatch {at}");
+        let expected_guarded: BTreeMap<String, (bool, bool)> = self
+            .world
+            .nodes
+            .iter()
+            .filter_map(|(name, node)| match node {
+                Node::File(file) => Some((
+                    name.clone(),
+                    (file.prot.hold, file.prot.policy_active(self.world.now)),
+                )),
+                Node::Dir { .. } => None,
+            })
+            .collect();
+        assert_eq!(guarded, expected_guarded, "Blob protection mismatch {at}");
 
         // 2. Blob delimiter="/" listing derives prefixes from blob names (docs/compatibility/dfs.md).
         if extra_lists {

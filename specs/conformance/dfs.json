@@ -89,7 +89,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Creates files and directories with implicit parent directories, conditions, x-ms-properties, ACL, permissions, umask, owner and group headers, and a lease at creation. If-None-Match: * on an existing path answers 409 PathAlreadyExists, which is unverified against Azure. A file takes x-ms-expiry-option RelativeToNow, Absolute or NeverExpire (ADR-0030) through the Blob lifecycle table, so Blob shows x-ms-expiry-time and both protocols drop the file at the deadline; a flush keeps it. RelativeToCreation, expiry on a directory and malformed combinations answer 400 InvalidHeaderValue, a choice Learn does not document. Encryption headers are unsupported."
+      "notes": "Creates files and directories with implicit parent directories, conditions, x-ms-properties, ACL, permissions, umask, owner and group headers, and a lease at creation. If-None-Match: * on an existing path answers 409 PathAlreadyExists, which is unverified against Azure. A file takes x-ms-expiry-option RelativeToNow, Absolute or NeverExpire (ADR-0030) through the Blob lifecycle table, so Blob shows x-ms-expiry-time and both protocols drop the file at the deadline; a flush keeps it. RelativeToCreation, expiry on a directory and malformed combinations answer 400 InvalidHeaderValue, a choice Learn does not document. Encryption headers are unsupported. A file protected by a Blob legal hold or unexpired immutability policy is not overwritten: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054; unverified until D-19 is recorded)."
     },
     {
       "name": "Rename Path",
@@ -102,7 +102,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Renames files and directories in legacy and posix modes. A directory rename is one metadata transaction, so a concurrent Blob or DFS listing sees the old tree or the new tree. Source and destination conditions and leases apply; an existing destination answers 409 PathAlreadyExists, unverified against Azure."
+      "notes": "Renames files and directories in legacy and posix modes. A directory rename is one metadata transaction, so a concurrent Blob or DFS listing sees the old tree or the new tree. Source and destination conditions and leases apply; an existing destination answers 409 PathAlreadyExists, unverified against Azure. A file with a legal hold or unexpired immutability policy, or a directory holding one, is not renamed: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold, before anything moves; a protected destination file is not replaced (ADR-0054; unverified until D-19 is recorded)."
     },
     {
       "name": "Append Data",
@@ -115,7 +115,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path returns 404 PathNotFound (matching Azure and .NET SDK AppendDataAsync_Error), a missing filesystem returns 404 FilesystemNotFound, and an existing directory returns 409 ResourceTypeMismatch (ADR-0044; unverified by a local cassette until D-17 is recorded). flush=true (Learn: valid only on append; the SDKs' generated client sends it) stages and publishes the bytes in one transaction and answers 202 with the new ETag, so a rejected request (flush other than true or false, checksum, position gap, lease, size) changes nothing; the status and the ETag header come from the SDKs' generated Append Data, not from a recording, and data staged beyond the flush is kept, which is a local choice (ADR-0050; unverified until D-18 is recorded). x-ms-lease-action release is accepted only with flush=true. close, retainUncommittedData and the content-property headers are not accepted on an append."
+      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path returns 404 PathNotFound (matching Azure and .NET SDK AppendDataAsync_Error), a missing filesystem returns 404 FilesystemNotFound, and an existing directory returns 409 ResourceTypeMismatch (ADR-0044; unverified by a local cassette until D-17 is recorded). flush=true (Learn: valid only on append; the SDKs' generated client sends it) stages and publishes the bytes in one transaction and answers 202 with the new ETag, so a rejected request (flush other than true or false, checksum, position gap, lease, size) changes nothing; the status and the ETag header come from the SDKs' generated Append Data, not from a recording, and data staged beyond the flush is kept, which is a local choice (ADR-0050; unverified until D-18 is recorded). x-ms-lease-action release is accepted only with flush=true. close, retainUncommittedData and the content-property headers are not accepted on an append. On a file protected by a Blob legal hold or unexpired policy, an append (flushing or not) is refused with 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold unless the account keeps versions, as for a Blob write (ADR-0054; unverified until D-19 is recorded)."
     },
     {
       "name": "Flush Data",
@@ -128,7 +128,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Commits staged data at a position with close and retainUncommittedData, and sets content headers. A flushed file reads identically through Blob with the same ETag. A flush rewrites the committed bytes plus the staged ranges into a new extent, except a file's first single-append flush, which links the staged extent."
+      "notes": "Commits staged data at a position with close and retainUncommittedData, and sets content headers. A flushed file reads identically through Blob with the same ETag. A flush rewrites the committed bytes plus the staged ranges into a new extent, except a file's first single-append flush, which links the staged extent. Refused like an append on a protected file (ADR-0054; unverified until D-19 is recorded)."
     },
     {
       "name": "Read File",
@@ -167,7 +167,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Update Path with setProperties replaces x-ms-properties and the content headers, with conditions and lease checks."
+      "notes": "Update Path with setProperties replaces x-ms-properties and the content headers, with conditions and lease checks. Refused with the Blob immutability codes on a file protected by a legal hold or unexpired policy unless the account keeps versions (ADR-0054; unverified until D-19 is recorded)."
     },
     {
       "name": "Get Access Control",
@@ -245,12 +245,12 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes files, empty directories, and with recursive=true whole subtrees in one transaction, paged by continuation; non-empty directories without recursive answer DirectoryNotEmpty. Answers 200, which is unverified against Azure. Staged extents of a deleted file are reclaimed at the next start."
+      "notes": "Deletes files, empty directories, and with recursive=true whole subtrees in one transaction, paged by continuation; non-empty directories without recursive answer DirectoryNotEmpty. Answers 200, which is unverified against Azure. Staged extents of a deleted file are reclaimed at the next start. A file with a legal hold or unexpired immutability policy is not deleted, and a recursive delete is refused before its first batch when one lies below the directory: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054; unverified until D-19 is recorded)."
     }
   ],
   "live_azure_evidence": {
     "cassettes": 0,
-    "target_exchanges": 242,
+    "target_exchanges": 257,
     "recorded_exchanges": 0,
     "matched_exchanges": 0,
     "matched_operation_auth": {},

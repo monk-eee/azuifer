@@ -289,6 +289,8 @@ fn request_error(error: Error) -> Described {
             "ServerBusy",
             "Too many active requests.",
         ),
+        // Immutability and the other Blob lifecycle refusals keep their Blob status and code.
+        Error::Ext(error) => error.describe(),
         other => {
             if other != Error::Internal {
                 tracing::error!(error = ?other, "unexpected DFS storage error");

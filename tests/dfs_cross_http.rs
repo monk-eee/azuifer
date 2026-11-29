@@ -24,6 +24,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "dfs_cross_http/worm.rs"]
+mod worm;
+
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";
 const KEY: [u8; 32] = [41; 32];

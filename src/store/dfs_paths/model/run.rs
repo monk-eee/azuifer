@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     blob_expiry::ExpiryOption,
+    blob_immutability::{PolicyMode, PolicyRequest},
     blob_snapshot::{DeleteSnapshots, Removal},
     blob_tags::Tags,
     clock::Clock,
@@ -92,7 +93,7 @@ pub(super) fn disk_extents(root: &Path) -> (usize, usize) {
 
 pub(super) struct Run {
     pub(super) store: Store,
-    clock: Clock,
+    pub(super) clock: Clock,
     pub(super) root: Option<tempfile::TempDir>,
     pub(super) world: World,
     rng: Rng,
@@ -152,7 +153,7 @@ impl Run {
 
     async fn step(&mut self, step: usize, seed: u64) {
         let path = *self.rng.pick(&PATHS);
-        let op = self.rng.below(100);
+        let op = self.rng.below(110);
         let at = format!("seed {seed} step {step} op {op} path {path}");
         match op {
             0..=11 => self.do_put_blob(path, &at).await,
@@ -168,11 +169,12 @@ impl Run {
             90..=92 => self.do_snapshot(path, &at).await,
             93..=95 => self.do_set_access(path, &at).await,
             96..=97 => self.do_recursive_acl(path, &at).await,
-            98 => {
+            98..=99 => {
                 self.clock.advance(Duration::from_millis(HOUR as u64));
                 self.world.now += HOUR;
             }
-            _ => self.do_restart(&at).await,
+            100 => self.do_restart(&at).await,
+            _ => self.do_protect(path, &at).await,
         }
         self.verify(&at, step.is_multiple_of(4)).await;
     }
@@ -403,7 +405,56 @@ impl Run {
         assert_eq!(real, expected, "delete_tree(recursive={recursive}) {at}");
     }
 
+    /// A Blob-side legal hold or unlocked policy change on a file. Only files without a
+    /// deadline are protected, and a protected file takes no deadline: the store keeps an
+    /// expired protected file until it is unprotected, which the oracle does not model.
+    async fn do_protect(&mut self, path: &str, at: &str) {
+        self.world.sweep();
+        let Some(Node::File(file)) = self.world.nodes.get(path) else {
+            return;
+        };
+        if file.expires.is_some() {
+            return;
+        }
+        let key = blob_key(path);
+        let kind = self.rng.below(4);
+        let hours = self.rng.below(2) as i64 + 1;
+        let now = self.world.now;
+        let store = &self.store;
+        let real = match kind {
+            0 | 1 => store
+                .set_legal_hold(key, None, kind == 0, Guard::default())
+                .await
+                .map(drop),
+            2 => {
+                let request = PolicyRequest {
+                    until: self.clock.now_millis() + hours * HOUR,
+                    mode: PolicyMode::Unlocked,
+                };
+                store
+                    .set_immutability_policy(key, None, request, Guard::default())
+                    .await
+                    .map(drop)
+            }
+            _ => store
+                .delete_immutability_policy(key, None, Guard::default())
+                .await
+                .map(drop),
+        };
+        assert_eq!(real, Ok(()), "protect(kind={kind}) {at}");
+        if let Some(Node::File(file)) = self.world.nodes.get_mut(path) {
+            match kind {
+                0 | 1 => file.prot.hold = kind == 0,
+                2 => file.prot.until = Some(now + hours * HOUR),
+                _ => file.prot.until = None,
+            }
+        }
+    }
+
     async fn do_set_expiry(&mut self, path: &str, at: &str) {
+        if self.world.is_protected(path) {
+            return;
+        }
         let (opt, delta) = match self.rng.below(3) {
             0 => (ExpiryOption::RelativeToNow(HOUR as u64), Some(HOUR)),
             1 => (
