@@ -352,7 +352,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "OPTIONS answered at the HTTP edge from the account's stored CORS rules; Access-Control-* headers are added to matching requests. A preflight that no rule allows answers 403 CorsPreflightFailure, an error code not yet verified against Azure."
+      "notes": "OPTIONS answered at the HTTP edge from the account's stored CORS rules; Access-Control-* headers are added to matching requests. A preflight that no rule allows answers 403 CorsPreflightFailure, an error code not yet verified against Azure. One without Origin or Access-Control-Request-Method answers 400 InvalidHeaderValue (the status is from Learn, the code from the recorded Queue and Table answers; ADR-0048). Rules are evaluated as Learn describes, and Data Lake preflights read the same rules (a local choice, unverified)."
     },
     {
       "name": "Put Blob",

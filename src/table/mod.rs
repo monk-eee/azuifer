@@ -69,7 +69,10 @@ pub(crate) async fn router(
 
 /// The version echoed in `x-ms-version`: the requested one when supported, else the baseline.
 fn effective_version(parts: &Parts, config: &Config) -> Result<String> {
-    let Some(requested) = header(&parts.headers, "x-ms-version")? else {
+    // A preflight is anonymous and answered from the rules alone, whatever version it names.
+    let preflight = parts.method == axum::http::Method::OPTIONS;
+    let requested = header(&parts.headers, "x-ms-version")?.filter(|_| !preflight);
+    let Some(requested) = requested else {
         return Ok(config.versions.baseline(Service::Table).as_str().to_owned());
     };
     let requested = ApiVersion::parse(requested)?;

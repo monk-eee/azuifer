@@ -129,6 +129,7 @@ OPERATIONS = [
       (S, "Read Symbolic Link on a regular file is refused"), (J, JS_STEP), (N, JS_STEP)]),
     ("Get File Service Properties", "account level; not NFS related, unchanged", []),
     ("Set File Service Properties", "account level; not NFS related, unchanged", []),
+    ("Preflight File Request", "account level; not NFS related, unchanged", []),
 ]
 CROSS_CUTTING = [
     ("old data directories are upgraded and stay SMB", [(H, OLDER)]),

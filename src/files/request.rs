@@ -516,10 +516,12 @@ mod tests {
             .iter()
             .map(|operation| operation.name())
             .collect();
+        // Preflight File Request is answered before routing, from `files/cors.rs`.
+        assert_ne!(state_of("Preflight File Request"), "unsupported");
         assert_eq!(
             inventory.len(),
-            names.len(),
-            "the manifest lists nothing the router lacks"
+            names.len() + 1,
+            "the manifest lists nothing the router lacks, except the preflight"
         );
     }
 

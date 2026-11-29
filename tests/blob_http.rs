@@ -4310,6 +4310,7 @@ fn service_properties_cors_stats_and_account_information() {
             .headers()
             .contains_key("access-control-allow-credentials")
     );
+    // A preflight without Origin or Access-Control-Request-Method is malformed, not refused.
     error(
         server.raw(
             Method::OPTIONS,
@@ -4317,8 +4318,18 @@ fn service_properties_cors_stats_and_account_information() {
             &[("origin", "https://app.test")],
             b"",
         ),
-        403,
-        "CorsPreflightFailure",
+        400,
+        "InvalidHeaderValue",
+    );
+    error(
+        server.raw(
+            Method::OPTIONS,
+            BLOB,
+            &[("access-control-request-method", "GET")],
+            b"",
+        ),
+        400,
+        "InvalidHeaderValue",
     );
 
     // Real requests get headers only for a matching origin and method.

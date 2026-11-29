@@ -119,6 +119,16 @@ fn request_error(error: Error) -> Described {
             "InvalidResourceName",
             "The specified resource name contains invalid characters.",
         ),
+        Error::CorsPreflight => (
+            S::FORBIDDEN,
+            "CorsPreflightFailure",
+            "CORS is not enabled or no matching rule was found for this request.",
+        ),
+        Error::CorsHeaderMissing => (
+            S::BAD_REQUEST,
+            "InvalidHeaderValue",
+            "A required CORS header is not present.",
+        ),
         Error::InvalidHeader | Error::InvalidTag => (
             S::BAD_REQUEST,
             "InvalidHeaderValue",

@@ -16,6 +16,8 @@ use std::{
 mod accounts;
 #[path = "ops_http/compat.rs"]
 mod compat;
+#[path = "ops_http/cors.rs"]
+mod cors;
 #[path = "ops_http/faults.rs"]
 mod faults;
 #[path = "ops_http/runtime.rs"]

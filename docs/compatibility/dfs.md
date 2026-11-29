@@ -16,6 +16,10 @@ The path-style DFS endpoint is `http://127.0.0.1:10003/devstoreaccount1`, and th
 
 Set `AZUIFER_HNS_ACCOUNTS` or `hns_accounts` in the TOML config as an alternative to `--hns-accounts`. The value is a comma-separated list of configured account names. HNS is off by default, and DFS requests to an account without it get `409 HierarchicalNamespaceNotEnabled`. Both listeners use API version `2023-11-03`. Published older versions back to `2009-09-19` are served with that baseline behavior (an unpublished date is refused, per [ADR-0045](../adr.d/0045-data-driven-api-version-policy.md)), and `--skip-api-version-check` lets a well-formed newer version use it too without bypassing authentication. `--compatibility-mode lenient` ([ADR-0038](../adr.d/0038-named-compatibility-mode.md)) additionally ignores the short list of unknown headers and query parameters it names, on this listener as on the Blob one.
 
+### CORS
+
+The Data Lake endpoint has no CORS settings of its own: `OPTIONS` preflights and requests with an `Origin` header are evaluated against the account's **Blob** CORS rules ([ADR-0048](../adr.d/0048-enforce-cors-across-all-five-services.md)), anonymously and before the API version check, with `403 CorsPreflightFailure` or `400 InvalidHeaderValue` as JSON errors. *Unverified*: neither Learn nor the Data Lake OpenAPI document says that the `dfs` endpoint evaluates CORS or which rules it reads, and no Azure recording exists; this is a local choice so that a browser Data Lake client can be developed against Azuifer, and `specs/conformance/dfs.json` has no preflight operation for it.
+
 ### Data Lake SDKs and the Azure CLI
 
 The Data Lake SDKs and `az storage fs` derive a Blob endpoint from the DFS endpoint by replacing `dfs` with `blob` in the host and keeping the port, and use it for properties, existence checks, metadata and downloads. The DFS listener therefore also serves requests whose host is `{account}.blob.{domain}` as Blob requests ([ADR-0023](../adr.d/0023-serve-blob-calls-addressed-to-the-blob-host-on-the-dfs-listener.md)). Give the Python SDK the host-style URL and an explicit key:

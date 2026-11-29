@@ -29,6 +29,12 @@ pub(super) struct FileServiceProperties {
     smb_multichannel: bool,
 }
 
+impl FileServiceProperties {
+    pub(super) fn cors(&self) -> &[CorsRule] {
+        &self.cors
+    }
+}
+
 impl Default for FileServiceProperties {
     fn default() -> Self {
         Self {
