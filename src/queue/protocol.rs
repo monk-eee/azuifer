@@ -18,6 +18,7 @@ pub(super) struct Request {
     pub(super) account: AccountName,
     /// The `Host` the client addressed, when it used host-style addressing.
     pub(super) host: Option<String>,
+    pub(super) secondary: bool,
     pub(super) query: Query,
     pub(super) operation: Operation,
 }
@@ -132,6 +133,21 @@ impl Operation {
             Self::Preflight(_) => None,
         }
     }
+
+    /// Whether this operation is permitted on a read-only `-secondary` endpoint (ADR-0051).
+    /// `GetMessages` mutates visibility timeout, pop receipt, and dequeue count, so it is excluded.
+    pub(super) fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Preflight(_)
+                | Self::GetServiceProperties
+                | Self::GetServiceStats
+                | Self::ListQueues(_)
+                | Self::GetQueueMetadata(_)
+                | Self::GetQueueAcl(_)
+                | Self::PeekMessages(..)
+        )
+    }
 }
 
 enum Target {
@@ -153,12 +169,13 @@ pub(super) fn parse(parts: &Parts) -> Result<Request> {
         return Err(QueueError::MalformedHeaders);
     }
     let query = parse_query(parts.uri.query())?;
-    let (path, host) = address::resolve("queue", parts);
-    let (account, target) = parse_path(&path)?;
+    let resolved = address::resolve_endpoint("queue", parts);
+    let (account, target) = parse_path(&resolved.path)?;
     let operation = route(&parts.method, target, &query, headers)?;
     Ok(Request {
         account,
-        host: host.map(str::to_owned),
+        host: resolved.host.map(str::to_owned),
+        secondary: resolved.secondary,
         query,
         operation,
     })
@@ -206,9 +223,7 @@ pub(super) fn check(request: &Request, headers: &HeaderMap, relax: &Relax<'_>) -
 
 /// The account a request addresses, used to evaluate CORS when routing failed.
 pub(super) fn account_of(parts: &Parts) -> Option<AccountName> {
-    parse_path(&address::resolve("queue", parts).0)
-        .ok()
-        .map(|(account, _)| account)
+    address::account_of_or_secondary("queue", parts)
 }
 
 fn decode(value: &str, plus_is_space: bool) -> Result<String> {

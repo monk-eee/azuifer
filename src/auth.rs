@@ -44,6 +44,44 @@ pub(crate) fn verify(
     headers: &HeaderMap,
     now: SystemTime,
 ) -> Result<()> {
+    verify_paths(account, keys, method, &[raw_path], query, headers, now)
+}
+
+/// Like [`verify`], and on a `-secondary` path-style request also accepts a
+/// signature built from the primary-account path (without `-secondary`).
+pub(crate) fn verify_secondary(
+    account: &AccountName,
+    keys: &[Vec<u8>],
+    method: &Method,
+    raw_path: &str,
+    query: &Query,
+    headers: &HeaderMap,
+    now: SystemTime,
+) -> Result<()> {
+    if let Some(primary) = crate::address::primary_signing_path(account, raw_path) {
+        verify_paths(
+            account,
+            keys,
+            method,
+            &[raw_path, primary.as_str()],
+            query,
+            headers,
+            now,
+        )
+    } else {
+        verify_paths(account, keys, method, &[raw_path], query, headers, now)
+    }
+}
+
+fn verify_paths(
+    account: &AccountName,
+    keys: &[Vec<u8>],
+    method: &Method,
+    paths: &[&str],
+    query: &Query,
+    headers: &HeaderMap,
+    now: SystemTime,
+) -> Result<()> {
     let authorization = header(headers, "authorization")?.ok_or(Error::AuthenticationFailed)?;
     let (scheme, credentials) = authorization
         .split_once(' ')
@@ -61,8 +99,13 @@ pub(crate) fn verify(
         .or(header(headers, "date")?)
         .ok_or(Error::AuthenticationFailed)?;
     check_skew(date, now)?;
-    let message = canonical(account, method, raw_path, query, headers)?;
-    verify_signature(keys, &message, signature)
+    for path in paths {
+        let message = canonical(account, method, path, query, headers)?;
+        if verify_signature(keys, &message, signature).is_ok() {
+            return Ok(());
+        }
+    }
+    Err(Error::AuthenticationFailed)
 }
 
 /// Rejects a request date more than 15 minutes away from `now`.

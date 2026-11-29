@@ -214,6 +214,7 @@ pub(crate) struct ParsedRequest {
     pub(crate) target: Target,
     pub(crate) credentials: Credentials,
     pub(crate) need: Need,
+    pub(crate) secondary: bool,
 }
 
 /// The authority a client addressed, from `Host` or an HTTP/2 `:authority`.
@@ -335,25 +336,27 @@ fn parse_with(
         return Err(Error::InvalidVersion);
     }
     let mut query = parse_query(parts.uri.query())?;
-    let host_account = address::host_account_or_secondary("blob", host(parts));
-    let logical = address::logical_path(host_account.as_ref(), parts.uri.path());
-    let logical = root_container_path(logical, &query);
+    let resolved = address::resolve_endpoint("blob", parts);
+    let logical = root_container_path(resolved.path, &query);
     let target = parse_target(&logical)?;
     let keys = config
         .accounts
         .get(target.account())
         .ok_or(Error::AuthenticationFailed)?;
-    let credentials = blob_auth::credentials(&Presented {
-        keys,
-        oauth: &config.oauth,
-        delegation: &config.delegation,
-        method: &parts.method,
-        signing_path: parts.uri.path(),
-        query: &query,
-        headers,
-        target: &target,
-        now,
-    })?;
+    let credentials = blob_auth::credentials_for_endpoint(
+        &Presented {
+            keys,
+            oauth: &config.oauth,
+            delegation: &config.delegation,
+            method: &parts.method,
+            signing_path: parts.uri.path(),
+            query: &query,
+            headers,
+            target: &target,
+            now,
+        },
+        resolved.secondary,
+    )?;
     check_hns_path(&target, config)?;
     if matches!(credentials, Credentials::Sas(_)) {
         query.retain(|name, _| !blob_sas::is_sas_param(name));
@@ -383,10 +386,34 @@ fn parse_with(
         operation,
         target,
         credentials,
+        secondary: resolved.secondary,
     })
 }
 
 impl Operation {
+    /// Whether this operation is permitted against a read-only `-secondary` endpoint (ADR-0051).
+    pub(crate) fn is_read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::ListContainers(..)
+                | Self::GetServiceProperties(_)
+                | Self::ServiceStats
+                | Self::AccountInfo
+                | Self::ContainerProperties(..)
+                | Self::GetContainerAcl(..)
+                | Self::ListBlobs(..)
+                | Self::GetBlockList(..)
+                | Self::BlocksSelected(..)
+                | Self::ReadBlob(..)
+                | Self::ReadSelected(..)
+                | Self::QueryBlob(..)
+                | Self::GetBlobTags(..)
+                | Self::FindBlobs(..)
+                | Self::BlobMetadata(..)
+                | Self::Page(crate::blob_page::PageOperation::PageRanges(..))
+        )
+    }
+
     fn need(&self) -> Need {
         match self {
             Self::ListContainers(..) => LIST_CONTAINERS,

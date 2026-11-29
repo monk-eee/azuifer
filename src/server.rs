@@ -396,6 +396,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
         credentials: &parsed.credentials,
         connection: &connection,
         request_id,
+        secondary: parsed.secondary,
     };
     let copy = blob_exec::copy_trace(app, &parsed.operation, &context);
     telemetry::storage(
@@ -407,10 +408,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
 
 /// The account a request addresses, for CORS lookups made before parsing succeeds.
 fn account_of(parts: &Parts) -> Option<AccountName> {
-    address::host_account("blob", protocol::host(parts)).or_else(|| {
-        let segment = parts.uri.path().strip_prefix('/')?.split('/').next()?;
-        AccountName::parse(segment).ok()
-    })
+    address::account_of_or_secondary("blob", parts)
 }
 
 async fn cors_rules(app: &App, parts: &Parts) -> Option<Vec<crate::service_props::CorsRule>> {

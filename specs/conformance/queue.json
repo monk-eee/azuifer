@@ -102,7 +102,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Served on the single local endpoint rather than a -secondary read-access geo-replicated endpoint; always reports GeoReplication Status live with LastSyncTime set to the current clock time."
+      "notes": "Served on the read-only -secondary endpoint (host-style {account}-secondary.queue.{domain} or path-style /{account}-secondary/); primary requests and mutating operations (including Get Messages) on -secondary return 403 InsufficientAccountPermissions (ADR-0051; live verification pending in Q-07 and Q-11). Always reports GeoReplication Status live with LastSyncTime set to the current clock time."
     },
     {
       "name": "List Queues",
@@ -191,12 +191,12 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "PUT /{account}/{queue}/messages/{messageid}?popreceipt=&visibilitytimeout= (0-604800, required) with an optional QueueMessage body returns 204 with new x-ms-popreceipt and x-ms-time-next-visible. Empty body keeps the text. Stale issued receipts return 404 MessageNotFound. The new visibility time is not capped at the message expiry. A service SAS needs the u permission."
+      "notes": "PUT /{account}/{queue}/messages/{messageid}?popreceipt=&visibilitytimeout= (0-604800, required) with an optional QueueMessage body returns 204 with new x-ms-popreceipt and x-ms-time-next-visible. Empty body keeps the text. Stale issued receipts return 404 MessageNotFound. For messages with finite expiry, x-ms-time-next-visible is capped at ExpirationTime while infinite-TTL messages remain uncapped (ADR-0051; live behavior when visibilitytimeout exceeds remaining TTL is pending in Q-11). A service SAS needs the u permission."
     }
   ],
   "live_azure_evidence": {
     "cassettes": 7,
-    "target_exchanges": 101,
+    "target_exchanges": 106,
     "recorded_exchanges": 35,
     "matched_exchanges": 35,
     "matched_operation_auth": {

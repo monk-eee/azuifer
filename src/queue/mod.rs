@@ -190,8 +190,12 @@ fn set(response: &mut Response, name: &str, value: &str) -> Result<()> {
 }
 
 async fn execute(app: &App, request: protocol::Request, body: Body) -> Result<Response> {
+    if request.secondary && !request.operation.is_read_only() {
+        return Err(QueueError::InsufficientAccountPermissions);
+    }
     let account = request.account;
     let host = request.host;
+    let secondary = request.secondary;
     let store = &app.store;
     match request.operation {
         Operation::GetServiceProperties => {
@@ -204,12 +208,25 @@ async fn execute(app: &App, request: protocol::Request, body: Body) -> Result<Re
                 .await?;
             Ok(empty(StatusCode::ACCEPTED))
         }
-        Operation::GetServiceStats => xml::stats(app.clock.now_millis()),
+        Operation::GetServiceStats => {
+            if !secondary {
+                return Err(QueueError::InsufficientAccountPermissions);
+            }
+            xml::stats(app.clock.now_millis())
+        }
         Operation::ListQueues(options) => {
             let limit = options.page.limit;
             let scheme = app.config.scheme();
             let endpoint = match host {
                 Some(host) => format!("{scheme}://{host}/"),
+                None if secondary => {
+                    format!(
+                        "{scheme}://{}/{}{}/",
+                        app.address,
+                        account.as_str(),
+                        crate::address::SECONDARY
+                    )
+                }
                 None => format!("{scheme}://{}/{}/", app.address, account.as_str()),
             };
             let rows = store

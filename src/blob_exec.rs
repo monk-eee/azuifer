@@ -41,6 +41,7 @@ pub(crate) struct Context<'a> {
     pub(crate) credentials: &'a Credentials,
     pub(crate) connection: &'a Connection,
     pub(crate) request_id: &'a str,
+    pub(crate) secondary: bool,
 }
 
 pub(crate) fn copy_trace(app: &App, op: &Operation, ctx: &Context<'_>) -> Option<CopyTrace> {
@@ -72,6 +73,11 @@ pub(crate) async fn execute(
     body: Body,
     ctx: &Context<'_>,
 ) -> Result<Response> {
+    if ctx.secondary && !op.is_read_only() {
+        return Err(Error::Ext(
+            crate::blob_lifecycle::LifecycleError::InsufficientAccountPermissions,
+        ));
+    }
     let store = &app.store;
     match op {
         Operation::ListContainers(account, page, metadata, deleted) => {
@@ -113,9 +119,7 @@ pub(crate) async fn execute(
         }
         Operation::ServiceStats => {
             // Azure serves replication statistics only from the read-only secondary endpoint.
-            let secondary = crate::address::host_label("blob", ctx.host)
-                .is_some_and(|label| label.ends_with(crate::address::SECONDARY));
-            if !secondary {
+            if !ctx.secondary {
                 return Err(Error::Ext(
                     crate::blob_lifecycle::LifecycleError::InsufficientAccountPermissions,
                 ));
