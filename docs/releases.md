@@ -14,21 +14,21 @@ Verify a downloaded archive from the public repo with `gh attestation verify <ar
 
 ## Native package managers (`cargo-binstall` and Homebrew)
 
-No `v*` release tags have been published yet; these install paths become usable once a maintainer tags the first release (such as `v0.1.0`) and the release workflow publishes its assets.
+Tagged releases (currently [`v0.1.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.1.0), prerelease) publish all six native archives, `SHA256SUMS`, `azuifer.rb`, and signed build provenance:
 
-- **`cargo-binstall`:** [Cargo.toml](../Cargo.toml) declares `[package.metadata.binstall]` pointing at the tagged GitHub Release archives (`azuifer-<version>-<target>.tar.gz` on Unix and `azuifer-<version>-<target>.zip` on Windows). Because `publish = false` in `Cargo.toml`, Azuifer is not on crates.io yet; once a release tag is published, `cargo-binstall` users can install directly from the repository manifest without compiling from source:
+- **`cargo-binstall`:** [Cargo.toml](../Cargo.toml) declares `[package.metadata.binstall]` pointing at the tagged GitHub Release archives (`azuifer-<version>-<target>.tar.gz` on Unix and `azuifer-<version>-<target>.zip` on Windows). Because `publish = false` in `Cargo.toml`, Azuifer is not on crates.io yet; `cargo-binstall` users can install directly from the repository manifest without compiling from source:
 
   ```sh
   cargo binstall --git https://github.com/monk-eee/azuifer azuifer
   ```
 
-- **Homebrew formula (`azuifer.rb`):** Every release workflow run (including manual `workflow_dispatch` previews) runs [homebrew.py](../packaging/homebrew.py) against the verified `SHA256SUMS` manifest to emit `azuifer.rb` covering macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and Linux (`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`). The formula is attached as a GitHub Release asset and covered by the workflow's build-provenance attestation so it can be verified with `gh attestation verify` and installed directly or synced into a Homebrew tap once a release is tagged.
+- **Homebrew formula (`azuifer.rb`):** Every release workflow run (including manual `workflow_dispatch` previews) runs [homebrew.py](../packaging/homebrew.py) against the verified `SHA256SUMS` manifest to emit `azuifer.rb` covering macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and Linux (`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`). The formula is attached as a GitHub Release asset and covered by the workflow's build-provenance attestation so it can be verified with `gh attestation verify` and installed directly or synced into a Homebrew tap.
 
 ## GitHub Container Registry
 
-Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds. Each platform builds natively on its matching Linux runner, attaches BuildKit SBOM and max-level provenance, and is assembled into a single OCI image index signed with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
+Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds (for example, [`ghcr.io/monk-eee/azuifer:0.1.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)). Each platform builds natively on its matching Linux runner, attaches BuildKit SBOM and max-level provenance, and is assembled into a single OCI image index signed with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
 
-On the first tag push for a personal GitHub account, GHCR creates the new `azuifer` container package as **Private** even when the repository is public and linked via `org.opencontainers.image.source`. Change the package visibility to **Public** once in GitHub package settings; subsequent version tags inherit public visibility.
+When publishing for the first time from a personal GitHub account (or fork), GHCR may create the new container package as **Private** even when the repository is public and linked via `org.opencontainers.image.source`. Confirm the package visibility is **Public** once in GitHub package settings; subsequent version tags inherit public visibility.
 
 Verify a published GHCR image before running it:
 

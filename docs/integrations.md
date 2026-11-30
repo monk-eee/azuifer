@@ -11,7 +11,7 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 | Account key | The public development key works, so `UseDevelopmentStorage=true` works | `serve` needs `AZUIFER_ACCOUNT_KEY` and refuses the public key; the [`azurite` command](#replacing-azurite) accepts it |
 | `--fault-injection`, `--test-clock`, `--oauth basic` | Available | Refused, because they need a loopback bind |
 
-**Release status.** The recipes pin `0.1.0`, the version in [Cargo.toml](../Cargo.toml). The release archives, `SHA256SUMS` and the `ghcr.io/monk-eee/azuifer:0.1.0` image exist only after the tagged [release workflow](releases.md) has run, and a new GHCR package is private until you make it public. Until then, build the image with `docker build -t azuifer:latest .` and use that tag wherever `ghcr.io/monk-eee/azuifer:0.1.0` appears. No `latest` tag is published.
+**Release status.** The recipes pin `0.1.0`, published on [`v0.1.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.1.0) with all six native archives, `SHA256SUMS`, and the public multi-arch image [`ghcr.io/monk-eee/azuifer:0.1.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) (see [Releases](releases.md)). No `latest` tag is published. To test unreleased commits from a local checkout instead, build with `docker build -t azuifer:local .` and substitute `azuifer:local`.
 
 ### The container contract
 
@@ -293,8 +293,8 @@ Add `10001` to `10004` to `forwardPorts` to reach the other services from your h
 
 | Recipe | Evidence |
 | --- | --- |
-| Setup action | The script's download, checksum, extraction, start and readiness logic is unit-tested in `packaging/test_setup_action.py`, including a tampered archive and a forged checksum file. CI also installs and starts the freshly built binary through the same code on Linux, macOS and Windows. Running the action from a workflow needs a published release and has not been exercised end to end. |
-| Container settings | The environment-variable configuration, key requirement and healthcheck were run against a locally built image. |
+| Setup action | The script's download, checksum, extraction, start and readiness logic is unit-tested in `packaging/test_setup_action.py`, including a tampered archive and a forged checksum file. CI also installs and starts the freshly built binary through the same code on Linux, macOS and Windows. Running the action from a workflow against the published `v0.1.0` release has not yet been exercised end to end. |
+| Container settings | The environment-variable configuration, key requirement and healthcheck were run against a locally built image. The published `ghcr.io/monk-eee/azuifer:0.1.0` multi-arch index (`linux/amd64`, `linux/arm64`) and GitHub Sigstore provenance attestation were verified live against GHCR. |
 | Service container, Compose, dev container | Same container settings as above. The YAML has not run on GitHub-hosted runners or in a dev container. |
 | Aspire | The `RunAsEmulator` swap compiles against `Aspire.Hosting.Azure.Storage`, its resolved image reference was inspected, and its arguments were run against the image. The AppHost itself was not started. The plain-container recipe compiles only. |
 | Testcontainers.Azurite | The snippet was run against a locally built image with the Blob, Queue and Table SDKs. |
