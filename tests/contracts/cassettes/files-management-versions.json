@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "management_versions",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "List Shares at 2024-08-04",
+      "version": "2024-08-04",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileOAuthManagementApiRestrictedToSrp"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileOAuthManagementApiRestrictedToSrp",
+        "message": "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "List Shares at 2024-11-04",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "Get Share Properties at 2024-11-04 without the intent",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "Get Share Properties at 2024-11-04 with the intent",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "Get Share Properties at 2024-11-04 with intent bogus",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "other"
+      }
+    }
+  ]
+}

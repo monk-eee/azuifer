@@ -1,0 +1,355 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "range_allocation",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create File of a mebibyte",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range of 8 bytes at 0",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range of 8 bytes at 512",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range of 8 bytes at 10000",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Ranges reports whole sectors and joins touching ones",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-length": {
+          "is": "1048576"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Ranges/Range/Start",
+            "0"
+          ],
+          [
+            "Ranges/Range/End",
+            "1023"
+          ],
+          [
+            "Ranges/Range/Start",
+            "9728"
+          ],
+          [
+            "Ranges/Range/End",
+            "10239"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Ranges in a window",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-length": {
+          "is": "1048576"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Ranges/Range/Start",
+            "100"
+          ],
+          [
+            "Ranges/Range/End",
+            "1023"
+          ],
+          [
+            "Ranges/Range/Start",
+            "9728"
+          ],
+          [
+            "Ranges/Range/End",
+            "10000"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Clear Range over part of two sectors and all of two more",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": "missing",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Ranges after the partial clear",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-length": {
+          "is": "1048576"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Ranges/Range/Start",
+            "0"
+          ],
+          [
+            "Ranges/Range/End",
+            "511"
+          ],
+          [
+            "Ranges/Range/Start",
+            "1536"
+          ],
+          [
+            "Ranges/Range/End",
+            "2047"
+          ],
+          [
+            "Ranges/Range/Start",
+            "9728"
+          ],
+          [
+            "Ranges/Range/End",
+            "10239"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Clear Range of exactly the bytes written",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": "missing",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Ranges after clearing exactly the bytes written",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-length": {
+          "is": "1048576"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Ranges/Range/Start",
+            "0"
+          ],
+          [
+            "Ranges/Range/End",
+            "511"
+          ],
+          [
+            "Ranges/Range/Start",
+            "1536"
+          ],
+          [
+            "Ranges/Range/End",
+            "2047"
+          ],
+          [
+            "Ranges/Range/Start",
+            "9728"
+          ],
+          [
+            "Ranges/Range/End",
+            "10239"
+          ]
+        ]
+      }
+    }
+  ]
+}
