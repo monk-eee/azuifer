@@ -49,9 +49,14 @@ fn remove_tree_keeps_locked_files_until_released() {
     assert!(!queue.exists());
 }
 
-fn serve_once(reply: &'static str) -> String {
+fn listener() -> (TcpListener, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    (listener, url)
+}
+
+/// Answers the next connection on `listener` with `reply`, then stops.
+fn answer(listener: TcpListener, reply: String) {
     std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
             // Read the whole request first: closing with unread data resets the connection.
@@ -66,6 +71,11 @@ fn serve_once(reply: &'static str) -> String {
             let _ = stream.write_all(reply.as_bytes());
         }
     });
+}
+
+fn serve_once(reply: &'static str) -> String {
+    let (listener, url) = listener();
+    answer(listener, reply.to_owned());
     url
 }
 
@@ -165,4 +175,186 @@ fn reset_refuses_while_another_process_holds_a_lock() {
             .contains("held by a running Azuifer process")
     );
     assert!(queue.join("queue.sqlite3").exists());
+}
+
+fn admin_config(port: u16) -> Config {
+    let mut options = Options::default();
+    options.in_memory = Some(true);
+    options.admin_port = Some(port);
+    Config::load(options).unwrap()
+}
+
+fn status_json(admin_url: &str, location: Option<&str>, services: &[&str]) -> String {
+    serde_json::to_string(&Status {
+        version: "0.0.0".into(),
+        uptime_seconds: 1,
+        storage: "persistent".into(),
+        location: location.map(str::to_owned),
+        services: services
+            .iter()
+            .map(|name| crate::admin::ServiceStatus {
+                name: (*name).into(),
+                url: format!("http://127.0.0.1:1/{name}"),
+            })
+            .collect(),
+        admin_url: admin_url.into(),
+        prometheus: false,
+        otlp: false,
+        fault_injection: false,
+        admin_reset: false,
+        compatibility: None,
+        accounts: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn http_reply(code: &str, body: &str) -> String {
+    format!("HTTP/1.0 {code}\r\n\r\n{body}")
+}
+
+fn port_of(url: &str) -> u16 {
+    url.rsplit(':').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn running_instance_needs_a_200_status_that_names_this_admin_address() {
+    assert!(running_instance(&admin_config(0)).is_none());
+
+    let cases = [
+        ("not found", http_reply("404 Not Found", "{}"), false),
+        ("not json", http_reply("200 OK", "nope"), false),
+        ("another instance", String::new(), false),
+        ("this instance", String::new(), true),
+    ];
+    for (label, reply, expected) in cases {
+        let (socket, url) = listener();
+        let port = port_of(&url);
+        let reply = match label {
+            "another instance" => {
+                http_reply("200 OK", &status_json("http://127.0.0.1:1", None, &[]))
+            }
+            "this instance" => http_reply("200 OK", &status_json(&url, Some("/data"), &["blob"])),
+            _ => reply,
+        };
+        answer(socket, reply);
+        let found = running_instance(&admin_config(port));
+        assert_eq!(found.is_some(), expected, "{label}");
+    }
+}
+
+#[test]
+fn http_get_names_an_address_that_cannot_be_resolved() {
+    let error = http_get("http://not a host:80", "/readyz").unwrap_err();
+    assert!(
+        error.to_string().contains("invalid admin address"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn the_nearest_existing_ancestor_falls_back_to_the_working_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let deep = dir.path().join("a").join("b");
+    assert_eq!(nearest_existing(&deep), dir.path());
+    assert_eq!(
+        nearest_existing(Path::new("no-such-dir-azuifer/x")),
+        Path::new(".")
+    );
+}
+
+#[test]
+fn a_mount_point_is_found_by_its_mountinfo_field() {
+    let mountinfo = "36 35 98:0 /mnt1 /data rw,noatime - ext3 /dev/sda1 rw\n\
+                     37 35 98:0 /mnt2 /other/data rw - ext4 /dev/sdb rw\n\
+                     malformed\n";
+    assert!(mounted_in(mountinfo, Path::new("/data")));
+    assert!(mounted_in(mountinfo, Path::new("/other/data")));
+    assert!(!mounted_in(mountinfo, Path::new("/mnt1")));
+    assert!(!mounted_in(mountinfo, Path::new("/dat")));
+    assert!(!mounted_in("", Path::new("/data")));
+}
+
+fn counts(report: &Report) -> (usize, usize, usize) {
+    (report.passed, report.warned, report.failed)
+}
+
+#[test]
+fn free_space_is_judged_by_how_much_is_left() {
+    let path = Path::new("/data");
+    let judge = |free: std::io::Result<u64>| {
+        let mut report = Report::default();
+        space_report(free, path, &mut report);
+        counts(&report)
+    };
+    assert_eq!(judge(Ok(50 * MIB)), (0, 0, 1));
+    assert_eq!(judge(Ok(500 * MIB)), (0, 1, 0));
+    assert_eq!(judge(Ok(5 * GIB)), (1, 0, 0));
+    assert_eq!(judge(Err(std::io::Error::other("no stat"))), (0, 1, 0));
+}
+
+#[test]
+fn only_wal_mode_passes_the_journal_check() {
+    let judge = |journal: rusqlite::Result<String>| {
+        let mut report = Report::default();
+        wal_report(journal, &mut report);
+        counts(&report)
+    };
+    assert_eq!(judge(Ok("wal".into())), (1, 0, 0));
+    assert_eq!(judge(Ok("WAL".into())), (1, 0, 0));
+    assert_eq!(judge(Ok("delete".into())), (0, 0, 1));
+    assert_eq!(judge(Err(rusqlite::Error::InvalidQuery)), (0, 0, 1));
+}
+
+#[test]
+fn a_container_is_warned_about_loopback_binds_and_unmounted_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = |config: &Config, mounted: bool| {
+        let mut report = Report::default();
+        container_report(config, |_| mounted, &mut report);
+        counts(&report)
+    };
+    let persistent = |bind: Option<&str>| {
+        let mut options = Options::default();
+        options.location = Some(dir.path().to_path_buf());
+        options.bind = bind.map(|address| address.parse().unwrap());
+        options.allow_dev_key_on_bind = Some(true);
+        Config::load(options).unwrap()
+    };
+    assert_eq!(judge(&persistent(None), false), (0, 2, 0));
+    assert_eq!(judge(&persistent(None), true), (1, 1, 0));
+    assert_eq!(judge(&persistent(Some("0.0.0.0")), true), (2, 0, 0));
+    assert_eq!(judge(&persistent(Some("0.0.0.0")), false), (1, 1, 0));
+    assert_eq!(judge(&admin_config(0), false), (0, 1, 0));
+}
+
+#[test]
+fn a_held_lock_fails_the_check_unless_the_running_instance_owns_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("queue")).unwrap();
+    let held = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.path().join("queue").join("queue.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let judge = |running: Option<&Status>| {
+        let mut report = Report::default();
+        check_lock(dir.path(), running, &mut report);
+        counts(&report)
+    };
+    let status = |location: Option<&str>, services: &[&str]| -> Status {
+        serde_json::from_str(&status_json("http://127.0.0.1:1", location, services)).unwrap()
+    };
+    let here = dir.path().to_str().unwrap();
+
+    assert_eq!(judge(None), (0, 0, 1));
+    assert_eq!(judge(Some(&status(None, &["queue"]))), (0, 0, 1));
+    assert_eq!(judge(Some(&status(Some(here), &["blob"]))), (0, 0, 1));
+    assert_eq!(
+        judge(Some(&status(Some("/elsewhere"), &["queue"]))),
+        (0, 0, 1)
+    );
+    assert_eq!(judge(Some(&status(Some(here), &["queue"]))), (1, 0, 0));
 }

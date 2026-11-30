@@ -5,6 +5,9 @@ use crate::{
     config::{Config, Options, Service},
 };
 use anyhow::{Context as _, Result, bail, ensure};
+
+mod init;
+pub(crate) use init::{Choices as InitChoices, default_out as default_init_out, init};
 use std::{
     fs::{self, OpenOptions, TryLockError},
     io::{Read as _, Write as _},
@@ -397,6 +400,10 @@ fn check_stores(location: &Path, report: &mut Report) {
 fn check_wal(directory: &Path, report: &mut Report) {
     let journal = rusqlite::Connection::open(directory.join("probe.sqlite3"))
         .and_then(|db| db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0)));
+    wal_report(journal, report);
+}
+
+fn wal_report(journal: rusqlite::Result<String>, report: &mut Report) {
     match journal {
         Ok(mode) if mode.eq_ignore_ascii_case("wal") => {
             report.add(Outcome::Pass, "SQLite WAL", "supported on this file system");
@@ -460,7 +467,11 @@ fn check_lock(location: &Path, running: Option<&Status>, report: &mut Report) {
 }
 
 fn check_space(path: &Path, report: &mut Report) {
-    match fs4::available_space(path) {
+    space_report(fs4::available_space(path), path, report);
+}
+
+fn space_report(free: std::io::Result<u64>, path: &Path, report: &mut Report) {
+    match free {
         Ok(free) if free < 100 * MIB => report.add(
             Outcome::Fail,
             "Free disk",
@@ -514,20 +525,24 @@ fn is_mount_point(path: &Path) -> bool {
     let Ok(path) = path.canonicalize() else {
         return false;
     };
-    fs::read_to_string("/proc/self/mountinfo")
-        .map(|mounts| {
-            mounts
-                .lines()
-                .filter_map(|line| line.split_whitespace().nth(4))
-                .any(|mount| Path::new(mount) == path)
-        })
-        .unwrap_or(false)
+    fs::read_to_string("/proc/self/mountinfo").is_ok_and(|mounts| mounted_in(&mounts, &path))
+}
+
+/// Whether `path` is a mount point listed in `/proc/self/mountinfo` text.
+fn mounted_in(mountinfo: &str, path: &Path) -> bool {
+    mountinfo
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(4))
+        .any(|mount| Path::new(mount) == path)
 }
 
 fn check_container(config: &Config, report: &mut Report) {
-    if !in_container() {
-        return;
+    if in_container() {
+        container_report(config, is_mount_point, report);
     }
+}
+
+fn container_report(config: &Config, mounted: impl Fn(&Path) -> bool, report: &mut Report) {
     if config.admin.ip().is_loopback() {
         report.add(
             Outcome::Warn,
@@ -542,7 +557,7 @@ fn check_container(config: &Config, report: &mut Report) {
         );
     }
     match &config.location {
-        Some(location) if !is_mount_point(location) => report.add(
+        Some(location) if !mounted(location) => report.add(
             Outcome::Warn,
             "Container storage",
             format!(
