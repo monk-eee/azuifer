@@ -43,6 +43,7 @@ pub(super) async fn execute(
             if write.range.end - write.range.start > MAX_WRITE_BYTES {
                 return Err(Error::TooLarge);
             }
+            let declared = request.checksum;
             let (source, _) =
                 read_source(app, ctx, request)
                     .await
@@ -50,7 +51,7 @@ pub(super) async fn execute(
                         Error::InvalidRange(_) => Error::CopySourceRange,
                         other => other,
                     })?;
-            let checksum = ("content-md5", source.upload.checksums.md5_text());
+            let checksum = source.upload.checksums.source_response(declared);
             let written = store.put_page(key, write, Some(source.upload)).await?;
             page_written(written, Some(checksum))
         }
@@ -64,11 +65,12 @@ pub(super) async fn execute(
             appended(store.append_block(key, write, upload).await?, checksum)
         }
         PageOperation::AppendBlockFromUrl(key, write, request) => {
+            let declared = request.checksum;
             let (source, _) = read_source(app, ctx, request).await?;
             if source.upload.len() == 0 || source.upload.len() > MAX_APPEND_BLOCK_BYTES {
                 return Err(Error::InvalidHeader);
             }
-            let checksum = ("content-md5", source.upload.checksums.md5_text());
+            let checksum = source.upload.checksums.source_response(declared);
             appended(
                 store.append_block(key, write, source.upload).await?,
                 checksum,
@@ -118,7 +120,7 @@ pub(super) async fn copy_ranges(
 fn encrypted(mut response: Response) -> Result<Response> {
     response.headers_mut().insert(
         "x-ms-request-server-encrypted",
-        HeaderValue::from_static("false"),
+        HeaderValue::from_static("true"),
     );
     Ok(response)
 }

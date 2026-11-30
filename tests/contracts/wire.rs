@@ -22,10 +22,11 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, path::Path};
 use uuid::Uuid;
 
+mod blob;
 mod journeys;
 mod probe;
 
-use probe::BASELINE;
+use probe::{BASELINE, Store};
 
 /// Response headers whose exact value may be kept: fixed enumerations and numbers.
 const EXACT: &[&str] = &[
@@ -33,6 +34,9 @@ const EXACT: &[&str] = &[
     "content-length",
     "content-type",
     "x-ms-content-length",
+    "x-ms-blob-committed-block-count",
+    "x-ms-blob-sealed",
+    "x-ms-blob-type",
     "x-ms-copy-status",
     "x-ms-file-attributes",
     "x-ms-lease-duration",
@@ -58,6 +62,10 @@ const LEAVES: &[&str] = &[
     "Prefix",
     "Start",
     "End",
+    "Key",
+    "Value",
+    "TagValue",
+    "Where",
 ];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -69,14 +77,40 @@ pub(super) enum Case {
     Listing,
     Intent,
     ManagementApis,
+    BlobSealedCopy,
+    BlobTags,
+    BlobSourceChecksums,
+    BlobQuerySql,
 }
 
 /// Why Azuifer lets Bearer manage the service and shares at the baseline version.
 const MANAGEMENT: &str = "Azure refuses Bearer service and share management before 2024-11-04 (409 FileOAuthManagementApiRestrictedToSrp); Azuifer serves only the 2023-11-03 baseline, where it could not otherwise create shares with Bearer";
 
+/// Why Azuifer refuses `x-ms-seal-blob` on a page blob.
+const PAGE_SEAL: &str = "Azure accepts x-ms-seal-blob: true when copying a page blob and reports the copy as sealed; Azuifer follows Learn, which limits the header to append blobs, and answers 400";
+
+/// What Azure adds to a source checksum mismatch that Azuifer leaves out.
+const HASH_EXTRAS: &str = "Azure names the user and server hashes in ServerCalculatedMd5/UserSpecifiedMd5 (or ...Crc) on Put Blob and Put Block From URL, and in no element on Put Page and Append Block From URL; Azuifer adds none";
+
+/// Why Azuifer accepts SQL that Azure rejects with a syntax error.
+const ACCEPTS_MORE: &str = "Azure answers 400 ErrorProcessingQueryExpression (Syntax error in query); Azuifer's ADR-0056 extension accepts the syntax";
+
 impl Case {
     pub(super) fn service(self) -> Service {
-        Service::File
+        match self {
+            Self::BlobSealedCopy
+            | Self::BlobTags
+            | Self::BlobSourceChecksums
+            | Self::BlobQuerySql => Service::Blob,
+            _ => Service::File,
+        }
+    }
+
+    fn store(self) -> Store {
+        match self.service() {
+            Service::Blob => Store::Container,
+            _ => Store::Share,
+        }
     }
 
     /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -96,6 +130,40 @@ impl Case {
                     MANAGEMENT,
                 ),
             ],
+            Self::BlobSealedCopy => &[
+                ("Copy Blob of a page blob with seal true", PAGE_SEAL),
+                ("Get Blob Properties of the page copy", PAGE_SEAL),
+            ],
+            Self::BlobSourceChecksums => &[
+                ("Put Blob From URL with a wrong source MD5", HASH_EXTRAS),
+                ("Put Block From URL with a wrong source CRC64", HASH_EXTRAS),
+            ],
+            Self::BlobQuerySql => &[
+                ("Query with IS NULL", ACCEPTS_MORE),
+                ("Query with a CASE expression", ACCEPTS_MORE),
+                ("Query with a table alias", ACCEPTS_MORE),
+                ("Query with SUBSTRING FROM and FOR", ACCEPTS_MORE),
+                (
+                    "Query with TRIM, SUBSTRING and LIKE with ESCAPE",
+                    "Azure's SUBSTRING(str, start, length) counts from 0, as Learn's SUBSTRING('123456789', 1, 5) = '23456' shows; Azuifer counts from 1",
+                ),
+                (
+                    "Query with timestamp functions",
+                    "Azure accepts a bare date part such as day in DATE_ADD and DATE_DIFF; Azuifer returns null for it",
+                ),
+                (
+                    "Query with a malformed ESCAPE",
+                    "Azure refuses the request with 400 ErrorProcessingQueryExpression; Azuifer answers 200 with error records",
+                ),
+                (
+                    "Query with a TO_TIMESTAMP that is not a timestamp",
+                    "Azure sends one fatal ClientError record that names the value; Azuifer sends a non-fatal InvalidTypeConversion per row",
+                ),
+                (
+                    "Query projecting a field some rows lack",
+                    "Azure leaves the key out of a row whose field is missing; Azuifer writes null",
+                ),
+            ],
             _ => &[],
         }
     }
@@ -108,6 +176,10 @@ impl Case {
             Self::Listing => "files-list-directories-and-files",
             Self::Intent => "files-request-intent",
             Self::ManagementApis => "files-management-apis-need-srp",
+            Self::BlobSealedCopy => "blob-copy-seal-blob",
+            Self::BlobTags => "blob-tags-and-find",
+            Self::BlobSourceChecksums => "blob-from-url-source-checksums",
+            Self::BlobQuerySql => "blob-query-sql-extensions",
         }
     }
 }
@@ -131,6 +203,13 @@ enum Body {
     },
     Leaves {
         leaves: Vec<(String, String)>,
+    },
+    /// Query Blob Contents over synthetic data: the result text, the bytes scanned, and every
+    /// error record as (fatal, name, description, position).
+    Query {
+        data: String,
+        scanned: Option<u64>,
+        errors: Vec<(bool, String, String, u64)>,
     },
     Error {
         code: String,
@@ -216,12 +295,16 @@ pub(super) struct Cassette {
 
 impl Cassette {
     pub(super) fn validate(&self) -> Result<()> {
+        self.shape(|_| false)
+    }
+
+    fn shape(&self, skip: impl Fn(&str) -> bool) -> Result<()> {
         ensure!(
             self.schema_version == 1,
             "unsupported FileREST cassette schema"
         );
         ensure!(!self.exchanges.is_empty(), "empty FileREST cassette");
-        for exchange in &self.exchanges {
+        for exchange in self.exchanges.iter().filter(|e| !skip(&e.step)) {
             exchange.validate()?;
         }
         Ok(())
@@ -229,7 +312,9 @@ impl Cassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        actual.validate()?;
+        // A step that is a documented gap may fail Azure's shape (its error need not carry the
+        // request ID); the comparison below still demands that it differ from the recording.
+        actual.shape(|step| self.case.gaps().iter().any(|(gap, _)| *gap == step))?;
         ensure!(
             self.case == actual.case
                 && self.schema_version == actual.schema_version
@@ -301,6 +386,8 @@ pub(super) enum Expect<'a> {
     Empty,
     Bytes(&'a [u8]),
     Leaves,
+    /// An Avro-framed Query Blob Contents result.
+    Query,
     /// A body that names resources outside the test: only its status matters.
     Opaque,
 }
@@ -319,6 +406,7 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
         Expect::Leaves => Body::Leaves {
             leaves: leaves(&reply.bytes).context("unreadable XML listing")?,
         },
+        Expect::Query => blob::query_body(&reply.bytes)?,
         Expect::Opaque => Body::Other,
     })
 }
@@ -477,7 +565,7 @@ pub(super) fn observe(
     source: Source,
     case: Case,
 ) -> Result<Cassette> {
-    probe::with_share(client, endpoint, bearer, source, |share| {
+    probe::with_share(client, endpoint, bearer, source, case.store(), |share| {
         let mut probe = probe::Probe::new(client, endpoint, bearer, share);
         match case {
             Case::Directories => probe.directories()?,
@@ -486,6 +574,10 @@ pub(super) fn observe(
             Case::Listing => probe.listing()?,
             Case::Intent => probe.intent()?,
             Case::ManagementApis => probe.management()?,
+            Case::BlobSealedCopy => probe.sealed_copy()?,
+            Case::BlobTags => probe.tags()?,
+            Case::BlobSourceChecksums => probe.source_checksums()?,
+            Case::BlobQuerySql => probe.query_sql()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -498,7 +590,7 @@ pub(super) fn observe(
 }
 
 pub(super) fn local(case: Case) -> Result<Cassette> {
-    with_local_service(Service::File, |client, endpoint, bearer| {
+    with_local_service(case.service(), |client, endpoint, bearer| {
         observe(client, endpoint, bearer, Source::Synthetic, case)
     })
 }
@@ -554,6 +646,26 @@ fn replay_files_management_apis() -> Result<()> {
 }
 
 #[test]
+fn replay_blob_sealed_copy() -> Result<()> {
+    reviewed(Case::BlobSealedCopy)?.compare(&local(Case::BlobSealedCopy)?)
+}
+
+#[test]
+fn replay_blob_source_checksums() -> Result<()> {
+    reviewed(Case::BlobSourceChecksums)?.compare(&local(Case::BlobSourceChecksums)?)
+}
+
+#[test]
+fn replay_blob_query_sql() -> Result<()> {
+    reviewed(Case::BlobQuerySql)?.compare(&local(Case::BlobQuerySql)?)
+}
+
+#[test]
+fn replay_blob_tags() -> Result<()> {
+    reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
+}
+
+#[test]
 #[ignore = "writes Azuifer's observation of each case to dist/azuifer-contracts for review"]
 fn dump_local_files_observations() -> Result<()> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/azuifer-contracts");
@@ -565,6 +677,10 @@ fn dump_local_files_observations() -> Result<()> {
         Case::Listing,
         Case::Intent,
         Case::ManagementApis,
+        Case::BlobSealedCopy,
+        Case::BlobTags,
+        Case::BlobSourceChecksums,
+        Case::BlobQuerySql,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

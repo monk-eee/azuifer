@@ -1,0 +1,378 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_tags",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Blob Tags",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob Tags",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Tags/TagSet/Tag/Key",
+            "purpose"
+          ],
+          [
+            "Tags/TagSet/Tag/Value",
+            "contract"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Blobs including tags",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "tagged-a"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "tagged-a"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Creation-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Type",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Encoding",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Language",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-CRC64",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-MD5",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Cache-Control",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Disposition",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/BlobType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTier",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTierInferred",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ServerEncrypted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/TagCount",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Tags/TagSet/Tag/Key",
+            "purpose"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Tags/TagSet/Tag/Value",
+            "contract"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/OrMetadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Find Blobs by Tags with a page size of one",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Where",
+            "purpose"
+          ],
+          [
+            "EnumerationResults/Where",
+            "="
+          ],
+          [
+            "EnumerationResults/Where",
+            "contract"
+          ],
+          [
+            "EnumerationResults/MaxResults",
+            "1"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "tagged-a"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/ContainerName",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Tags/TagSet/Tag/Key",
+            "purpose"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Tags/TagSet/Tag/Value",
+            "contract"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Find Blobs by Tags that matches nothing",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Where",
+            "purpose"
+          ],
+          [
+            "EnumerationResults/Where",
+            "="
+          ],
+          [
+            "EnumerationResults/Where",
+            "nothing-has-this"
+          ],
+          [
+            "EnumerationResults/Blobs",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Blob Tags with a stale tag condition",
+      "version": "2023-11-03",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ConditionNotMet"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ConditionNotMet",
+        "message": "The condition specified using HTTP conditional header(s) is not met.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Blob Tags is unchanged",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Tags/TagSet/Tag/Key",
+            "purpose"
+          ],
+          [
+            "Tags/TagSet/Tag/Value",
+            "contract"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Find Blobs by Tags resumes at the marker",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Marker",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Where",
+            "purpose"
+          ],
+          [
+            "EnumerationResults/Where",
+            "="
+          ],
+          [
+            "EnumerationResults/Where",
+            "contract"
+          ],
+          [
+            "EnumerationResults/MaxResults",
+            "1"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "tagged-b"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/ContainerName",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Tags/TagSet/Tag/Key",
+            "purpose"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Tags/TagSet/Tag/Value",
+            "contract"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    }
+  ]
+}

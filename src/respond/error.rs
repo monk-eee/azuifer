@@ -82,12 +82,12 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
         Error::Md5Mismatch => (
             S::BAD_REQUEST,
             "Md5Mismatch",
-            "The body checksum does not match Content-MD5.",
+            "The MD5 value specified in the request did not match with the MD5 value calculated by the server.",
         ),
         Error::Crc64Mismatch => (
             S::BAD_REQUEST,
             "Crc64Mismatch",
-            "The body checksum does not match x-ms-content-crc64.",
+            "The CRC64 value specified in the request did not match with the CRC64 value calculated by the server.",
         ),
         Error::InvalidBlockId => (
             S::BAD_REQUEST,
@@ -177,6 +177,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             S::BAD_REQUEST,
             "BothCrc64AndMd5RangeHeaderPresent",
             "Both x-ms-range-get-content-crc64 header and x-ms-range-get-content-md5 header are present.",
+        ),
+        Error::ConflictingSourceChecksums => (
+            S::BAD_REQUEST,
+            "BothSourceCrc64AndMd5HeaderPresent",
+            "Both x-ms-source-content-crc64 header and x-ms-source-content-md5 header are present.",
         ),
         Error::QuotaExceeded => (
             S::INSUFFICIENT_STORAGE,
@@ -464,6 +469,9 @@ pub(crate) fn request_error_response(
             | Error::BlockIdWidthMismatch
             | Error::InvalidRange(_)
             | Error::ConflictingRangeChecksums
+            | Error::ConflictingSourceChecksums
+            | Error::Md5Mismatch
+            | Error::Crc64Mismatch
             | Error::LeaseIdMissing
             | Error::LeaseIdMissingBlob
             | Error::LeaseMismatchBlob

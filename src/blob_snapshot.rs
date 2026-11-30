@@ -179,6 +179,7 @@ fn list_response(mut xml: Xml, listing: ExtendedListing, include: &[Include]) ->
                     blob_tags::write_tag_set(&mut xml, &blob.tags);
                     xml.close("Tags");
                 }
+                xml.element("OrMetadata", "");
                 if blob.has_versions_only {
                     xml.element("HasVersionsOnly", "true");
                 }

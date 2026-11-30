@@ -12,7 +12,7 @@ use std::{fs::File, path::Path};
 use uuid::Uuid;
 
 #[path = "../support/query_avro.rs"]
-mod avro;
+pub(super) mod avro;
 
 pub(super) const CASE: &str = "blob-query-avro";
 const CSV: &[u8] = b"ann,31\nbob,25\ncy,40\n";

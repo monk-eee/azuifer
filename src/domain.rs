@@ -34,6 +34,7 @@ pub(crate) enum Error {
     Md5Mismatch,
     Crc64Mismatch,
     ConflictingRangeChecksums,
+    ConflictingSourceChecksums,
     InvalidBlockId,
     BlockIdWidthMismatch,
     InvalidBlockList,
@@ -354,10 +355,13 @@ impl ByteRange {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PageRequest {
     pub(crate) prefix: String,
     pub(crate) after: String,
     pub(crate) limit: u32,
+    /// The request named `maxresults`, which Azure then echoes back.
+    pub(crate) limit_given: bool,
 }
 
 impl PageRequest {
@@ -379,6 +383,7 @@ impl PageRequest {
         if !xml_safe(&after) || after.chars().count() > 1026 {
             return Err(Error::InvalidQuery);
         }
+        let limit_given = limit.is_some();
         let limit = limit
             .map_or(Ok(5000), |value| value.parse::<u32>())
             .map_err(|_| Error::InvalidQuery)?;
@@ -389,6 +394,7 @@ impl PageRequest {
             prefix: prefix.to_owned(),
             after,
             limit: limit.min(5000),
+            limit_given,
         })
     }
 

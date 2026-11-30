@@ -49,3 +49,17 @@ Unreserved contextual keywords (`missing`, `leading`, `trailing`, `both`, `for`,
 - HTTP tests in `tests/blob_versions_http/query_sql.rs` verify end-to-end Avro output over CSV and JSON, including `--test-clock` advancement for deterministic `UTCNOW()`.
 - The Python SDK check in `tests/blob3_sdk.py` runs `query_blob` with `CASE`, `TRIM`, `IS MISSING`, and `TO_TIMESTAMP` / `EXTRACT` against the built binary.
 - Live Azure verification is tracked in pending row `B-57` of `docs/compatibility/azure-recording-plan.md`.
+
+## Live findings (row B-57)
+
+A live recording of Query Blob Contents over JSON against Azure Storage (`tests/contracts/cassettes/blob-query-sql-extensions.json`, 11 exchanges) settled some of the questions above and showed that part of this decision goes beyond Azure:
+
+- **Azure refuses several constructs this ADR added**, with `400 ErrorProcessingQueryExpression` and the message `Syntax error in query: ...`: `IS NULL` and `IS NOT NULL` (only `IS [NOT] MISSING` is accepted), both `CASE` forms, table aliases such as `FROM BlobStorage s` with `s.field`, and `SUBSTRING(str FROM start FOR len)`. Learn's reference lists none of them; it calls `IS MISSING` "the only non-standard" operator. The decision statement that only constructs documented in the Learn reference are added does not hold for these. Azuifer still accepts them, so a query that runs on Azuifer can fail on Azure; the cassette keeps those steps as gaps that must still differ.
+- **`SUBSTRING(str, start, length)` counts from 0** on Azure, as Learn's `SUBSTRING('123456789', 1, 5)` = `23456` shows. Azuifer counts from 1.
+- **A missing JSON field is omitted** from the projected row (`{}`), and an explicit `null` is written as `null`. Azuifer writes `null` for both.
+- **A bare date part is accepted**: `DATE_ADD(day, 1, ts)` and `DATE_DIFF(day, a, b)` work; Azuifer returns `null` for them. Azure answers `DATE_DIFF(day, ...)` with whole days and writes timestamps as `+00:00` rather than `Z`.
+- **A malformed `ESCAPE`** is a `400 ErrorProcessingQueryExpression` with `An invalid escape character was specified in the LIKE predicate.`, not Avro error records.
+- **A `TO_TIMESTAMP` that is not a timestamp** sends one fatal `ClientError` record, `String can't be converted to TimeStamp: <value>`, and no data.
+- `TRIM(BOTH ... FROM ...)`, `TRIM(LEADING ...)`, `LIKE ... ESCAPE`, `CAST ... AS TIMESTAMP`, `EXTRACT` with `TIMEZONE_HOUR` and `TIMEZONE_MINUTE`, `TO_STRING`, `UTCNOW`, `COALESCE` and `NULLIF` (the last two probed, not recorded) are accepted. Azuifer matches Azure on the `IS MISSING` and `UTCNOW` steps and on the `TRIM` result.
+
+Nothing here has changed Azuifer's behavior yet. Rejecting the four syntax extensions, counting `SUBSTRING` from 0, omitting missing keys, accepting bare date parts and answering the malformed `ESCAPE` and `TO_TIMESTAMP` cases as Azure does is follow-up work; each gap in the cassette closes when its fix lands. Still unverified: `DATE_DIFF` for `year` and `month`, `TO_STRING` month names, and CSV input.

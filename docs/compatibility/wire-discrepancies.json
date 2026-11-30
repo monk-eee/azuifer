@@ -1593,6 +1593,154 @@
         }
       ],
       "status": "open_gap"
+    },
+    {
+      "id": "WD-062",
+      "service": "blob",
+      "operation": "Query Blob Contents (SQL syntax)",
+      "category": "live_vs_docs",
+      "summary": "Azure refuses IS NULL, CASE, table aliases and SUBSTRING ... FROM ... FOR with a syntax error; Learn's reference lists none of them.",
+      "expected_by_docs_or_sdk": "The query acceleration SQL reference lists the supported operators and functions, calls IS MISSING the only non-standard operator, and shows SUBSTRING with comma arguments. It does not list CASE, IS NULL, table aliases or SUBSTRING FROM and FOR.",
+      "observed_behavior": "Each of the four answered 400 ErrorProcessingQueryExpression with the message Syntax error in query. IS MISSING, TRIM(BOTH ... FROM ...), LIKE ... ESCAPE, the date functions and UTCNOW were accepted. Azuifer's ADR-0056 extensions accept all four refused forms, so the replay test keeps those steps as gaps that must still differ.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/blobs/query-acceleration-sql-reference",
+          "detail": "IS MISSING is the only non-standard operator; the function tables list neither CASE nor IS NULL."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20with%20IS%20NULL",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; ErrorProcessingQueryExpression."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20with%20a%20CASE%20expression",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; ErrorProcessingQueryExpression."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20with%20a%20table%20alias",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; ErrorProcessingQueryExpression."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20with%20SUBSTRING%20FROM%20and%20FOR",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; ErrorProcessingQueryExpression."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-063",
+      "service": "blob",
+      "operation": "Query Blob Contents (runtime behavior)",
+      "category": "undocumented_live",
+      "summary": "Azure omits a missing JSON key from the row, refuses a malformed LIKE ESCAPE with 400, and reports a bad TO_TIMESTAMP as one fatal ClientError record.",
+      "expected_by_docs_or_sdk": "Learn says IS MISSING is true for a field absent from a record and that TO_TIMESTAMP supports only ISO 8601 formats. It does not describe how a missing field is projected, how a malformed ESCAPE is reported, or the error record for a bad timestamp.",
+      "observed_behavior": "Projecting tag gave {\"tag\":null}, {} and {\"tag\":\"x\"}. ESCAPE 'ab' gave 400 ErrorProcessingQueryExpression (An invalid escape character was specified in the LIKE predicate.). TO_TIMESTAMP('not a date') gave status 200 and one fatal ClientError record naming the value. SUBSTRING(str, 1, 2) counted from 0, as Learn's SUBSTRING('123456789', 1, 5) = '23456' shows. Azuifer writes null for the missing key, answers the ESCAPE with 200 and error records, sends per-row InvalidTypeConversion, and counts from 1; each is a recorded gap.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/blobs/query-acceleration-sql-reference",
+          "detail": "IS MISSING and TO_TIMESTAMP descriptions; SUBSTRING example."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20projecting%20a%20field%20some%20rows%20lack",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; one row is {}."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20with%20a%20malformed%20ESCAPE",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; ErrorProcessingQueryExpression."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-query-sql-extensions.json#Query%20with%20a%20TO_TIMESTAMP%20that%20is%20not%20a%20timestamp",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; one fatal ClientError record."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-064",
+      "service": "blob",
+      "operation": "Copy Blob (x-ms-seal-blob on a page blob)",
+      "category": "live_vs_docs",
+      "summary": "Azure accepts x-ms-seal-blob: true when copying a page blob and reports the copy as sealed.",
+      "expected_by_docs_or_sdk": "Learn says x-ms-seal-blob is valid for append blobs only.",
+      "observed_behavior": "The copy answered 202 and Get Blob Properties of the destination reported x-ms-blob-type PageBlob and x-ms-blob-sealed true. Azuifer follows Learn and answers 400 InvalidHeaderValue; the replay keeps both steps as gaps that must still differ.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/copy-blob",
+          "detail": "x-ms-seal-blob is valid for append blobs only."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-copy-seal-blob.json#Copy%20Blob%20of%20a%20page%20blob%20with%20seal%20true",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=202."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-copy-seal-blob.json#Get%20Blob%20Properties%20of%20the%20page%20copy",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; x-ms-blob-sealed=true."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-065",
+      "service": "blob",
+      "operation": "Put Page From URL (both source hash headers)",
+      "category": "undocumented_live",
+      "summary": "Sending x-ms-source-content-md5 and x-ms-source-content-crc64 together gives the error code BothSourceCrc64AndMd5HeaderPresent.",
+      "expected_by_docs_or_sdk": "Learn says the request fails with 400 Bad Request when both headers are present, and names no error code.",
+      "observed_behavior": "Status 400 with code BothSourceCrc64AndMd5HeaderPresent and the message Both x-ms-source-content-crc64 header and x-ms-source-content-md5 header are present. Azuifer now answers the same.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-page-from-url",
+          "detail": "If both x-ms-source-content-md5 and x-ms-source-content-crc64 are present, the request fails with 400."
+        },
+        {
+          "kind": "live",
+          "reference": "d35253f7388f55fc733d87e14ccc92b1df35deb2:tests/contracts/cassettes/blob-from-url-source-checksums.json#Put%20Page%20From%20URL%20with%20both%20source%20hash%20headers",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; BothSourceCrc64AndMd5HeaderPresent."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

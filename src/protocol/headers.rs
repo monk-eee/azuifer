@@ -97,7 +97,12 @@ pub(crate) fn upload_options(headers: &HeaderMap, limit: u64) -> Result<UploadOp
     if length > limit {
         return Err(Error::TooLarge);
     }
-    let checksum = declared_checksum(headers, "content-md5", "x-ms-content-crc64")?;
+    let checksum = declared_checksum(
+        headers,
+        "content-md5",
+        "x-ms-content-crc64",
+        Error::InvalidHeader,
+    )?;
     Ok(UploadOptions {
         length: ContentLength(length),
         checksum,
@@ -105,11 +110,16 @@ pub(crate) fn upload_options(headers: &HeaderMap, limit: u64) -> Result<UploadOp
 }
 
 /// The MD5 or CRC64 a request declares in the named headers; naming both is invalid.
-fn declared_checksum(headers: &HeaderMap, md5: &str, crc64: &str) -> Result<Option<Checksum>> {
+fn declared_checksum(
+    headers: &HeaderMap,
+    md5: &str,
+    crc64: &str,
+    both: Error,
+) -> Result<Option<Checksum>> {
     let md5 = decode_hash(header(headers, md5)?)?;
     let crc64 = decode_hash(header(headers, crc64)?)?;
     match (md5, crc64) {
-        (Some(_), Some(_)) => Err(Error::InvalidHeader),
+        (Some(_), Some(_)) => Err(both),
         (Some(md5), None) => Ok(Some(Checksum::Md5(md5))),
         (None, Some(crc64)) => Ok(Some(Checksum::Crc64(u64::from_le_bytes(crc64)))),
         (None, None) => Ok(None),
@@ -122,6 +132,7 @@ pub(super) fn source_checksum(headers: &HeaderMap) -> Result<Option<Checksum>> {
         headers,
         "x-ms-source-content-md5",
         "x-ms-source-content-crc64",
+        Error::ConflictingSourceChecksums,
     )
 }
 

@@ -24,6 +24,13 @@ pub(super) struct Call {
     account: bool,
 }
 
+/// Which kind of test resource a journey runs inside.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Store {
+    Share,
+    Container,
+}
+
 impl Call {
     pub(super) fn new(method: Method, path: &str) -> Self {
         Self {
@@ -34,6 +41,14 @@ impl Call {
             headers: Vec::new(),
             body: Vec::new(),
             account: false,
+        }
+    }
+
+    /// A Blob request: no Files intent header.
+    pub(super) fn blob(method: Method, path: &str) -> Self {
+        Self {
+            intent: None,
+            ..Self::new(method, path)
         }
     }
 
@@ -132,6 +147,11 @@ impl<'a> Probe<'a> {
         Ok(reply)
     }
 
+    /// Sends `call` without recording it.
+    pub(super) fn fetch(&self, call: Call) -> Result<Reply> {
+        Reply::receive(self.build(&call)?)
+    }
+
     /// Sends `call` as unrecorded setup that must succeed.
     pub(super) fn setup(&self, call: Call, status: u16, phase: &'static str) -> Result<()> {
         let reply = Reply::receive(self.build(&call)?)?;
@@ -144,24 +164,31 @@ impl<'a> Probe<'a> {
     }
 }
 
-fn setup_share(
+fn setup_store(
     client: &Client,
     endpoint: &Url,
     bearer: &str,
+    store: Store,
     method: Method,
     name: &str,
     status: u16,
 ) -> Result<()> {
-    let url = endpoint.join(&format!("{name}?restype=share"))?;
-    let reply = Reply::receive(
-        client
-            .request(method.clone(), url)
-            .header("x-ms-version", MANAGEMENT)
-            .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
-            .header("x-ms-file-request-intent", "backup")
-            .bearer_auth(bearer)
-            .body(Vec::new()),
-    )?;
+    let kind = if store == Store::Share {
+        "share"
+    } else {
+        "container"
+    };
+    let url = endpoint.join(&format!("{name}?restype={kind}"))?;
+    let mut request = client
+        .request(method.clone(), url)
+        .header("x-ms-version", MANAGEMENT)
+        .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
+        .bearer_auth(bearer)
+        .body(Vec::new());
+    if store == Store::Share {
+        request = request.header("x-ms-file-request-intent", "backup");
+    }
+    let reply = Reply::receive(request)?;
     ensure!(
         reply.status == status,
         "{method} test share: HTTP {}, expected {status}",
@@ -178,20 +205,25 @@ pub(super) fn with_share<T>(
     endpoint: &Url,
     bearer: &str,
     source: Source,
+    store: Store,
     observe: impl FnOnce(&str) -> Result<T>,
 ) -> Result<T> {
     let name = format!(
         "azuifer-contract-{}",
         &Uuid::new_v4().simple().to_string()[..20]
     );
-    match source {
-        Source::Azure => live::share_rm("create", &name)?,
-        Source::Synthetic => setup_share(client, endpoint, bearer, Method::PUT, &name, 201)?,
+    // Azure refuses Bearer share management here; a container is an ordinary data-plane call.
+    let through_arm = source == Source::Azure && store == Store::Share;
+    if through_arm {
+        live::share_rm("create", &name)?;
+    } else {
+        setup_store(client, endpoint, bearer, store, Method::PUT, &name, 201)?;
     }
     let outcome = observe(&name);
-    let cleanup = match source {
-        Source::Azure => live::share_rm("delete", &name),
-        Source::Synthetic => setup_share(client, endpoint, bearer, Method::DELETE, &name, 202),
+    let cleanup = if through_arm {
+        live::share_rm("delete", &name)
+    } else {
+        setup_store(client, endpoint, bearer, store, Method::DELETE, &name, 202)
     };
     finish_cleanup(outcome, cleanup)
 }

@@ -62,6 +62,14 @@ impl Checksums {
         STANDARD.encode(self.crc64.to_le_bytes())
     }
 
+    /// A From-URL write answers with the hash kind its source check declared, MD5 otherwise.
+    pub(crate) fn source_response(&self, declared: Option<Checksum>) -> (&'static str, String) {
+        match declared {
+            Some(Checksum::Crc64(_)) => ("x-ms-content-crc64", self.crc64_text()),
+            _ => ("content-md5", self.md5_text()),
+        }
+    }
+
     pub(crate) fn response(&self, requested: Option<Checksum>) -> (&'static str, String) {
         if matches!(requested, Some(Checksum::Md5(_))) {
             ("content-md5", self.md5_text())
