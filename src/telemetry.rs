@@ -71,7 +71,13 @@ pub(crate) struct TelemetryOptions {
     log_format: Option<LogFormat>,
     /// Append logs to this file instead of writing them to standard error.
     #[arg(long, env = "AZUIFER_LOG_FILE", global = true)]
-    log_file: Option<PathBuf>,
+    pub(crate) log_file: Option<PathBuf>,
+    /// Suppress INFO access logs (used by `azuifer azurite --silent`).
+    #[arg(skip)]
+    pub(crate) silent: bool,
+    /// Enable DEBUG logging (used by `azuifer azurite --debug`).
+    #[arg(skip)]
+    pub(crate) debug: bool,
 }
 
 /// The same settings as TOML keys.
@@ -94,6 +100,8 @@ pub(crate) struct Settings {
     pub(crate) prometheus: bool,
     log_format: LogFormat,
     log_file: Option<PathBuf>,
+    silent: bool,
+    debug: bool,
 }
 
 impl Settings {
@@ -120,7 +128,19 @@ impl Settings {
             prometheus: options.prometheus.or(file.prometheus).unwrap_or(false),
             log_format: options.log_format.or(file.log_format).unwrap_or_default(),
             log_file: options.log_file.or(file.log_file),
+            silent: options.silent,
+            debug: options.debug,
         })
+    }
+
+    pub(crate) fn level_filter(&self) -> LevelFilter {
+        if self.debug {
+            LevelFilter::DEBUG
+        } else if self.silent {
+            LevelFilter::WARN
+        } else {
+            LevelFilter::INFO
+        }
     }
 }
 
@@ -233,7 +253,7 @@ impl Telemetry {
         tracing_subscriber::registry()
             .with(log_layer(settings)?)
             .with(otel_layer)
-            .with(LevelFilter::INFO)
+            .with(settings.level_filter())
             .try_init()
             .context("could not initialize diagnostics")?;
         Ok(Self {

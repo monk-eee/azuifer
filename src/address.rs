@@ -75,18 +75,31 @@ pub(crate) struct Resolved<'a> {
 
 /// Resolves host-style (`{account}[-secondary].{service}.{domain}`) or
 /// path-style (`/{account}[-secondary]/...`) addressing for `service`.
+#[cfg(test)]
 pub(crate) fn resolve_endpoint<'a>(service: &str, parts: &'a Parts) -> Resolved<'a> {
-    let host = request_host(parts);
-    if let Some(label) = host_label(service, host) {
-        let (name, secondary) = label
-            .strip_suffix(SECONDARY)
-            .map_or((label.as_str(), false), |primary| (primary, true));
-        if let Ok(account) = AccountName::parse(name) {
-            return Resolved {
-                path: logical_path(Some(&account), parts.uri.path()),
-                host,
-                secondary,
-            };
+    resolve_endpoint_with_host(service, parts, true)
+}
+
+/// Like [`resolve_endpoint`], disabling host-style account extraction when
+/// `allow_host_style` is `false` (Azurite `--disableProductStyleUrl`, ADR-0061).
+pub(crate) fn resolve_endpoint_with_host<'a>(
+    service: &str,
+    parts: &'a Parts,
+    allow_host_style: bool,
+) -> Resolved<'a> {
+    if allow_host_style {
+        let host = request_host(parts);
+        if let Some(label) = host_label(service, host) {
+            let (name, secondary) = label
+                .strip_suffix(SECONDARY)
+                .map_or((label.as_str(), false), |primary| (primary, true));
+            if let Ok(account) = AccountName::parse(name) {
+                return Resolved {
+                    path: logical_path(Some(&account), parts.uri.path()),
+                    host,
+                    secondary,
+                };
+            }
         }
     }
     let raw = parts.uri.path();
@@ -117,8 +130,21 @@ pub(crate) fn resolve_endpoint<'a>(service: &str, parts: &'a Parts) -> Resolved<
 
 /// The account a request addresses on `service`, stripping any `-secondary` suffix
 /// on either a host-style authority or a path-style first segment.
+#[cfg(test)]
 pub(crate) fn account_of_or_secondary(service: &str, parts: &Parts) -> Option<AccountName> {
-    host_account_or_secondary(service, request_host(parts)).or_else(|| {
+    account_of_or_secondary_with_host(service, parts, true)
+}
+
+/// Like [`account_of_or_secondary`], skipping host-style account lookup when
+/// `allow_host_style` is `false`.
+pub(crate) fn account_of_or_secondary_with_host(
+    service: &str,
+    parts: &Parts,
+    allow_host_style: bool,
+) -> Option<AccountName> {
+    let host_match =
+        allow_host_style.then(|| host_account_or_secondary(service, request_host(parts)));
+    host_match.flatten().or_else(|| {
         let first = parts.uri.path().trim_start_matches('/').split('/').next()?;
         let first = first.strip_suffix(SECONDARY).unwrap_or(first);
         AccountName::parse(first).ok()

@@ -347,7 +347,8 @@ fn parse_with(
         return Err(Error::InvalidVersion);
     }
     let mut query = parse_query(parts.uri.query())?;
-    let resolved = address::resolve_endpoint("blob", parts);
+    let resolved =
+        address::resolve_endpoint_with_host("blob", parts, !config.disable_product_style_url);
     let logical = root_container_path(resolved.path, &query);
     let target = parse_target(&logical)?;
     let keys = config

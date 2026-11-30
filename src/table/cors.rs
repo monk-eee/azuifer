@@ -29,7 +29,7 @@ pub(super) fn parse_rules(stored: &str) -> Option<Vec<CorsRule>> {
 }
 
 async fn rules(app: &App, parts: &Parts) -> Vec<CorsRule> {
-    let (path, _) = protocol::logical_path(parts);
+    let (path, _) = protocol::logical_path(parts, !app.config.disable_product_style_url);
     let Ok((account, _, _)) = protocol::parse_path(&path) else {
         return Vec::new();
     };

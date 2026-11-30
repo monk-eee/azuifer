@@ -108,7 +108,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
     // After the standard headers, so an exposed `x-ms-*` pattern covers them.
     if parts.method != Method::OPTIONS
         && parts.headers.contains_key("origin")
-        && let Some(account) = protocol::account_of(&parts)
+        && let Some(account) = protocol::account_of(&parts, !app.config.disable_product_style_url)
         && let Ok(properties) = app.store.service_properties(account).await
     {
         cors::decorate(
@@ -130,7 +130,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     if parts.method != Method::OPTIONS {
         check_version(app, parts)?;
     }
-    let request = protocol::parse(parts)?;
+    let request = protocol::parse(parts, !app.config.disable_product_style_url)?;
     if let Operation::Preflight(preflight) = &request.operation {
         let properties = app
             .store

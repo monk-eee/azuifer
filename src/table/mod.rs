@@ -159,7 +159,7 @@ async fn handle(
 ) -> Result<Response> {
     let headers = &parts.headers;
     let query = protocol::parse_query(parts.uri.query())?;
-    let (path, host_style) = protocol::logical_path(parts);
+    let (path, host_style) = protocol::logical_path(parts, !app.config.disable_product_style_url);
     let (account, secondary, target) = protocol::parse_path(&path)?;
     let keys = app
         .config

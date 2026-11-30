@@ -46,23 +46,23 @@ const DEV_NAMES: [&str; 8] = [
 pub(crate) struct TlsOptions {
     /// PEM certificate chain served by every service (with `--tls-key`).
     #[arg(long = "tls-cert", env = "AZUIFER_TLS_CERT", global = true)]
-    cert: Option<PathBuf>,
+    pub(crate) cert: Option<PathBuf>,
     /// PEM private key for `--tls-cert`.
     #[arg(long = "tls-key", env = "AZUIFER_TLS_KEY", global = true)]
-    key: Option<PathBuf>,
+    pub(crate) key: Option<PathBuf>,
     /// PKCS#12 (PFX) file holding the certificate chain and key.
     #[arg(long = "tls-pfx", env = "AZUIFER_TLS_PFX", global = true)]
-    pfx: Option<PathBuf>,
+    pub(crate) pfx: Option<PathBuf>,
     /// Password of the `--tls-pfx` file; empty when omitted.
     #[arg(
         long = "tls-pfx-password",
         env = "AZUIFER_TLS_PFX_PASSWORD",
         global = true
     )]
-    pfx_password: Option<String>,
+    pub(crate) pfx_password: Option<String>,
     /// Create (or reuse) a self-signed development certificate under the data directory.
     #[arg(long = "tls-generate", env = "AZUIFER_TLS_GENERATE", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    generate: Option<bool>,
+    pub(crate) generate: Option<bool>,
 }
 
 /// The `[tls]` table of the TOML configuration.
