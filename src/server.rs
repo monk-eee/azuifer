@@ -214,6 +214,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     }
     if config.admin_reset {
         admin_router = admin_router.merge(admin_reset::router(ResetHandles {
+            config: config.clone(),
             running: config.services.clone(),
             namespace: namespace.as_ref().map(|(store, _)| store.clone()),
             queue: queue_store,

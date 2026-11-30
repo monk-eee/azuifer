@@ -99,17 +99,18 @@ fn send_signed(
     req.send().unwrap()
 }
 
+fn call(server: &Server, service: &str, method: &str, target: &str) -> reqwest::blocking::Response {
+    send_signed(server, service, method, target, &[], None, vec![])
+}
+
 fn populate_all_five_services(server: &Server) {
     // 1. Blob: container + block blob + snapshot + container immutability policy.
     assert_eq!(
-        send_signed(
+        call(
             server,
             "blob",
             "PUT",
-            "/devstoreaccount1/box1?restype=container",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/box1?restype=container"
         )
         .status(),
         201
@@ -122,20 +123,17 @@ fn populate_all_five_services(server: &Server) {
             "/devstoreaccount1/box1/hello.txt",
             &[("x-ms-blob-type", "BlockBlob")],
             Some("text/plain"),
-            b"hello-blob".to_vec()
+            b"hello-blob".to_vec(),
         )
         .status(),
         201
     );
     assert_eq!(
-        send_signed(
+        call(
             server,
             "blob",
             "PUT",
-            "/devstoreaccount1/box1/hello.txt?comp=snapshot",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/box1/hello.txt?comp=snapshot"
         )
         .status(),
         201
@@ -156,27 +154,21 @@ fn populate_all_five_services(server: &Server) {
 
     // 2. DFS: HNS directory and file inside box1.
     assert_eq!(
-        send_signed(
+        call(
             server,
             "dfs",
             "PUT",
-            "/devstoreaccount1/box1/dir?resource=directory",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/box1/dir?resource=directory"
         )
         .status(),
         201
     );
     assert_eq!(
-        send_signed(
+        call(
             server,
             "dfs",
             "PUT",
-            "/devstoreaccount1/box1/dir/nested.txt?resource=file",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/box1/dir/nested.txt?resource=file"
         )
         .status(),
         201
@@ -184,16 +176,7 @@ fn populate_all_five_services(server: &Server) {
 
     // 3. Queue: queue + message.
     assert_eq!(
-        send_signed(
-            server,
-            "queue",
-            "PUT",
-            "/devstoreaccount1/queue1",
-            &[],
-            None,
-            vec![]
-        )
-        .status(),
+        call(server, "queue", "PUT", "/devstoreaccount1/queue1").status(),
         201
     );
     assert_eq!(
@@ -204,20 +187,21 @@ fn populate_all_five_services(server: &Server) {
             "/devstoreaccount1/queue1/messages",
             &[],
             Some("application/xml"),
-            b"<QueueMessage><MessageText>hello-queue</MessageText></QueueMessage>".to_vec()
+            b"<QueueMessage><MessageText>hello-queue</MessageText></QueueMessage>".to_vec(),
         )
         .status(),
         201
     );
 
     // 4. Table: table + entity.
+    let odata = &[("accept", "application/json;odata=minimalmetadata")];
     assert_eq!(
         send_signed(
             server,
             "table",
             "POST",
             "/devstoreaccount1/Tables",
-            &[("accept", "application/json;odata=minimalmetadata")],
+            odata,
             Some("application/json"),
             br#"{"TableName":"Items"}"#.to_vec()
         )
@@ -230,7 +214,7 @@ fn populate_all_five_services(server: &Server) {
             "table",
             "POST",
             "/devstoreaccount1/Items",
-            &[("accept", "application/json;odata=minimalmetadata")],
+            odata,
             Some("application/json"),
             br#"{"PartitionKey":"p1","RowKey":"r1","Value":"v1"}"#.to_vec()
         )
@@ -240,27 +224,21 @@ fn populate_all_five_services(server: &Server) {
 
     // 5. FileREST: share + directory + file + 5-byte range.
     assert_eq!(
-        send_signed(
+        call(
             server,
             "file",
             "PUT",
-            "/devstoreaccount1/share1?restype=share",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/share1?restype=share"
         )
         .status(),
         201
     );
     assert_eq!(
-        send_signed(
+        call(
             server,
             "file",
             "PUT",
-            "/devstoreaccount1/share1/sub?restype=directory",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/share1/sub?restype=directory"
         )
         .status(),
         201
@@ -273,7 +251,7 @@ fn populate_all_five_services(server: &Server) {
             "/devstoreaccount1/share1/sub/doc.txt",
             &[("x-ms-type", "file"), ("x-ms-content-length", "5")],
             None,
-            vec![]
+            vec![],
         )
         .status(),
         201
@@ -286,35 +264,33 @@ fn populate_all_five_services(server: &Server) {
             "/devstoreaccount1/share1/sub/doc.txt?comp=range",
             &[("x-ms-write", "update"), ("x-ms-range", "bytes=0-4")],
             Some("application/octet-stream"),
-            b"hello".to_vec()
+            b"hello".to_vec(),
         )
         .status(),
         201
     );
 }
 
-fn assert_all_five_empty(server: &Server) {
-    let blob_list = send_signed(
+fn table_count(server: &Server) -> usize {
+    let list = send_signed(
         server,
-        "blob",
+        "table",
         "GET",
-        "/devstoreaccount1?comp=list",
-        &[],
+        "/devstoreaccount1/Tables",
+        &[("accept", "application/json;odata=minimalmetadata")],
         None,
         vec![],
     );
+    assert_eq!(list.status(), 200);
+    parse_json(list)["value"].as_array().unwrap().len()
+}
+
+fn assert_all_five_empty(server: &Server) {
+    let blob_list = call(server, "blob", "GET", "/devstoreaccount1?comp=list");
     assert_eq!(blob_list.status(), 200);
     assert!(!blob_list.text().unwrap().contains("<Name>box1</Name>"));
 
-    let dfs_list = send_signed(
-        server,
-        "dfs",
-        "GET",
-        "/devstoreaccount1?resource=account",
-        &[],
-        None,
-        vec![],
-    );
+    let dfs_list = call(server, "dfs", "GET", "/devstoreaccount1?resource=account");
     assert_eq!(dfs_list.status(), 200);
     assert_eq!(
         parse_json(dfs_list)["filesystems"]
@@ -324,39 +300,13 @@ fn assert_all_five_empty(server: &Server) {
         0
     );
 
-    let queue_list = send_signed(
-        server,
-        "queue",
-        "GET",
-        "/devstoreaccount1?comp=list",
-        &[],
-        None,
-        vec![],
-    );
+    let queue_list = call(server, "queue", "GET", "/devstoreaccount1?comp=list");
     assert_eq!(queue_list.status(), 200);
     assert!(!queue_list.text().unwrap().contains("<Name>queue1</Name>"));
 
-    let table_list = send_signed(
-        server,
-        "table",
-        "GET",
-        "/devstoreaccount1/Tables",
-        &[("accept", "application/json;odata=minimalmetadata")],
-        None,
-        vec![],
-    );
-    assert_eq!(table_list.status(), 200);
-    assert_eq!(parse_json(table_list)["value"].as_array().unwrap().len(), 0);
+    assert_eq!(table_count(server), 0);
 
-    let file_list = send_signed(
-        server,
-        "file",
-        "GET",
-        "/devstoreaccount1?comp=list",
-        &[],
-        None,
-        vec![],
-    );
+    let file_list = call(server, "file", "GET", "/devstoreaccount1?comp=list");
     assert_eq!(file_list.status(), 200);
     assert!(!file_list.text().unwrap().contains("<Name>share1</Name>"));
 }
@@ -380,19 +330,15 @@ fn admin_reset_is_disabled_by_default_and_preserves_data() {
 
     assert_eq!(status_json(&http, &server)["admin_reset"], false);
     assert_eq!(
-        send_signed(
+        call(
             &server,
             "blob",
             "PUT",
-            "/devstoreaccount1/keep?restype=container",
-            &[],
-            None,
-            vec![]
+            "/devstoreaccount1/keep?restype=container"
         )
         .status(),
         201
     );
-
     assert_eq!(
         http.post(format!("{admin}/_admin/reset"))
             .send()
@@ -400,17 +346,17 @@ fn admin_reset_is_disabled_by_default_and_preserves_data() {
             .status(),
         404
     );
-
-    let head = send_signed(
-        &server,
-        "blob",
-        "HEAD",
-        "/devstoreaccount1/keep?restype=container",
-        &[],
-        None,
-        vec![],
+    assert_eq!(
+        call(
+            &server,
+            "blob",
+            "HEAD",
+            "/devstoreaccount1/keep?restype=container"
+        )
+        .status(),
+        200,
+        "disabled reset must never drop data"
     );
-    assert_eq!(head.status(), 200, "disabled reset must never drop data");
 }
 
 #[test]
@@ -716,20 +662,131 @@ fn admin_reset_env_and_toml_config_and_disabled_subsystem_refusals() {
     assert_eq!(parse_json(ok)["services"], serde_json::json!(["blob"]));
     drop(server);
 
-    // TOML admin_reset = true also enables the endpoint.
+    // TOML admin_reset = true + ADR-0062 startup seeds: ?reseed=true restores declared
+    // seeds while clearing runtime data, whereas bare POST /_admin/reset wipes completely.
     let dir = tempfile::tempdir().unwrap();
-    let cfg = dir.path().join("reset.toml");
-    std::fs::write(&cfg, "admin_reset = true\n").unwrap();
-    let toml_server = Server::start(
-        &["--config", cfg.to_str().unwrap(), "--services", "blob"],
+    let cfg = dir.path().join("reset-seeded.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "admin_reset = true\n\
+             [[accounts]]\n\
+             name = \"{ACCOUNT}\"\n\
+             keys = [\"{DEV_KEY}\"]\n\
+             hns = true\n\
+             containers = [\"uploads\"]\n\
+             queues = [\"jobs\"]\n\
+             tables = [\"Items\"]\n\
+             shares = [\"docs\"]\n"
+        ),
+    )
+    .unwrap();
+    let seeded = Server::start(
+        &[
+            "--config",
+            cfg.to_str().unwrap(),
+            "--services",
+            "blob,dfs,file,queue,table",
+            "--queue-port",
+            "0",
+            "--table-port",
+            "0",
+            "--dfs-port",
+            "0",
+            "--file-port",
+            "0",
+        ],
         &[],
     );
-    assert_eq!(status_json(&http, &toml_server)["admin_reset"], true);
+    assert_eq!(status_json(&http, &seeded)["admin_reset"], true);
+
+    // Write runtime data into the seeded resources.
     assert_eq!(
-        http.post(format!("{}/_admin/reset", toml_server.url("admin")))
-            .send()
-            .unwrap()
-            .status(),
+        send_signed(
+            &seeded,
+            "blob",
+            "PUT",
+            "/devstoreaccount1/uploads/a.txt",
+            &[("x-ms-blob-type", "BlockBlob")],
+            Some("text/plain"),
+            b"runtime-data".to_vec()
+        )
+        .status(),
+        201
+    );
+    assert_eq!(
+        send_signed(
+            &seeded,
+            "queue",
+            "POST",
+            "/devstoreaccount1/jobs/messages",
+            &[],
+            Some("application/xml"),
+            b"<QueueMessage><MessageText>work</MessageText></QueueMessage>".to_vec()
+        )
+        .status(),
+        201
+    );
+
+    // ?reseed=true wipes runtime data and immediately restores declared startup seeds.
+    let reseeded = http
+        .post(format!("{}/_admin/reset?reseed=true", seeded.url("admin")))
+        .send()
+        .unwrap();
+    assert_eq!(reseeded.status(), 200);
+    assert_eq!(parse_json(reseeded)["reseeded"], true);
+    assert_eq!(
+        call(
+            &seeded,
+            "blob",
+            "HEAD",
+            "/devstoreaccount1/uploads?restype=container"
+        )
+        .status(),
         200
     );
+    assert_eq!(
+        call(&seeded, "blob", "GET", "/devstoreaccount1/uploads/a.txt").status(),
+        404
+    );
+    assert_eq!(
+        call(
+            &seeded,
+            "queue",
+            "HEAD",
+            "/devstoreaccount1/jobs?comp=metadata"
+        )
+        .status(),
+        200
+    );
+    assert_eq!(
+        call(
+            &seeded,
+            "file",
+            "HEAD",
+            "/devstoreaccount1/docs?restype=share"
+        )
+        .status(),
+        200
+    );
+    assert_eq!(table_count(&seeded), 1);
+
+    // Bare POST /_admin/reset wipes seeded resources completely empty (reseeded = false).
+    let wiped = http
+        .post(format!("{}/_admin/reset", seeded.url("admin")))
+        .send()
+        .unwrap();
+    assert_eq!(wiped.status(), 200);
+    assert_eq!(parse_json(wiped)["reseeded"], false);
+    assert_eq!(
+        call(
+            &seeded,
+            "blob",
+            "HEAD",
+            "/devstoreaccount1/uploads?restype=container"
+        )
+        .status(),
+        404
+    );
+    assert_eq!(table_count(&seeded), 0);
 }

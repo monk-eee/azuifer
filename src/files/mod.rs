@@ -87,7 +87,7 @@ pub(crate) fn router_with_store(
     Ok(Router::new().fallback(dispatch).with_state(app))
 }
 
-async fn seed_shares(store: &Store, config: &Config) -> anyhow::Result<()> {
+pub(crate) async fn seed_shares(store: &Store, config: &Config) -> anyhow::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.shares.is_empty() || !config.serves(Service::File, account) {
             continue;

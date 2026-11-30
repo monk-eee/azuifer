@@ -73,7 +73,7 @@ pub(crate) fn router_with_store(
     Router::new().fallback(dispatch).with_state(app)
 }
 
-async fn seed_tables(store: &Store, config: &Config) -> anyhow::Result<()> {
+pub(crate) async fn seed_tables(store: &Store, config: &Config) -> anyhow::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
             continue;

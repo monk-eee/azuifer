@@ -78,7 +78,7 @@ pub(crate) fn router_with_store(
     build(config, address, clock, store)
 }
 
-async fn seed_queues(store: &Store, config: &Config) -> anyhow::Result<()> {
+pub(crate) async fn seed_queues(store: &Store, config: &Config) -> anyhow::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.queues.is_empty() || !config.serves(Service::Queue, account) {
             continue;

@@ -6,10 +6,11 @@
 
 use crate::{
     clock::Clock,
-    config::Service,
+    config::{Config, Service},
     faults::Faults,
     files::{self, FilesReset},
     queue::{self, QueueReset},
+    seed,
     store::{NamespaceReset, Store as NamespaceStore},
     table::{self, TableReset},
 };
@@ -22,11 +23,12 @@ use axum::{
 };
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Handles to every running storage engine and opt-in test control.
 #[derive(Clone)]
 pub(crate) struct ResetHandles {
+    pub(crate) config: Arc<Config>,
     pub(crate) running: BTreeSet<Service>,
     pub(crate) namespace: Option<NamespaceStore>,
     pub(crate) queue: Option<queue::Store>,
@@ -53,6 +55,7 @@ struct ResetResponse {
     status: &'static str,
     services: Vec<&'static str>,
     cleared: ClearedCounts,
+    reseeded: bool,
     faults_cleared: bool,
     clock_reset: bool,
 }
@@ -60,6 +63,7 @@ struct ResetResponse {
 #[derive(Debug, Eq, PartialEq)]
 struct ResetRequest {
     services: BTreeSet<Service>,
+    reseed: bool,
     faults: bool,
     clock: bool,
 }
@@ -104,6 +108,7 @@ fn parse_query(
 ) -> Result<ResetRequest, String> {
     let mut selected = BTreeSet::new();
     let mut service_param_seen = false;
+    let mut reseed: Option<bool> = None;
     let mut faults: Option<bool> = None;
     let mut clock: Option<bool> = None;
 
@@ -146,6 +151,12 @@ fn parse_query(
                         selected.insert(service);
                     }
                 }
+                "reseed" => {
+                    if reseed.is_some() {
+                        return Err("duplicate `reseed` query parameter".to_owned());
+                    }
+                    reseed = Some(parse_bool_param("reseed", val.trim())?);
+                }
                 "faults" => {
                     if faults.is_some() {
                         return Err("duplicate `faults` query parameter".to_owned());
@@ -160,7 +171,7 @@ fn parse_query(
                 }
                 other => {
                     return Err(format!(
-                        "unknown query parameter `{other}`; expected `service`, `faults`, or `clock`"
+                        "unknown query parameter `{other}`; expected `service`, `reseed`, `faults`, or `clock`"
                     ));
                 }
             }
@@ -194,6 +205,7 @@ fn parse_query(
 
     Ok(ResetRequest {
         services,
+        reseed: reseed.unwrap_or(false),
         faults: reset_faults,
         clock: reset_clock,
     })
@@ -228,6 +240,15 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
                 );
             }
         }
+        if request.reseed
+            && let Err(error) = seed::seed_containers(store, &handles.config).await
+        {
+            tracing::error!(%error, "failed to reseed Blob/DFS containers after reset");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to reseed Blob/DFS containers",
+            );
+        }
     }
 
     if request.services.contains(&Service::Queue) {
@@ -245,6 +266,15 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
                     "failed to reset Queue store",
                 );
             }
+        }
+        if request.reseed
+            && let Err(error) = queue::seed_queues(store, &handles.config).await
+        {
+            tracing::error!(%error, "failed to reseed queues after reset");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to reseed Queue store",
+            );
         }
     }
 
@@ -264,6 +294,15 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
                 );
             }
         }
+        if request.reseed
+            && let Err(error) = table::seed_tables(store, &handles.config).await
+        {
+            tracing::error!(%error, "failed to reseed tables after reset");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to reseed Table store",
+            );
+        }
     }
 
     if request.services.contains(&Service::File) {
@@ -281,6 +320,15 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
                     "failed to reset FileREST store",
                 );
             }
+        }
+        if request.reseed
+            && let Err(error) = files::seed_shares(store, &handles.config).await
+        {
+            tracing::error!(%error, "failed to reseed shares after reset");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to reseed FileREST store",
+            );
         }
     }
 
@@ -302,6 +350,7 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
         .collect();
     tracing::info!(
         ?services,
+        reseeded = request.reseed,
         faults_cleared = request.faults,
         clock_reset = request.clock,
         "admin live reset completed"
@@ -312,6 +361,7 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             status: "ok",
             services,
             cleared,
+            reseeded: request.reseed,
             faults_cleared: request.faults,
             clock_reset: request.clock,
         }),
@@ -331,6 +381,7 @@ mod tests {
     fn parse_query_defaults_to_all_running_services() {
         let req = parse_query(None, &all_services(), false, false).unwrap();
         assert_eq!(req.services, all_services());
+        assert!(!req.reseed);
         assert!(!req.faults);
         assert!(!req.clock);
     }
@@ -341,7 +392,7 @@ mod tests {
         assert_eq!(req.services, BTreeSet::from([Service::Blob, Service::Dfs]));
 
         let req = parse_query(
-            Some("service=queue,table&faults=true&clock=true"),
+            Some("service=queue,table&reseed=true&faults=true&clock=true"),
             &all_services(),
             true,
             true,
@@ -351,6 +402,7 @@ mod tests {
             req.services,
             BTreeSet::from([Service::Queue, Service::Table])
         );
+        assert!(req.reseed);
         assert!(req.faults);
         assert!(req.clock);
 
@@ -367,6 +419,13 @@ mod tests {
             ("service=", false, false, "at least one service"),
             ("service=blob,", false, false, "empty service name"),
             ("bogus=1", false, false, "unknown query parameter"),
+            ("reseed=yes", false, false, "expected `true` or `false`"),
+            (
+                "reseed=true&reseed=false",
+                false,
+                false,
+                "duplicate `reseed`",
+            ),
             ("faults=maybe", true, false, "expected `true` or `false`"),
             ("clock=1", false, true, "expected `true` or `false`"),
             (
