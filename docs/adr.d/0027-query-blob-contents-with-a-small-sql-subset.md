@@ -1,6 +1,6 @@
 # ADR-0027: Query Blob Contents with a small SQL subset and an Avro response
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

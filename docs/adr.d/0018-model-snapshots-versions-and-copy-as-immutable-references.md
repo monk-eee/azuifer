@@ -1,6 +1,6 @@
 # ADR-0018: Model snapshots, versions, and copy as immutable references
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

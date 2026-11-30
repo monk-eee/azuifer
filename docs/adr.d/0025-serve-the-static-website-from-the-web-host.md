@@ -1,6 +1,6 @@
 # ADR-0025: Serve the static website from the `{account}.web.{domain}` host of the Blob listener
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

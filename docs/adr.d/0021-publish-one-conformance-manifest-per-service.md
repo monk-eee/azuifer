@@ -1,6 +1,6 @@
 # ADR-0021: Publish one conformance manifest per service
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

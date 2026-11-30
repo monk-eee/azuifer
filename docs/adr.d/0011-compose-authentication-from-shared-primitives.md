@@ -1,6 +1,6 @@
 # ADR-0011: Compose authentication from shared primitives
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

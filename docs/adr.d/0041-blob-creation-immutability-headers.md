@@ -1,6 +1,6 @@
 # ADR-0041: Apply immutability policies and legal holds when a blob is created
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

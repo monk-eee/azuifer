@@ -1,6 +1,6 @@
 # ADR-0008: Package native and Azure Linux releases
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

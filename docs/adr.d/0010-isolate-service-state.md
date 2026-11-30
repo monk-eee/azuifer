@@ -1,6 +1,6 @@
 # ADR-0010: Isolate service state and share only Blob with DFS
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0015: Map mutable ranges over immutable extents
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

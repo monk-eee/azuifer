@@ -1,6 +1,6 @@
 # ADR-0026: Keep deleted shares under a hidden name and restore them by renaming
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

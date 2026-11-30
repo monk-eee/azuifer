@@ -1,6 +1,6 @@
 # ADR-0032: Check a copy source's SAS and convert binary security descriptors
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0038: Name a compatibility mode that ignores only listed unknown request names
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0029: Serve NFS file shares: POSIX properties, hard links, and symbolic links
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0016: Give FileREST its own namespace, leases, and handles
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

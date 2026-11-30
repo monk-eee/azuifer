@@ -1,6 +1,6 @@
 # ADR-0043: Configure hierarchical namespace, versioning and services per account
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

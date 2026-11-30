@@ -1,6 +1,6 @@
 # ADR-0036: Verify From-URL source checksums and seal on Copy Blob
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0053: `List Containers` `include=system` and `List Blobs` `include=deletedwithversions`
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

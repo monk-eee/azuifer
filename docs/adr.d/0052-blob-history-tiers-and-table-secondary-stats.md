@@ -1,6 +1,6 @@
 # ADR-0052: Blob `Set Blob Tier` on snapshots and versions, and Table secondary-only `Get Table Service Stats`
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

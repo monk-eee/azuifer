@@ -1,6 +1,6 @@
 # ADR-0048: Evaluate CORS the same way on all five services
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

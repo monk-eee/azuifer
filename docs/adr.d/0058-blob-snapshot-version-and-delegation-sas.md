@@ -1,6 +1,6 @@
 # ADR-0058: Blob snapshot/version SAS scopes (`sr=bs`/`sr=bv`) and User Delegation SAS bindings (`sduoid`/`skdutid`/`srh`/`srq`)
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

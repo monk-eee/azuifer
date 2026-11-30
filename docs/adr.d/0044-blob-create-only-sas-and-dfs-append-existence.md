@@ -1,6 +1,6 @@
 # ADR-0044: Enforce Blob create-only SAS non-overwrite and DFS Append Data path existence
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

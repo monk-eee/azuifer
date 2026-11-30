@@ -1,6 +1,6 @@
 # ADR-0047: Enforce SAS signed IP ranges (`sip`) across all five storage services
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

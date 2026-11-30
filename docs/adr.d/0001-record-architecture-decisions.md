@@ -1,6 +1,6 @@
 # ADR-0001: Record architecture decisions with verification criteria
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

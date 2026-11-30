@@ -1,6 +1,6 @@
 # ADR-0059: Refuse Bearer share and service management below 2024-11-04, require a source token for Bearer Put Range From URL, and allocate List Ranges in sectors
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0050: Append Data with `flush=true`
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0042: Opt-in deterministic fault injection on the admin listener
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

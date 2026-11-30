@@ -1,6 +1,6 @@
 # ADR-0060: Container-level time-based immutability policies and live DFS WORM error codes
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

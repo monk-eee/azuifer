@@ -1,6 +1,6 @@
 # ADR-0019: Store account-level Blob features separately from blob content
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0034: Refuse newer schemas and linked storage in every persistent store
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

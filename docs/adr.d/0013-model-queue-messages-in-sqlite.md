@@ -1,6 +1,6 @@
 # ADR-0013: Model queue messages as transactional SQLite state
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

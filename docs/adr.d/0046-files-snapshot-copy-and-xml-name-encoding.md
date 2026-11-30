@@ -1,6 +1,6 @@
 # ADR-0046: Enforce FileREST share-snapshot copy guards and XML 1.0 name encoding
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0005: Publish operation-level conformance
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

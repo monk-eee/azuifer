@@ -120,6 +120,80 @@ class FixtureTests(unittest.TestCase):
         (self.root / "docs" / "adr.d" / "0099-new-decision.md").write_text("# ADR\n", encoding="utf-8")
         self.assert_error("0099-new-decision.md is not indexed")
 
+    def adr_record(self, name: str) -> str:
+        return f"docs/adr.d/{name}"
+
+    def test_adr_status_that_differs_from_the_index_is_reported(self) -> None:
+        self.replace(
+            self.adr_record("0001-record-architecture-decisions.md"),
+            "- **Status:** Accepted",
+            "- **Status:** Proposed",
+        )
+        self.assert_error(
+            "0001-record-architecture-decisions.md is 'Accepted' in the index but 'Proposed' in the record"
+        )
+
+    def test_index_status_that_differs_from_the_record_is_reported(self) -> None:
+        self.replace(
+            "docs/adr.d/README.md",
+            "(0002-build-an-independent-rust-binary.md) | Accepted |",
+            "(0002-build-an-independent-rust-binary.md) | Proposed |",
+        )
+        self.assert_error("0002-build-an-independent-rust-binary.md is 'Proposed' in the index")
+
+    def test_matching_superseded_status_passes(self) -> None:
+        self.replace(
+            self.adr_record("0003-share-the-blob-and-dfs-namespace.md"),
+            "- **Status:** Accepted",
+            "- **Status:** Superseded by ADR-0010",
+        )
+        self.replace(
+            "docs/adr.d/README.md",
+            "(0003-share-the-blob-and-dfs-namespace.md) | Accepted |",
+            "(0003-share-the-blob-and-dfs-namespace.md) | Superseded by ADR-0010 |",
+        )
+        self.assertEqual(self.errors(), [])
+
+    def test_superseding_an_unknown_adr_is_reported(self) -> None:
+        self.replace(
+            self.adr_record("0003-share-the-blob-and-dfs-namespace.md"),
+            "- **Status:** Accepted",
+            "- **Status:** Superseded by ADR-0999",
+        )
+        self.replace(
+            "docs/adr.d/README.md",
+            "(0003-share-the-blob-and-dfs-namespace.md) | Accepted |",
+            "(0003-share-the-blob-and-dfs-namespace.md) | Superseded by ADR-0999 |",
+        )
+        self.assert_error("superseding ADR-0999 does not exist")
+
+    def test_unknown_adr_status_is_reported(self) -> None:
+        self.replace(
+            self.adr_record("0004-commit-durable-content-references.md"),
+            "- **Status:** Accepted",
+            "- **Status:** Maybe",
+        )
+        self.assert_error("unknown status 'Maybe'")
+
+    def test_adr_without_a_status_line_is_reported(self) -> None:
+        self.replace(
+            self.adr_record("0005-publish-operation-level-conformance.md"),
+            "- **Status:** Accepted\n",
+            "",
+        )
+        self.assert_error("0005-publish-operation-level-conformance.md: missing a '- **Status:**' line")
+
+    def test_duplicate_adr_number_is_reported(self) -> None:
+        source = self.root / "docs" / "adr.d" / "0006-default-to-local-only.md"
+        (self.root / "docs" / "adr.d" / "0006-another-decision.md").write_text(
+            source.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        self.assert_error("ADR number 0006 is used by 0006-another-decision.md, 0006-default-to-local-only.md")
+
+    def test_missing_adr_number_is_reported(self) -> None:
+        (self.root / "docs" / "adr.d" / "0007-opt-in-opentelemetry.md").unlink()
+        self.assert_error("ADR number 0007 is missing")
+
     def test_stale_code_path_is_reported(self) -> None:
         (self.root / "NOTES.md").write_text("See `src/gone.rs`.\n", encoding="utf-8")
         self.assert_error("`src/gone.rs` does not exist")

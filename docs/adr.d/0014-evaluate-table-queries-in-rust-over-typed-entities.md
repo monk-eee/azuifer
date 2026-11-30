@@ -1,6 +1,6 @@
 # ADR-0014: Evaluate Table queries in Rust over typed entities
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
