@@ -127,6 +127,24 @@ enum Command {
         #[arg(long)]
         ready: bool,
     },
+    /// Write a commented starter `azuifer.toml` (ADR-0065).
+    Init {
+        /// Where to write the file; `-` writes it to standard output.
+        #[arg(long, value_name = "PATH", default_value_os_t = commands::default_init_out())]
+        out: std::path::PathBuf,
+        /// Replace the file if it exists.
+        #[arg(long)]
+        force: bool,
+        /// Declare `devstoreaccount1` with a hierarchical namespace (Data Lake).
+        #[arg(long)]
+        hns: bool,
+        /// Declare `devstoreaccount1` with Blob versioning.
+        #[arg(long)]
+        versioning: bool,
+        /// Add one starter container, queue, table and share to `devstoreaccount1`.
+        #[arg(long)]
+        seed: bool,
+    },
     /// Diagnose configuration, ports, and the data directory.
     Doctor,
     /// Delete all emulator state under the storage location.
@@ -196,6 +214,21 @@ async fn main() -> Result<()> {
             json,
             ready,
         } => commands::status(&admin_url, json, ready),
+        Command::Init {
+            out,
+            force,
+            hns,
+            versioning,
+            seed,
+        } => commands::init(
+            &out,
+            force,
+            commands::InitChoices {
+                hns,
+                versioning,
+                seed,
+            },
+        ),
         Command::Doctor => commands::doctor(cli.options),
         Command::Reset { yes } => commands::reset(&Config::load(cli.options)?, yes),
         Command::Config {

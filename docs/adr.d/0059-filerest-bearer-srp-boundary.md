@@ -32,7 +32,7 @@ From live Azure (Entra-only account, `tests/contracts/cassettes/`):
 
 ## Not done, and unverified
 
-- **Clear Range zero-fill (open gap, row F-39, WD-071).** Azure keeps or creates an allocated sector where a clear covers it only in part. Azuifer frees every cleared byte, so two List Ranges steps still differ and the replay fails if that stops. Closing it needs zero-extent staging in the Files store's `clear_range`; the shared `src/ranges.rs` serves page blobs and is not changed.
+- **Clear Range zero-fill (closed, row F-39, WD-071).** Azure keeps or creates an allocated sector where a clear covers it only in part. This ADR first left that as a recorded gap, because Azuifer freed every cleared byte. It was closed afterwards: on SMB shares `Clear Range` now frees fully covered 512-byte sectors and zero-fills partly covered ones, with at most one small zero extent per partial-sector clear, and row F-39 replays with no gap. NFS shares stay byte-exact until Azure's NFS behavior is recorded. The shared `src/ranges.rs`, which serves page blobs, was not changed.
 - **Diff listings** (`prevsharesnapshot`) and **NFS shares** are left unaligned; Azure's behavior was not recorded for either.
 - **Other management operations' intent.** Only Get Share Properties was probed at `2024-11-04`; exempting every management operation is an inference.
 - **A bad `x-ms-copy-source-authorization` value** is assumed to give the same `401 CannotVerifyCopySource`.
@@ -49,5 +49,5 @@ From live Azure (Entra-only account, `tests/contracts/cassettes/`):
 
 - `tests/tls_auth_http/file_intent.rs`: management operations are `409` at `2023-11-03` and `2024-08-04` and succeed at `2024-11-04` without an intent; data operations keep the intent rules; Put Range From URL needs the source token.
 - `src/files/store/nodes/ranges.rs` unit tests for sector alignment.
-- The F-05, F-07, F-08, F-10, F-11, F-36 and F-37 cassettes replay exactly; F-39 replays with only the two recorded gap steps.
+- The F-05, F-07, F-08, F-10, F-11, F-36 and F-37 cassettes replay exactly; F-39 replays with no gap.
 - `tests/tls_auth_sdk.py`, `tests/files_sdk.py` and `tests/files_nfs_sdk.py` still pass.
