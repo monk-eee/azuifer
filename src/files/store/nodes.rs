@@ -22,6 +22,8 @@ const GIB: u64 = 1 << 30;
 mod copy;
 mod links;
 mod ranges;
+#[cfg(test)]
+pub(in crate::files::store) use ranges::sector_aligned;
 
 pub(crate) use copy::{CopyBy, CopyRequest, CopySource, NfsCopy};
 pub(crate) use ranges::{ReadOptions, ReadRange};

@@ -3,7 +3,7 @@
 
 use super::{
     Store, Want, check_file_lease, check_not_read_only, check_quota, content, db_error, find,
-    finish, resolve, save_node,
+    finish, is_nfs, resolve, save_node,
     shares::{self, ShareRef, load_share},
     stamp_write, writable,
 };
@@ -275,7 +275,14 @@ impl Store {
                 let diff = map.diff(&before);
                 (clip(diff.changed), clip(diff.cleared))
             } else {
-                (clip(map.allocated_ranges()), Vec::new())
+                let allocated = map.allocated_ranges();
+                // Sectors were recorded on SMB shares only.
+                let allocated = if is_nfs(&share) {
+                    allocated
+                } else {
+                    sector_aligned(allocated, node.length)
+                };
+                (clip(allocated), Vec::new())
             };
             Ok(RangeListing {
                 info: node,
@@ -284,5 +291,62 @@ impl Store {
             })
         })
         .await
+    }
+}
+
+/// Azure Files allocates in 512-byte sectors, so List Ranges reports whole sectors, joins the
+/// ones that touch and stops at the end of the file (live, F-05 and F-39).
+pub(in crate::files::store) fn sector_aligned(
+    ranges: Vec<Range<u64>>,
+    length: u64,
+) -> Vec<Range<u64>> {
+    const SECTOR: u64 = 512;
+    let mut aligned: Vec<Range<u64>> = Vec::new();
+    for range in ranges {
+        let start = range.start / SECTOR * SECTOR;
+        let end = range
+            .end
+            .div_ceil(SECTOR)
+            .saturating_mul(SECTOR)
+            .min(length);
+        if start >= end {
+            continue;
+        }
+        match aligned.last_mut() {
+            Some(last) if start <= last.end => last.end = last.end.max(end),
+            _ => aligned.push(start..end),
+        }
+    }
+    aligned
+}
+
+#[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)] // one-range lists are the cases under test
+mod tests {
+    use super::sector_aligned;
+
+    #[test]
+    fn allocation_is_reported_in_whole_sectors_cut_at_the_end_of_the_file() {
+        assert_eq!(sector_aligned(vec![0..8], 16), [0..16]);
+        assert_eq!(sector_aligned(vec![0..8], 1 << 20), [0..512]);
+        assert_eq!(
+            sector_aligned(vec![10_000..10_008], 1 << 20),
+            [9728..10_240]
+        );
+        assert_eq!(sector_aligned(vec![900..1000], 1000), [512..1000]);
+        assert_eq!(
+            sector_aligned(Vec::new(), 1000),
+            Vec::<std::ops::Range<u64>>::new()
+        );
+    }
+
+    #[test]
+    fn ranges_in_touching_sectors_are_joined_and_others_are_not() {
+        assert_eq!(sector_aligned(vec![0..8, 512..520], 4096), [0..1024]);
+        assert_eq!(
+            sector_aligned(vec![0..8, 1024..1032], 4096),
+            [0..512, 1024..1536]
+        );
+        assert_eq!(sector_aligned(vec![0..600, 700..800], 4096), [0..1024]);
     }
 }

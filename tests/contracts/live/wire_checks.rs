@@ -98,3 +98,15 @@ fn check_live_files_copy_from_url() -> Result<()> {
 fn check_live_files_trailing_dots() -> Result<()> {
     live_wire(wire::Case::TrailingDots)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_range_allocation() -> Result<()> {
+    live_wire(wire::Case::RangeAllocation)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_management_versions() -> Result<()> {
+    live_wire(wire::Case::ManagementVersions)
+}

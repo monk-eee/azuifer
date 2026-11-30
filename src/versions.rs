@@ -25,6 +25,7 @@ const WARNED_LIMIT: usize = 64;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Feature {
     RequestIntent,
+    BearerShareManagement,
     BinaryPermissionCreate,
     BinaryPermissionHeaders,
     NfsHardLinks,
@@ -32,8 +33,9 @@ pub(crate) enum Feature {
 }
 
 impl Feature {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::RequestIntent,
+        Self::BearerShareManagement,
         Self::BinaryPermissionCreate,
         Self::BinaryPermissionHeaders,
         Self::NfsHardLinks,
@@ -43,6 +45,7 @@ impl Feature {
     fn key(self) -> &'static str {
         match self {
             Self::RequestIntent => "request_intent",
+            Self::BearerShareManagement => "bearer_share_management",
             Self::BinaryPermissionCreate => "binary_permission_create",
             Self::BinaryPermissionHeaders => "binary_permission_headers",
             Self::NfsHardLinks => "nfs_hard_links",

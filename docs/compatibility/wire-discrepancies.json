@@ -936,7 +936,7 @@
       "category": "undocumented_live",
       "summary": "At the 2023-11-03 baseline Azure refuses bearer tokens on share and service management with 409 FileOAuthManagementApiRestrictedToSrp, before it checks the request-intent header.",
       "expected_by_docs_or_sdk": "Learn says OAuth over REST supports file and directory data-plane operations, and that the management APIs are reached through the Storage Resource Provider in the versions it covers.",
-      "observed_behavior": "The live account answered 409 FileOAuthManagementApiRestrictedToSrp for all three operations, with or without x-ms-file-request-intent. A probe outside the cassettes found the same calls succeed from 2024-11-04. Azuifer serves only the baseline and allows these bearer calls so a bearer client can create shares; the replay test keeps this step as a gap that must still differ.",
+      "observed_behavior": "The live account answered 409 FileOAuthManagementApiRestrictedToSrp for all three operations at 2023-11-03, with or without x-ms-file-request-intent, and the same calls succeed from 2024-11-04 (row F-37). Azuifer now matches both: Bearer share and service management is refused with 409 below 2024-11-04 (feature bearer_share_management, ADR-0059), checked before the intent header, and served from 2024-11-04, which needs --skip-api-version-check because Azuifer's baseline is 2023-11-03.",
       "evidence": [
         {
           "kind": "docs",
@@ -1033,9 +1033,9 @@
       "service": "file",
       "operation": "List Ranges",
       "category": "undocumented_live",
-      "summary": "For a small file Azure reports the whole file as one allocated range, where Azuifer reports only the bytes written.",
+      "summary": "Azure reports allocated ranges in whole 512-byte sectors, where Azuifer reported only the bytes written.",
       "expected_by_docs_or_sdk": "Learn says List Ranges returns the valid ranges of a file and does not state the granularity.",
-      "observed_behavior": "After one Put Range into a sparse file, Azure listed the whole length. Azuifer lists the written range, so the replay test keeps this step as a gap that must still differ.",
+      "observed_behavior": "After one Put Range into a sparse file, Azure listed the whole length. Azure allocates in 512-byte sectors (row F-39): Azuifer now rounds the listed ranges out to whole sectors, joins touching ones and clamps the tail to the file length, so row F-05 replays exactly.",
       "evidence": [
         {
           "kind": "docs",
@@ -1749,7 +1749,7 @@
       "category": "live_vs_docs",
       "summary": "A Bearer Put Range From URL whose source is in the same account is refused with 401 CannotVerifyCopySource unless it carries x-ms-copy-source-authorization.",
       "expected_by_docs_or_sdk": "Learn says the source file must be public or authorized with a shared access signature, and that Microsoft Entra authorization is supported for the source from version 2020-10-02. It does not say that a request already authorized with Bearer must name the source token again.",
-      "observed_behavior": "Without the header the request was 401 CannotVerifyCopySource. With x-ms-copy-source-authorization: Bearer <token> it was 201 and returned x-ms-content-crc64. Copy File accepted the same-account source with or without the header. Azuifer reads a source on the same instance with the request's own authorization and answers 201 without the header, so the replay keeps that step as a gap that must still differ; the header itself is now accepted (it was 501 NotImplemented).",
+      "observed_behavior": "Without the header the request was 401 CannotVerifyCopySource. With x-ms-copy-source-authorization: Bearer <token> it was 201 and returned x-ms-content-crc64. Copy File accepted the same-account source with or without the header. Azuifer now refuses a Bearer Put Range From URL that has neither a source SAS nor a valid source token with 401 CannotVerifyCopySource (ADR-0059), so row F-10 replays exactly.",
       "evidence": [
         {
           "kind": "docs",
@@ -1848,7 +1848,7 @@
       "category": "live_vs_docs",
       "summary": "At 2023-11-03 Azure rejects Bearer Snapshot Share, Delete Share, and Restore Share with 409 FileOAuthManagementApiRestrictedToSrp, while Bearer Get File with sharesnapshot= on an ARM snapshot and after ARM restore succeeds with 200.",
       "expected_by_docs_or_sdk": "Learn documents Snapshot Share, Delete Share, and Restore Share on the FileREST endpoint without enumerating that all share-lifecycle APIs are SRP-only under Bearer tokens while sharesnapshot= file reads accept Bearer.",
-      "observed_behavior": "On live Entra-only Azure at 2023-11-03, Bearer calls to Snapshot Share, List Shares (snapshots/deleted), Delete Share, and Restore Share all returned 409 FileOAuthManagementApiRestrictedToSrp, whereas Bearer Get File against an ARM-created sharesnapshot= returned 200 with the snapshot bytes and Get File after ARM restore returned 200 with the latest bytes. Azuifer serves share management over Bearer directly, so F-11 tracks the six share-management steps as an honest gap.",
+      "observed_behavior": "On live Entra-only Azure at 2023-11-03, Bearer calls to Snapshot Share, List Shares (snapshots/deleted), Delete Share, and Restore Share all returned 409 FileOAuthManagementApiRestrictedToSrp, whereas Bearer Get File against an ARM-created sharesnapshot= returned 200 with the snapshot bytes and Get File after ARM restore returned 200 with the latest bytes. Azuifer now refuses Bearer Snapshot Share, Delete Share and Restore Share below 2024-11-04 with the same 409 (ADR-0059); row F-11 replays its nine observed steps exactly, with the share setup done at 2024-11-04.",
       "evidence": [
         {
           "kind": "docs",
@@ -1870,6 +1870,72 @@
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
           "detail": "status=200; Bearer Get File with sharesnapshot= returns original snapshot bytes after primary overwrite."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-070",
+      "service": "file",
+      "operation": "Get Share Properties (bearer token, 2024-11-04)",
+      "category": "undocumented_live",
+      "summary": "From 2024-11-04, where Azure serves Bearer share management, Get Share Properties needs no x-ms-file-request-intent and ignores an invalid one.",
+      "expected_by_docs_or_sdk": "Learn requires x-ms-file-request-intent: backup on OAuth file requests from 2022-11-02 and does not say whether the management operations are exempt.",
+      "observed_behavior": "Get Share Properties at 2024-11-04 returned 200 without the intent, with it, and with intent bogus. List Shares at 2024-08-04 was still 409 FileOAuthManagementApiRestrictedToSrp. Azuifer skips the intent check for share and service management and refuses the rest. Other management operations were not probed, so exempting all of them is an inference.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/files/authorize-oauth-rest",
+          "detail": "Bearer management of FileService and FileShare resources is available from 2024-11-04; the intent header is described for file and directory operations."
+        },
+        {
+          "kind": "live",
+          "reference": "4bb4630d8121cb55ade0a3442ce2ed1f590f8012:tests/contracts/cassettes/files-management-versions.json#Get%20Share%20Properties%20at%202024-11-04%20without%20the%20intent",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "bearer",
+          "detail": "status=200 with no intent header."
+        },
+        {
+          "kind": "live",
+          "reference": "4bb4630d8121cb55ade0a3442ce2ed1f590f8012:tests/contracts/cassettes/files-management-versions.json#Get%20Share%20Properties%20at%202024-11-04%20with%20intent%20bogus",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "bearer",
+          "detail": "status=200 with intent bogus."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-071",
+      "service": "file",
+      "operation": "Clear Range / List Ranges",
+      "category": "undocumented_live",
+      "summary": "A Clear Range that covers a 512-byte sector only in part leaves the sector allocated, zero-filled; Azuifer frees every byte the clear covers.",
+      "expected_by_docs_or_sdk": "Learn says Clear Range releases the specified range from storage and does not describe the allocation unit.",
+      "observed_behavior": "On a file written at 0, 512 and 10000, clearing 100-1999 left allocated ranges 0-511, 1536-2047 and 9728-10239, so the partly covered sectors stayed allocated and a partly covered unallocated sector was created. Clearing exactly the bytes written (0-7) kept 0-511. Azuifer lists ranges in whole sectors but still frees the cleared bytes, so row F-39 keeps those two steps as a gap that must still differ.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-range",
+          "detail": "Documents the clear write type without the allocation unit."
+        },
+        {
+          "kind": "live",
+          "reference": "4bb4630d8121cb55ade0a3442ce2ed1f590f8012:tests/contracts/cassettes/files-range-allocation.json#List%20Ranges%20after%20the%20partial%20clear",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; partly covered sectors remain allocated."
+        },
+        {
+          "kind": "live",
+          "reference": "4bb4630d8121cb55ade0a3442ce2ed1f590f8012:tests/contracts/cassettes/files-range-allocation.json#List%20Ranges%20after%20clearing%20exactly%20the%20bytes%20written",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; the sector holding the cleared bytes remains allocated."
         }
       ],
       "status": "open_gap"

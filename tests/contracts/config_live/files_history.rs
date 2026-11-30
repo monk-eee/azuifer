@@ -1,13 +1,13 @@
 //! FileREST share snapshots and soft-delete live contract cassette (F-11).
 //!
-//! At API version `2023-11-03` Azure restricts all FileREST share-management
+//! Before API version `2024-11-04` Azure restricts all FileREST share-management
 //! endpoints (`Snapshot Share`, `List Shares`, `Delete Share`, `Restore Share`)
 //! to Storage Resource Provider (ARM) when using Bearer tokens, returning
 //! `409 FileOAuthManagementApiRestrictedToSrp`, while data-plane Bearer file
 //! reads with `sharesnapshot=` and post-restore file reads succeed. Azuifer
-//! serves share management over Bearer directly, so F-11 is tracked as an
-//! honest gap cassette whose 3 data-plane steps match live Azure and whose
-//! 6 share-management steps assert the documented gap.
+//! answers the same (ADR-0059), so all 9 steps match live Azure. Locally the
+//! share is managed at `2024-11-04`, the first version a Bearer token may do
+//! that at, where Azure uses ARM.
 
 use super::{ConfigCassette, Target, is_capture_mode, observe_response, pct, xml_tag};
 use crate::contracts::{Service, cassette::header_text};
@@ -129,6 +129,15 @@ fn arm_restore_deleted_share(t: &Target, arm_tok: &str, share: &str) -> Result<(
     Err(anyhow::anyhow!("timed out restoring share {share} via ARM"))
 }
 
+/// A Bearer request at 2024-11-04, which Azuifer accepts with `--skip-api-version-check`.
+fn newer(t: &Target, method: Method, url: reqwest::Url) -> reqwest::blocking::RequestBuilder {
+    t.client
+        .request(method, url)
+        .header("x-ms-version", "2024-11-04")
+        .header("authorization", format!("Bearer {}", t.bearer))
+        .header("x-ms-file-request-intent", "backup")
+}
+
 fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
     let share = format!("azuifer-f11-{}", &Uuid::new_v4().simple().to_string()[..8]);
     let arm_tok = if t.is_azure {
@@ -136,13 +145,13 @@ fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
         arm_create_share(t, &tok, &share)?;
         Some(tok)
     } else {
-        let cr = t
-            .file_req(
-                Method::PUT,
-                t.primary.join(&format!("{share}?restype=share"))?,
-            )
-            .body("")
-            .send()?;
+        let cr = newer(
+            t,
+            Method::PUT,
+            t.primary.join(&format!("{share}?restype=share"))?,
+        )
+        .body("")
+        .send()?;
         ensure!(cr.status().as_u16() == 201, "create share: {}", cr.status());
         None
     };
@@ -168,7 +177,7 @@ fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
     let mut out = Vec::new();
 
     // 1. Snapshot Share via Bearer.
-    let (r1, h1, _) = observe_response(
+    let (r1, _, _) = observe_response(
         "snapshot_share",
         t.file_req(
             Method::PUT,
@@ -183,7 +192,15 @@ fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
     let snap = if let Some(tok) = arm_tok.as_deref() {
         arm_snapshot_share(t, tok, &share)?
     } else {
-        header_text(&h1, "x-ms-snapshot")
+        let made = newer(
+            t,
+            Method::PUT,
+            t.primary
+                .join(&format!("{share}?restype=share&comp=snapshot"))?,
+        )
+        .body("")
+        .send()?;
+        header_text(made.headers(), "x-ms-snapshot")
             .context("missing x-ms-snapshot on Azuifer")?
             .to_owned()
     };
@@ -246,10 +263,23 @@ fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
     );
     if let Some(tok) = arm_tok.as_deref() {
         arm_delete_share_with_snapshots(t, tok, &share)?;
+    } else {
+        let gone = newer(
+            t,
+            Method::DELETE,
+            t.primary.join(&format!("{share}?restype=share"))?,
+        )
+        .header("x-ms-delete-snapshots", "include")
+        .send()?;
+        ensure!(
+            gone.status().as_u16() == 202,
+            "delete share: {}",
+            gone.status()
+        );
     }
 
     // 6. List soft-deleted shares via Bearer.
-    let (r6, _, b6) = observe_response(
+    let (r6, _, _) = observe_response(
         "list_deleted_shares",
         t.file_req(Method::GET, t.primary.join("?comp=list&include=deleted")?)
             .send()?,
@@ -257,7 +287,13 @@ fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
     )?;
     out.push(r6);
     let local_version = if !t.is_azure {
-        let text = String::from_utf8_lossy(&b6);
+        let listed = newer(
+            t,
+            Method::GET,
+            t.primary.join("?comp=list&include=deleted")?,
+        )
+        .send()?;
+        let text = listed.text()?;
         xml_tag(&text, "Version")
             .context("missing Version in Azuifer deleted share list")?
             .to_owned()
@@ -284,6 +320,22 @@ fn observe_f11_share_history(t: &Target) -> Result<ConfigCassette> {
     );
     if let Some(tok) = arm_tok.as_deref() {
         arm_restore_deleted_share(t, tok, &share)?;
+    } else {
+        let back = newer(
+            t,
+            Method::PUT,
+            t.primary
+                .join(&format!("{share}?restype=share&comp=undelete"))?,
+        )
+        .header("x-ms-deleted-share-name", &share)
+        .header("x-ms-deleted-share-version", &local_version)
+        .body("")
+        .send()?;
+        ensure!(
+            back.status().as_u16() == 201,
+            "restore share: {}",
+            back.status()
+        );
     }
 
     // 8. Read restored file via Bearer (must still be "v2").
@@ -333,51 +385,26 @@ fn capture_live_files_history_cassette() -> Result<()> {
 }
 
 #[test]
-fn replay_config_files_history_gap_cassette() -> Result<()> {
+fn replay_config_files_history_cassette() -> Result<()> {
     let expected = ConfigCassette::load_azure(include_bytes!(
         "../cassettes/files-share-snapshots-and-soft-delete.json"
     ))?;
-    let local = Target::local(Service::File, &["--share-retention-days", "7"])?;
+    let local = Target::local(
+        Service::File,
+        &["--share-retention-days", "7", "--skip-api-version-check"],
+    )?;
     let actual = observe_f11_share_history(&local)?;
     ensure!(
         expected.responses.len() == actual.responses.len() && actual.responses.len() == 9,
         "unexpected F-11 exchange count"
     );
-
-    // The 3 data-plane steps must match live Azure identically.
-    for idx in [1usize, 2, 7] {
+    for (want, got) in expected.responses.iter().zip(&actual.responses) {
         ensure!(
-            expected.responses[idx] == actual.responses[idx],
-            "F-11 data-plane step {} drifted:\n  azure:   {}\n  azuifer: {}",
-            expected.responses[idx].step,
-            serde_json::to_string(&expected.responses[idx])?,
-            serde_json::to_string(&actual.responses[idx])?,
-        );
-    }
-
-    // The 6 Bearer share-management steps are the documented SRP gap (WD-042):
-    // Azure returns 409 FileOAuthManagementApiRestrictedToSrp; Azuifer serves them.
-    let expected_local = [
-        (0usize, 201u16),
-        (3, 200),
-        (4, 202),
-        (5, 200),
-        (6, 201),
-        (8, 404),
-    ];
-    for (idx, local_status) in expected_local {
-        ensure!(
-            expected.responses[idx].status == 409
-                && expected.responses[idx].error_code.as_deref()
-                    == Some("FileOAuthManagementApiRestrictedToSrp"),
-            "Azure baseline at {} should remain 409 FileOAuthManagementApiRestrictedToSrp",
-            expected.responses[idx].step
-        );
-        ensure!(
-            actual.responses[idx].status == local_status,
-            "Azuifer gap status at {} changed: expected {local_status}, got {}",
-            actual.responses[idx].step,
-            actual.responses[idx].status
+            want == got,
+            "F-11 step {} drifted:\n  azure:   {}\n  azuifer: {}",
+            want.step,
+            serde_json::to_string(want)?,
+            serde_json::to_string(got)?,
         );
     }
     Ok(())

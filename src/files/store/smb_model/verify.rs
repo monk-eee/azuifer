@@ -190,7 +190,7 @@ impl Run {
                         .unwrap();
                     assert_eq!(
                         ranges.ranges,
-                        node.allocated_ranges(),
+                        super::super::nodes::sector_aligned(node.allocated_ranges(), node.length()),
                         "list_ranges({child_path}) {at}"
                     );
                     assert!(

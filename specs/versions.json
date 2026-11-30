@@ -62,6 +62,7 @@
       "reports": "baseline",
       "features": {
         "request_intent": "2022-11-02",
+        "bearer_share_management": "2024-11-04",
         "binary_permission_create": "2024-11-04",
         "binary_permission_headers": "2025-01-05",
         "nfs_hard_links": "2025-05-05",
