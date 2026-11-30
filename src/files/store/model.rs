@@ -18,7 +18,10 @@ use crate::{
 use futures_util::TryStreamExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
-const NAMES: [&str; 5] = ["n0", "n1", "n2", "n3", "n4"];
+/// Two names live in the directory d, so hard links, copies and renames cross directories.
+const NAMES: [&str; 5] = ["n0", "n1", "n2", "d/n3", "d/n4"];
+
+mod reopen;
 const MAX_LENGTH: u64 = 40;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -321,6 +324,16 @@ impl Run {
             )
             .await
             .unwrap();
+        store
+            .create_directory(
+                share_ref("model"),
+                path("d"),
+                SmbProperties::for_create(),
+                Metadata::new(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
         Self {
             store,
             root,
@@ -486,7 +499,42 @@ impl Run {
         self.check(&at).await;
     }
 
+    /// The root and `d` list exactly the oracle's names, each with its link count.
+    async fn check_listing(&self, share: ShareRef, state: &State, at: &str) {
+        for dir in ["", "d"] {
+            let wanted: BTreeMap<&str, u32> = state
+                .names
+                .iter()
+                .filter_map(|(name, inode)| match name.rsplit_once('/') {
+                    Some((parent, leaf)) if parent == dir => Some((leaf, state.links(*inode))),
+                    None if dir.is_empty() => Some((*name, state.links(*inode))),
+                    _ => None,
+                })
+                .collect();
+            let listed = self
+                .store
+                .list_directory(share.clone(), path(dir), String::new(), None, 100)
+                .await;
+            let Ok(listing) = listed else {
+                assert!(
+                    wanted.is_empty(),
+                    "{at}: listing `{dir}` failed\n{}",
+                    trace()
+                );
+                continue;
+            };
+            let found: BTreeMap<&str, u32> = listing
+                .entries
+                .iter()
+                .filter(|entry| !entry.directory)
+                .map(|entry| (entry.name.as_str(), entry.links))
+                .collect();
+            assert_eq!(found, wanted, "{at}: listing of `{dir}`\n{}", trace());
+        }
+    }
+
     async fn check_state(&self, share: ShareRef, state: &State, at: &str) {
+        self.check_listing(share.clone(), state, at).await;
         let mut ids: BTreeMap<&str, i64> = BTreeMap::new();
         for name in NAMES {
             let found = node(&self.store, share.clone(), name).await;

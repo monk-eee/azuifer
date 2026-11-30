@@ -9,18 +9,18 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const ACCOUNT: &str = "devstoreaccount1";
-const DEV_KEY: &str =
+pub(super) const ACCOUNT: &str = "devstoreaccount1";
+pub(super) const DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 const VERSION: &str = "2023-11-03";
 
-fn parse_json(response: reqwest::blocking::Response) -> Value {
+pub(super) fn parse_json(response: reqwest::blocking::Response) -> Value {
     let text = response.text().unwrap();
     serde_json::from_str(&text).unwrap_or_else(|error| panic!("invalid JSON `{text}`: {error}"))
 }
 
 /// Signs and sends an arbitrary request with an optional body (and content-type) against any service.
-fn send_signed(
+pub(super) fn send_signed(
     server: &Server,
     service: &str,
     method: &str,
@@ -311,7 +311,7 @@ fn assert_all_five_empty(server: &Server) {
     assert!(!file_list.text().unwrap().contains("<Name>share1</Name>"));
 }
 
-fn extent_count(dir: &Path) -> usize {
+pub(super) fn extent_count(dir: &Path) -> usize {
     if !dir.exists() {
         return 0;
     }

@@ -24,6 +24,8 @@ mod compat;
 mod cors;
 #[path = "ops_http/faults.rs"]
 mod faults;
+#[path = "ops_http/reset_races.rs"]
+mod reset_races;
 #[path = "ops_http/runtime.rs"]
 mod runtime;
 #[path = "ops_http/seeding.rs"]

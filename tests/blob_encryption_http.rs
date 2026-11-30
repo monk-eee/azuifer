@@ -18,6 +18,8 @@ use std::{
 
 #[path = "blob_encryption_http/cpk.rs"]
 mod cpk;
+#[path = "blob_encryption_http/cpk_races.rs"]
+mod cpk_races;
 
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";

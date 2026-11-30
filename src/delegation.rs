@@ -64,6 +64,23 @@ pub(crate) struct Issued {
     pub(crate) value: [u8; 32],
 }
 
+impl Issued {
+    /// True when `other` carries the same SAS-visible identity (account, service, principal,
+    /// delegated tenant and window), which is all `skoid`, `sktid`, `skdutid`, `skt` and `ske`
+    /// give a verifier to find the key by.
+    fn names(&self, other: &Self) -> bool {
+        self.account == other.account
+            && self.service == other.service
+            && self.oid == other.oid
+            && self.tid == other.tid
+            && self
+                .delegated_user_tid
+                .as_deref()
+                .unwrap_or("")
+                .eq_ignore_ascii_case(other.delegated_user_tid.as_deref().unwrap_or(""))
+            && (self.start, self.expiry) == (other.start, other.expiry)
+    }
+}
 #[derive(Default)]
 pub(crate) struct Keys(Mutex<Vec<Issued>>);
 
@@ -112,6 +129,9 @@ impl Keys {
         };
         let mut keys = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         keys.retain(|key| key.expiry > now);
+        if let Some(existing) = keys.iter().find(|key| key.names(&issued)) {
+            return Ok(existing.clone());
+        }
         if keys.len() >= MAX_KEYS {
             keys.remove(0);
         }
