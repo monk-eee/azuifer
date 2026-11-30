@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "management_apis",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "List Shares at 2023-11-03",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileOAuthManagementApiRestrictedToSrp"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileOAuthManagementApiRestrictedToSrp",
+        "message": "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Share Properties at 2023-11-03",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileOAuthManagementApiRestrictedToSrp"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileOAuthManagementApiRestrictedToSrp",
+        "message": "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get File Service Properties at 2023-11-03",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileOAuthManagementApiRestrictedToSrp"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileOAuthManagementApiRestrictedToSrp",
+        "message": "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Share Properties at 2023-11-03 without the intent",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileOAuthManagementApiRestrictedToSrp"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileOAuthManagementApiRestrictedToSrp",
+        "message": "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

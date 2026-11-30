@@ -295,6 +295,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                 .await?;
             let mut reply = empty(StatusCode::OK);
             property_headers(reply.headers_mut(), &node, ctx.now())?;
+            set(reply.headers_mut(), "content-length", "0")?;
             Ok(reply)
         }
         O::SetDirectoryMetadata | O::SetFileMetadata => {
@@ -314,7 +315,9 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                     ctx.headers.metadata()?,
                 )
                 .await?;
-            with_etag(StatusCode::OK, &node.etag, node.modified)
+            let mut reply = with_etag(StatusCode::OK, &node.etag, node.modified)?;
+            set(reply.headers_mut(), "x-ms-request-server-encrypted", "true")?;
+            Ok(reply)
         }
         O::DeleteDirectory => {
             ctx.app
@@ -597,6 +600,10 @@ fn local_source(ctx: &Context<'_>, url: &str, keep_trailing_dots: bool) -> Resul
 async fn rename(ctx: &Context<'_>) -> Result<Response> {
     ctx.deny_on_nfs().await?;
     let url = ctx.headers.required("x-ms-file-rename-source")?;
+    // Azure accepts only the URL of the source, not a bare path (live recording, F-06).
+    if url.starts_with('/') {
+        return Err(Error::InvalidRenameSource);
+    }
     let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?;
     let (source, query) = local_source(ctx, url, keep)?;
     if query.get("sharesnapshot").is_some() {
@@ -732,7 +739,10 @@ async fn get_file(ctx: &Context<'_>) -> Result<Response> {
     for (name, value) in &ctx.overrides.0 {
         set(headers, name, value)?;
     }
-    set(headers, "accept-ranges", "bytes")?;
+    // Azure sends the header on a read and not on Get File Properties.
+    if !head {
+        set(headers, "accept-ranges", "bytes")?;
+    }
     match &read.range {
         Some(range) => {
             set(

@@ -22,6 +22,7 @@ use crate::{
     config::{Config, PERMIT_WAIT, Service},
     domain::ApiVersion,
     telemetry::{self, CopyTrace},
+    versions::{Feature, feature_enabled},
 };
 use anyhow::Context as _;
 use auth::{Credentials, Signed};
@@ -35,7 +36,7 @@ use axum::{
 use error::{Error, Result};
 use futures_util::StreamExt as _;
 use request::{Headers, Operation, Query, Target};
-use response::{error_response, set};
+use response::{correlated_error_response, error_response, set};
 use std::{net::SocketAddr, sync::Arc};
 use store::{ShareRef, Store};
 use tokio::sync::Semaphore;
@@ -89,7 +90,9 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     } else {
         match handle(&app, &parts, body, &request_id).await {
             Ok(response) => response,
-            Err(error) => error_response(error),
+            Err(error) => {
+                correlated_error_response(error, &request_id, app.clock.now(), &parts.headers)
+            }
         }
     };
     let headers = response.headers_mut();
@@ -133,6 +136,11 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     let (path, host) = address::resolve("file", parts);
     let target = Target::parse(&path, headers.flag("x-ms-allow-trailing-dot")?)?;
     let client_ip = crate::sas::peer_ip(parts);
+    let version = headers
+        .get("x-ms-version")?
+        .or_else(|| query.get("sv"))
+        .unwrap_or(app.config.versions.baseline(Service::File).as_str())
+        .to_owned();
     let (operation, overrides, is_sas, bearer) = async {
         let keys = app
             .config
@@ -165,6 +173,10 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
                 grant.overrides
             }
             Credentials::Bearer(token) => {
+                // OAuth is accepted from 2022-11-02; before that Azure rejects the token.
+                if !feature_enabled(Feature::RequestIntent, &version) {
+                    return Err(Error::AuthenticationFailed);
+                }
                 auth::verify_bearer(&app.config.oauth, token, &signed)?;
                 auth::Overrides::default()
             }
@@ -177,11 +189,6 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     }
     .instrument(telemetry::authenticate_span())
     .await?;
-    let version = headers
-        .get("x-ms-version")?
-        .or_else(|| query.get("sv"))
-        .unwrap_or(app.config.versions.baseline(Service::File).as_str())
-        .to_owned();
     headers.check_request_intent(&version, bearer)?;
     let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
     operation.check(&query, &parts.headers, is_sas, &relax)?;

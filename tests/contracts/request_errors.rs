@@ -411,7 +411,7 @@ pub(super) fn observe(
                 exchange(case, wire)
             },
         ),
-        Service::Table => catalog::with_fresh_resource(
+        Service::Table | Service::File => catalog::with_fresh_resource(
             client,
             endpoint,
             bearer,
@@ -479,7 +479,7 @@ fn exchange(case: Case, wire: RequestBuilder) -> Result<Exchange> {
             }
         }
         Service::Queue => queue_error(case, text, id, media(&headers)),
-        Service::Table => Some(table_error(case, &headers, &bytes, id)?),
+        Service::Table | Service::File => Some(table_error(case, &headers, &bytes, id)?),
     };
     Ok(Exchange {
         status,

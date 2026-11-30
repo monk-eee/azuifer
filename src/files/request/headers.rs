@@ -58,11 +58,12 @@ impl Headers<'_> {
         if !feature_enabled(Feature::RequestIntent, version) {
             return Ok(());
         }
+        // An empty value counts as absent, as Azure counts it.
         match self.get("x-ms-file-request-intent")? {
             Some(value) if value.eq_ignore_ascii_case("backup") => Ok(()),
-            Some(_) => Err(Error::InvalidHeaderValue),
-            None if bearer => Err(Error::MissingRequiredHeader),
-            None => Ok(()),
+            Some(value) if !value.is_empty() => Err(Error::InvalidRequestIntent),
+            _ if bearer => Err(Error::MissingRequestIntent),
+            _ => Ok(()),
         }
     }
 

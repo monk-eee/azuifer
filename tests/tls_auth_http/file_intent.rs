@@ -36,7 +36,11 @@ fn a_bearer_file_request_must_carry_the_backup_intent() {
         let missing = call_with(&trusting, method.clone(), url, &token, &[]);
         assert_eq!(missing.status(), 400, "{method} {url}");
         assert_eq!(error_code(&missing), "MissingRequiredHeader");
-        for bogus in ["bogus", "", "restore"] {
+        // An empty intent counts as absent, as Azure counts it.
+        let empty = call_with(&trusting, method.clone(), url, &token, &[(INTENT, "")]);
+        assert_eq!(empty.status(), 400, "{method} {url} with an empty intent");
+        assert_eq!(error_code(&empty), "MissingRequiredHeader");
+        for bogus in ["bogus", "restore"] {
             let refused = call_with(&trusting, method.clone(), url, &token, &[(INTENT, bogus)]);
             assert_eq!(refused.status(), 400, "{method} {url} with `{bogus}`");
             assert_eq!(error_code(&refused), "InvalidHeaderValue");
@@ -72,7 +76,7 @@ fn a_bearer_file_request_must_carry_the_backup_intent() {
 }
 
 #[test]
-fn versions_before_the_intent_header_do_not_need_it() {
+fn a_bearer_token_is_refused_before_2022_11_02() {
     let server = Server::start(&["--in-memory", "--tls-generate", "--oauth", "basic"], &[]);
     let trusting = client(Some(&server.generated_certificate()));
     let response = trusting
@@ -81,5 +85,7 @@ fn versions_before_the_intent_header_do_not_need_it() {
         .header("authorization", format!("Bearer {}", basic_token()))
         .send()
         .unwrap();
-    assert_eq!(response.status(), 200);
+    // Azure answers 403 AuthenticationFailed: OAuth for Files starts at 2022-11-02 (live, F-33).
+    assert_eq!(response.status(), 403);
+    assert_eq!(error_code(&response), "AuthenticationFailed");
 }

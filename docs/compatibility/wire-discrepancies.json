@@ -904,6 +904,130 @@
         }
       ],
       "status": "awaiting_live_recording"
+    },
+    {
+      "id": "WD-042",
+      "service": "file",
+      "operation": "List Shares / Get Share Properties / Get File Service Properties (bearer token)",
+      "category": "undocumented_live",
+      "summary": "At the 2023-11-03 baseline Azure refuses bearer tokens on share and service management with 409 FileOAuthManagementApiRestrictedToSrp, before it checks the request-intent header.",
+      "expected_by_docs_or_sdk": "Learn says OAuth over REST supports file and directory data-plane operations, and that the management APIs are reached through the Storage Resource Provider in the versions it covers.",
+      "observed_behavior": "The live account answered 409 FileOAuthManagementApiRestrictedToSrp for all three operations, with or without x-ms-file-request-intent. A probe outside the cassettes found the same calls succeed from 2024-11-04. Azuifer serves only the baseline and allows these bearer calls so a bearer client can create shares; the replay test keeps this step as a gap that must still differ.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/files/authorize-oauth-rest",
+          "detail": "OAuth over REST covers data-plane operations; management operations go through the Storage Resource Provider."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-management-apis-need-srp.json#List%20Shares%20at%202023-11-03",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; error code FileOAuthManagementApiRestrictedToSrp."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-management-apis-need-srp.json#Get%20Share%20Properties%20at%202023-11-03%20without%20the%20intent",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; the restriction is reported before the missing intent header."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-043",
+      "service": "file",
+      "operation": "x-ms-file-request-intent (bearer token)",
+      "category": "undocumented_live",
+      "summary": "Azure treats an empty intent header as missing, rejects a repeated value as invalid, and refuses a bearer token below 2022-11-02 with 403 AuthenticationFailed.",
+      "expected_by_docs_or_sdk": "Learn requires x-ms-file-request-intent: backup with bearer tokens from 2022-11-02; it does not describe an empty header, a repeated header, or older versions.",
+      "observed_behavior": "Empty gave 400 MissingRequiredHeader, backup,backup and restore gave 400 InvalidHeaderValue, Backup was accepted, and 2021-10-04 gave 403. Azuifer matches all of these.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/files/authorize-oauth-rest",
+          "detail": "The intent header is required with bearer tokens and accepts backup."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-request-intent.json#Create%20File%20with%20an%20empty%20intent",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; MissingRequiredHeader."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-request-intent.json#Create%20File%20with%20a%20repeated%20intent",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidHeaderValue."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-request-intent.json#Get%20File%20Properties%20at%202021-10-04%20without%20the%20intent",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-044",
+      "service": "file",
+      "operation": "Rename File (x-ms-file-rename-source)",
+      "category": "live_vs_docs",
+      "summary": "Azure rejects a rename source that is a path, with 400 InvalidHeaderValue naming x-ms-copy-source.",
+      "expected_by_docs_or_sdk": "Learn describes x-ms-file-rename-source as the path of the source file, and the SDKs send a path.",
+      "observed_behavior": "A bare path got 400 InvalidHeaderValue; a full URL renamed the file. Azuifer now rejects a leading-slash path the same way. Copy File and Put Range From URL were not recorded with a path source.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/rename-file",
+          "detail": "x-ms-file-rename-source: the file path of the source."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-metadata-rename-delete.json#Rename%20File%20with%20a%20path%20instead%20of%20a%20URL%20as%20its%20source",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidHeaderValue."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-045",
+      "service": "file",
+      "operation": "List Ranges",
+      "category": "undocumented_live",
+      "summary": "For a small file Azure reports the whole file as one allocated range, where Azuifer reports only the bytes written.",
+      "expected_by_docs_or_sdk": "Learn says List Ranges returns the valid ranges of a file and does not state the granularity.",
+      "observed_behavior": "After one Put Range into a sparse file, Azure listed the whole length. Azuifer lists the written range, so the replay test keeps this step as a gap that must still differ.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-ranges",
+          "detail": "Returns the list of valid ranges for a file."
+        },
+        {
+          "kind": "live",
+          "reference": "07d492b29139e83061071a63d03acf0c0880e3f4:tests/contracts/cassettes/files-file-lifecycle.json#List%20Ranges",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; one range covering the whole file."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

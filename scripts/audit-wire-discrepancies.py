@@ -35,7 +35,7 @@ REQUIRED_FIELDS = (
     "status",
 )
 ID_RE = re.compile(r"^WD-\d{3,}$")
-LIVE_REFERENCE_RE = re.compile(r"^[0-9a-f]{40}:tests/contracts/cassettes/[^:#]+\.json#[\w-]+$")
+LIVE_REFERENCE_RE = re.compile(r"^[0-9a-f]{40}:tests/contracts/cassettes/[^:#]+\.json#[\w%.-]+$")
 EVIDENCE_KINDS = {
     "live_vs_docs": {"live", "docs"},
     "sdk_vs_docs": {"sdk", "docs"},

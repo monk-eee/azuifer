@@ -1,7 +1,7 @@
 use super::{
     Cassette, Service, Source, account, batch, catalog, delegation, flat_blob, mutations,
     observe_blob, observe_local, query, queue_messages, request_errors, reviewed_sas, sas_reads,
-    service_reads, table_entities, with_local,
+    service_reads, table_entities, wire, with_local,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use reqwest::{Url, blocking::Client, redirect::Policy};
@@ -168,6 +168,7 @@ pub(super) enum Record<'a> {
     QueueMessages(&'a queue_messages::MessageCassette),
     TableEntities(&'a table_entities::EntityCassette),
     FlatBlob(&'a flat_blob::Cassette),
+    Wire(&'a wire::Cassette),
 }
 
 pub(super) fn save(cassette: Record<'_>, directory: &Path) -> Result<PathBuf> {
@@ -188,6 +189,7 @@ pub(super) fn save(cassette: Record<'_>, directory: &Path) -> Result<PathBuf> {
         Record::QueueMessages(cassette) => cassette.case.file_stem(),
         Record::TableEntities(cassette) => cassette.case.file_stem(),
         Record::FlatBlob(cassette) => cassette.case.file_stem(),
+        Record::Wire(cassette) => cassette.case.file_stem(),
     };
     let name = format!("{scenario}-{}.json", Uuid::new_v4().simple());
     let target = directory.join(name);
@@ -758,40 +760,9 @@ fn check_live_catalog_table_lifecycle() -> Result<()> {
     live_catalog(catalog::Case::TableLifecycle)
 }
 
-#[test]
-fn live_drift_is_reported_even_when_both_services_change_together() -> Result<()> {
-    let baseline = reviewed_sas()?;
-    let actual = |drift| {
-        let mut observed = serde_json::to_value(&baseline)?;
-        if drift {
-            observed["exchanges"][1]["content_length"] = serde_json::json!(99);
-        }
-        Cassette::load(&serde_json::to_vec(&observed)?)
-    };
-    for (azure, local) in [(true, false), (false, true), (true, true)] {
-        let error = check_drift(&baseline, actual(azure), actual(local), Cassette::compare)
-            .expect_err("a mismatch on either side must fail");
-        let message = format!("{error:#}");
-        assert_eq!(
-            message.contains("Azure drift against the reviewed cassette"),
-            azure
-        );
-        assert_eq!(
-            message.contains("Azuifer drift against the reviewed cassette"),
-            local
-        );
-        assert!(message.contains("Range:"));
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod tests;
 
-#[test]
-fn live_target_inputs_do_not_allow_urls_or_command_arguments() {
-    assert!(valid_account("account123"));
-    assert!(!valid_account("example.com"));
-    assert!(!valid_account("--debug"));
-    assert!(!valid_account("account?sig=secret"));
-    assert!(valid_resource_group("dev-test_01"));
-    assert!(!valid_resource_group("--help"));
-    assert!(!valid_resource_group("dev&echo"));
-}
+mod share;
+mod wire_checks;
+pub(super) use share::share_rm;
