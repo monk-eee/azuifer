@@ -242,18 +242,25 @@ impl World {
     fn permanent_delete_snapshot(&mut self, name: &str, time: Ticks) -> Outcome<Removed> {
         self.purging(|w| {
             if w.config != Config::SoftPermanent {
-                return Err(Error::PermanentDeleteNotAllowed);
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::PermanentDeleteIsOff,
+                ));
             }
-            let blob = w
-                .container()?
-                .blobs
-                .get_mut(name)
-                .ok_or(Error::BlobMissing)?;
+            let container = w.container()?;
+            let Some(blob) = container.blobs.get_mut(name) else {
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                ));
+            };
             let Some(pos) = blob.snaps.iter().position(|snap| snap.time == Some(time)) else {
-                return Err(Error::BlobMissing);
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                ));
             };
             if blob.snaps[pos].expires.is_none() {
-                return Err(Error::PermanentDeleteNotAllowed);
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                ));
             }
             blob.snaps.remove(pos);
             Ok(Removed::Permanently)

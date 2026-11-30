@@ -100,10 +100,9 @@ impl Store {
         text: Option<String>,
     ) -> Result<(String, i64)> {
         self.run(move |tx, now| {
-            let (seq, expires) = matching_message(tx, &account, &queue, &id, &receipt, now)?;
+            let (seq, _) = matching_message(tx, &account, &queue, &id, &receipt, now)?;
             let new = new_receipt();
-            let requested = now + visibility_millis;
-            let visible = expires.map_or(requested, |expiry| requested.min(expiry));
+            let visible = now + visibility_millis;
             tx.execute(
                 "UPDATE messages SET receipt = ?1, visible = ?2, body = COALESCE(?3, body) WHERE seq = ?4",
                 params![new, visible, text, seq],

@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "perm_delete_while_disabled",
+      "status": 409,
+      "request_id": true,
+      "error_code": "PermanentDeleteIsOff"
+    },
+    {
+      "step": "perm_delete_without_selector",
+      "status": 409,
+      "request_id": true,
+      "error_code": "PermanentDeleteNotSupportedOnRootBlob"
+    },
+    {
+      "step": "perm_delete_live_snapshot",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobSnapshotNotSoftDeleted"
+    },
+    {
+      "step": "perm_delete_sas_d_denied",
+      "status": 403,
+      "request_id": true,
+      "error_code": "AuthorizationPermissionMismatch"
+    },
+    {
+      "step": "perm_delete_sas_y_succeeds",
+      "status": 202,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "permanent_header_true": true
+      }
+    },
+    {
+      "step": "list_confirms_snapshot_purged",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "s1_gone": true,
+        "s2_present": true
+      }
+    },
+    {
+      "step": "perm_delete_soft_deleted_version",
+      "status": 202,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "permanent_header_true": true
+      }
+    },
+    {
+      "step": "perm_delete_repeat_version",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobSnapshotNotSoftDeleted"
+    }
+  ]
+}

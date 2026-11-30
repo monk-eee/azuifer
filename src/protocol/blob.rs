@@ -69,6 +69,7 @@ impl Request<'_> {
                                 "x-ms-access-tier",
                             ],
                             TAGS,
+                            PROTECTION,
                             SOURCE,
                             SOURCE_BEARER,
                             SOURCE_MD5,
@@ -194,6 +195,9 @@ impl Request<'_> {
                 }
             }
             (&Method::PUT, None) => {
+                if selector.is_some() {
+                    return Err(Error::InvalidQuery);
+                }
                 self.check(
                     &[],
                     &[

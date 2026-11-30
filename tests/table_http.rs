@@ -1340,8 +1340,8 @@ fn acl_and_service_properties_round_trip() {
     invalid.body = b"<StorageServiceProperties><Bogus/></StorageServiceProperties>".to_vec();
     assert_eq!(server.send(invalid).status, 400);
     let primary_stats = server.get("/?restype=service&comp=stats");
-    assert_eq!(primary_stats.status, 403, "{}", primary_stats.text);
-    assert_eq!(primary_stats.error_code(), "InsufficientAccountPermissions");
+    assert_eq!(primary_stats.status, 400, "{}", primary_stats.text);
+    assert_eq!(primary_stats.error_code(), "InvalidQueryParameterValue");
     let secondary_stats = server.send_raw(Call::new(
         "GET",
         &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
@@ -2191,10 +2191,10 @@ fn secondary_stats_require_secondary_and_cors_preflight_works_on_secondary() {
     let port = server.url.rsplit(':').next().unwrap().to_owned();
     let secondary_host = format!("{ACCOUNT}-secondary.table.localhost:{port}");
 
-    // Primary endpoint refuses Get Table Service Stats with 403 InsufficientAccountPermissions.
+    // Primary endpoint refuses Get Table Service Stats with 400 InvalidQueryParameterValue (live Azure T-17).
     let primary = server.get("/?restype=service&comp=stats");
-    assert_eq!(primary.status, 403, "{}", primary.text);
-    assert_eq!(primary.error_code(), "InsufficientAccountPermissions");
+    assert_eq!(primary.status, 400, "{}", primary.text);
+    assert_eq!(primary.error_code(), "InvalidQueryParameterValue");
 
     // Path-style and host-style -secondary serve Get Table Service Stats.
     let path_stats = server.send_raw(Call::new(

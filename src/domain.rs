@@ -87,7 +87,6 @@ pub(crate) enum Error {
     Page(crate::blob_page::PageError),
     Ext(crate::blob_lifecycle::LifecycleError),
     SnapshotsPresent,
-    PermanentDeleteNotAllowed,
     InvalidTag,
     TagsTooLarge,
     InvalidBatchEnvelope,

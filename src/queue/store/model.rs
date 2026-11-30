@@ -427,25 +427,13 @@ impl Run {
         let now = self.now;
         let stored = &mut self.queues.get_mut(&key).unwrap().messages[index];
         let requested = now + visibility;
-        match stored.expires {
-            // ADR-0051: a message never becomes visible after the moment it expires.
-            Some(expires) if requested >= expires => {
-                assert_eq!(
-                    Some(visible_ms),
-                    stored.expires_ms,
-                    "visibility capped at expiry, {here}"
-                );
-                stored.visible = expires;
-            }
-            _ => {
-                assert!(
-                    (self.base + requested * UNIT..self.base + requested * UNIT + UNIT / 2)
-                        .contains(&visible_ms),
-                    "update visibility, {here}"
-                );
-                stored.visible = requested;
-            }
-        }
+        // Live Azure Q-11 sets TimeNextVisible = now + visibilitytimeout without clamping to ExpirationTime.
+        assert!(
+            (self.base + requested * UNIT..self.base + requested * UNIT + UNIT / 2)
+                .contains(&visible_ms),
+            "update visibility, {here}"
+        );
+        stored.visible = requested;
         assert!(
             receipt != stored.receipt && !stored.old_receipts.contains(&receipt),
             "{here}"

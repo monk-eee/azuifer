@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "soft_delete_container",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "list_retained_containers",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_deleted_true": true,
+        "has_version": true
+      }
+    },
+    {
+      "step": "restore_container",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "verify_restored_properties",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "meta_preserved": true
+      }
+    },
+    {
+      "step": "read_original_blob",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true
+      }
+    },
+    {
+      "step": "reject_stale_restore",
+      "status": 409,
+      "request_id": true,
+      "error_code": "ContainerAlreadyExists"
+    }
+  ]
+}

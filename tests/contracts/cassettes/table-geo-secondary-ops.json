@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "primary_table_stats_refused",
+      "status": 400,
+      "request_id": true,
+      "error_code": "InvalidQueryParameterValue"
+    },
+    {
+      "step": "secondary_options_preflight",
+      "status": 403,
+      "request_id": true,
+      "error_code": "CorsPreflightFailure"
+    }
+  ]
+}

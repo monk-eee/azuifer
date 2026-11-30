@@ -338,11 +338,6 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "SnapshotsPresent",
             "This operation is not permitted because the blob has snapshots.",
         ),
-        Error::PermanentDeleteNotAllowed => (
-            S::CONFLICT,
-            "BlobOperationNotSupported",
-            "This operation is not permitted for permanent delete.",
-        ),
         Error::InvalidTag => (
             S::BAD_REQUEST,
             "InvalidTag",
@@ -409,6 +404,18 @@ pub(crate) fn request_error_response(
                 &[
                     ("QueryParameterName", "comp"),
                     ("QueryParameterValue", "rename"),
+                ],
+            );
+        }
+        Error::Ext(LifecycleError::StatsOnPrimary) => {
+            let (status, code, message) = describe(error);
+            return xml_error_with_details(
+                status,
+                code,
+                &correlated_error_message(message, request_id, now),
+                &[
+                    ("QueryParameterName", "comp"),
+                    ("QueryParameterValue", "stats"),
                 ],
             );
         }

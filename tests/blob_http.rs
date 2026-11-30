@@ -4454,8 +4454,8 @@ fn service_properties_cors_stats_and_account_information() {
             &[],
             b"",
         ),
-        403,
-        "InsufficientAccountPermissions",
+        400,
+        "InvalidQueryParameterValue",
     );
     for target in [
         "/testaccount/?restype=account&comp=properties",

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "set_tier_cool_snapshot",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "head_cool_snapshot",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_tier_change_time": true,
+        "tier_cool": true
+      }
+    },
+    {
+      "step": "set_tier_cold_version",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "list_snapshots_and_versions_tiers",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_cold": true,
+        "has_cool": true,
+        "has_hot": true
+      }
+    },
+    {
+      "step": "rehydrate_archived_snapshot_refused",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobOperationNotSupported"
+    },
+    {
+      "step": "batch_set_tier_snapshot_and_version",
+      "status": 202,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "both_parts_200": true
+      }
+    }
+  ]
+}

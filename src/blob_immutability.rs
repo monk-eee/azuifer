@@ -79,12 +79,16 @@ pub(crate) struct Requested {
 
 impl Requested {
     /// Reads the three headers; an absent one asks for nothing. A mode without a retain-until
-    /// time is a missing header, exactly as for Set Blob Immutability Policy.
+    /// time is refused with `ImmutableStorageWithVersioningHeaderConflict`, as measured on Azure.
     pub(crate) fn parse(headers: &HeaderMap) -> Result<Self> {
-        let policy = (headers.contains_key("x-ms-immutability-policy-until-date")
-            || headers.contains_key("x-ms-immutability-policy-mode"))
-        .then(|| PolicyRequest::parse(headers))
-        .transpose()?;
+        let has_until = headers.contains_key("x-ms-immutability-policy-until-date");
+        let has_mode = headers.contains_key("x-ms-immutability-policy-mode");
+        if has_mode && !has_until {
+            return Err(Error::Ext(LifecycleError::ImmutabilityHeaderConflict));
+        }
+        let policy = has_until
+            .then(|| PolicyRequest::parse(headers))
+            .transpose()?;
         let legal_hold = if headers.contains_key("x-ms-legal-hold") {
             parse_legal_hold(headers)?
         } else {
@@ -281,7 +285,7 @@ mod tests {
         );
         assert_eq!(
             Requested::parse(&headers),
-            Err(Error::MissingHeader),
+            Err(Error::Ext(LifecycleError::ImmutabilityHeaderConflict)),
             "a mode needs a retain-until time"
         );
         headers.insert(

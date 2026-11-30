@@ -691,10 +691,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 35,
+    "cassettes": 47,
     "target_exchanges": 604,
-    "recorded_exchanges": 193,
-    "matched_exchanges": 193,
+    "recorded_exchanges": 286,
+    "matched_exchanges": 264,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
@@ -801,8 +801,23 @@
       "Incremental Copy Blob": {
         "Bearer": "B-24"
       },
+      "Undelete Blob": {
+        "Bearer": "B-26"
+      },
+      "Restore Container": {
+        "Bearer": "B-27"
+      },
       "Set Blob Tier": {
         "Bearer": "B-29"
+      },
+      "Set Blob Immutability Policy": {
+        "Bearer": "B-30"
+      },
+      "Delete Blob Immutability Policy": {
+        "Bearer": "B-30"
+      },
+      "Set Blob Legal Hold": {
+        "Bearer": "B-30"
       },
       "Set Blob Expiry": {
         "Bearer": "B-31"
@@ -812,6 +827,9 @@
       },
       "Query Blob Contents": {
         "Bearer": "B-33"
+      },
+      "Get Blob Service Stats": {
+        "Bearer": "B-38"
       },
       "Get Account Information": {
         "Bearer": "B-41"

@@ -272,7 +272,7 @@ fn permanent_delete_enforces_policy_target_worm_reclaims_extents_and_survives_re
     // Extent for snap1 is immediately reclaimed!
     assert_eq!(extent_count(dir.path()), before_extents - 1);
 
-    // snap1 is gone from include=deleted,snapshots and second permanent delete returns 404 BlobNotFound.
+    // snap1 is gone from include=deleted,snapshots and second permanent delete returns 409 BlobSnapshotNotSoftDeleted (live Azure B-56).
     let listed = server.list("include=deleted,snapshots");
     assert!(!listed.contains(&snap1), "{listed}");
     let repeat = server.send(
@@ -285,8 +285,8 @@ fn permanent_delete_enforces_policy_target_worm_reclaims_extents_and_survives_re
         &[],
         b"",
     );
-    assert_eq!(repeat.status(), 404);
-    assert_eq!(error_code(repeat), "BlobNotFound");
+    assert_eq!(repeat.status(), 409);
+    assert_eq!(error_code(repeat), "BlobSnapshotNotSoftDeleted");
 
     // 4. Soft-deleted snapshot under WORM legal hold cannot be permanently deleted.
     // Set legal hold on snap2 while live, then try soft-delete (blocked) vs unlocked policy that doesn't allow delete.

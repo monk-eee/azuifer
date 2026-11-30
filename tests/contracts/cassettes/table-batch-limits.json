@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "batch_exceeds_4mib",
+      "status": 413,
+      "request_id": true,
+      "error_code": "RequestBodyTooLarge"
+    },
+    {
+      "step": "batch_content_id_malformed_subrequest",
+      "status": 202,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "echoes_content_id_42": true,
+        "embedded_400": true,
+        "properties_need_value": true
+      }
+    }
+  ]
+}

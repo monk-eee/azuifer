@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "delete_blob_with_snapshots_include",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "list_deleted_blobs",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_deleted_flag": true,
+        "has_snapshot": true
+      }
+    },
+    {
+      "step": "read_missing_soft_deleted",
+      "status": 404,
+      "request_id": true,
+      "error_code": "BlobNotFound"
+    },
+    {
+      "step": "undelete_blob",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "read_restored_current",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true
+      }
+    },
+    {
+      "step": "read_restored_snapshot",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true
+      }
+    },
+    {
+      "step": "delete_snapshots_only",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "confirm_base_survives",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true
+      }
+    }
+  ]
+}

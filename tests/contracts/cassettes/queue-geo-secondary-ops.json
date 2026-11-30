@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "secondary_peek_messages",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "message_matches": true
+      }
+    },
+    {
+      "step": "secondary_get_messages_refused",
+      "status": 403,
+      "request_id": true,
+      "error_code": "InsufficientAccountPermissions"
+    },
+    {
+      "step": "secondary_put_message_refused",
+      "status": 403,
+      "request_id": true,
+      "error_code": "InsufficientAccountPermissions"
+    },
+    {
+      "step": "primary_queue_stats_refused",
+      "status": 400,
+      "request_id": true,
+      "error_code": "InvalidQueryParameterValue",
+      "checks": {
+        "param_comp": true,
+        "value_stats": true
+      }
+    },
+    {
+      "step": "update_message_past_finite_expiry",
+      "status": 204,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_popreceipt": true,
+        "next_visible_past_expiry": true
+      }
+    }
+  ]
+}

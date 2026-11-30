@@ -89,7 +89,7 @@ impl QueueError {
             Self::InsufficientAccountPermissions => (
                 S::FORBIDDEN,
                 "InsufficientAccountPermissions",
-                "The account being accessed does not have sufficient permissions to execute this operation.",
+                "Write operations are not allowed.",
             ),
             Self::InvalidUri => (
                 S::BAD_REQUEST,
