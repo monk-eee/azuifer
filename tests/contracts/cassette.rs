@@ -93,6 +93,7 @@ pub(super) enum Media {
     OdataXml,
     JsonNoMetadata,
     JsonMinimalMetadata,
+    JsonUtf8,
     Json,
     Other,
 }
@@ -150,6 +151,21 @@ pub(super) enum ErrorCode {
     UpdateConditionNotSatisfied,
     NotImplemented,
     CommandsInBatchActOnDifferentPartitions,
+    FilesystemAlreadyExists,
+    FilesystemNotFound,
+    PathNotFound,
+    PathAlreadyExists,
+    PathConflict,
+    DirectoryNotEmpty,
+    DirectoryIsNotEmpty,
+    OperationNotAllowedInCurrentState,
+    InvalidFlushPosition,
+    ExpiryNotSupportedForDirectory,
+    MissingRequiredHeader,
+    Md5Mismatch,
+    PathImmutableDueToPolicy,
+    BlobImmutableDueToPolicy,
+    FilesystemImmutabilityPolicyLocked,
     Other,
 }
 
@@ -210,6 +226,21 @@ impl ErrorCode {
             Some("CommandsInBatchActOnDifferentPartitions") => {
                 Self::CommandsInBatchActOnDifferentPartitions
             }
+            Some("FilesystemAlreadyExists") => Self::FilesystemAlreadyExists,
+            Some("FilesystemNotFound") => Self::FilesystemNotFound,
+            Some("PathNotFound") => Self::PathNotFound,
+            Some("PathAlreadyExists") => Self::PathAlreadyExists,
+            Some("PathConflict") => Self::PathConflict,
+            Some("DirectoryNotEmpty") => Self::DirectoryNotEmpty,
+            Some("DirectoryIsNotEmpty") => Self::DirectoryIsNotEmpty,
+            Some("OperationNotAllowedInCurrentState") => Self::OperationNotAllowedInCurrentState,
+            Some("InvalidFlushPosition") => Self::InvalidFlushPosition,
+            Some("ExpiryNotSupportedForDirectory") => Self::ExpiryNotSupportedForDirectory,
+            Some("MissingRequiredHeader") => Self::MissingRequiredHeader,
+            Some("Md5Mismatch") => Self::Md5Mismatch,
+            Some("PathImmutableDueToPolicy") => Self::PathImmutableDueToPolicy,
+            Some("BlobImmutableDueToPolicy") => Self::BlobImmutableDueToPolicy,
+            Some("FilesystemImmutabilityPolicyLocked") => Self::FilesystemImmutabilityPolicyLocked,
             Some(_) => Self::Other,
         }
     }
@@ -389,6 +420,7 @@ pub(super) fn media(headers: &HeaderMap) -> Media {
         Some("application/json;odata=minimalmetadata;streaming=true;charset=utf-8") => {
             Media::JsonMinimalMetadata
         }
+        Some("application/json;charset=utf-8") => Media::JsonUtf8,
         Some("application/json") => Media::Json,
         None if !headers.contains_key("content-type") => Media::Missing,
         _ => Media::Other,

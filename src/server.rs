@@ -354,6 +354,9 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
     }
     if head {
         *response.body_mut() = Body::empty();
+        if response.status().is_client_error() || response.status().is_server_error() {
+            response.headers_mut().remove("content-type");
+        }
     }
     tracing::info!(%request_id, status = response.status().as_u16(), "blob request");
     response

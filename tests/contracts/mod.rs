@@ -3,6 +3,7 @@ mod batch;
 mod cassette;
 mod catalog;
 mod delegation;
+mod dfs_live;
 mod flat_blob;
 mod live;
 mod mutations;
@@ -15,7 +16,10 @@ mod table_entities;
 mod table_transactions;
 mod wire;
 
-use super::{ACCOUNT, Server, VERSION, basic_token, client, iso, sas_query};
+use super::{
+    ACCOUNT, ISSUER_V1, STORAGE, Server, VERSION, basic_token, claims, client, iso, jwks,
+    sas_query, signed, with_roles,
+};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cassette::{
@@ -355,6 +359,40 @@ fn with_local_service<T>(
     let trusting = client(Some(&server.generated_certificate()));
     let endpoint = Url::parse(&format!("{}/{ACCOUNT}/", server.url(service)))?;
     observe(&trusting, &endpoint, &basic_token())
+}
+
+fn with_local_hns<T>(observe: impl FnOnce(&Client, &Url, &Url, &str) -> Result<T>) -> Result<T> {
+    let dir = tempfile::tempdir()?;
+    let jwks_file = dir.path().join("jwks.json");
+    std::fs::write(&jwks_file, jwks("test-key"))?;
+    let jwks_path = jwks_file
+        .to_str()
+        .context("temporary JWKS path must be UTF-8")?;
+    let server = Server::start(
+        &[
+            "--in-memory",
+            "--services",
+            "blob,dfs",
+            "--hns-accounts",
+            ACCOUNT,
+            "--tls-generate",
+            "--oauth",
+            "jwks",
+            "--oauth-jwks",
+            jwks_path,
+            "--oauth-issuer",
+            ISSUER_V1,
+        ],
+        &[],
+    );
+    let trusting = client(Some(&server.generated_certificate()));
+    let blob = Url::parse(&format!("{}/{ACCOUNT}/", server.url("blob")))?;
+    let dfs = Url::parse(&format!("{}/{ACCOUNT}/", server.url("dfs")))?;
+    let owner = signed(&with_roles(
+        claims(ISSUER_V1, STORAGE, 3600),
+        &["Storage Blob Data Owner"],
+    ));
+    observe(&trusting, &blob, &dfs, &owner)
 }
 
 #[test]

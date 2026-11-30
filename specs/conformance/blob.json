@@ -691,10 +691,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 34,
+    "cassettes": 35,
     "target_exchanges": 604,
-    "recorded_exchanges": 187,
-    "matched_exchanges": 187,
+    "recorded_exchanges": 193,
+    "matched_exchanges": 193,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
@@ -708,7 +708,8 @@
         "Bearer": "B-06"
       },
       "List Blobs": {
-        "UserDelegationSAS": "B-04"
+        "UserDelegationSAS": "B-04",
+        "Bearer": "D-08"
       },
       "Put Blob": {
         "Bearer": "B-06"
@@ -803,6 +804,9 @@
       "Set Blob Tier": {
         "Bearer": "B-29"
       },
+      "Set Blob Expiry": {
+        "Bearer": "B-31"
+      },
       "Submit Batch": {
         "Bearer": "B-32"
       },
@@ -819,6 +823,6 @@
     "matched_unsupported_boundaries": {
       "Rename Container": "B-40"
     },
-    "wire_discrepancies": 15
+    "wire_discrepancies": 16
   }
 }

@@ -1,6 +1,6 @@
 # Blob wire compatibility
 
-Use the [quick start](../../README.md#run-locally) with the Blob API version `2023-11-03`. [The manifest](../../specs/conformance/blob.json) lists 55 operations, 54 implemented locally, and the scoped live evidence for them. The 34 reviewed Blob cassettes match 187 of 604 planned [exchanges](azure-recording-plan.md#blob). They do not establish parity for unrecorded profiles such as HNS, versioning, soft delete, or tags. No operation is rated `exact`.
+Use the [quick start](../../README.md#run-locally) with the Blob API version `2023-11-03`. [The manifest](../../specs/conformance/blob.json) lists 55 operations, 54 implemented locally, and the scoped live evidence for them. The 35 reviewed Blob cassettes match 193 of 604 planned [exchanges](azure-recording-plan.md#blob). They do not establish parity for unrecorded profiles such as versioning, soft delete, or tags. No operation is rated `exact`.
 
 This slice covers block, page, and append blobs, with snapshots, versions, and soft delete of all three types, blob index tags, Set Blob Expiry, immutability policies and legal holds, soft-deleted containers, incremental copy, opt-in copies from external URLs, and Submit Batch. DFS is separate work.
 

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "path_properties_range",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "set_path_properties",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "get_path_properties",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "text_plain",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "matches",
+        "resource_type": "matches",
+        "properties": "matches",
+        "expiry": "missing",
+        "acl_matches": null
+      }
+    },
+    {
+      "step": "reject_stale_properties",
+      "status": 412,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "condition_not_met",
+      "body": {
+        "kind": "dfs_error",
+        "code": "condition_not_met",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "read_byte_range",
+      "status": 206,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "text_plain",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "matches",
+        "checksum": "missing"
+      }
+    },
+    {
+      "step": "reject_range_past_eof",
+      "status": 416,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_range",
+      "body": {
+        "kind": "range_error",
+        "code": "invalid_range",
+        "correlation": "matches",
+        "content_range": "matches"
+      }
+    },
+    {
+      "step": "read_unchanged",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "text_plain",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    }
+  ]
+}

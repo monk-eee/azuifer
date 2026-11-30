@@ -1,5 +1,5 @@
 use super::{
-    Cassette, Service, Source, account, batch, catalog, delegation, flat_blob, mutations,
+    Cassette, Service, Source, account, batch, catalog, delegation, dfs_live, flat_blob, mutations,
     observe_blob, observe_local, query, queue_messages, request_errors, reviewed_sas, sas_reads,
     service_reads, table_entities, wire, with_local,
 };
@@ -86,6 +86,93 @@ impl LiveTarget {
         Ok(Url::parse(&endpoint)?)
     }
 
+    fn verified_hns_endpoints(&self) -> Result<(Url, Url)> {
+        let raw = az(
+            &[
+                "storage",
+                "account",
+                "show",
+                "--subscription",
+                &self.subscription,
+                "--resource-group",
+                &self.resource_group,
+                "--name",
+                &self.account,
+            ],
+            "verify dedicated HNS storage account",
+        )?;
+        let info: serde_json::Value = serde_json::from_slice(&raw)
+            .map_err(|_| anyhow!("Azure CLI returned invalid storage account metadata"))?;
+        ensure!(
+            info["tags"][OPT_IN_TAG].as_str() == Some("true"),
+            "the selected account is not tagged {OPT_IN_TAG}=true"
+        );
+        ensure!(
+            info["isHnsEnabled"].as_bool() == Some(true),
+            "the selected account does not have hierarchical namespace enabled"
+        );
+        let blob = format!("https://{}.blob.core.windows.net/", self.account);
+        let dfs = format!("https://{}.dfs.core.windows.net/", self.account);
+        ensure!(
+            info["primaryEndpoints"]["blob"].as_str() == Some(blob.as_str())
+                && info["primaryEndpoints"]["dfs"].as_str() == Some(dfs.as_str()),
+            "the selected HNS account does not expose public Azure Blob and DFS HTTPS endpoints"
+        );
+        Ok((Url::parse(&blob)?, Url::parse(&dfs)?))
+    }
+
+    fn create_unlocked_immutability_policy(&self, container: &str) -> Result<String> {
+        let raw = az(
+            &[
+                "storage",
+                "container",
+                "immutability-policy",
+                "create",
+                "--subscription",
+                &self.subscription,
+                "--resource-group",
+                &self.resource_group,
+                "--account-name",
+                &self.account,
+                "--container-name",
+                container,
+                "--period",
+                "1",
+            ],
+            "create unlocked container immutability policy",
+        )?;
+        let info: serde_json::Value = serde_json::from_slice(&raw)
+            .map_err(|_| anyhow!("Azure CLI returned invalid immutability policy metadata"))?;
+        info["etag"]
+            .as_str()
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .context("immutability policy response omitted etag")
+    }
+
+    fn delete_unlocked_immutability_policy(&self, container: &str, etag: &str) -> Result<()> {
+        az(
+            &[
+                "storage",
+                "container",
+                "immutability-policy",
+                "delete",
+                "--subscription",
+                &self.subscription,
+                "--resource-group",
+                &self.resource_group,
+                "--account-name",
+                &self.account,
+                "--container-name",
+                container,
+                "--if-match",
+                etag,
+            ],
+            "delete unlocked container immutability policy",
+        )?;
+        Ok(())
+    }
+
     fn bearer(&self) -> Result<String> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -169,6 +256,7 @@ pub(super) enum Record<'a> {
     TableEntities(&'a table_entities::EntityCassette),
     FlatBlob(&'a flat_blob::Cassette),
     Wire(&'a wire::Cassette),
+    Dfs(&'a dfs_live::Cassette),
 }
 
 pub(super) fn save(cassette: Record<'_>, directory: &Path) -> Result<PathBuf> {
@@ -190,6 +278,7 @@ pub(super) fn save(cassette: Record<'_>, directory: &Path) -> Result<PathBuf> {
         Record::TableEntities(cassette) => cassette.case.file_stem(),
         Record::FlatBlob(cassette) => cassette.case.file_stem(),
         Record::Wire(cassette) => cassette.case.file_stem(),
+        Record::Dfs(cassette) => cassette.case.file_stem(),
     };
     let name = format!("{scenario}-{}.json", Uuid::new_v4().simple());
     let target = directory.join(name);
@@ -763,6 +852,7 @@ fn check_live_catalog_table_lifecycle() -> Result<()> {
 #[cfg(test)]
 mod tests;
 
+mod dfs_checks;
 mod share;
 mod wire_checks;
 pub(super) use share::share_rm;

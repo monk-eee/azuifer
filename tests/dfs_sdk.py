@@ -321,7 +321,7 @@ def expiry_flow(server, service, fs):
     except HttpResponseError as exc:
         code = exc.response.headers.get("x-ms-error-code") if exc.response is not None else None
         check("set_file_expiry rejects directory",
-              exc.status_code == 409 and code == "BlobOperationNotSupported",
+              exc.status_code == 400 and code == "ExpiryNotSupportedForDirectory",
               (exc.status_code, code))
 
     server.advance(60)

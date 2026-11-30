@@ -139,6 +139,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "BlobOperationNotSupported",
             "The path conflicts with a file or directory.",
         ),
+        Error::DirectoryWriteConflict => (
+            S::CONFLICT,
+            "OperationNotAllowedInCurrentState",
+            "The requested operation is not allowed in the current state of the entity.",
+        ),
         Error::DirectoryNotEmpty => (
             S::CONFLICT,
             "DirectoryIsNotEmpty",
@@ -437,6 +442,9 @@ pub(crate) fn request_error_response(
     let correlation = matches!(
         error,
         Error::PermissionMismatch
+            | Error::InvalidHeader
+            | Error::DirectoryNotEmpty
+            | Error::DirectoryWriteConflict
             | Error::BlobAlreadyExists
             | Error::ConditionNotMet
             | Error::SourceConditionNotMet
@@ -456,7 +464,10 @@ pub(crate) fn request_error_response(
             | Error::LeaseMismatchContainerLease
             | Error::LeaseBreakingNoAcquire
             | Error::SnapshotsPresent
-            | Error::Ext(LifecycleError::OperationNotAllowedOnIncrementalCopyBlob)
+            | Error::Ext(
+                LifecycleError::OperationNotAllowedOnIncrementalCopyBlob
+                    | LifecycleError::ExpiryNotSupportedForDirectory,
+            )
             | Error::Page(
                 PageError::AppendPositionConditionNotMet
                     | PageError::SequenceNumberConditionNotMet

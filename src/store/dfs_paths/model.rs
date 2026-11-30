@@ -222,7 +222,7 @@ impl World {
         self.sweep();
         let saved = self.clone();
         if matches!(self.nodes.get(path), Some(Node::Dir { .. })) {
-            return Err(Error::PathConflict);
+            return Err(Error::DirectoryWriteConflict);
         }
         if let Some(refusal) = self.file_refusal(path) {
             return Err(refusal);
@@ -350,7 +350,9 @@ impl World {
         self.sweep();
         self.check_access(caller, Some(path), Perms::WRITE)?;
         match self.nodes.get_mut(path) {
-            Some(Node::Dir { .. }) => Err(Error::PathConflict),
+            Some(Node::Dir { .. }) => Err(Error::Ext(
+                crate::blob_lifecycle::LifecycleError::ExpiryNotSupportedForDirectory,
+            )),
             Some(Node::File(file)) => {
                 file.expires = delta_ms.map(|delta| self.now + delta);
                 Ok(())
@@ -446,7 +448,7 @@ impl World {
             return Err(Error::BlobMissing.into());
         };
         if node.kind() != PathKind::File {
-            return Err(PathError::ResourceTypeMismatch);
+            return Err(Error::BlobMissing.into());
         }
         if let Some(refusal) = self.file_refusal(path) {
             return Err(refusal.into());
@@ -470,7 +472,7 @@ impl World {
             return Err(Error::BlobMissing.into());
         };
         if node.kind() != PathKind::File {
-            return Err(PathError::ResourceTypeMismatch);
+            return Err(Error::BlobMissing.into());
         }
         if let Some(refusal) = self.file_refusal(path) {
             return Err(refusal.into());

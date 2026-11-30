@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "append_existence",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "reject_append_missing_file",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_not_found",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "check_missing_file_absent",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "reject_append_missing_parent",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_not_found",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "check_missing_parent_absent",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "reject_append_directory",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_not_found",
+        "correlation": "matches"
+      }
+    }
+  ]
+}

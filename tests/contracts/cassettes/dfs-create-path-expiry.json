@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "create_path_expiry",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "create_relative_expiry",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "append_expiring",
+      "status": 202,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "append_ack",
+        "empty": true,
+        "server_encrypted": "matches"
+      }
+    },
+    {
+      "step": "flush_expiring",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "blob_head_expiry",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "matches",
+        "resource_type": "missing",
+        "properties": "missing",
+        "expiry": "matches",
+        "acl_matches": null
+      }
+    },
+    {
+      "step": "dfs_read_after_expiry",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_not_found",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "blob_read_after_expiry",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "xml",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "blob_not_found",
+      "body": {
+        "kind": "xml_error",
+        "code": "blob_not_found",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "create_absolute_expiry",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "blob_head_absolute",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "matches",
+        "resource_type": "missing",
+        "properties": "missing",
+        "expiry": "matches",
+        "acl_matches": null
+      }
+    },
+    {
+      "step": "recreate_never_expire",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "blob_head_cleared",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "matches",
+        "resource_type": "missing",
+        "properties": "missing",
+        "expiry": "missing",
+        "acl_matches": null
+      }
+    }
+  ]
+}

@@ -727,7 +727,7 @@ fn read_path_checks_range_checksum_headers_and_date_conditions() {
         400,
         "InvalidHeaderValue",
     );
-    // Learn documents no CRC64 header for Read Path, so it stays an unsupported header.
+    // Live Azure Read File accepts x-ms-range-get-content-crc64 and returns x-ms-content-crc64.
     let crc = server.dfs(
         "GET",
         &file,
@@ -737,7 +737,22 @@ fn read_path_checks_range_checksum_headers_and_date_conditions() {
         ],
         b"",
     );
-    assert_eq!(crc.status(), 501);
+    assert_eq!(crc.status(), 206);
+    assert!(crc.headers().contains_key("x-ms-content-crc64"));
+    dfs_error(
+        server.dfs(
+            "GET",
+            &file,
+            &[
+                ("range", "bytes=0-3"),
+                ("x-ms-range-get-content-md5", "true"),
+                ("x-ms-range-get-content-crc64", "true"),
+            ],
+            b"",
+        ),
+        400,
+        "BothCrc64AndMd5RangeHeaderPresent",
+    );
 
     let modified = header(&whole, "last-modified");
     let before = "Mon, 01 Jan 2001 00:00:00 GMT";
@@ -824,18 +839,28 @@ fn create_path_expiry_applies_to_files_with_documented_options() {
     assert_eq!(create("ttl.txt", "file", &[]).status(), 201);
     assert_eq!(expiry_of("ttl.txt"), None);
 
-    // Azure documents expiry for files only, and lists no RelativeToCreation for Create Path.
-    // The error for the rest is not documented: Azuifer answers 400 InvalidHeaderValue.
-    let past = httpdate::fmt_http_date(SystemTime::now() - Duration::from_secs(3600));
-    for (path, kind, headers) in [
-        (
+    // Directory expiry returns 400 ExpiryNotSupportedForDirectory (live Azure D-13).
+    dfs_error(
+        create(
             "dir",
             "directory",
-            vec![
+            &[
                 ("x-ms-expiry-option", "RelativeToNow"),
                 ("x-ms-expiry-time", "60000"),
             ],
         ),
+        400,
+        "ExpiryNotSupportedForDirectory",
+    );
+    dfs_error(
+        server.dfs("HEAD", &format!("{LAKE}/dir"), &[], b""),
+        404,
+        "PathNotFound",
+    );
+
+    // Azure documents expiry for files only, and lists no RelativeToCreation for Create Path.
+    let past = httpdate::fmt_http_date(SystemTime::now() - Duration::from_secs(3600));
+    for (path, kind, headers) in [
         (
             "creation.txt",
             "file",
@@ -2023,7 +2048,8 @@ fn path_listing_reports_ownership_and_pages_with_continuation() {
     assert_eq!(file["owner"], "$superuser");
     assert_eq!(file["group"], "$superuser");
     assert_eq!(file["permissions"], "rw-r-----");
-    assert!(file["etag"].as_str().unwrap().starts_with('"'));
+    assert!(!file["etag"].as_str().unwrap().is_empty());
+    assert!(!file["etag"].as_str().unwrap().starts_with('"'));
     assert!(file["lastModified"].as_str().unwrap().ends_with("GMT"));
     assert_eq!(top["paths"][1]["isDirectory"], "true");
     assert_eq!(top["paths"][1]["permissions"], "rwxr-x---");
@@ -2149,7 +2175,7 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     dfs_error(
         sas_read(&file_sas, "other/g.txt"),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
     dfs_error(
         server.dfs_as(
@@ -2165,10 +2191,10 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     dfs_error(
         sas_read(&tampered, "dir/f.txt"),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
     let expired = service_sas("b", Some("dir/f.txt"), "r", &in_seconds(&server, -60));
-    dfs_error(sas_read(&expired, "dir/f.txt"), 403, "AuthorizationFailure");
+    dfs_error(sas_read(&expired, "dir/f.txt"), 403, "AuthenticationFailed");
 
     let container_sas = Auth::Sas(service_sas("c", None, "rl", &expiry));
     let listed = server.dfs_as(&container_sas, "GET", &list, &[]);
@@ -2196,7 +2222,7 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     dfs_error(
         sas_read(&directory, "other/g.txt"),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
     let scoped = server.dfs_as(
         &Auth::Sas(directory.clone()),
@@ -2213,7 +2239,7 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
             &[],
         ),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
 
     // Account SAS: service, resource type and permission are all checked.
@@ -2643,13 +2669,13 @@ fn dfs_follows_the_shared_clock() {
     dfs_error(
         server.dfs_as(&sas, "GET", &file, &[]),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
     let real_date = httpdate::fmt_http_date(SystemTime::now());
     dfs_error(
         server.dfs("HEAD", &file, &[("x-ms-date", &real_date)], b""),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
     let head = server.dfs("HEAD", &file, &[], b"");
     assert_eq!(head.status(), 200);
@@ -2956,7 +2982,7 @@ fn a_sas_limited_to_https_is_refused_over_plain_http() {
     dfs_error(
         read("127.0.0.10-127.0.0.1", ""),
         403,
-        "AuthorizationFailure",
+        "AuthenticationFailed",
     );
 }
 
@@ -3239,7 +3265,7 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
         "NotImplemented",
     );
 
-    // PUT ?comp=expiry against an existing HNS directory must be rejected (not 404 BlobNotFound).
+    // PUT ?comp=expiry against an existing HNS directory returns 400 ExpiryNotSupportedForDirectory (live Azure).
     for headers in [
         vec![
             ("x-ms-expiry-option", "RelativeToNow"),
@@ -3249,13 +3275,13 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
     ] {
         blob_error(
             server.dfs("PUT", &format!("{LAKE}/dir?comp=expiry"), &headers, b""),
-            409,
-            "BlobOperationNotSupported",
+            400,
+            "ExpiryNotSupportedForDirectory",
         );
         blob_error(
             server.blob("PUT", &format!("{LAKE}/dir?comp=expiry"), &headers, b""),
-            409,
-            "BlobOperationNotSupported",
+            400,
+            "ExpiryNotSupportedForDirectory",
         );
     }
 
@@ -3313,7 +3339,7 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
     };
     let dir_entry = entry("dir");
     assert!(dir_entry["creationTime"].as_str().is_some());
-    assert!(dir_entry.get("expiryTime").is_none());
+    assert_eq!(dir_entry["expiryTime"], "0");
 
     let a_entry = entry("dir/a.txt");
     assert_eq!(
@@ -3327,7 +3353,7 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
 
     let plain_entry = entry("dir/plain.txt");
     assert!(plain_entry["creationTime"].as_str().is_some());
-    assert!(plain_entry.get("expiryTime").is_none());
+    assert_eq!(plain_entry["expiryTime"], "0");
 
     // RelativeToCreation and NeverExpire round-trip on DFS HEAD and List Paths.
     assert_eq!(
@@ -3513,8 +3539,8 @@ fn set_path_expiry_enforces_posix_acls_for_bearer_and_user_delegation_sas() {
             &format!("{LAKE}/d/sub?comp=expiry"),
             &expiry_headers,
         ),
-        409,
-        "BlobOperationNotSupported",
+        400,
+        "ExpiryNotSupportedForDirectory",
     );
 
     // User-delegation SAS with sp=w is still gated by the delegating user's POSIX ACL.
@@ -3642,7 +3668,7 @@ fn append_data_rejects_missing_paths_and_directories_without_creating_extents() 
         "PathNotFound",
     );
 
-    // Existing directory -> 409 ResourceTypeMismatch.
+    // Existing directory -> 404 PathNotFound (live Azure D-17).
     dfs_error(
         server.dfs(
             "PATCH",
@@ -3650,8 +3676,8 @@ fn append_data_rejects_missing_paths_and_directories_without_creating_extents() 
             &[],
             b"payload",
         ),
-        409,
-        "ResourceTypeMismatch",
+        404,
+        "PathNotFound",
     );
 
     // No extent or staging files should remain on disk from rejected appends.

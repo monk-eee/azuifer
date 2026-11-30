@@ -169,8 +169,9 @@ pub(super) fn lease_use(headers: &HeaderMap) -> Result<LeaseUse> {
     })
 }
 
-/// The range of Read Path and the checksum `x-ms-range-get-content-md5` asks for. Learn
-/// documents no CRC64 header for Read Path, so only MD5 exists, and it needs a range.
+/// The range of Read Path and the checksum `x-ms-range-get-content-md5` or
+/// `x-ms-range-get-content-crc64` asks for; live Azure supports both and rejects
+/// presenting both headers together with `400 BothCrc64AndMd5RangeHeaderPresent`.
 pub(super) fn read_range(
     headers: &HeaderMap,
 ) -> Result<(Option<ByteRange>, Option<RangeChecksum>)> {
@@ -178,11 +179,23 @@ pub(super) fn read_range(
         .or(header(headers, "range")?)
         .map(ByteRange::parse)
         .transpose()?;
-    let checksum = match header(headers, "x-ms-range-get-content-md5")? {
-        Some("true") if range.is_none() => return Err(Error::InvalidHeader),
-        Some("true") => Some(RangeChecksum::Md5),
-        _ => None,
+    let md5 = header(headers, "x-ms-range-get-content-md5")? == Some("true");
+    let crc64 = header(headers, "x-ms-range-get-content-crc64")? == Some("true");
+    let checksum = match (md5, crc64) {
+        (true, true) => return Err(Error::ConflictingRangeChecksums),
+        (true, false) => Some(RangeChecksum::Md5),
+        (false, true) => Some(RangeChecksum::Crc64),
+        (false, false) => None,
     };
+    if checksum.is_some()
+        && (range.is_none()
+            || range
+                .as_ref()
+                .and_then(ByteRange::requested_len)
+                .is_some_and(|len| len > 4 * 1024 * 1024))
+    {
+        return Err(Error::InvalidHeader);
+    }
     Ok((range, checksum))
 }
 
@@ -192,8 +205,12 @@ pub(super) fn expiry(headers: &HeaderMap, kind: PathKind) -> Result<Option<Expir
     if !headers.contains_key("x-ms-expiry-option") && !headers.contains_key("x-ms-expiry-time") {
         return Ok(None);
     }
+    if kind == PathKind::Directory {
+        return Err(Error::Ext(
+            crate::blob_lifecycle::LifecycleError::ExpiryNotSupportedForDirectory,
+        ));
+    }
     match ExpiryOption::parse(headers)? {
-        _ if kind == PathKind::Directory => Err(Error::InvalidHeader),
         ExpiryOption::RelativeToCreation(_) => Err(Error::InvalidHeader),
         option => Ok(Some(option)),
     }
