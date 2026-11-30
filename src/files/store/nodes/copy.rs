@@ -96,7 +96,10 @@ impl Store {
             let share_source =
                 load_share(&tx, &source.target).map_err(|_| Error::CannotVerifyCopySource)?;
             let from = find(&tx, &share_source, &source.path, Want::Regular).map_err(|error| {
-                if error == Error::XNfs4FileTypeUnsupportedException {
+                if matches!(
+                    error,
+                    Error::XNfs4FileTypeUnsupportedException | Error::ResourceNotFound
+                ) {
                     error
                 } else {
                     Error::CannotVerifyCopySource

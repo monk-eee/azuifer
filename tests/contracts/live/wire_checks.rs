@@ -74,3 +74,27 @@ fn check_live_blob_source_checksums() -> Result<()> {
 fn check_live_blob_query_sql() -> Result<()> {
     live_wire(wire::Case::BlobQuerySql)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_leases() -> Result<()> {
+    live_wire(wire::Case::Leases)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_permissions() -> Result<()> {
+    live_wire(wire::Case::Permissions)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_copy_from_url() -> Result<()> {
+    live_wire(wire::Case::Copies)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_trailing_dots() -> Result<()> {
+    live_wire(wire::Case::TrailingDots)
+}

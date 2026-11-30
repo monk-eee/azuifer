@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "permissions",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Permission",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Permission",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "Create File with both a permission and a permission key",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BothPermissionAndPermissionKeyHeaderPresent"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BothPermissionAndPermissionKeyHeaderPresent",
+        "message": "Both x-ms-file-permission header and x-ms-file-permission-key header are present.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create File with the permission key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Properties shows the permission key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "8"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-type": {
+          "is": "File"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Permission that is not valid",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileInvalidPermission"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileInvalidPermission",
+        "message": "The specified file permission is not valid.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Share Stats",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileOAuthManagementApiRestrictedToSrp"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileOAuthManagementApiRestrictedToSrp",
+        "message": "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

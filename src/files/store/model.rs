@@ -182,7 +182,7 @@ impl State {
         let from = *self
             .names
             .get(source)
-            .ok_or(Some(Error::CannotVerifyCopySource))?;
+            .ok_or(Some(Error::ResourceNotFound))?;
         let Some(content) = self.inodes.get(&from).cloned() else {
             return Err(None);
         };

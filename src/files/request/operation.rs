@@ -431,6 +431,7 @@ impl Operation {
                         "x-ms-write",
                         "x-ms-file-last-write-time",
                         "x-ms-copy-source",
+                        "x-ms-copy-source-authorization",
                         "x-ms-source-range",
                         "x-ms-source-content-crc64",
                         "x-ms-source-if-match-crc64",
@@ -453,6 +454,7 @@ impl Operation {
                     NFS_COPY,
                     &[
                         "x-ms-copy-source",
+                        "x-ms-copy-source-authorization",
                         "x-ms-file-copy-mode",
                         "x-ms-file-copy-ignore-read-only",
                         "x-ms-file-copy-ignore-readonly",

@@ -165,7 +165,7 @@ impl Headers<'_> {
             self.get("x-ms-file-permission")?,
             self.get("x-ms-file-permission-key")?,
         ) {
-            (Some(_), Some(_)) => return Err(Error::InvalidHeaderValue),
+            (Some(_), Some(_)) => return Err(Error::BothPermissionHeadersPresent),
             (Some("inherit"), None) => PermissionSpec::Inherit,
             (Some("preserve"), None) => PermissionSpec::Preserve,
             (Some(text), None) => {

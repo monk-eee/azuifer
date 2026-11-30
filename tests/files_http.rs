@@ -1345,7 +1345,7 @@ fn rename_and_copy_move_content_without_changing_it() {
             b"",
         ),
         404,
-        "CannotVerifyCopySource",
+        "ResourceNotFound",
     );
 }
 
@@ -1402,13 +1402,13 @@ fn file_and_share_leases_follow_their_state_machines() {
             b"x",
         )
     };
-    expect_error(write(None), 412, "LeaseIdMissingWithFileOperation");
+    expect_error(write(None), 412, "LeaseIdMissing");
     expect_error(write(Some(other)), 412, "LeaseIdMismatchWithFileOperation");
     expect(write(Some(id)), 201);
     expect_error(
         emulator.send("DELETE", &format!("/{ACCOUNT}/locks/a.txt"), &[], b""),
         412,
-        "LeaseIdMissingWithFileOperation",
+        "LeaseIdMissing",
     );
     expect_error(
         lease(
