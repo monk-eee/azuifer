@@ -331,7 +331,7 @@ impl Config {
         Self::load_with_env(options, |_| Ok(None))
     }
 
-    fn load_with_env<F>(options: Options, mut get_env: F) -> Result<Self>
+    pub(crate) fn load_with_env<F>(options: Options, mut get_env: F) -> Result<Self>
     where
         F: FnMut(&str) -> Result<Option<String>>,
     {

@@ -392,6 +392,14 @@ impl Timestamp {
         while at < chars.len() {
             let c = chars[at];
             if c == '\'' {
+                if chars.get(at + 1) == Some(&'\'') {
+                    out.push('\'');
+                    at += 2;
+                    if out.len() > MAX_FORMAT_OUTPUT {
+                        return invalid_input("format output is too long");
+                    }
+                    continue;
+                }
                 at += 1;
                 let mut closed = false;
                 while at < chars.len() {

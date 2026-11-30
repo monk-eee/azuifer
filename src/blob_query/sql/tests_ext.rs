@@ -229,6 +229,10 @@ fn timestamps_and_learn_date_functions_work_and_handle_edge_cases() {
             text("0:5:9.5 AM 12 +0000 Z UTC"),
         ),
         (
+            "TO_STRING(CAST('2024-06-15T00:00:00Z' AS TIMESTAMP), 'yyyy''''MM ''o''''clock''')",
+            text("2024'06 o'clock"),
+        ),
+        (
             "TO_STRING(DATE_ADD('minute', 1, CAST('2017-01-02T03:04:05.006Z' AS TIMESTAMP)), 'yyyy-MM-dd HH:mm:ss.SSS')",
             text("2017-01-02 03:05:05.006"),
         ),
@@ -348,6 +352,175 @@ fn timestamps_and_learn_date_functions_work_and_handle_edge_cases() {
         ("TO_STRING('2024-01-01T', '''unterminated')", "InvalidInput"),
     ] {
         assert_eq!(eval_csv(expr).unwrap_err().name, expected_err, "{expr}");
+    }
+}
+
+#[test]
+fn datetime_parsing_offsets_arithmetic_and_format_failure_paths() {
+    use datetime::{DatePart, Timestamp};
+
+    // Valid ISO-8601 forms: YYYY-MM[T], leap century 2000, offset-less local time,
+    // 2-digit / 4-digit / lowercase-z / -00:00 offsets, and fractional seconds.
+    assert_eq!(
+        Timestamp::parse_iso8601("2024-03").unwrap().to_iso8601(),
+        "2024-03-01T00:00:00Z"
+    );
+    assert_eq!(
+        Timestamp::parse_iso8601("2024-03T").unwrap().to_iso8601(),
+        "2024-03-01T00:00:00Z"
+    );
+    assert_eq!(
+        Timestamp::parse_iso8601("2000-02-29T12:34:56.789z")
+            .unwrap()
+            .to_iso8601(),
+        "2000-02-29T12:34:56.789Z"
+    );
+    assert_eq!(
+        Timestamp::parse_iso8601("2024-06-15T12:34:56.050-00:00")
+            .unwrap()
+            .to_iso8601(),
+        "2024-06-15T12:34:56.050Z"
+    );
+    assert_eq!(
+        Timestamp::parse_iso8601("2024-06-15T12:34:56+05")
+            .unwrap()
+            .to_iso8601(),
+        "2024-06-15T12:34:56+05:00"
+    );
+    assert_eq!(
+        Timestamp::parse_iso8601("2024-06-15T12:34:56-0530")
+            .unwrap()
+            .to_iso8601(),
+        "2024-06-15T12:34:56-05:30"
+    );
+    let local_only = Timestamp::parse_iso8601("2024-06-15T09:08:07.123456789").unwrap();
+    assert_eq!(local_only.offset_minutes, None);
+    assert_eq!(local_only.to_iso8601(), "2024-06-15T09:08:07.123Z");
+    assert_eq!(local_only.extract(DatePart::Hour), Value::Int(9));
+    assert_eq!(local_only.extract(DatePart::Minute), Value::Int(8));
+    assert_eq!(local_only.extract(DatePart::Second), Value::Int(7));
+    assert_eq!(local_only.extract(DatePart::TimezoneHour), Value::Null);
+    assert_eq!(local_only.extract(DatePart::TimezoneMinute), Value::Null);
+
+    // Exhaustive malformed and out-of-range ISO-8601 inputs fail as fatal ClientError.
+    for bad in [
+        "",
+        "2024",
+        "0000-01-01T",
+        "2007T12",
+        "2007/01",
+        "2024-00-01T",
+        "2024-13-01T",
+        "2024-0a-01T",
+        "2024-01/01",
+        "1900-02-29T",
+        "2024-02-30T",
+        "2024-04-31T",
+        "2024-01-01 12:00Z",
+        "2024-01-01T12:60Z",
+        "2024-01-01T12:00:60Z",
+        "2024-01-01T12:00:00.1234567890Z",
+        "2024-01-01T12:00:00Zextra",
+        "2024-01-01T12:00:00X",
+        "2024-01-01T12:00:00+5",
+        "2024-01-01T12:00:00+24:00",
+        "2024-01-01T12:00:00+05:60",
+        "0001-01-01T00:00:00+05:00",
+        "9999-12-31T23:59:59-05:00",
+    ] {
+        let err = Timestamp::parse_iso8601(bad).unwrap_err();
+        assert_eq!(err.name, "ClientError", "{bad}");
+        assert!(err.fatal, "{bad}");
+    }
+
+    // EXTRACT(HOUR/MINUTE/SECOND), DATE_ADD(hour/second), DATE_DIFF(minute/second/equal),
+    // and MISSING propagation through SQL date functions.
+    let absent = Row::Json(serde_json::json!({"present": "2024-06-15T09:08:07Z"}));
+    for (expr, expected) in [
+        ("EXTRACT(HOUR FROM present)", Value::Int(9)),
+        ("EXTRACT(MINUTE FROM present)", Value::Int(8)),
+        ("EXTRACT(SECOND FROM present)", Value::Int(7)),
+        (
+            "TO_STRING(DATE_ADD(hour, 2, present), 'yyyy-M-d HH:mm:ss')",
+            Value::Str("2024-6-15 11:08:07".into()),
+        ),
+        (
+            "TO_STRING(DATE_ADD(second, 53, present), 'HH:mm:ss')",
+            Value::Str("09:09:00".into()),
+        ),
+        (
+            "DATE_DIFF(minute, '2024-06-15T09:00:00Z', present)",
+            Value::Int(8),
+        ),
+        (
+            "DATE_DIFF(second, '2024-06-15T09:08:00Z', present)",
+            Value::Int(7),
+        ),
+        ("DATE_DIFF(year, present, present)", Value::Int(0)),
+        ("DATE_DIFF(month, present, present)", Value::Int(0)),
+        ("TO_TIMESTAMP(missing_col)", Value::Null),
+        ("CAST(missing_col AS TIMESTAMP)", Value::Null),
+        ("EXTRACT(YEAR FROM missing_col)", Value::Null),
+        ("DATE_ADD(day, 1, missing_col)", Value::Null),
+        ("DATE_DIFF(day, missing_col, present)", Value::Null),
+        ("TO_STRING(missing_col, 'yyyy')", Value::Null),
+    ] {
+        assert_eq!(eval_with(expr, &absent, 0), Ok(expected), "{expr}");
+    }
+
+    // DATE_ADD / DATE_DIFF / add_days overflow, underflow, and invalid-part paths.
+    let base = Timestamp::parse_iso8601("2024-06-15T00:00:00Z").unwrap();
+    let epoch_min = Timestamp::parse_iso8601("0001-01-01T00:00:00Z").unwrap();
+    assert_eq!(
+        base.add_part(DatePart::Month, 120_000).unwrap_err().name,
+        "Overflow"
+    );
+    assert_eq!(
+        epoch_min.add_part(DatePart::Month, -1).unwrap_err().name,
+        "Overflow"
+    );
+    assert_eq!(
+        base.add_part(DatePart::Day, 10_000_000).unwrap_err().name,
+        "Overflow"
+    );
+    assert_eq!(
+        base.add_part(DatePart::Second, i64::MAX).unwrap_err().name,
+        "Overflow"
+    );
+    for tz_part in [DatePart::TimezoneHour, DatePart::TimezoneMinute] {
+        assert_eq!(base.add_part(tz_part, 1).unwrap_err().name, "InvalidInput");
+        assert_eq!(
+            Timestamp::diff(tz_part, base, base).unwrap_err().name,
+            "InvalidInput"
+        );
+    }
+    for bad_days in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e20, -1e20, 4e6] {
+        assert_eq!(
+            base.add_days(bad_days).unwrap_err().name,
+            "Overflow",
+            "{bad_days}"
+        );
+    }
+
+    // Format offset edge cases (None, +HH, +HHmm) and MAX_FORMAT_OUTPUT across all 3 emitters.
+    assert_eq!(local_only.format("yyyy X x").unwrap(), "2024  ");
+    let whole_hour = Timestamp::parse_iso8601("2024-06-15T12:00:00+05:00").unwrap();
+    assert_eq!(whole_hour.format("X x").unwrap(), "+05 +05");
+    let half_hour = Timestamp::parse_iso8601("2024-06-15T12:00:00-05:30").unwrap();
+    assert_eq!(half_hour.format("X x").unwrap(), "-0530 -0530");
+    assert_eq!(whole_hour.format("''").unwrap(), "'");
+
+    let quoted_too_long = format!("'{}'", "a".repeat(1025));
+    let quotes_only_too_long = "''".repeat(1025);
+    let punct_too_long = "-".repeat(1025);
+    let tokens_too_long = "MMMM ".repeat(260);
+    for pattern in [
+        quoted_too_long,
+        quotes_only_too_long,
+        punct_too_long,
+        tokens_too_long,
+    ] {
+        assert_eq!(base.format(&pattern).unwrap_err().name, "InvalidInput");
     }
 }
 

@@ -365,10 +365,10 @@ impl Run {
     }
 
     async fn do_delete_blob(&mut self, path: &str, at: &str) {
-        let snaps = if self.rng.below(2) == 0 {
-            DeleteSnapshots::Include
-        } else {
-            DeleteSnapshots::Refuse
+        let snaps = match self.rng.below(3) {
+            0 => DeleteSnapshots::Include,
+            1 => DeleteSnapshots::Refuse,
+            _ => DeleteSnapshots::Only,
         };
         let real = self
             .store
@@ -498,15 +498,18 @@ impl Run {
         } else {
             Caller::Principal(Some(ALICE.to_owned()))
         };
-        let (owner, perms, acl) = match self.rng.below(3) {
+        let (owner, perms, acl) = match self.rng.below(4) {
             0 => (Some(ALICE), Some(Permissions::parse("0750").unwrap()), None),
             1 => (None, Some(Permissions::parse("0700").unwrap()), None),
+            2 => (None, Some(Permissions::parse("0755").unwrap()), None),
             _ => (
                 None,
                 None,
                 Some(
                     parse_entries(
-                        &format!("user::rwx,user:{BOB}:r-x,group::r-x,mask::r-x,other::---"),
+                        &format!(
+                            "user::rwx,user:{ALICE}:r-x,user:{BOB}:r-x,group::r-x,mask::r-x,other::---"
+                        ),
                         Form::Full,
                     )
                     .unwrap(),

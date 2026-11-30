@@ -7,6 +7,7 @@
 //! and recursive ACL batches, time-driven expiry, disk restarts, and exact extent
 //! accounting on disk.
 
+mod edge_cases;
 mod run;
 mod verify;
 mod worm;

@@ -231,22 +231,7 @@ fn touch_directory(db: &Connection, key: &ContainerKey, name: &str, now: i64) ->
     Ok(entity)
 }
 
-fn touch_container(db: &Connection, key: &ContainerKey, now: i64) -> Result<Entity> {
-    let entity = super::new_entity(now)?;
-    db.execute(
-        "UPDATE containers SET etag=?1, modified=?2 WHERE account=?3 AND name=?4",
-        params![
-            entity.id,
-            super::sqlite_int(entity.modified)?,
-            key.account.as_str(),
-            key.name.as_str()
-        ],
-    )
-    .map_err(db_error)?;
-    Ok(entity)
-}
-
-/// Bumps the ETag and modified time of whatever `located` found.
+/// Bumps the ETag and modified time of a directory or file path.
 pub(super) fn touch_path(
     db: &Connection,
     key: &ContainerKey,
@@ -254,10 +239,9 @@ pub(super) fn touch_path(
     kind: PathKind,
     now: i64,
 ) -> Result<Entity> {
-    match (name.is_empty(), kind) {
-        (true, _) => touch_container(db, key, now),
-        (false, PathKind::Directory) => touch_directory(db, key, name, now),
-        (false, PathKind::File) => touch(
+    match kind {
+        PathKind::Directory => touch_directory(db, key, name, now),
+        PathKind::File => touch(
             db,
             &BlobKey {
                 container: key.clone(),
