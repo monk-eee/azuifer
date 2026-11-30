@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 description = "Local Azure Storage data-plane emulator"
+repository = "https://github.com/monk-eee/azuifer"
+readme = "README.md"
+keywords = ["azure", "storage", "emulator", "blob", "adls"]
+categories = ["development-tools::testing", "emulators", "web-programming::http-server"]
 publish = false
 
 [workspace]

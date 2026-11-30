@@ -73,10 +73,11 @@ jobs:
       - if: runner.os == 'Linux'
         run: docker build --platform ${{ startsWith(matrix.target, 'aarch64') && 'linux/arm64' || 'linux/amd64' }} --target linux-binary --output type=local,dest=release-bin .
       - if: runner.os != 'Linux'
-        run: |
-          rustup target add ${{ matrix.target }}
-          cargo test --locked --workspace --all-features --target ${{ matrix.target }}
-          cargo build --locked --release --target ${{ matrix.target }}
+        run: rustup target add ${{ matrix.target }}
+      - if: runner.os != 'Linux'
+        run: cargo test --locked --workspace --all-features --target ${{ matrix.target }}
+      - if: runner.os != 'Linux'
+        run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Smoke-test the Linux executable across distributions
         if: runner.os == 'Linux'
         shell: bash
@@ -332,6 +333,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
+            org.opencontainers.image.licenses=MIT OR Apache-2.0
           sbom: true
           provenance: mode=max
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
