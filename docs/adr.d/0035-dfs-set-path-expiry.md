@@ -1,6 +1,6 @@
 # ADR-0035: ADLS Gen2 Set Path Expiry over `PUT ?comp=expiry` and DFS expiry visibility
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

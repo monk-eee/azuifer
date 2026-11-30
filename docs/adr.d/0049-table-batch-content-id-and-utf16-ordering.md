@@ -1,6 +1,6 @@
 # ADR-0049: Table `$batch` 4 MiB payload limit, `Content-ID` handling, and UTF-16 key and string ordering
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

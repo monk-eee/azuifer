@@ -1,6 +1,6 @@
 # ADR-0037: Check Put Range From URL source checksums and read other accounts' files with their SAS
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0040: Enforce strict unknown-name checks and compatibility mode across all five services
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

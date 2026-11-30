@@ -1,6 +1,6 @@
 # ADR-0017: Model leases as a clocked state machine
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

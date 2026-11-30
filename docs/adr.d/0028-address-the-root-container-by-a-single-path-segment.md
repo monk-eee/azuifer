@@ -1,6 +1,6 @@
 # ADR-0028: Address the root container by a single path segment
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

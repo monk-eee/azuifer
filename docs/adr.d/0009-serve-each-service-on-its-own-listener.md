@@ -1,6 +1,6 @@
 # ADR-0009: Serve each service on its own listener
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

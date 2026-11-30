@@ -1,6 +1,6 @@
 # ADR-0057: Validate `x-ms-file-request-intent` and keep the source trailing-dot header apart from the destination's
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

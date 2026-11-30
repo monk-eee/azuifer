@@ -1,6 +1,7 @@
 # ADR-NNNN: State the decision
 
 - **Status:** Proposed
+<!-- Proposed until the implementing change merges, then Accepted. See the status rules in README.md. -->
 
 ## Context
 

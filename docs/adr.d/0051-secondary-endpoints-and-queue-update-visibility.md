@@ -1,6 +1,6 @@
 # ADR-0051: Read-only `-secondary` endpoints for Queue and Blob, and Queue `Update Message` visibility cap
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

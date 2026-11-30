@@ -1,6 +1,6 @@
 # ADR-0022: Keep blob lifecycle state beside the content and sweep it lazily on the clock
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

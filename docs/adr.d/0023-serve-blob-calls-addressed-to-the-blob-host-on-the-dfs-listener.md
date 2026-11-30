@@ -1,6 +1,6 @@
 # ADR-0023: Serve Blob calls addressed to the `blob` host on the DFS listener
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

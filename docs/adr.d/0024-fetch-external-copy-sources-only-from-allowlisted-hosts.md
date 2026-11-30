@@ -1,6 +1,6 @@
 # ADR-0024: Fetch external copy sources only from allowlisted hosts
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

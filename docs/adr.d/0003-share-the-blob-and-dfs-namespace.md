@@ -1,6 +1,6 @@
 # ADR-0003: Share the Blob and DFS namespace
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

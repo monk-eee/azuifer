@@ -1,6 +1,6 @@
 # ADR-0061: Azurite drop-in CLI, environment, and container compatibility
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

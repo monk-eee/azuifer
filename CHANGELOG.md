@@ -4,6 +4,23 @@ All notable changes to Azuifer are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is `0`, releases are published as prereleases (`0.x`).
 
+## [Unreleased]
+
+### Added
+
+- **Declarative startup seeding** ([ADR-0062](docs/adr.d/0062-declarative-startup-resource-seeding.md)): each `[[accounts]]` entry in `azuifer.toml` can list `containers`, `queues`, `tables` and `shares` (plain names or tables with metadata, public access, `quota_gib` and `protocol`). `azuifer config validate` checks every name with the service's own parser, and startup creates the resources before serving. Seeding only ensures existence: a resource that already exists keeps its runtime metadata, public access and data across restarts.
+- **Opt-in live state reset** ([ADR-0063](docs/adr.d/0063-opt-in-admin-live-reset.md)): `--admin-reset` (`AZUIFER_ADMIN_RESET`, `admin_reset`) mounts `POST /_admin/reset` on the admin listener only, and `GET /status` reports `admin_reset`. It empties all running services or a `service=` subset in place, and `?reseed=true|false` chooses whether the configured seeds are applied again. `faults=true` and `clock=true` also clear fault-injection rules and the `--test-clock` offset. Without the flag the path returns `404`.
+- **Blob container encryption scopes and customer-provided keys** ([ADR-0064](docs/adr.d/0064-blob-encryption-scopes-and-cpk.md)): `Create Container` accepts `x-ms-default-encryption-scope` and `x-ms-deny-encryption-scope-override`, and blob writes accept `x-ms-encryption-scope` or the three `x-ms-encryption-*` key headers, enforced as the ADR lists, with Azure's `409`/`403` codes on a mismatch. Only the SHA-256 of a key is stored. Scope existence is not modeled (Azure provisions scopes through Resource Manager), and no live Azure recording of the CPK error variants exists yet (recording-plan row `B-59`).
+- **`azuifer init`** ([ADR-0065](docs/adr.d/0065-azuifer-init-config-scaffolder.md)): writes a commented, loopback-only starter `azuifer.toml` with `--out <path|->`, `--force`, `--hns`, `--versioning` and `--seed`. It refuses to overwrite an existing file without `--force`, and every flag combination is tested to pass `azuifer config validate`.
+
+### Changed
+
+- The ADR index records each merged decision as `Accepted`, and `scripts/audit-docs.py` now fails when an ADR's `Status` differs from its index row or when ADR numbers repeat or skip ([docs/adr.d/README.md](docs/adr.d/README.md)).
+
+### Fixed
+
+- The `azuifer doctor` checks that read the host (write-ahead log, free space, container mounts) are now separate functions with failure-path tests, and stale notes in ADR-0059 and [docs/compatibility/blob.md](docs/compatibility/blob.md) no longer call shipped behavior (`Clear Range` sectors, container immutability, snapshot and version SAS scopes) a gap.
+
 ## [0.1.0] - 2026-11-30
 
 Initial release of Azuifer, a single-binary, non-root Azure Linux local Azure Storage data-plane emulator written in Rust (`rust-toolchain.toml` pinned to `1.100.0`).

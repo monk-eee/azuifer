@@ -1,6 +1,6 @@
 # ADR-0006: Keep the emulator local by default
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

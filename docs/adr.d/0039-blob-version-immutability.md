@@ -1,6 +1,6 @@
 # ADR-0039: Per-version and per-snapshot Blob immutability policies and legal holds
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

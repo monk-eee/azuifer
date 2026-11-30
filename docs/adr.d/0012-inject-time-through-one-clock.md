@@ -1,6 +1,6 @@
 # ADR-0012: Inject time through one clock
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

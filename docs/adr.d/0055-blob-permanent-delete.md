@@ -1,6 +1,6 @@
 # ADR-0055: Blob Permanent Delete (`DELETE ?deletetype=permanent`)
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

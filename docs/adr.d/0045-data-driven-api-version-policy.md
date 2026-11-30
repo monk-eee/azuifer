@@ -1,6 +1,6 @@
 # ADR-0045: Keep the API version policy in a data file
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

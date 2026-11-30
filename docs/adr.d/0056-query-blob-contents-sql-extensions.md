@@ -1,6 +1,6 @@
 # ADR-0056: Extend Query Blob Contents SQL with verified Query Acceleration expressions
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

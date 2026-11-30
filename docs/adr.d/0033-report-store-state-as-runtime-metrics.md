@@ -1,6 +1,6 @@
 # ADR-0033: Report store state as runtime metrics
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

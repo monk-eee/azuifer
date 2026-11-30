@@ -1,6 +1,6 @@
 # ADR-0020: Represent HNS directories and POSIX ACLs on the shared namespace
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

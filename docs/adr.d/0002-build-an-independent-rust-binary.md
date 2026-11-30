@@ -1,6 +1,6 @@
 # ADR-0002: Build an independent Rust binary
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

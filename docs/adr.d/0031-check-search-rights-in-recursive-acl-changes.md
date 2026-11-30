@@ -1,6 +1,6 @@
 # ADR-0031: Check search rights on the directories of a recursive ACL change
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

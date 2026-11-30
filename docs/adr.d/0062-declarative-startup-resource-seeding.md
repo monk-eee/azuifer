@@ -1,6 +1,6 @@
 # ADR-0062: Declarative startup resource seeding in `azuifer.toml`
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

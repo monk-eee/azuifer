@@ -1,6 +1,6 @@
 # ADR-0030: Read Path range checksums and Create Path expiry on the shared object identity
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

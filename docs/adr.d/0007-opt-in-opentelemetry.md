@@ -1,6 +1,6 @@
 # ADR-0007: Make OpenTelemetry export opt-in
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

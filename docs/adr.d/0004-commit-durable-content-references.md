@@ -1,6 +1,6 @@
 # ADR-0004: Commit only durable content references
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

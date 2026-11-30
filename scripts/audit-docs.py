@@ -8,7 +8,8 @@ Checks, all offline and deterministic:
 
 * every relative Markdown link (and Markdown anchor) in root, ``docs/`` and
   ``.github/`` Markdown files resolves, with exact letter case;
-* every ``docs/adr.d/NNNN-*.md`` record is linked from the ADR index;
+* every ``docs/adr.d/NNNN-*.md`` record is linked from the ADR index, has a
+  unique number with no gaps, and carries the same ``Status`` as its index row;
 * no conformance manifest rates an operation ``exact``;
 * numeric claims in the docs (operations, cassettes, planned and matched
   exchanges, wire discrepancies) equal what ``specs/conformance/*.json`` and
@@ -39,6 +40,10 @@ CODE_PATH_RE = re.compile(
 )
 PLACEHOLDER_RE = re.compile(r"[*{<>$]")
 ADR_FILE_RE = re.compile(r"^\d{4}-.+\.md$")
+ADR_ROW_RE = re.compile(r"^\|\s*\[.*\]\((?P<target>[^)\s]+)\)\s*\|\s*(?P<status>.*?)\s*\|\s*$")
+ADR_STATUS_RE = re.compile(r"^- \*\*Status:\*\*[ \t]*(?P<status>.*?)[ \t]*$", re.M)
+ADR_STATUS_VALUE_RE = re.compile(r"^(?:Proposed|Accepted|Rejected|Deprecated|Superseded by ADR-\d{4})$")
+ADR_SUPERSEDED_RE = re.compile(r"^Superseded by ADR-(?P<number>\d{4})$")
 OVERCLAIM_RE = re.compile(
     r"\b(?:exact|full|100%|complete)\s+(?:wire\s+)?(?:parity|compatibility)\b", re.I
 )
@@ -171,16 +176,65 @@ def check_adr_index(root: Path) -> list[str]:
     index = folder / "README.md"
     if not index.is_file():
         return ["docs/adr.d/README.md: ADR index is missing"]
+    index_text = read_text(index)
     linked = {
         Path(unquote(target.partition("#")[0])).name
-        for _, target in link_targets(read_text(index))
+        for _, target in link_targets(index_text)
         if not EXTERNAL_RE.match(target)
     }
-    return [
+    records = [r for r in sorted(folder.glob("*.md")) if ADR_FILE_RE.match(r.name)]
+    errors = [
         f"docs/adr.d/README.md: {record.name} is not indexed"
-        for record in sorted(folder.glob("*.md"))
-        if ADR_FILE_RE.match(record.name) and record.name not in linked
+        for record in records
+        if record.name not in linked
     ]
+    errors += check_adr_numbers(records)
+    index_status = {
+        Path(unquote(match["target"])).name: match["status"]
+        for line in index_text.splitlines()
+        if (match := ADR_ROW_RE.match(line))
+    }
+    numbers = {record.name[:4] for record in records}
+    for record in records:
+        if record.name not in linked:
+            continue
+        label = f"docs/adr.d/{record.name}"
+        status = ADR_STATUS_RE.search(read_text(record))
+        row = index_status.get(record.name)
+        if status is None:
+            errors.append(f"{label}: missing a '- **Status:**' line")
+            continue
+        value = status["status"]
+        if not ADR_STATUS_VALUE_RE.match(value):
+            errors.append(f"{label}: unknown status '{value}'")
+        elif (target := ADR_SUPERSEDED_RE.match(value)) and target["number"] not in numbers:
+            errors.append(f"{label}: superseding ADR-{target['number']} does not exist")
+        if row is None:
+            errors.append(f"docs/adr.d/README.md: {record.name} has no status column")
+        elif row != value:
+            errors.append(
+                f"docs/adr.d/README.md: {record.name} is '{row}' in the index "
+                f"but '{value}' in the record"
+            )
+    return errors
+
+
+def check_adr_numbers(records: list[Path]) -> list[str]:
+    by_number: dict[int, list[str]] = {}
+    for record in records:
+        by_number.setdefault(int(record.name[:4]), []).append(record.name)
+    errors = [
+        f"docs/adr.d: ADR number {number:04d} is used by {', '.join(names)}"
+        for number, names in sorted(by_number.items())
+        if len(names) > 1
+    ]
+    if by_number:
+        errors += [
+            f"docs/adr.d: ADR number {number:04d} is missing"
+            for number in range(1, max(by_number))
+            if number not in by_number
+        ]
+    return errors
 
 
 @dataclass(frozen=True)

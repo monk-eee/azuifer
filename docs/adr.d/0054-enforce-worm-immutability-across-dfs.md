@@ -1,6 +1,6 @@
 # ADR-0054: Enforce Blob immutability across every mutating DFS operation
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
