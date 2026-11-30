@@ -124,9 +124,18 @@ final class ParityProbes {
             q.create();
             SendMessageResult sent = q.sendMessageWithResponse("cap-me", null, Duration.ofSeconds(4), null, Context.NONE).getValue();
 
-            var qStats = secQueueSvc.getStatistics();
-            Probe.check("live".equalsIgnoreCase(String.valueOf(qStats.getGeoReplication().getStatus())),
-                "queue geo status=" + qStats.getGeoReplication().getStatus());
+            // azure-storage-queue 12.32.2 expects root <QueueServiceStatistics> instead of Azure's <StorageServiceStats>;
+            // accept either a future fixed SDK response or a 200 HttpResponseException whose body carries <Status>live</Status>.
+            try {
+                var qStats = secQueueSvc.getStatistics();
+                Probe.check("live".equalsIgnoreCase(String.valueOf(qStats.getGeoReplication().getStatus())),
+                    "queue geo status=" + qStats.getGeoReplication().getStatus());
+            } catch (HttpResponseException e) {
+                int code = e.getResponse() == null ? -1 : e.getResponse().getStatusCode();
+                String body = e.getResponse() == null ? "" : e.getResponse().getBodyAsString().block();
+                Probe.check(code == 200 && body != null && body.contains("<StorageServiceStats>") && body.contains("<Status>live</Status>"),
+                    "queue stats wire status=" + code + " body=" + body);
+            }
             expectStatus(qsvc::getStatistics, 400, "primary queue stats");
 
             var peeked = secQueueSvc.getQueueClient(qName).peekMessages(1, null, Context.NONE).iterator().next();
