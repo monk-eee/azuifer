@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "create_root_container",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "put_singleton_root_blob",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "get_root_blob_explicit",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "body_matches": true
+      }
+    },
+    {
+      "step": "list_root_container",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_hello_root": true
+      }
+    },
+    {
+      "step": "list_logs_container",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "container_is_logs": true
+      }
+    }
+  ]
+}

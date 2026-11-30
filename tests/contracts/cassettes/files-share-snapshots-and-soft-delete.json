@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "snapshot_share",
+      "status": 409,
+      "request_id": true,
+      "error_code": "FileOAuthManagementApiRestrictedToSrp"
+    },
+    {
+      "step": "overwrite_primary_file",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "read_snapshot_file",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "body_is_v1": true
+      }
+    },
+    {
+      "step": "list_share_snapshots",
+      "status": 409,
+      "request_id": true,
+      "error_code": "FileOAuthManagementApiRestrictedToSrp"
+    },
+    {
+      "step": "delete_share_with_snapshots",
+      "status": 409,
+      "request_id": true,
+      "error_code": "FileOAuthManagementApiRestrictedToSrp"
+    },
+    {
+      "step": "list_deleted_shares",
+      "status": 409,
+      "request_id": true,
+      "error_code": "FileOAuthManagementApiRestrictedToSrp"
+    },
+    {
+      "step": "restore_share",
+      "status": 409,
+      "request_id": true,
+      "error_code": "FileOAuthManagementApiRestrictedToSrp"
+    },
+    {
+      "step": "read_restored_file",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "body_is_v2": true
+      }
+    },
+    {
+      "step": "restore_wrong_generation",
+      "status": 409,
+      "request_id": true,
+      "error_code": "FileOAuthManagementApiRestrictedToSrp"
+    }
+  ]
+}

@@ -2,6 +2,7 @@ mod account;
 mod batch;
 mod cassette;
 mod catalog;
+mod config_live;
 mod delegation;
 mod dfs_live;
 mod flat_blob;

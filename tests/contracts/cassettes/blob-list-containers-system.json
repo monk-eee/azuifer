@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "list_without_system",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_logs": false,
+        "has_root": true,
+        "has_web": true
+      }
+    },
+    {
+      "step": "list_include_system",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_logs": true,
+        "has_root": true,
+        "has_web": true
+      }
+    },
+    {
+      "step": "list_include_metadata_system",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_logs": true,
+        "logs_has_metadata_element": true
+      }
+    },
+    {
+      "step": "list_include_deleted_system",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_logs": true,
+        "has_soft_deleted_container": true
+      }
+    }
+  ]
+}

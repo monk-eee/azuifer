@@ -33,12 +33,14 @@ pub(crate) async fn serve(
     request_id: &str,
 ) -> Result<Response, Error> {
     if parts.method != Method::GET && parts.method != Method::HEAD {
-        return Ok(page(
+        let mut response = page(
             StatusCode::METHOD_NOT_ALLOWED,
             "Method Not Allowed",
             "UnsupportedHttpVerb",
             request_id,
-        ));
+        );
+        set(response.headers_mut(), "allow", "GET,HEAD")?;
+        return Ok(response);
     }
     if !app.config.accounts.contains_key(&account) {
         return Ok(not_found(request_id));
@@ -122,6 +124,11 @@ pub(crate) async fn serve(
         .await?
     {
         *response.status_mut() = StatusCode::NOT_FOUND;
+        let headers = response.headers_mut();
+        for name in ["etag", "last-modified", "accept-ranges", "content-md5"] {
+            headers.remove(name);
+        }
+        set(headers, "x-ms-error-code", "WebContentNotFound")?;
         return Ok(response);
     }
     Ok(not_found(request_id))

@@ -517,9 +517,9 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 10,
+    "cassettes": 11,
     "target_exchanges": 401,
-    "recorded_exchanges": 77,
+    "recorded_exchanges": 86,
     "matched_exchanges": 38,
     "matched_operation_auth": {
       "Create Directory": {
