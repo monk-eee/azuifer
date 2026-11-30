@@ -691,10 +691,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 51,
+    "cassettes": 55,
     "target_exchanges": 609,
-    "recorded_exchanges": 326,
-    "matched_exchanges": 272,
+    "recorded_exchanges": 345,
+    "matched_exchanges": 291,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
@@ -837,6 +837,15 @@
       "Query Blob Contents": {
         "Bearer": "B-33"
       },
+      "Set Blob Service Properties": {
+        "Bearer": "B-34"
+      },
+      "Preflight Blob Request": {
+        "Anonymous": "B-34"
+      },
+      "Static website request": {
+        "Anonymous": "B-37"
+      },
       "Get Blob Service Stats": {
         "Bearer": "B-38"
       },
@@ -850,6 +859,6 @@
     "matched_unsupported_boundaries": {
       "Rename Container": "B-40"
     },
-    "wire_discrepancies": 26
+    "wire_discrepancies": 27
   }
 }

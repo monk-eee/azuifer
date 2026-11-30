@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "web_get_index",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "body_matches": true,
+        "content_type": true,
+        "etag_present": true
+      }
+    },
+    {
+      "step": "web_get_custom_404",
+      "status": 404,
+      "request_id": true,
+      "error_code": "WebContentNotFound",
+      "checks": {
+        "body_matches": true,
+        "content_type": true,
+        "etag_present": false
+      }
+    },
+    {
+      "step": "web_get_nested_asset",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "body_matches": true,
+        "content_type": true,
+        "etag_present": true
+      }
+    },
+    {
+      "step": "web_post_unsupported_verb",
+      "status": 405,
+      "request_id": true,
+      "error_code": "UnsupportedHttpVerb",
+      "checks": {
+        "allow_get_head": true,
+        "content_type": true,
+        "html_error": true
+      }
+    }
+  ]
+}

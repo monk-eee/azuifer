@@ -1807,6 +1807,72 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-068",
+      "service": "blob",
+      "operation": "Static website request",
+      "category": "undocumented_live",
+      "summary": "A static website custom 404 document returns x-ms-error-code: WebContentNotFound and omits blob headers (ETag, Last-Modified, Accept-Ranges, Content-MD5), and unsupported HTTP methods return 405 UnsupportedHttpVerb with Allow: GET,HEAD.",
+      "expected_by_docs_or_sdk": "Learn states that a configured ErrorDocument404Path is served with HTTP 404 on missing paths and that static websites support read-only GET/HEAD requests, without specifying the response headers.",
+      "observed_behavior": "On live Azure static websites, GET /missing/page served the configured 404.html bytes with status 404, Content-Type: text/html, x-ms-error-code: WebContentNotFound, and no ETag/Last-Modified/Accept-Ranges/Content-MD5 headers; POST / returned 405 with Allow: GET,HEAD and x-ms-error-code: UnsupportedHttpVerb. Azuifer now matches both.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/blobs/storage-blob-static-website",
+          "detail": "Documents static website index document, custom 404 error document, and read-only HTTP access."
+        },
+        {
+          "kind": "live",
+          "reference": "ee20db5332965d6f913ba23d3abc1baae5b02f5a:tests/contracts/cassettes/blob-static-website.json#web_get_custom_404",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=404; custom 404.html served with x-ms-error-code: WebContentNotFound and no ETag."
+        },
+        {
+          "kind": "live",
+          "reference": "ee20db5332965d6f913ba23d3abc1baae5b02f5a:tests/contracts/cassettes/blob-static-website.json#web_post_unsupported_verb",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=405; UnsupportedHttpVerb with Allow: GET,HEAD and HTML error body."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-069",
+      "service": "file",
+      "operation": "Snapshot Share / Delete Share / Restore Share (bearer token)",
+      "category": "live_vs_docs",
+      "summary": "At 2023-11-03 Azure rejects Bearer Snapshot Share, Delete Share, and Restore Share with 409 FileOAuthManagementApiRestrictedToSrp, while Bearer Get File with sharesnapshot= on an ARM snapshot and after ARM restore succeeds with 200.",
+      "expected_by_docs_or_sdk": "Learn documents Snapshot Share, Delete Share, and Restore Share on the FileREST endpoint without enumerating that all share-lifecycle APIs are SRP-only under Bearer tokens while sharesnapshot= file reads accept Bearer.",
+      "observed_behavior": "On live Entra-only Azure at 2023-11-03, Bearer calls to Snapshot Share, List Shares (snapshots/deleted), Delete Share, and Restore Share all returned 409 FileOAuthManagementApiRestrictedToSrp, whereas Bearer Get File against an ARM-created sharesnapshot= returned 200 with the snapshot bytes and Get File after ARM restore returned 200 with the latest bytes. Azuifer serves share management over Bearer directly, so F-11 tracks the six share-management steps as an honest gap.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/snapshot-share",
+          "detail": "Documents Snapshot Share and reading files via sharesnapshot= on the FileREST endpoint."
+        },
+        {
+          "kind": "live",
+          "reference": "ee20db5332965d6f913ba23d3abc1baae5b02f5a:tests/contracts/cassettes/files-share-snapshots-and-soft-delete.json#snapshot_share",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; FileOAuthManagementApiRestrictedToSrp on Bearer Snapshot Share, Delete Share, and Restore Share."
+        },
+        {
+          "kind": "live",
+          "reference": "ee20db5332965d6f913ba23d3abc1baae5b02f5a:tests/contracts/cassettes/files-share-snapshots-and-soft-delete.json#read_snapshot_file",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; Bearer Get File with sharesnapshot= returns original snapshot bytes after primary overwrite."
+        }
+      ],
+      "status": "open_gap"
     }
   ],
   "observations": [

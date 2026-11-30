@@ -208,10 +208,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 13,
+    "cassettes": 14,
     "target_exchanges": 126,
-    "recorded_exchanges": 53,
-    "matched_exchanges": 53,
+    "recorded_exchanges": 59,
+    "matched_exchanges": 59,
     "matched_operation_auth": {
       "Create Table": {
         "Bearer": "T-01"
@@ -245,6 +245,9 @@
       },
       "Entity Group Transactions": {
         "Bearer": "T-05"
+      },
+      "Set Table Service Properties": {
+        "Bearer": "T-08"
       },
       "Get Table Service Stats": {
         "Bearer": "T-09"

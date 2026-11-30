@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "read_original_properties",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "cors_rule_count": 0
+      }
+    },
+    {
+      "step": "set_cors_rule",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "preflight_allowed",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "allow_headers_custom": true,
+        "allow_methods_get": true,
+        "allow_origin": true,
+        "max_age_60": true
+      }
+    },
+    {
+      "step": "preflight_denied_origin",
+      "status": 403,
+      "request_id": true,
+      "error_code": "CorsPreflightFailure",
+      "checks": {
+        "allow_origin_absent": true
+      }
+    },
+    {
+      "step": "restore_service_properties",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "verify_restored_properties",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "cors_rule_count": 0
+      }
+    }
+  ]
+}
