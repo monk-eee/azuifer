@@ -115,7 +115,7 @@ pub(crate) struct AzuriteCli {
         num_args = 0..=1,
         default_missing_value = ""
     )]
-    debug: Option<PathBuf>,
+    debug: Option<OsString>,
     /// Enable OAuth authentication (`basic` only; requires `--cert` and loopback binding).
     #[arg(long = "oauth")]
     oauth: Option<String>,
@@ -188,10 +188,6 @@ pub(crate) fn parse_azurite_accounts(raw: &str) -> Result<Option<Vec<AzuriteAcco
         }
         parsed.push((name.to_owned(), keys));
     }
-    ensure!(
-        !parsed.is_empty(),
-        "AZURITE_ACCOUNTS must list at least one account"
-    );
     Ok(Some(parsed))
 }
 
@@ -207,6 +203,13 @@ pub(crate) fn parse_cli(
     AzuriteCli::from_arg_matches(&matches).map_err(Into::into)
 }
 
+fn non_empty_env<F>(get_env: &mut F, name: &str) -> Result<Option<String>>
+where
+    F: FnMut(&str) -> Result<Option<String>>,
+{
+    Ok(get_env(name)?.filter(|value| !value.trim().is_empty()))
+}
+
 impl AzuriteCli {
     /// Translates Azurite CLI flags into Azuifer [`Options`] and validates
     /// Azurite-specific flag constraints for `mode`.
@@ -218,7 +221,7 @@ impl AzuriteCli {
     where
         F: FnMut(&str) -> Result<Option<String>>,
     {
-        if get_env("AZURITE_DB")?.is_some_and(|v| !v.trim().is_empty()) {
+        if non_empty_env(&mut get_env, "AZURITE_DB")?.is_some() {
             bail!(
                 "AZURITE_DB is not supported; Azuifer stores state in its built-in SQLite or in-memory store"
             );
@@ -260,7 +263,8 @@ impl AzuriteCli {
                 blob_ip,
                 blob_port == 0,
                 blob_ip.is_ipv6() && queue_ip.is_ipv6() && table_ip.is_ipv6(),
-                get_env("AZUIFER_SERVICES")?.unwrap_or_else(|| "blob,queue,table".to_owned()),
+                non_empty_env(&mut get_env, "AZUIFER_SERVICES")?
+                    .unwrap_or_else(|| "blob,queue,table".to_owned()),
             ),
             AzuriteMode::Blob => (
                 blob_ip,
@@ -288,14 +292,15 @@ impl AzuriteCli {
         };
 
         let mut options = Options::default();
-        options.config = get_env("AZUIFER_CONFIG")?.map(PathBuf::from);
+        options.config = non_empty_env(&mut get_env, "AZUIFER_CONFIG")?.map(PathBuf::from);
         options.bind = Some(primary_ip);
         options.port = Some(blob_port);
         options.queue_port = Some(queue_port);
         options.table_port = Some(table_port);
-        options.admin_port = match get_env("AZUIFER_ADMIN_PORT")? {
+        options.admin_port = match non_empty_env(&mut get_env, "AZUIFER_ADMIN_PORT")? {
             Some(raw) => Some(
-                raw.parse::<u16>()
+                raw.trim()
+                    .parse::<u16>()
                     .context("AZUIFER_ADMIN_PORT must be a valid TCP port")?,
             ),
             None => Some(if ephemeral_primary { 0 } else { 10005 }),
@@ -312,16 +317,16 @@ impl AzuriteCli {
             None
         } else {
             self.location
-                .or(get_env("AZUIFER_LOCATION")?.map(PathBuf::from))
+                .or(non_empty_env(&mut get_env, "AZUIFER_LOCATION")?.map(PathBuf::from))
         };
         options.memory_limit = memory_limit;
         options.skip_api_version_check = Some(self.skip_api_version_check);
         if self.loose {
             options.compatibility_mode = Some(compat::Mode::Lenient);
         }
-        options.compatibility_allow = get_env("AZUIFER_COMPATIBILITY_ALLOW")?;
-        options.hns_accounts = get_env("AZUIFER_HNS_ACCOUNTS")?;
-        options.versioning_accounts = get_env("AZUIFER_VERSIONING_ACCOUNTS")?;
+        options.compatibility_allow = non_empty_env(&mut get_env, "AZUIFER_COMPATIBILITY_ALLOW")?;
+        options.hns_accounts = non_empty_env(&mut get_env, "AZUIFER_HNS_ACCOUNTS")?;
+        options.versioning_accounts = non_empty_env(&mut get_env, "AZUIFER_VERSIONING_ACCOUNTS")?;
         options.disable_product_style_url = self.disable_product_style_url;
         // Explicit `azuifer azurite` drop-in invocation opts into the public dev key on
         // container bridges (`0.0.0.0`), emitting a startup warning log (ADR-0061).
@@ -330,8 +335,8 @@ impl AzuriteCli {
         options.telemetry.silent = self.silent;
         if let Some(debug_path) = self.debug {
             options.telemetry.debug = true;
-            if !debug_path.as_os_str().is_empty() {
-                options.telemetry.log_file = Some(debug_path);
+            if !debug_path.is_empty() {
+                options.telemetry.log_file = Some(PathBuf::from(debug_path));
             }
         }
 
@@ -459,251 +464,4 @@ fn env_value(name: &str) -> Result<Option<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::{Config, Service};
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-    fn synthetic_key(byte: u8) -> String {
-        STANDARD.encode([byte; 32])
-    }
-
-    fn parse(args: &[&str]) -> AzuriteCli {
-        let mut full = vec![OsString::from("azuifer azurite")];
-        full.extend(args.iter().map(OsString::from));
-        AzuriteCli::try_parse_from(full).unwrap()
-    }
-
-    fn no_env(_: &str) -> Result<Option<String>> {
-        Ok(None)
-    }
-
-    #[test]
-    fn azurite_accounts_parses_single_multiple_and_secondary_keys() {
-        let (k1, k2, k3) = (synthetic_key(1), synthetic_key(2), synthetic_key(3));
-        assert_eq!(parse_azurite_accounts("").unwrap(), None);
-        assert_eq!(parse_azurite_accounts("   ").unwrap(), None);
-
-        let single = parse_azurite_accounts(&format!("acct1:{k1}"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(single, vec![("acct1".into(), vec![k1.clone()])]);
-
-        let multi = parse_azurite_accounts(&format!("acct1:{k1}:{k2};acct2:{k3};"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            multi,
-            vec![("acct1".into(), vec![k1, k2]), ("acct2".into(), vec![k3]),]
-        );
-    }
-
-    #[test]
-    fn azurite_accounts_rejects_malformed_and_duplicate_entries_without_leaking_keys() {
-        let secret = "c2VjcmV0X21hdGVyaWFsX3Nob3VsZF9ub3RfbGVhaw==";
-        for bad in [
-            "acct1".to_owned(),
-            format!("acct1:{secret}:k2:k3"),
-            format!(":{secret}"),
-            "acct1:".to_owned(),
-            format!("acct1:{secret}:"),
-            format!(";acct1:{secret}"),
-            format!("acct1:{secret};;acct2:{secret}"),
-            format!("acct1:{secret};acct1:{secret}"),
-        ] {
-            let err = format!("{:#}", parse_azurite_accounts(&bad).unwrap_err());
-            assert!(
-                !err.contains(secret),
-                "error for `{bad}` leaked key material: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn azurite_cli_maps_aspire_and_testcontainers_flags_to_config() {
-        let cli = parse(&[
-            "--blobHost",
-            "0.0.0.0",
-            "--blobPort",
-            "11000",
-            "--queueHost",
-            "0.0.0.0",
-            "--queuePort",
-            "11001",
-            "--tableHost",
-            "localhost",
-            "--tablePort",
-            "11002",
-            "--inMemoryPersistence",
-            "--extentMemoryLimit",
-            "128",
-            "--loose",
-            "--skipApiVersionCheck",
-            "--silent",
-            "--disableProductStyleUrl",
-            "--disableTelemetry",
-        ]);
-        let (options, shutdown) = cli.into_options_with_env(AzuriteMode::All, no_env).unwrap();
-        assert!(!shutdown);
-        let config = Config::load_without_env_accounts(options).unwrap();
-        assert_eq!(config.blob.to_string(), "0.0.0.0:11000");
-        assert_eq!(config.queue.to_string(), "0.0.0.0:11001");
-        assert_eq!(config.table.to_string(), "127.0.0.1:11002");
-        assert_eq!(config.admin.to_string(), "127.0.0.1:10005");
-        assert_eq!(config.location, None);
-        assert_eq!(config.memory_limit, 128 * 1024 * 1024);
-        assert!(config.disable_product_style_url);
-        assert!(config.dev_key_on_non_loopback);
-        assert_eq!(
-            config.services.iter().copied().collect::<Vec<_>>(),
-            vec![Service::Blob, Service::Queue, Service::Table]
-        );
-        assert_eq!(
-            config.telemetry.level_filter(),
-            tracing_subscriber::filter::LevelFilter::WARN
-        );
-    }
-
-    #[test]
-    fn azurite_cli_enforces_flag_conflicts_and_security_boundaries() {
-        let refused = |args: &[&str]| {
-            parse(args)
-                .into_options_with_env(AzuriteMode::All, no_env)
-                .err()
-                .expect("expected refusal")
-                .to_string()
-        };
-
-        // --inMemoryPersistence + --location rejected.
-        let err = refused(&["--inMemoryPersistence", "-l", "/tmp/data"]);
-        assert!(err.contains("--location"), "{err}");
-
-        // --extentMemoryLimit without --inMemoryPersistence rejected.
-        let err = refused(&["--extentMemoryLimit", "64"]);
-        assert!(err.contains("--inMemoryPersistence"), "{err}");
-
-        // --oauth without --cert rejected.
-        let err = refused(&["--oauth", "basic"]);
-        assert!(err.contains("--cert"), "{err}");
-
-        // Unsupported --oauth value rejected.
-        let err = refused(&["--oauth", "strict"]);
-        assert!(err.contains("unsupported --oauth"), "{err}");
-
-        // --key and --pwd together rejected without printing the password.
-        let secret = "super-secret-pfx-pass";
-        let err = refused(&["--cert", "a.pfx", "--key", "a.key", "--pwd", secret]);
-        assert!(!err.contains(secret), "{err}");
-
-        // AZURITE_DB rejected cleanly.
-        let err = parse(&[])
-            .into_options_with_env(AzuriteMode::All, |name| {
-                Ok((name == "AZURITE_DB").then(|| "mssql://host/db".to_owned()))
-            })
-            .err()
-            .expect("expected refusal")
-            .to_string();
-        assert!(err.contains("AZURITE_DB"), "{err}");
-
-        // Unknown flags rejected by clap.
-        assert!(AzuriteCli::try_parse_from(["azuifer azurite", "--bogusFlag"]).is_err());
-    }
-
-    #[test]
-    fn azurite_cli_maps_debug_log_and_short_flags() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_path = dir.path().join("debug.log");
-        let (options, _) = parse(&[
-            "-L",
-            "-s",
-            "-d",
-            log_path.to_str().unwrap(),
-            "-l",
-            dir.path().to_str().unwrap(),
-            "--blobPort",
-            "0",
-            "--queuePort",
-            "0",
-            "--tablePort",
-            "0",
-        ])
-        .into_options_with_env(AzuriteMode::All, no_env)
-        .unwrap();
-        let config = Config::load_without_env_accounts(options).unwrap();
-        assert_eq!(
-            config.admin.port(),
-            0,
-            "ephemeral blobPort makes admin ephemeral too"
-        );
-        assert_eq!(
-            config.telemetry.level_filter(),
-            tracing_subscriber::filter::LevelFilter::DEBUG
-        );
-        assert_eq!(config.location.as_deref(), Some(dir.path()));
-    }
-
-    #[test]
-    fn single_service_azurite_modes_scope_services_and_reject_other_service_flags() {
-        for (mode, expected_service, ok_args, bad_args, bad_flag) in [
-            (
-                AzuriteMode::Blob,
-                Service::Blob,
-                &[
-                    "--blobHost",
-                    "0.0.0.0",
-                    "--blobPort",
-                    "0",
-                    "--inMemoryPersistence",
-                ][..],
-                &["--queueHost", "0.0.0.0"][..],
-                "--queueHost",
-            ),
-            (
-                AzuriteMode::Queue,
-                Service::Queue,
-                &[
-                    "--queueHost",
-                    "0.0.0.0",
-                    "--queuePort",
-                    "0",
-                    "--inMemoryPersistence",
-                ][..],
-                &["--blobPort", "10000"][..],
-                "--blobPort",
-            ),
-            (
-                AzuriteMode::Table,
-                Service::Table,
-                &[
-                    "--tableHost",
-                    "0.0.0.0",
-                    "--tablePort",
-                    "0",
-                    "--inMemoryPersistence",
-                ][..],
-                &["--queuePort", "10001"][..],
-                "--queuePort",
-            ),
-        ] {
-            let (options, _) = parse(ok_args).into_options_with_env(mode, no_env).unwrap();
-            let config = Config::load_without_env_accounts(options).unwrap();
-            assert_eq!(
-                config.services.iter().copied().collect::<Vec<_>>(),
-                vec![expected_service]
-            );
-            assert_eq!(config.admin.port(), 0);
-            assert!(config.admin.ip().is_loopback());
-            assert!(config.dev_key_on_non_loopback);
-
-            let err = parse(bad_args)
-                .into_options_with_env(mode, no_env)
-                .err()
-                .expect("mismatched flag must fail")
-                .to_string();
-            assert!(
-                err.contains(bad_flag) && err.contains(mode.command_name()),
-                "{err}"
-            );
-        }
-    }
-}
+mod tests;
