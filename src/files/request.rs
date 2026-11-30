@@ -202,7 +202,12 @@ pub(super) fn route(
             (None, Some("list")) if get => Ok(O::ListShares),
             (Some("service"), Some("properties")) if get => Ok(O::GetFileServiceProperties),
             (Some("service"), Some("properties")) if put => Ok(O::SetFileServiceProperties),
-            (None, Some("list")) | (Some("service"), Some("properties")) => wrong_verb,
+            (Some("service"), Some("userdelegationkey")) if method == Method::POST => {
+                Ok(O::GetUserDelegationKey)
+            }
+            (None, Some("list")) | (Some("service"), Some("properties" | "userdelegationkey")) => {
+                wrong_verb
+            }
             _ => Err(Error::InvalidQueryParameterValue),
         };
     }
@@ -389,6 +394,12 @@ mod tests {
         let cases = [
             (Method::GET, "/acct123", "comp=list", O::ListShares),
             (
+                Method::POST,
+                "/acct123",
+                "restype=service&comp=userdelegationkey",
+                O::GetUserDelegationKey,
+            ),
+            (
                 Method::PUT,
                 "/acct123/share1",
                 "restype=share",
@@ -532,7 +543,7 @@ mod tests {
         names.dedup();
         assert_eq!(
             names.len(),
-            44,
+            45,
             "List Handles and Force Close Handles are shared"
         );
     }

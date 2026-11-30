@@ -1,6 +1,6 @@
 # Queue wire compatibility
 
-Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 17 implemented operations at `2023-11-03`. Ten reviewed cassettes match 47 of 106 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue, message, configured CORS, and RA-GRS secondary workflows and scoped anonymous preflight failures. SAS policy writes are not recorded; no operation is rated `exact`.
+Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 18 implemented operations at `2023-11-03`. Ten reviewed cassettes match 47 of 115 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue, message, configured CORS, and RA-GRS secondary workflows and scoped anonymous preflight failures. SAS policy writes and user delegation SAS are not recorded; no operation is rated `exact`.
 
 Start it with `azuifer serve --services queue --in-memory`. Current Azure SDKs and `az` request API versions newer than the baseline, so add `--skip-api-version-check`. Connect with a connection string such as:
 
@@ -20,6 +20,7 @@ Both styles work: `http://127.0.0.1:10001/{account}/{queue}/messages` and `http:
 | --- | --- | --- |
 | Get / Set Queue Service Properties | `GET`/`PUT /{account}?restype=service&comp=properties` | 200 / 202 |
 | Get Queue Service Stats | `GET /{account}-secondary?restype=service&comp=stats` (or `{account}-secondary.queue.{domain}`) | 200 |
+| Get User Delegation Key | `POST /{account}?restype=service&comp=userdelegationkey` (Bearer only; [ADR-0066](../adr.d/0066-user-delegation-sas-queue-table-files.md)) | 200 |
 | Preflight Queue Request | `OPTIONS` on any queue URL; rules are evaluated as on every service ([ADR-0048](../adr.d/0048-enforce-cors-across-all-five-services.md)) | 200 |
 | List Queues | `GET /{account}?comp=list` (`prefix`, `marker`, `maxresults`, `include=metadata`) | 200 |
 | Create Queue | `PUT /{account}/{queue}` | 201, or 204 for identical metadata |
@@ -46,9 +47,10 @@ The [read-only settings cassette](../../tests/contracts/cassettes/queue-read-onl
 | Shared Key Lite | `VERB, Content-MD5, Content-Type, Date, CanonicalizedHeaders` and a resource carrying only `comp`. |
 | Account SAS | Checks signature (including the encryption scope line from `2020-12-06`), validity window, `spr`, service `q`, resource type `s`/`c`/`o` and permission per the [account SAS table](https://learn.microsoft.com/rest/api/storageservices/create-account-sas). |
 | Service SAS | Resource `/queue/{account}/{queue}` with the field set of the signed version (legacy through `2023-11-03`); permissions `r a u p` only; `si` resolves a stored access policy for missing `sp`/`st`/`se`. |
+| User Delegation SAS | Signed with an in-memory key from `Get User Delegation Key` (`sks=q`, 15-field `2025-07-05` layout over `/queue/{account}/{queue}`, permissions `r a u p`, optional user-bound `sduoid`/`skdutid` paired with Bearer for `sv >= 2025-07-05`; [ADR-0066](../adr.d/0066-user-delegation-sas-queue-table-files.md), live verification pending in Q-12). Rejects `si` and cross-service `sks` tokens. |
 | Anonymous | Rejected with 403 `AuthenticationFailed`. |
 
-Wrong service, resource type, permission or protocol return `AuthorizationServiceMismatch`, `AuthorizationResourceTypeMismatch`, `AuthorizationPermissionMismatch` and `AuthorizationProtocolMismatch`. Operations a service SAS cannot grant (create, delete, list, clear, set metadata or ACL, service operations) are rejected. Bearer tokens follow the [bearer-token modes](blob.md#bearer-tokens-oauth): rejected with 401 `InvalidAuthenticationInfo` by default, validated with `--oauth basic` or `--oauth jwks`. User delegation SAS is not supported.
+Wrong service, resource type, permission or protocol return `AuthorizationServiceMismatch`, `AuthorizationResourceTypeMismatch`, `AuthorizationPermissionMismatch` and `AuthorizationProtocolMismatch`. Operations a service or user-delegation SAS cannot grant (create, delete, list, clear, set metadata or ACL, service operations) are rejected. Bearer tokens follow the [bearer-token modes](blob.md#bearer-tokens-oauth): rejected with 401 `InvalidAuthenticationInfo` by default, validated with `--oauth basic` or `--oauth jwks` (including `Storage Queue Delegator` for delegation keys).
 
 ## Limits and behavior
 

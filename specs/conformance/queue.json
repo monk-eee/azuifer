@@ -32,6 +32,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "DELETE /{account}/{queue}/messages/{messageid}?popreceipt= returns 204. A missing or expired message or stale issued pop receipt returns 404 MessageNotFound, verified for stale receipts at 2023-11-03. Malformed Base64 is 400 InvalidQueryParameterValue; missing popreceipt is 400 MissingRequiredQueryParameter. A service SAS needs the p permission."
@@ -55,6 +56,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "GET /{account}/{queue}/messages with numofmessages 1-32 (default 1) and visibilitytimeout 1-604800 (default 30). Each returned message gets a new pop receipt, an incremented DequeueCount and a new visibility time in one transaction. Messages are served in insertion order, which Azure does not guarantee. A service SAS needs the p permission."
@@ -78,6 +80,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "GET or HEAD /{account}/{queue}?comp=metadata returns x-ms-meta-* and x-ms-approximate-messages-count, which is exact locally (all unexpired messages, visible or not). A service SAS needs the r permission."
@@ -105,6 +108,14 @@
       "notes": "Served on the read-only -secondary endpoint (host-style {account}-secondary.queue.{domain} or path-style /{account}-secondary/); primary requests and mutating operations (including Get Messages) on -secondary return 403 InsufficientAccountPermissions (ADR-0051; live verification pending in Q-07 and Q-11). Always reports GeoReplication Status live with LastSyncTime set to the current clock time."
     },
     {
+      "name": "Get User Delegation Key",
+      "state": "known-difference",
+      "authorization": [
+        "Bearer"
+      ],
+      "notes": "POST /{account}?restype=service&comp=userdelegationkey (ADR-0066; live verification pending in Q-12). Requires Bearer authorization (--oauth basic or --oauth jwks with Storage Queue Delegator, Contributor, Storage Account Contributor, or a Queue data role); Shared Key and SAS return 403 AuthenticationFailed. Issues a random in-memory 32-byte signing key (max 7-day window, optional DelegatedUserTid) with SignedService=q. Keys do not survive restarts."
+    },
+    {
       "name": "List Queues",
       "state": "compatible",
       "authorization": [
@@ -123,6 +134,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "GET /{account}/{queue}/messages?peekonly=true with numofmessages 1-32 returns visible messages without changing state and without PopReceipt or TimeNextVisible. A service SAS needs the r permission."
@@ -144,6 +156,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "POST /{account}/{queue}/messages returns 201 with MessageId, InsertionTime, ExpirationTime, PopReceipt and TimeNextVisible. visibilitytimeout 0-604800 and messagettl >= 1 or -1 (never expires, reported as 9999-12-31); visibilitytimeout must be below messagettl. Bearer recordings at 2023-11-03 verify successful writes with ordinary, delayed and short-TTL messages, 413 RequestBodyTooLarge for 65537 bytes of ASCII MessageText and 400 OutOfRangeQueryParameterValue for visibilitytimeout=604801. Base64 encoding is a client concern. A service SAS needs the a permission."
@@ -189,6 +202,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "PUT /{account}/{queue}/messages/{messageid}?popreceipt=&visibilitytimeout= (0-604800, required) with an optional QueueMessage body returns 204 with new x-ms-popreceipt and x-ms-time-next-visible. Empty body keeps the text. Stale issued receipts return 404 MessageNotFound. For messages with finite expiry, x-ms-time-next-visible is capped at ExpirationTime while infinite-TTL messages remain uncapped (ADR-0051; live behavior when visibilitytimeout exceeds remaining TTL is pending in Q-11). A service SAS needs the u permission."
@@ -196,7 +210,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 10,
-    "target_exchanges": 106,
+    "target_exchanges": 115,
     "recorded_exchanges": 47,
     "matched_exchanges": 47,
     "matched_operation_auth": {

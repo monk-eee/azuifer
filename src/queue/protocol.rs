@@ -45,6 +45,7 @@ pub(super) enum Operation {
     GetServiceProperties,
     SetServiceProperties,
     GetServiceStats,
+    GetUserDelegationKey,
     ListQueues(ListOptions),
     CreateQueue(QueueName, Metadata),
     DeleteQueue(QueueName),
@@ -130,7 +131,7 @@ impl Operation {
             Self::PeekMessages(..) => grant(Scope::Object, "r", Some('r')),
             Self::UpdateMessage(..) => grant(Scope::Object, "u", Some('u')),
             Self::ClearMessages(_) => grant(Scope::Object, "d", None),
-            Self::Preflight(_) => None,
+            Self::GetUserDelegationKey | Self::Preflight(_) => None,
         }
     }
 
@@ -187,7 +188,8 @@ pub(super) fn check(request: &Request, headers: &HeaderMap, relax: &Relax<'_>) -
     let (params, metadata): (&[&str], bool) = match &request.operation {
         Operation::GetServiceProperties
         | Operation::SetServiceProperties
-        | Operation::GetServiceStats => (&["restype", "comp"], false),
+        | Operation::GetServiceStats
+        | Operation::GetUserDelegationKey => (&["restype", "comp"], false),
         Operation::ListQueues(_) => (
             &["comp", "prefix", "marker", "maxresults", "include"],
             false,
@@ -453,10 +455,13 @@ fn route(method: &Method, target: Target, query: &Query, headers: &HeaderMap) ->
             (Some("service"), Some("stats")) if method == Method::GET => {
                 Ok(Operation::GetServiceStats)
             }
+            (Some("service"), Some("userdelegationkey")) if method == Method::POST => {
+                Ok(Operation::GetUserDelegationKey)
+            }
             (_, Some("list")) if method == Method::GET => {
                 Ok(Operation::ListQueues(list_options(query)?))
             }
-            (Some("service"), Some("stats")) | (_, Some("list")) => {
+            (Some("service"), Some("stats" | "userdelegationkey")) | (_, Some("list")) => {
                 Err(QueueError::UnsupportedVerb)
             }
             _ => Err(unknown_comp(comp)),
@@ -571,6 +576,7 @@ mod tests {
                 Operation::GetServiceProperties => "GetServiceProperties",
                 Operation::SetServiceProperties => "SetServiceProperties",
                 Operation::GetServiceStats => "GetServiceStats",
+                Operation::GetUserDelegationKey => "GetUserDelegationKey",
                 Operation::ListQueues(_) => "ListQueues",
                 Operation::CreateQueue(..) => "CreateQueue",
                 Operation::DeleteQueue(_) => "DeleteQueue",

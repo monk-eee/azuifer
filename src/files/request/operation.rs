@@ -76,6 +76,7 @@ pub(crate) enum Operation {
     ListShares,
     GetFileServiceProperties,
     SetFileServiceProperties,
+    GetUserDelegationKey,
     CreateShare,
     GetShareProperties,
     SetShareProperties,
@@ -124,10 +125,11 @@ pub(crate) enum Operation {
 impl Operation {
     /// Every recognised operation, for the conformance manifest consistency test.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 46] = [
+    pub(crate) const ALL: [Self; 47] = [
         Self::ListShares,
         Self::GetFileServiceProperties,
         Self::SetFileServiceProperties,
+        Self::GetUserDelegationKey,
         Self::CreateShare,
         Self::GetShareProperties,
         Self::SetShareProperties,
@@ -203,6 +205,7 @@ impl Operation {
             Self::ListShares => "List Shares",
             Self::GetFileServiceProperties => "Get File Service Properties",
             Self::SetFileServiceProperties => "Set File Service Properties",
+            Self::GetUserDelegationKey => "Get User Delegation Key",
             Self::CreateShare => "Create Share",
             Self::GetShareProperties => "Get Share Properties",
             Self::SetShareProperties => "Set Share Properties",
@@ -291,9 +294,10 @@ impl Operation {
             Self::DeleteFile => (Level::File, "o", "d", "d"),
             Self::GetFileServiceProperties => (Level::Account, "s", "r", ""),
             Self::SetFileServiceProperties => (Level::Account, "s", "w", ""),
-            Self::CreateHardLink | Self::CreateSymbolicLink | Self::GetSymbolicLink => {
-                (Level::Account, "s", "", "")
-            }
+            Self::GetUserDelegationKey
+            | Self::CreateHardLink
+            | Self::CreateSymbolicLink
+            | Self::GetSymbolicLink => (Level::Account, "s", "", ""),
         };
         Needs {
             level,
@@ -318,9 +322,9 @@ impl Operation {
                 &[],
                 false,
             ),
-            Self::GetFileServiceProperties | Self::SetFileServiceProperties => {
-                (&["restype", "comp"], &[], false)
-            }
+            Self::GetFileServiceProperties
+            | Self::SetFileServiceProperties
+            | Self::GetUserDelegationKey => (&["restype", "comp"], &[], false),
             Self::CreateShare => (
                 &["restype"],
                 &[&[

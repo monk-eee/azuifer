@@ -30,6 +30,7 @@ pub(super) enum QueueError {
     OutOfRangeQuery(&'static str, String, i64, i64),
     MissingQuery(&'static str),
     InvalidXml,
+    InvalidInput,
     InvalidMetadata,
     MetadataTooLarge,
     BodyTooLarge(u64),
@@ -146,6 +147,11 @@ impl QueueError {
                 "InvalidXmlDocument",
                 "XML specified is not syntactically valid.",
             ),
+            Self::InvalidInput => (
+                S::BAD_REQUEST,
+                "InvalidInput",
+                "One of the request inputs is not valid.",
+            ),
             Self::InvalidMetadata => (
                 S::BAD_REQUEST,
                 "InvalidMetadata",
@@ -257,9 +263,13 @@ impl From<domain::Error> for QueueError {
     fn from(error: domain::Error) -> Self {
         match error {
             domain::Error::AuthenticationFailed => Self::AuthenticationFailed,
+            domain::Error::ServiceMismatch => Self::ServiceMismatch,
+            domain::Error::ProtocolMismatch => Self::ProtocolMismatch,
             domain::Error::SourceIpMismatch => Self::SourceIpMismatch,
             domain::Error::InvalidHeader => Self::MalformedHeaders,
             domain::Error::InvalidVersion => Self::InvalidVersion(String::new()),
+            domain::Error::InvalidXml => Self::InvalidXml,
+            domain::Error::InvalidInput => Self::InvalidInput,
             domain::Error::Busy => Self::Busy,
             _ => Self::Internal,
         }
@@ -426,6 +436,7 @@ mod tests {
                 vec![("QueryParameterName", "popreceipt")],
             ),
             (QueueError::InvalidXml, 400, "InvalidXmlDocument", vec![]),
+            (QueueError::InvalidInput, 400, "InvalidInput", vec![]),
             (QueueError::InvalidMetadata, 400, "InvalidMetadata", vec![]),
             (
                 QueueError::MetadataTooLarge,

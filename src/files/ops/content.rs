@@ -189,11 +189,14 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &RawTarget, query: &Query)
     let signed = Signed {
         account: &source.account,
         keys,
+        delegation: &ctx.app.config.delegation,
         method: &Method::GET,
         raw_path: "",
         query,
         headers: &HeaderMap::new(),
         now: ctx.app.clock.now(),
+        https: ctx.app.config.tls.is_some(),
+        principal: None,
         share: source.share.as_ref().map(ShareName::as_str),
         path: &source.decoded,
         client_ip: ctx.client_ip,
@@ -234,16 +237,21 @@ fn verify_source_token(ctx: &Context<'_>, source: &RawTarget) -> Result<()> {
             .accounts
             .get(&source.account)
             .ok_or(Error::CopySourceTokenRefused)?,
+        delegation: &ctx.app.config.delegation,
         method: &Method::GET,
         raw_path: "",
         query: &Query::default(),
         headers: ctx.headers.0,
         now: ctx.app.clock.now(),
+        https: ctx.app.config.tls.is_some(),
+        principal: None,
         share: source.share.as_ref().map(ShareName::as_str),
         path: &source.decoded,
         client_ip: ctx.client_ip,
     };
-    verify_bearer(&ctx.app.config.oauth, token, &signed).map_err(|_| Error::CopySourceTokenRefused)
+    verify_bearer(&ctx.app.config.oauth, token, &signed)
+        .map(|_| ())
+        .map_err(|_| Error::CopySourceTokenRefused)
 }
 
 /// Resolves the source of Copy File or Put Range From URL and checks the caller may read

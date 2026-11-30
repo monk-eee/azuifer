@@ -1,4 +1,5 @@
-//! Table authentication: Shared Key, Shared Key Lite, account SAS, and service SAS (ADR-0011).
+//! Table authentication: Shared Key, Shared Key Lite, OAuth Bearer, account SAS,
+//! service SAS, and user-delegation SAS (ADR-0011, ADR-0066).
 
 use super::{
     error::{Kind, Result, TableError},
@@ -8,6 +9,7 @@ use super::{
 use crate::{
     auth::{Query, check_skew, header, verify_signature},
     config::Service,
+    delegation::{self, DelegatedCheck, SignedService},
     domain::AccountName,
     oauth::{self, OAuth, Principal},
     sas::Sas,
@@ -38,6 +40,7 @@ pub(super) enum Credential {
 pub(super) enum Access {
     ServiceRead,
     ServiceWrite,
+    UserDelegationKey,
     ListTables,
     CreateTable,
     DeleteTable,
@@ -71,7 +74,7 @@ impl Access {
             Self::EntityUpdate => ("o", &["u"]),
             Self::EntityUpsert => ("o", &["au"]),
             Self::EntityDelete => ("o", &["d"]),
-            Self::TableAcl => return None,
+            Self::TableAcl | Self::UserDelegationKey => return None,
         })
     }
 
@@ -103,6 +106,15 @@ impl Credential {
         table: Option<&TableName>,
         key: Option<&EntityKey>,
     ) -> Result<()> {
+        if access == Access::UserDelegationKey {
+            return match self {
+                Self::Bearer(principal) => principal
+                    .permits_delegation(Service::Table)
+                    .then_some(())
+                    .ok_or_else(denied),
+                _ => Err(TableError::new(Kind::AuthenticationFailed)),
+            };
+        }
         match self {
             Self::SharedKey => Ok(()),
             Self::Bearer(principal) => principal
@@ -144,25 +156,35 @@ impl Credential {
             _ => None,
         }
     }
+
+    pub(super) fn principal(&self) -> Option<&Principal> {
+        match self {
+            Self::Bearer(principal) => Some(principal),
+            _ => None,
+        }
+    }
 }
 
 /// Everything signature verification reads from the request.
 pub(super) struct Presented<'a> {
     pub(super) account: &'a AccountName,
     pub(super) keys: &'a [Vec<u8>],
+    pub(super) oauth: &'a OAuth,
+    pub(super) delegation: &'a delegation::Keys,
     pub(super) method: &'a Method,
     pub(super) raw_path: &'a str,
     pub(super) query: &'a Query,
     pub(super) headers: &'a HeaderMap,
     pub(super) table: Option<&'a TableName>,
+    pub(super) batch: bool,
     pub(super) now: SystemTime,
     /// Whether the listener terminates TLS, so an HTTPS-only SAS can match.
     pub(super) https: bool,
     pub(super) client_ip: Option<IpAddr>,
 }
 
-/// Validates an Authorization: Bearer header, or returns None when the request
-/// carries no bearer token for uthenticate to handle.
+/// Validates an `Authorization: Bearer` header, or returns `None` when the request
+/// carries no bearer token for `authenticate` to handle.
 pub(super) fn bearer(oauth: &OAuth, request: &Presented<'_>) -> Result<Option<Credential>> {
     let Some(token) = header(request.headers, "authorization")?.and_then(oauth::bearer) else {
         return Ok(None);
@@ -186,8 +208,24 @@ pub(super) fn bearer(oauth: &OAuth, request: &Presented<'_>) -> Result<Option<Cr
 pub(super) async fn authenticate(store: &Store, request: &Presented<'_>) -> Result<Credential> {
     let authorization = header(request.headers, "authorization")?;
     if request.query.contains_key("sig") {
-        if authorization.is_some() {
-            return Err(TableError::new(Kind::AuthenticationFailed));
+        if let Some(value) = authorization {
+            if !request.query.contains_key("sduoid") || !delegation::is_delegated(request.query) {
+                return Err(TableError::new(Kind::AuthenticationFailed));
+            }
+            let token =
+                oauth::bearer(value).ok_or_else(|| TableError::new(Kind::AuthenticationFailed))?;
+            let principal = request
+                .oauth
+                .authenticate(
+                    token,
+                    &oauth::Request {
+                        account: request.account.as_str(),
+                        host: header(request.headers, "host")?,
+                        now: request.now,
+                    },
+                )
+                .map_err(|_| TableError::new(Kind::AuthenticationFailed))?;
+            return delegated_sas(request, Some(&principal));
         }
         return sas(store, request).await;
     }
@@ -338,6 +376,17 @@ pub(super) fn service_sas_string_to_sign(account: &str, table_key: &str, query: 
 async fn sas(store: &Store, request: &Presented<'_>) -> Result<Credential> {
     let failed = || TableError::new(Kind::AuthenticationFailed);
     let query = request.query;
+    if query.get("restype").map(String::as_str) == Some("service")
+        && query.get("comp").map(String::as_str) == Some("userdelegationkey")
+    {
+        return Err(failed());
+    }
+    if delegation::is_delegated(query) {
+        return delegated_sas(request, None);
+    }
+    if query.contains_key("sduoid") || query.contains_key("skdutid") {
+        return Err(failed());
+    }
     if field(query, "sv").is_empty() || (field(query, "spr") == "https" && !request.https) {
         return Err(failed());
     }
@@ -377,6 +426,60 @@ async fn sas(store: &Store, request: &Presented<'_>) -> Result<Credential> {
     let message = service_sas_string_to_sign(request.account.as_str(), &table.key(), query);
     token.verify(request.keys, &message)?;
     token.check_ip(request.client_ip)?;
+    Ok(Credential::ServiceSas {
+        table: table.key(),
+        permissions: effective.get("sp").cloned().unwrap_or_default(),
+        range: key_range(query)?,
+    })
+}
+
+fn delegated_sas(request: &Presented<'_>, principal: Option<&Principal>) -> Result<Credential> {
+    let failed = || TableError::new(Kind::AuthenticationFailed);
+    let query = request.query;
+    if query.get("restype").map(String::as_str) == Some("service")
+        && query.get("comp").map(String::as_str) == Some("userdelegationkey")
+    {
+        return Err(failed());
+    }
+    let token = Sas::from_query(query)?.ok_or_else(failed)?;
+    if !token.field("sks").is_empty() && token.field("sks") != SignedService::Table.code() {
+        return Err(TableError::new(Kind::AuthorizationServiceMismatch));
+    }
+    let signed_table = match request.table {
+        Some(table) => {
+            if !field(query, "tn").eq_ignore_ascii_case(table.as_str()) {
+                return Err(denied());
+            }
+            table.key()
+        }
+        None if request.batch => TableName::parse(field(query, "tn"))
+            .map_err(|_| denied())?
+            .key(),
+        None => return Err(denied()),
+    };
+    let canonical = format!("/table/{}/{signed_table}", request.account.as_str());
+    delegation::verify_delegated_sas(
+        request.delegation,
+        &token,
+        &DelegatedCheck {
+            account: request.account,
+            service: SignedService::Table,
+            canonical: &canonical,
+            principal,
+            now: request.now,
+            https: request.https,
+            client_ip: request.client_ip,
+        },
+    )?;
+    Ok(Credential::ServiceSas {
+        table: signed_table,
+        permissions: token.field("sp").to_owned(),
+        range: key_range(query)?,
+    })
+}
+
+fn key_range(query: &Query) -> Result<KeyRange> {
+    let failed = || TableError::new(Kind::AuthenticationFailed);
     let boundary = |partition: &str, row: &str| -> Result<Option<(String, Option<String>)>> {
         match (field(query, partition), field(query, row)) {
             ("", "") => Ok(None),
@@ -385,13 +488,9 @@ async fn sas(store: &Store, request: &Presented<'_>) -> Result<Credential> {
             (partition, row) => Ok(Some((partition.to_owned(), Some(row.to_owned())))),
         }
     };
-    Ok(Credential::ServiceSas {
-        table: table.key(),
-        permissions: effective.get("sp").cloned().unwrap_or_default(),
-        range: KeyRange {
-            lower: boundary("spk", "srk")?,
-            upper: boundary("epk", "erk")?,
-        },
+    Ok(KeyRange {
+        lower: boundary("spk", "srk")?,
+        upper: boundary("epk", "erk")?,
     })
 }
 
@@ -410,337 +509,4 @@ fn account_sas(request: &Presented<'_>) -> Result<Credential> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use hmac::{Hmac, KeyInit as _, Mac as _};
-    use sha2::Sha256;
-
-    const KEY: [u8; 32] = [7; 32];
-
-    fn sign(message: &str) -> String {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-        mac.update(message.as_bytes());
-        STANDARD.encode(mac.finalize().into_bytes())
-    }
-
-    fn query(pairs: &[(&str, &str)]) -> Query {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect()
-    }
-
-    #[test]
-    fn shared_key_string_to_sign_uses_date_and_only_comp() {
-        assert_eq!(
-            shared_key_string_to_sign(
-                "PUT",
-                "",
-                "application/xml",
-                "Fri, 26 Jun 2015 23:39:12 GMT",
-                "myaccount",
-                "/myaccount/mytable",
-                Some("acl"),
-            ),
-            "PUT\n\napplication/xml\nFri, 26 Jun 2015 23:39:12 GMT\n/myaccount/myaccount/mytable?comp=acl"
-        );
-        assert_eq!(
-            shared_key_string_to_sign("GET", "", "", "d", "a", "/a/Tables", None),
-            "GET\n\n\nd\n/a/a/Tables"
-        );
-    }
-
-    #[test]
-    fn shared_key_lite_matches_the_published_create_table_example() {
-        // From "Authorize with Shared Key": the Table Shared Key Lite example.
-        assert_eq!(
-            shared_key_lite_string_to_sign(
-                "Sun, 11 Oct 2009 19:52:39 GMT",
-                "testaccount1",
-                "/Tables",
-                None
-            ),
-            "Sun, 11 Oct 2009 19:52:39 GMT\n/testaccount1/Tables"
-        );
-    }
-
-    #[test]
-    fn account_sas_string_to_sign_adds_the_encryption_scope_from_2020_12_06() {
-        let mut q = query(&[
-            ("sv", "2019-02-02"),
-            ("ss", "t"),
-            ("srt", "sco"),
-            ("sp", "rwdlacu"),
-            ("st", "2024-01-01T00:00:00Z"),
-            ("se", "2030-01-01T00:00:00Z"),
-            ("spr", "https,http"),
-        ]);
-        assert_eq!(
-            account_sas_string_to_sign("acct", &q),
-            "acct\nrwdlacu\nt\nsco\n2024-01-01T00:00:00Z\n2030-01-01T00:00:00Z\n\nhttps,http\n2019-02-02\n"
-        );
-        q.insert("sv".into(), "2023-11-03".into());
-        assert!(account_sas_string_to_sign("acct", &q).ends_with("2023-11-03\n\n"));
-    }
-
-    #[test]
-    fn service_sas_string_to_sign_matches_the_documented_table_format() {
-        let q = query(&[
-            ("sv", "2019-02-02"),
-            ("tn", "Employees"),
-            ("sp", "raud"),
-            ("se", "2030-01-01T00:00:00Z"),
-            ("spk", "a"),
-            ("srk", "b"),
-        ]);
-        assert_eq!(
-            service_sas_string_to_sign("myaccount", "employees", &q),
-            "raud\n\n2030-01-01T00:00:00Z\n/table/myaccount/employees\n\n\n\n2019-02-02\na\nb\n\n"
-        );
-        let old = query(&[("sv", "2014-02-14"), ("sp", "r"), ("se", "x")]);
-        assert_eq!(
-            service_sas_string_to_sign("a", "t", &old),
-            "r\n\nx\n/a/t\n\n2014-02-14\n\n\n\n"
-        );
-    }
-
-    fn request<'a>(
-        account: &'a AccountName,
-        keys: &'a [Vec<u8>],
-        query: &'a Query,
-        headers: &'a HeaderMap,
-        table: Option<&'a TableName>,
-    ) -> Presented<'a> {
-        Presented {
-            account,
-            keys,
-            method: &Method::GET,
-            raw_path: "/acct/Tables",
-            query,
-            headers,
-            table,
-            now: crate::sas::parse_time("2025-06-01").unwrap(),
-            https: false,
-            client_ip: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn account_sas_verifies_signature_window_and_permissions() {
-        let store = Store::open(None).unwrap();
-        let account = AccountName::parse("acct").unwrap();
-        let keys = vec![KEY.to_vec()];
-        let mut q = query(&[
-            ("sv", "2023-11-03"),
-            ("ss", "t"),
-            ("srt", "co"),
-            ("sp", "rac"),
-            ("se", "2030-01-01T00:00:00Z"),
-        ]);
-        q.insert("sig".into(), sign(&account_sas_string_to_sign("acct", &q)));
-        let headers = HeaderMap::new();
-        let credential = authenticate(&store, &request(&account, &keys, &q, &headers, None))
-            .await
-            .unwrap();
-        assert!(credential.authorize(Access::EntityRead, None, None).is_ok());
-        assert!(
-            credential
-                .authorize(Access::CreateTable, None, None)
-                .is_ok()
-        );
-        assert!(
-            credential
-                .authorize(Access::EntityUpsert, None, None)
-                .is_err()
-        );
-        assert!(
-            credential
-                .authorize(Access::DeleteTable, None, None)
-                .is_err()
-        );
-        assert!(
-            credential
-                .authorize(Access::ListTables, None, None)
-                .is_err()
-        );
-        assert!(
-            credential
-                .authorize(Access::ServiceRead, None, None)
-                .is_err()
-        );
-        assert!(credential.authorize(Access::TableAcl, None, None).is_err());
-
-        let mut tampered = q.clone();
-        tampered.insert("sp".into(), "rwdlacu".into());
-        assert!(
-            authenticate(&store, &request(&account, &keys, &tampered, &headers, None))
-                .await
-                .is_err()
-        );
-        let mut expired = q.clone();
-        expired.insert("se".into(), "2025-01-01T00:00:00Z".into());
-        expired.insert(
-            "sig".into(),
-            sign(&account_sas_string_to_sign("acct", &expired)),
-        );
-        assert!(
-            authenticate(&store, &request(&account, &keys, &expired, &headers, None))
-                .await
-                .is_err()
-        );
-        let rotated = vec![vec![9; 32], KEY.to_vec()];
-        assert!(
-            authenticate(&store, &request(&account, &rotated, &q, &headers, None))
-                .await
-                .is_ok()
-        );
-    }
-
-    #[tokio::test]
-    async fn service_sas_is_scoped_to_one_table_and_key_range() {
-        let store = Store::open(None).unwrap();
-        let account = AccountName::parse("acct").unwrap();
-        let keys = vec![KEY.to_vec()];
-        let table = TableName::parse("Employees").unwrap();
-        let mut q = query(&[
-            ("sv", "2023-11-03"),
-            ("tn", "Employees"),
-            ("sp", "ru"),
-            ("se", "2030-01-01T00:00:00Z"),
-            ("spk", "b"),
-            ("epk", "d"),
-        ]);
-        q.insert(
-            "sig".into(),
-            sign(&service_sas_string_to_sign("acct", "employees", &q)),
-        );
-        let headers = HeaderMap::new();
-        let credential = authenticate(
-            &store,
-            &request(&account, &keys, &q, &headers, Some(&table)),
-        )
-        .await
-        .unwrap();
-        let key = |p: &str| EntityKey {
-            partition: super::super::model::KeyValue::parse(p).unwrap(),
-            row: super::super::model::KeyValue::parse("r").unwrap(),
-        };
-        assert!(
-            credential
-                .authorize(Access::EntityRead, Some(&table), Some(&key("c")))
-                .is_ok()
-        );
-        assert!(
-            credential
-                .authorize(Access::EntityRead, Some(&table), Some(&key("a")))
-                .is_err()
-        );
-        assert!(
-            credential
-                .authorize(Access::EntityRead, Some(&table), Some(&key("e")))
-                .is_err()
-        );
-        assert!(
-            credential
-                .authorize(Access::EntityAdd, Some(&table), Some(&key("c")))
-                .is_err()
-        );
-        assert!(
-            credential
-                .authorize(Access::ListTables, None, None)
-                .is_err()
-        );
-        let other = TableName::parse("Other").unwrap();
-        assert!(
-            credential
-                .authorize(Access::EntityRead, Some(&other), Some(&key("c")))
-                .is_err()
-        );
-        assert!(
-            authenticate(
-                &store,
-                &request(&account, &keys, &q, &headers, Some(&other))
-            )
-            .await
-            .is_err()
-        );
-        assert!(
-            authenticate(&store, &request(&account, &keys, &q, &headers, None))
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn shared_key_requires_a_matching_signature_and_fresh_date() {
-        let store = Store::open(None).unwrap();
-        let account = AccountName::parse("acct").unwrap();
-        let keys = vec![KEY.to_vec()];
-        let date = "Sun, 01 Jun 2025 00:00:05 GMT";
-        let good = sign(&shared_key_string_to_sign(
-            "GET",
-            "",
-            "",
-            date,
-            "acct",
-            "/acct/Tables",
-            None,
-        ));
-        let q = Query::new();
-        let mut headers = HeaderMap::new();
-        headers.insert("x-ms-date", date.parse().unwrap());
-        headers.insert(
-            "authorization",
-            format!("SharedKey acct:{good}").parse().unwrap(),
-        );
-        let req = request(&account, &keys, &q, &headers, None);
-        assert!(matches!(
-            authenticate(&store, &req).await,
-            Ok(Credential::SharedKey)
-        ));
-
-        let lite = sign(&shared_key_lite_string_to_sign(
-            date,
-            "acct",
-            "/acct/Tables",
-            None,
-        ));
-        headers.insert(
-            "authorization",
-            format!("SharedKeyLite acct:{lite}").parse().unwrap(),
-        );
-        assert!(matches!(
-            authenticate(&store, &request(&account, &keys, &q, &headers, None)).await,
-            Ok(Credential::SharedKey)
-        ));
-        headers.insert(
-            "authorization",
-            format!("SharedKey acct:{lite}").parse().unwrap(),
-        );
-        assert!(
-            authenticate(&store, &request(&account, &keys, &q, &headers, None))
-                .await
-                .is_err()
-        );
-        headers.insert(
-            "authorization",
-            format!("SharedKey acct:{good}").parse().unwrap(),
-        );
-        headers.insert(
-            "x-ms-date",
-            "Sun, 01 Jun 2025 01:00:00 GMT".parse().unwrap(),
-        );
-        assert!(
-            authenticate(&store, &request(&account, &keys, &q, &headers, None))
-                .await
-                .is_err()
-        );
-        headers.remove("authorization");
-        assert!(
-            authenticate(&store, &request(&account, &keys, &q, &headers, None))
-                .await
-                .is_err()
-        );
-    }
-}
+mod tests;

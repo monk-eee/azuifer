@@ -17,7 +17,7 @@ Azure Files serves a separate share namespace, with [NFS properties and links an
 
 ## Read the evidence
 
-Run `azuifer conformance export --format markdown` to see which of the 155 recognized operations are implemented (153) and which have recorded Azure scenarios. The [recording plan](docs/compatibility/azure-recording-plan.md) tracks pending account profiles and the [Azure cassette guide](docs/compatibility/azure-contracts.md) explains what a match proves. The five official SDK suites and four-version Azure CLI matrix in [CI](.github/workflows/rust.yml) test clients against Azuifer; they do not add live Azure matches.
+Run `azuifer conformance export --format markdown` to see which of the 158 recognized operations are implemented (156) and which have recorded Azure scenarios. The [recording plan](docs/compatibility/azure-recording-plan.md) tracks pending account profiles and the [Azure cassette guide](docs/compatibility/azure-contracts.md) explains what a match proves. The five official SDK suites and four-version Azure CLI matrix in [CI](.github/workflows/rust.yml) test clients against Azuifer; they do not add live Azure matches.
 
 ## First contribution
 

@@ -284,7 +284,7 @@ impl Token {
                 if sas.has("si") || sas.field("sks") != "b" || sas.field("skv") < "2018-11-09" {
                     return Err(Error::AuthenticationFailed);
                 }
-                verify_delegated_user(&sas, version, req.principal)?;
+                delegation::verify_delegated_user(&sas, version, req.principal)?;
                 let (srh, srq) = if sas.has("srh") || sas.has("srq") {
                     if version < "2026-04-06" {
                         return Err(Error::AuthenticationFailed);
@@ -465,44 +465,6 @@ impl Token {
         }
         self.sas.check_ip(connection.client_ip)
     }
-}
-
-/// Validates user-bound user-delegation SAS claims (`sduoid`, `skdutid`, `sv >= 2025-07-05`).
-fn verify_delegated_user(sas: &Sas, version: &str, principal: Option<&Principal>) -> Result<()> {
-    let has_sduoid = sas.has("sduoid");
-    let has_skdutid = sas.has("skdutid");
-    if !has_sduoid && !has_skdutid {
-        return if principal.is_some() {
-            Err(Error::AuthenticationFailed)
-        } else {
-            Ok(())
-        };
-    }
-    if version < "2025-07-05" || !has_sduoid {
-        return Err(Error::AuthenticationFailed);
-    }
-    let principal = principal.ok_or(Error::AuthenticationFailed)?;
-    let expected_oid = sas.field("sduoid");
-    if !principal
-        .oid
-        .as_deref()
-        .is_some_and(|oid| oid.eq_ignore_ascii_case(expected_oid))
-    {
-        return Err(Error::AuthenticationFailed);
-    }
-    let expected_tid = if has_skdutid {
-        sas.field("skdutid")
-    } else {
-        sas.field("sktid")
-    };
-    if !principal
-        .tid
-        .as_deref()
-        .is_some_and(|tid| tid.eq_ignore_ascii_case(expected_tid))
-    {
-        return Err(Error::AuthenticationFailed);
-    }
-    Ok(())
 }
 
 /// The directory a directory SAS signs: the first `sdd` components of the requested path.
