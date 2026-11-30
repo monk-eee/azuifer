@@ -10,6 +10,7 @@ mod error;
 mod filter;
 mod handlers;
 mod model;
+pub(crate) use model::TableName;
 mod protocol;
 mod service;
 mod store;
@@ -58,6 +59,7 @@ pub(crate) async fn router(
     let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref()))
         .await
         .context("Table storage initialization did not complete")??;
+    seed_tables(&store, &config).await?;
     let app = Arc::new(App {
         config,
         clock,
@@ -65,6 +67,38 @@ pub(crate) async fn router(
         address,
     });
     Ok(Router::new().fallback(dispatch).with_state(app))
+}
+
+async fn seed_tables(store: &Store, config: &Config) -> anyhow::Result<()> {
+    for (account, seeds) in config.seeds.accounts() {
+        if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
+            continue;
+        }
+        for name in &seeds.tables {
+            match store.create_table(account.clone(), name.clone()).await {
+                Ok(()) => tracing::info!(
+                    account = account.as_str(),
+                    table = name.as_str(),
+                    "seeded table"
+                ),
+                Err(error) if error.kind() == Kind::TableAlreadyExists => tracing::debug!(
+                    account = account.as_str(),
+                    table = name.as_str(),
+                    "seeded table already exists; preserving state"
+                ),
+                Err(error) => {
+                    return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
+                        format!(
+                            "failed to seed table `{}` for account `{}`",
+                            name.as_str(),
+                            account.as_str()
+                        )
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The version echoed in `x-ms-version`: the requested one when supported, else the baseline.

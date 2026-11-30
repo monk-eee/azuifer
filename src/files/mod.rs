@@ -5,7 +5,9 @@ mod cors;
 mod error;
 mod lease;
 mod model;
+pub(crate) use model::Protocol;
 mod name;
+pub(crate) use name::ShareName;
 mod ops;
 mod request;
 mod response;
@@ -35,11 +37,11 @@ use axum::{
 };
 use error::{Error, Result};
 use futures_util::StreamExt as _;
-use model::Protocol;
+use model::RootSquash;
 use request::{Headers, Operation, Query, RawTarget, Target};
 use response::{correlated_error_response, error_response, set};
 use std::{net::SocketAddr, sync::Arc};
-use store::{ShareRef, Store};
+use store::{ShareOptions, ShareRef, Store};
 use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 use uuid::Uuid;
@@ -70,6 +72,7 @@ pub(crate) async fn router(
             .await
             .context("file storage initialization did not complete")??;
     store.set_share_retention_days(config.share_retention_days);
+    seed_shares(&store, &config).await?;
     let app = Arc::new(App {
         config,
         store,
@@ -79,6 +82,52 @@ pub(crate) async fn router(
         permits: Arc::new(Semaphore::new(16)),
     });
     Ok(Router::new().fallback(dispatch).with_state(app))
+}
+
+async fn seed_shares(store: &Store, config: &Config) -> anyhow::Result<()> {
+    for (account, seeds) in config.seeds.accounts() {
+        if seeds.shares.is_empty() || !config.serves(Service::File, account) {
+            continue;
+        }
+        for seed in &seeds.shares {
+            let options = ShareOptions {
+                protocol: seed.protocol,
+                root_squash: (seed.protocol == Protocol::Nfs).then_some(RootSquash::default()),
+                snapshot_virtual_directory_access: true,
+            };
+            let target = ShareRef {
+                account: account.clone(),
+                share: seed.name.clone(),
+                snapshot: None,
+            };
+            match store
+                .create_share(target, seed.quota_gib, None, seed.metadata.clone(), options)
+                .await
+            {
+                Ok(_) => tracing::info!(
+                    account = account.as_str(),
+                    share = seed.name.as_str(),
+                    protocol = seed.protocol.as_str(),
+                    "seeded share"
+                ),
+                Err(Error::ShareAlreadyExists) => tracing::debug!(
+                    account = account.as_str(),
+                    share = seed.name.as_str(),
+                    "seeded share already exists; preserving state"
+                ),
+                Err(error) => {
+                    return Err(anyhow::anyhow!("{error:?}")).with_context(|| {
+                        format!(
+                            "failed to seed share `{}` for account `{}`",
+                            seed.name.as_str(),
+                            account.as_str()
+                        )
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {

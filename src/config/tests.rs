@@ -160,3 +160,188 @@ fn public_dev_key_on_non_loopback_requires_explicit_opt_in() {
     assert!(allowed.uses_public_dev_key);
     assert!(allowed.keys.contains_key(&name(DEV_ACCOUNT)));
 }
+
+#[test]
+fn declarative_seeds_parse_strings_tables_and_defaults_and_survive_env_key_override() {
+    let k1 = key(1);
+    let k2 = key(2);
+    let text = format!(
+        r#"
+[[accounts]]
+name = "seedacct"
+keys = ["{k1}"]
+hns = true
+containers = [
+  "uploads",
+  "$web",
+  {{ name = "public", public_access = "blob", metadata = {{ Env = "dev", team_id = "core" }} }},
+]
+queues = [
+  "jobs",
+  {{ name = "events", metadata = {{ Tier = "fast" }} }},
+]
+tables = ["Users", "Orders"]
+shares = [
+  "docs",
+  {{ name = "posix", protocol = "nfs", quota_gib = 50, metadata = {{ Owner = "ops" }} }},
+]
+
+[[accounts]]
+name = "dfsacct"
+keys = ["{k1}"]
+hns = true
+services = ["dfs"]
+[[accounts.containers]]
+name = "lakefs"
+public_access = "container"
+"#
+    );
+    let file: FileConfig = toml::from_str(&text).unwrap();
+    let loaded = load_accounts(file.accounts, true, false, &mut |var| match var {
+        "AZUIFER_ACCOUNT_NAME" => Ok(Some("seedacct".into())),
+        "AZUIFER_ACCOUNT_KEY" => Ok(Some(k2.clone())),
+        _ => Ok(None),
+    })
+    .unwrap();
+
+    // Key override kept the account's seeds intact.
+    assert_eq!(
+        loaded.keys[&name("seedacct")],
+        vec![STANDARD.decode(&k2).unwrap()]
+    );
+    assert_eq!(loaded.seeds.accounts().len(), 2);
+    let (acct, seeds) = &loaded.seeds.accounts()[0];
+    assert_eq!(acct.as_str(), "seedacct");
+    assert_eq!(seeds.containers.len(), 3);
+    assert_eq!(seeds.containers[0].name.as_str(), "uploads");
+    assert_eq!(
+        seeds.containers[0].public_access,
+        crate::domain::PublicAccess::Private
+    );
+    assert_eq!(seeds.containers[1].name.as_str(), "$web");
+    assert_eq!(seeds.containers[2].name.as_str(), "public");
+    assert_eq!(
+        seeds.containers[2].public_access,
+        crate::domain::PublicAccess::Blob
+    );
+    assert_eq!(seeds.containers[2].metadata["env"], "dev");
+    assert_eq!(seeds.containers[2].metadata["team_id"], "core");
+    assert_eq!(seeds.queues.len(), 2);
+    assert_eq!(seeds.queues[0].name.as_str(), "jobs");
+    assert_eq!(seeds.queues[1].metadata["tier"], "fast");
+    assert_eq!(seeds.tables.len(), 2);
+    assert_eq!(seeds.tables[0].as_str(), "Users");
+    assert_eq!(seeds.shares.len(), 2);
+    assert_eq!(seeds.shares[0].protocol, crate::files::Protocol::Smb);
+    assert_eq!(seeds.shares[0].quota_gib, None);
+    assert_eq!(seeds.shares[1].protocol, crate::files::Protocol::Nfs);
+    assert_eq!(seeds.shares[1].quota_gib, Some(50));
+    assert_eq!(seeds.shares[1].metadata["owner"], "ops");
+
+    let (dfs_acct, dfs_seeds) = &loaded.seeds.accounts()[1];
+    assert_eq!(dfs_acct.as_str(), "dfsacct");
+    assert_eq!(dfs_seeds.containers[0].name.as_str(), "lakefs");
+    assert_eq!(
+        dfs_seeds.containers[0].public_access,
+        crate::domain::PublicAccess::Container
+    );
+}
+
+#[test]
+fn declarative_seeds_reject_invalid_names_duplicates_metadata_unknown_fields_and_service_mismatches()
+ {
+    let k1 = key(1);
+    let account =
+        |extra: &str| format!("[[accounts]]\nname = \"acct\"\nkeys = [\"{k1}\"]\n{extra}\n");
+
+    // Unknown nested field must fail TOML parsing (deny_unknown_fields).
+    for bad_toml in [
+        account(r#"containers = [{ name = "valid", extra_field = true }]"#),
+        account(r#"queues = [{ name = "valid", ttl = 10 }]"#),
+        account(r#"shares = [{ name = "valid", tier = "Hot" }]"#),
+    ] {
+        assert!(
+            toml::from_str::<FileConfig>(&bad_toml).is_err(),
+            "{bad_toml}"
+        );
+    }
+
+    let cases = [
+        (r#"containers = ["Bad_Name"]"#, "invalid container name"),
+        (r#"containers = ["dup", "dup"]"#, "duplicate container"),
+        (
+            r#"containers = [{ name = "pub", public_access = "everyone" }]"#,
+            "invalid public_access",
+        ),
+        (
+            r#"containers = [{ name = "badmeta", metadata = { "1bad" = "v" } }]"#,
+            "invalid metadata key",
+        ),
+        (
+            r#"containers = [{ name = "dupmeta", metadata = { Env = "a", env = "b" } }]"#,
+            "duplicate metadata key",
+        ),
+        (
+            r#"containers = [{ name = "ctlmeta", metadata = { k = "bad\nval" } }]"#,
+            "invalid metadata value",
+        ),
+        (r#"queues = ["NoCaps"]"#, "invalid queue name"),
+        (r#"queues = ["q1a", "q1a"]"#, "duplicate queue"),
+        (r#"tables = ["1startsdigit"]"#, "invalid table name"),
+        (r#"tables = ["Tables"]"#, "invalid table name"),
+        (r#"tables = ["Users", "users"]"#, "duplicate table"),
+        (r#"shares = ["bad--share"]"#, "invalid share name"),
+        (r#"shares = ["sh1", "sh1"]"#, "duplicate share"),
+        (
+            r#"shares = [{ name = "zeroq", quota_gib = 0 }]"#,
+            "invalid quota_gib",
+        ),
+        (
+            r#"shares = [{ name = "hugeq", quota_gib = 102401 }]"#,
+            "invalid quota_gib",
+        ),
+        (
+            r#"shares = [{ name = "badproto", protocol = "FTP" }]"#,
+            "invalid protocol",
+        ),
+        (
+            r#"services = ["queue"]
+containers = ["uploads"]"#,
+            "excludes both `blob` and `dfs`",
+        ),
+        (
+            r#"services = ["blob"]
+queues = ["jobs"]"#,
+            "excludes `queue`",
+        ),
+        (
+            r#"services = ["blob"]
+tables = ["Users"]"#,
+            "excludes `table`",
+        ),
+        (
+            r#"services = ["blob"]
+shares = ["docs"]"#,
+            "excludes `file`",
+        ),
+    ];
+
+    for (extra, expected) in cases {
+        let err = accounts(&account(extra)).err().expect(extra);
+        let text = format!("{err:#}");
+        assert!(
+            text.contains(expected) && text.contains("acct"),
+            "case `{extra}` expected `{expected}`, got `{text}`"
+        );
+        assert!(!text.contains(&k1), "error leaked account key: {text}");
+    }
+
+    // Oversized metadata (> 8 KiB) must be rejected.
+    let big = "a".repeat(8 * 1024 + 1);
+    let err = accounts(&account(&format!(
+        "queues = [{{ name = \"bigmeta\", metadata = {{ k = \"{big}\" }} }}]"
+    )))
+    .err()
+    .expect("oversized metadata");
+    assert!(format!("{err:#}").contains("exceeds 8192 bytes"));
+}

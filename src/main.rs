@@ -48,6 +48,7 @@ mod redact;
 mod respond;
 mod runtime_metrics;
 mod sas;
+mod seed;
 mod server;
 mod service_props;
 mod stamp;

@@ -22,6 +22,8 @@ mod cors;
 mod faults;
 #[path = "ops_http/runtime.rs"]
 mod runtime;
+#[path = "ops_http/seeding.rs"]
+mod seeding;
 #[path = "ops_http/traces.rs"]
 mod traces;
 #[path = "ops_http/versions.rs"]

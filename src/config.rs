@@ -201,9 +201,10 @@ struct FileConfig {
     accounts: Vec<AccountConfig>,
 }
 
-/// One `[[accounts]]` entry (ADR-0043). `hns` and `versioning` join the lists given by
-/// `hns_accounts` and `versioning_accounts`; `services` limits the account to a subset of the
-/// services the process runs.
+/// One `[[accounts]]` entry (ADR-0043, ADR-0062). `hns` and `versioning` join the lists
+/// given by `hns_accounts` and `versioning_accounts`; `services` limits the account to a
+/// subset of the services the process runs; `containers`, `queues`, `tables`, and `shares`
+/// declare startup resources to seed idempotently.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AccountConfig {
@@ -214,6 +215,14 @@ struct AccountConfig {
     #[serde(default)]
     versioning: bool,
     services: Option<Vec<String>>,
+    #[serde(default)]
+    containers: Vec<crate::seed::ContainerEntry>,
+    #[serde(default)]
+    queues: Vec<crate::seed::QueueEntry>,
+    #[serde(default)]
+    tables: Vec<String>,
+    #[serde(default)]
+    shares: Vec<crate::seed::ShareEntry>,
 }
 
 impl AccountConfig {
@@ -224,6 +233,10 @@ impl AccountConfig {
             hns: false,
             versioning: false,
             services: None,
+            containers: Vec::new(),
+            queues: Vec::new(),
+            tables: Vec::new(),
+            shares: Vec::new(),
         }
     }
 }
@@ -234,6 +247,7 @@ struct Accounts {
     hns: HashSet<AccountName>,
     versioning: HashSet<AccountName>,
     services: HashMap<AccountName, BTreeSet<Service>>,
+    seeds: crate::seed::SeedPlan,
     uses_public_dev_key: bool,
 }
 
@@ -258,6 +272,8 @@ pub(crate) struct Config {
     pub(crate) accounts: HashMap<AccountName, Vec<Vec<u8>>>,
     /// The services an account is limited to; an account not listed has all of them.
     pub(crate) account_services: HashMap<AccountName, BTreeSet<Service>>,
+    /// Declarative startup resources to ensure exist before listeners serve (ADR-0062).
+    pub(crate) seeds: crate::seed::SeedPlan,
     pub(crate) hns_accounts: HashSet<AccountName>,
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
@@ -486,6 +502,7 @@ impl Config {
             hns: account_hns,
             versioning: account_versioning,
             services: account_services,
+            seeds,
             uses_public_dev_key,
         } = load_accounts(file.accounts, all_loopback, allow_dev_key, &mut get_env)?;
         let mut hns_accounts = HashSet::new();
@@ -575,6 +592,7 @@ impl Config {
             )?,
             accounts,
             account_services,
+            seeds,
             hns_accounts,
             versioning_accounts,
             share_retention_days,
@@ -695,6 +713,7 @@ fn build_accounts(
         hns: HashSet::new(),
         versioning: HashSet::new(),
         services: HashMap::new(),
+        seeds: crate::seed::SeedPlan::default(),
         uses_public_dev_key: false,
     };
     for entry in entries {
@@ -726,11 +745,25 @@ fn build_accounts(
                 Ok(key)
             })
             .collect::<Result<Vec<_>>>()?;
-        if let Some(names) = &entry.services {
+        let allowed_services = if let Some(names) = &entry.services {
             let services = Service::parse_names(names.iter().map(String::as_str))
                 .with_context(|| format!("invalid services for account `{}`", name.as_str()))?;
-            result.services.insert(name.clone(), services);
-        }
+            result.services.insert(name.clone(), services.clone());
+            Some(services)
+        } else {
+            None
+        };
+        let account_seeds = crate::seed::parse_account_seeds(
+            &name,
+            crate::seed::RawAccountSeeds {
+                containers: entry.containers,
+                queues: entry.queues,
+                tables: entry.tables,
+                shares: entry.shares,
+            },
+            allowed_services.as_ref(),
+        )?;
+        result.seeds.push(name.clone(), account_seeds);
         if entry.hns {
             result.hns.insert(name.clone());
         }

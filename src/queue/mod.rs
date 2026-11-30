@@ -8,6 +8,7 @@ mod auth;
 mod cors;
 mod error;
 mod model;
+pub(crate) use model::QueueName;
 mod protocol;
 mod store;
 pub(crate) use store::SCHEMA_VERSION;
@@ -59,7 +60,47 @@ pub(crate) async fn router(
     let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref(), store_clock))
         .await
         .context("queue storage initialization did not complete")??;
+    seed_queues(&store, &config).await?;
     build(config, address, clock, store)
+}
+
+async fn seed_queues(store: &Store, config: &Config) -> anyhow::Result<()> {
+    for (account, seeds) in config.seeds.accounts() {
+        if seeds.queues.is_empty() || !config.serves(Service::Queue, account) {
+            continue;
+        }
+        for seed in &seeds.queues {
+            match store
+                .create_queue(
+                    account.clone(),
+                    seed.name.as_str().to_owned(),
+                    seed.metadata.clone(),
+                )
+                .await
+            {
+                Ok(Created::New) => tracing::info!(
+                    account = account.as_str(),
+                    queue = seed.name.as_str(),
+                    "seeded queue"
+                ),
+                Ok(Created::Existing) | Err(QueueError::QueueAlreadyExists) => tracing::debug!(
+                    account = account.as_str(),
+                    queue = seed.name.as_str(),
+                    "seeded queue already exists; preserving state"
+                ),
+                Err(error) => {
+                    return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
+                        format!(
+                            "failed to seed queue `{}` for account `{}`",
+                            seed.name.as_str(),
+                            account.as_str()
+                        )
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn build(
