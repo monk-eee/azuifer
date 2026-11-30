@@ -8,7 +8,7 @@ Build the image once from the repository root, or use the tag from your own regi
 docker build -t azuifer:latest .
 ```
 
-Once a release is published, the tagged image `ghcr.io/monk-eee/azuifer:<version>` can replace `azuifer:latest` in every example below (see [Releases](releases.md)). For GitHub Actions, Aspire, Compose and dev containers, see [Integrations](integrations.md).
+Once a release is published, the tagged image `ghcr.io/monk-eee/azuifer:<version>` can replace `azuifer:latest` in every example below (see [Releases](releases.md)). For .NET's `Testcontainers.Azurite`, which needs two overrides, and for GitHub Actions, Aspire, Compose and dev containers, see [Integrations](integrations.md).
 
 ## Container contract
 

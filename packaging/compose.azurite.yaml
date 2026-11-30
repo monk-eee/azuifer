@@ -1,0 +1,46 @@
+# Azuifer as an Azurite replacement: Blob, Queue and Table with Azurite's command line.
+#
+#   docker compose -f packaging/compose.azurite.yaml up --build --wait
+#
+# Clients use the public development account, so `UseDevelopmentStorage=true` works with no key
+# to set. That key is well known: Azuifer accepts it on a non-loopback bind only because the
+# `azurite` command opts in, and warns in the log when it does. This is safe here only because
+# the ports are published on localhost. Do not publish them on another interface, and use
+# packaging/compose.yaml (a private key, every service) for anything shared.
+#
+# DFS, Files and the admin listener are not started or published: `azurite` runs Blob, Queue
+# and Table, and keeps the admin listener on the container's loopback for the healthcheck.
+services:
+  azuifer:
+    build:
+      context: ..
+    image: azuifer:compose
+    command:
+      - azurite
+      - --blobHost
+      - 0.0.0.0
+      - --queueHost
+      - 0.0.0.0
+      - --tableHost
+      - 0.0.0.0
+      - --location
+      - /data
+      - --loose
+      - --skipApiVersionCheck
+    ports:
+      - "127.0.0.1:10000:10000" # Blob
+      - "127.0.0.1:10001:10001" # Queue
+      - "127.0.0.1:10002:10002" # Table
+    volumes:
+      - azuifer-data:/data
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/azuifer", "status", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    stop_grace_period: 15s
+
+volumes:
+  azuifer-data:
