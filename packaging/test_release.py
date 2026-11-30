@@ -24,6 +24,67 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             release.version("v999.0.0")
 
+    def test_ghcr_image_normalizes_case_and_rejects_invalid_repositories(self):
+        self.assertEqual(release.ghcr_image("monk-eee/azuifer"), "ghcr.io/monk-eee/azuifer")
+        self.assertEqual(release.ghcr_image("Monk-Eee/Azuifer"), "ghcr.io/monk-eee/azuifer")
+        self.assertEqual(release.ghcr_image("Org_1/my.repo-2"), "ghcr.io/org_1/my.repo-2")
+        for bad in (
+            "",
+            "azuifer",
+            "monk-eee/azuifer:0.1.0",
+            "monk-eee/azuifer@sha256:" + "a" * 64,
+            "monk-eee/azuifer/extra",
+            "monk-eee/..azuifer",
+            "-monk/azuifer",
+            "monk-eee/azuifer-",
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "GHCR image"):
+                release.ghcr_image(bad)
+
+    def test_index_digest_requires_an_oci_index_descriptor_with_sha256(self):
+        valid_digest = "sha256:" + "0123456789abcdef" * 4
+        with tempfile.TemporaryDirectory() as folder:
+            metadata = Path(folder) / "metadata.json"
+            metadata.write_text(
+                json.dumps({
+                    "containerimage.descriptor": {
+                        "mediaType": "application/vnd.oci.image.index.v1+json",
+                        "digest": valid_digest,
+                        "size": 1234,
+                    },
+                    "image.name": "ghcr.io/monk-eee/azuifer",
+                }),
+                encoding="utf-8",
+            )
+            self.assertEqual(release.index_digest(metadata), valid_digest)
+
+            for payload, pattern in (
+                ("[]", "JSON object"),
+                (json.dumps({}), "containerimage.descriptor"),
+                (
+                    json.dumps({
+                        "containerimage.descriptor": {
+                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                            "digest": valid_digest,
+                        }
+                    }),
+                    "mediaType",
+                ),
+                (
+                    json.dumps({
+                        "containerimage.descriptor": {
+                            "mediaType": "application/vnd.oci.image.index.v1+json",
+                            "digest": "sha256:not-a-full-digest",
+                        }
+                    }),
+                    "sha256 image digest",
+                ),
+            ):
+                with self.subTest(pattern=pattern):
+                    metadata.write_text(payload, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        release.index_digest(metadata)
+
     def test_archives_preserve_the_binary_name_and_unix_execute_bit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
