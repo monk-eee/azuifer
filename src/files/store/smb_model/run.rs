@@ -388,12 +388,14 @@ impl Run {
     async fn do_clear_range(&mut self, at: &str) {
         let p = self.pick_target_path(true);
         let (offset, len) = self.pick_range(&p, false);
+        self.next_token += 1;
+        let token = self.next_token;
         let real = self
             .store
             .clear_range(live_share(), p.clone(), None, offset, len, TimeSpec::Now)
             .await
             .map(drop);
-        let expected = self.world.clear_range(&p, offset, len);
+        let expected = self.world.clear_range(&p, offset, len, token);
         assert_eq!(
             real,
             expected,

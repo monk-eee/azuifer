@@ -3,7 +3,7 @@
 
 use super::{
     Store, Want, check_file_lease, check_not_read_only, check_quota, content, db_error, find,
-    finish, is_nfs, resolve, save_node,
+    is_nfs, resolve, save_node,
     shares::{self, ShareRef, load_share},
     stamp_write, writable,
 };
@@ -21,6 +21,49 @@ use md5::{Digest as _, Md5};
 use std::ops::Range;
 
 const MAX_MD5_RANGE: u64 = 4 * 1024 * 1024;
+const SECTOR: u64 = 512;
+
+/// How an SMB `Clear Range` splits `[offset, offset + length)` against 512-byte sectors:
+/// completely covered sectors (`free`) are deallocated, while any partly covered sectors
+/// (`zero_fills`) are zero-filled in place so they stay or become allocated (live, F-39).
+#[derive(Debug, Default, Eq, PartialEq)]
+struct SectorClearPlan {
+    free: Option<Range<u64>>,
+    zero_fills: [Option<Range<u64>>; 2],
+}
+
+impl SectorClearPlan {
+    fn zero_fills(&self) -> impl Iterator<Item = Range<u64>> + '_ {
+        self.zero_fills.iter().flatten().cloned()
+    }
+}
+
+fn sector_clear_plan(offset: u64, length: u64, file_length: u64) -> SectorClearPlan {
+    let end = offset.saturating_add(length).min(file_length);
+    if offset >= end {
+        return SectorClearPlan::default();
+    }
+    let full_start = offset.div_ceil(SECTOR).saturating_mul(SECTOR);
+    let full_end = if end == file_length {
+        file_length
+    } else {
+        (end / SECTOR) * SECTOR
+    };
+    if full_start < full_end {
+        SectorClearPlan {
+            free: Some(full_start..full_end),
+            zero_fills: [
+                (offset < full_start).then_some(offset..full_start),
+                (full_end < end).then_some(full_end..end),
+            ],
+        }
+    } else {
+        SectorClearPlan {
+            free: None,
+            zero_fills: [Some(offset..end), None],
+        }
+    }
+}
 
 /// A `bytes=start-end` read range; `end` is inclusive and optional.
 #[derive(Clone, Copy)]
@@ -113,7 +156,10 @@ impl Store {
         .await
     }
 
-    /// Deallocates a range without writing zeros (Put Range, `x-ms-write: clear`).
+    /// Clears a range (Put Range, `x-ms-write: clear`). On SMB shares, sectors completely
+    /// covered by the clear are deallocated while sectors only partly covered are zero-filled
+    /// and remain/become allocated (live, F-39 / WD-071). NFS stays byte-exact pending live
+    /// NFS evidence.
     pub(crate) async fn clear_range(
         &self,
         target: ShareRef,
@@ -138,14 +184,56 @@ impl Store {
             }
             let old = content::load_map(&tx, share.id, node.file_id, node.length)?;
             let mut new = old.clone();
-            new.clear(offset, length).map_err(|_| Error::InvalidRange)?;
-            content::save_map(&tx, share.id, node.file_id, &old, &new)?;
-            let mut reclaim = content::Reclaim::default();
-            reclaim.add_map(&old);
-            stamp_write(&mut node, last_write, now);
-            save_node(&tx, share.id, &node)?;
-            finish(tx, env, reclaim)?;
-            Ok(node)
+            let mut created_extent = None;
+            if is_nfs(&share) {
+                new.clear(offset, length).map_err(|_| Error::InvalidRange)?;
+            } else {
+                let plan = sector_clear_plan(offset, length, node.length);
+                if let Some(free) = &plan.free {
+                    new.clear(free.start, free.end - free.start)
+                        .map_err(|_| Error::InvalidRange)?;
+                }
+                if let Some(extent_len) = plan.zero_fills().map(|part| part.end - part.start).max()
+                {
+                    let extent = content::new_extent_id();
+                    for part in plan.zero_fills() {
+                        new.write(part.start, part.end - part.start, extent.clone(), 0)
+                            .map_err(|_| Error::InvalidRange)?;
+                    }
+                    check_quota(&tx, &share, new.allocated_bytes(), old.allocated_bytes())?;
+                    content::publish_zeros(&tx, &env.mode, &extent, extent_len)?;
+                    created_extent = Some(extent);
+                }
+            }
+            let result = (|| {
+                content::save_map(&tx, share.id, node.file_id, &old, &new)?;
+                let mut reclaim = content::Reclaim::default();
+                reclaim.add_map(&old);
+                stamp_write(&mut node, last_write, now);
+                save_node(&tx, share.id, &node)?;
+                let free = reclaim.finish(&tx, &env.mode)?;
+                content::check_memory_quota(&tx, &env.mode)?;
+                Ok(free)
+            })();
+            match result {
+                Ok(free) => {
+                    if let Err(error) = tx.commit().map_err(db_error) {
+                        if let Some(extent) = created_extent {
+                            content::discard(env, std::slice::from_ref(&extent));
+                        }
+                        return Err(error);
+                    }
+                    content::discard(env, &free);
+                    Ok(node)
+                }
+                Err(error) => {
+                    drop(tx);
+                    if let Some(extent) = created_extent {
+                        content::discard(env, std::slice::from_ref(&extent));
+                    }
+                    Err(error)
+                }
+            }
         })
         .await
     }
@@ -300,7 +388,6 @@ pub(in crate::files::store) fn sector_aligned(
     ranges: Vec<Range<u64>>,
     length: u64,
 ) -> Vec<Range<u64>> {
-    const SECTOR: u64 = 512;
     let mut aligned: Vec<Range<u64>> = Vec::new();
     for range in ranges {
         let start = range.start / SECTOR * SECTOR;
@@ -323,7 +410,7 @@ pub(in crate::files::store) fn sector_aligned(
 #[cfg(test)]
 #[allow(clippy::single_range_in_vec_init)] // one-range lists are the cases under test
 mod tests {
-    use super::sector_aligned;
+    use super::{sector_aligned, sector_clear_plan};
 
     #[test]
     fn allocation_is_reported_in_whole_sectors_cut_at_the_end_of_the_file() {
@@ -348,5 +435,27 @@ mod tests {
             [0..512, 1024..1536]
         );
         assert_eq!(sector_aligned(vec![0..600, 700..800], 4096), [0..1024]);
+    }
+
+    #[test]
+    fn sector_clear_plan_splits_full_and_partial_sectors_including_unaligned_eof() {
+        let check =
+            |offset, len, file_len, expected_free, expected_fills: &[std::ops::Range<u64>]| {
+                let plan = sector_clear_plan(offset, len, file_len);
+                assert_eq!(plan.free, expected_free);
+                assert_eq!(plan.zero_fills().collect::<Vec<_>>(), expected_fills);
+            };
+        // F-39 partial clear across four sectors: left partial, two full, right partial.
+        check(100, 1900, 1 << 20, Some(512..1536), &[100..512, 1536..2000]);
+        // F-39 clear strictly inside sector 0.
+        check(0, 8, 1 << 20, None, &[0..8]);
+        // Straddling one sector boundary with no completely covered sector.
+        check(100, 500, 1 << 20, None, &[100..600]);
+        // Full sector aligned clear frees without zero-fill.
+        check(512, 1024, 4096, Some(512..1536), &[]);
+        // Non-512-aligned EOF: aligned start to exact EOF frees the tail sector; unaligned start keeps it.
+        check(512, 488, 1000, Some(512..1000), &[]);
+        check(600, 400, 1000, None, &[600..1000]);
+        check(100, 900, 1000, Some(512..1000), &[100..512]);
     }
 }

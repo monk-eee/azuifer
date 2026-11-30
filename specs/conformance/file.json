@@ -520,7 +520,7 @@
     "cassettes": 13,
     "target_exchanges": 412,
     "recorded_exchanges": 101,
-    "matched_exchanges": 91,
+    "matched_exchanges": 101,
     "matched_operation_auth": {
       "Create Directory": {
         "Bearer": "F-04"

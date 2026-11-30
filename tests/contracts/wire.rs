@@ -90,11 +90,8 @@ pub(super) enum Case {
     BlobQuerySql,
 }
 
-/// Azure zero-fills the sectors a clear only partly covers, and so allocates them even when
-/// they held nothing (a 1536-2047 range appears after clearing 100-1999 of a file written at 0, 512
-/// and 10000); Azuifer frees every byte a clear covers.
-const CLEAR_ALLOCATES: &str = "Azure keeps or creates an allocated sector where a clear covers it only in part; Azuifer allocates only bytes that were written and not cleared";
-
+/// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
+/// still differ, so closing a gap fails the test until it is removed here and in the plan.
 impl Case {
     pub(super) fn service(self) -> Service {
         match self {
@@ -113,19 +110,9 @@ impl Case {
         }
     }
 
-    /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
-    /// still differ, so closing a gap fails the test until it is removed here and in the plan.
     fn gaps(self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            Self::RangeAllocation => &[
-                ("List Ranges after the partial clear", CLEAR_ALLOCATES),
-                (
-                    "List Ranges after clearing exactly the bytes written",
-                    CLEAR_ALLOCATES,
-                ),
-            ],
-            _ => &[],
-        }
+        let _ = self;
+        &[]
     }
 
     pub(super) fn file_stem(self) -> &'static str {

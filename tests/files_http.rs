@@ -20,6 +20,8 @@ use std::{
 mod header_contracts;
 #[path = "files_http/nfs_trailing_dots.rs"]
 mod nfs_trailing_dots;
+#[path = "files_http/range_allocation.rs"]
+mod range_allocation;
 
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";
@@ -1000,7 +1002,7 @@ fn clear_range_list_ranges_and_snapshot_diffs() {
         emulator.send(
             "PUT",
             &format!("/{ACCOUNT}/snap/data.bin?comp=range"),
-            &[("x-ms-range", "bytes=2048-2147"), ("x-ms-write", "clear")],
+            &[("x-ms-range", "bytes=2048-2559"), ("x-ms-write", "clear")],
             b"",
         ),
         201,

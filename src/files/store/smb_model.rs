@@ -479,20 +479,48 @@ impl World {
         Ok(())
     }
 
-    fn clear_range(&mut self, path: &EntryPath, offset: u64, len: u64) -> Outcome<()> {
+    fn clear_range(&mut self, path: &EntryPath, offset: u64, len: u64, token: u32) -> Outcome<()> {
+        const SECTOR: u64 = 512;
         let share = self.share_mut()?;
         let id = share.live.find(path, Some(false))?;
         let node = &share.live.nodes[&id];
         if node.attrs.contains(Attributes::READ_ONLY) {
             return Err(Error::ReadOnlyAttribute);
         }
+        let file_len = node.length();
         let end = offset + len;
-        if end > node.length() {
+        if end > file_len {
             return Err(Error::InvalidRange);
         }
+        let old_alloc = node.allocated_bytes();
+        let mut new_extents = match &node.kind {
+            NodeKind::File { extents, .. } => extents.clone(),
+            NodeKind::Dir => unreachable!(),
+        };
+        if len > 0 {
+            let full_start = offset.div_ceil(SECTOR).saturating_mul(SECTOR);
+            let full_end = if end == file_len {
+                file_len
+            } else {
+                (end / SECTOR) * SECTOR
+            };
+            if full_start < full_end {
+                new_extents[full_start as usize..full_end as usize].fill(None);
+                if offset < full_start {
+                    new_extents[offset as usize..full_start as usize].fill(Some(token));
+                }
+                if full_end < end {
+                    new_extents[full_end as usize..end as usize].fill(Some(token));
+                }
+            } else {
+                new_extents[offset as usize..end as usize].fill(Some(token));
+            }
+        }
+        let new_alloc = new_extents.iter().flatten().count() as u64;
+        share.live.check_quota(new_alloc, old_alloc)?;
         if let NodeKind::File { data, extents } = &mut share.live.nodes.get_mut(&id).unwrap().kind {
             data[offset as usize..end as usize].fill(0);
-            extents[offset as usize..end as usize].fill(None);
+            *extents = new_extents;
         }
         Ok(())
     }
