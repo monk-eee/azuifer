@@ -1912,9 +1912,9 @@
       "service": "file",
       "operation": "Clear Range / List Ranges",
       "category": "undocumented_live",
-      "summary": "A Clear Range that covers a 512-byte sector only in part leaves the sector allocated, zero-filled; Azuifer frees every byte the clear covers.",
+      "summary": "A Clear Range that covers a 512-byte sector only in part leaves or creates the sector as allocated and zero-filled; only completely covered sectors are freed.",
       "expected_by_docs_or_sdk": "Learn says Clear Range releases the specified range from storage and does not describe the allocation unit.",
-      "observed_behavior": "On a file written at 0, 512 and 10000, clearing 100-1999 left allocated ranges 0-511, 1536-2047 and 9728-10239, so the partly covered sectors stayed allocated and a partly covered unallocated sector was created. Clearing exactly the bytes written (0-7) kept 0-511. Azuifer lists ranges in whole sectors but still frees the cleared bytes, so row F-39 keeps those two steps as a gap that must still differ.",
+      "observed_behavior": "On a file written at 0, 512 and 10000, clearing 100-1999 left allocated ranges 0-511, 1536-2047 and 9728-10239, so the partly covered sectors stayed allocated and a partly covered unallocated sector was created. Clearing exactly the bytes written (0-7) kept 0-511. Azuifer now frees completely covered 512-byte sectors on SMB shares and zero-fills partly covered sectors so they stay or become allocated, and row F-39 replays cleanly.",
       "evidence": [
         {
           "kind": "docs",
@@ -1938,7 +1938,7 @@
           "detail": "status=200; the sector holding the cleared bytes remains allocated."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     }
   ],
   "observations": [

@@ -145,6 +145,33 @@ pub(super) fn new_extent_id() -> String {
     Uuid::new_v4().simple().to_string()
 }
 
+/// Publishes a small zero-filled extent (`<= 2 * SECTOR`, used when `Clear Range` covers
+/// a 512-byte sector only in part) durably to disk or into the in-memory `extents` table.
+pub(super) fn publish_zeros(db: &Connection, mode: &Mode, id: &str, length: u64) -> Result<()> {
+    let bytes = vec![0u8; usize::try_from(length).map_err(|_| internal("zero extent too large"))?];
+    match mode {
+        Mode::Disk { extents, .. } => {
+            let mut temp = tempfile::Builder::new()
+                .prefix("incoming-")
+                .tempfile_in(extents)
+                .map_err(io_error)?;
+            std::io::Write::write_all(&mut temp, &bytes).map_err(io_error)?;
+            let committed = temp
+                .persist_noclobber(extent_path(extents, id))
+                .map_err(|error| io_error(error.error))?;
+            committed.sync_all().map_err(io_error)?;
+            crate::store::guard::sync_directory(extents).map_err(io_error)
+        }
+        Mode::Memory { .. } => db
+            .execute(
+                "INSERT INTO extents (id, length, bytes) VALUES (?1, ?2, ?3)",
+                params![id, to_sql(length)?, bytes],
+            )
+            .map(drop)
+            .map_err(db_error),
+    }
+}
+
 fn extent_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("extent-{id}"))
 }
