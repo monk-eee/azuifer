@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Smoke-test packaging/compose.yaml against a locally built Azuifer image.
+"""Smoke-test packaging/compose.yaml, or with --azurite packaging/compose.azurite.yaml.
 
 Brings the real Compose file up with the image already built as azuifer:ci (no second
 build), checks the container is non-root with a read-only root and a passing healthcheck,
@@ -10,6 +10,9 @@ runs `status` inside it, writes a Blob, a Queue message and a Table entity, stop
 service, runs `doctor` against the same configuration and volume, starts it again, and reads
 all three back from the named /data volume. Everything the
 run created is removed in `finally`, and leftovers fail the run.
+
+The default file uses a private account key and publishes every port. The Azurite file uses
+Azurite's command line and the public development key, so no key is supplied.
 """
 
 import argparse
@@ -27,11 +30,15 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-COMPOSE_FILE = Path(__file__).resolve().parents[1] / "packaging" / "compose.yaml"
+PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
 COMPOSE_IMAGE = "azuifer:compose"  # the `image:` the Compose file names
 ACCOUNT = "devstoreaccount1"
 BLOB, QUEUE, TABLE, ADMIN = 10000, 10001, 10002, 10005
 PORTS = (BLOB, QUEUE, TABLE, 10003, 10004, ADMIN)
+AZURITE_PORTS = (BLOB, QUEUE, TABLE)
+PUBLIC_DEV_KEY = (
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+)
 BLOB_BODY = b"compose smoke blob \x00\xff persisted across a restart"
 MESSAGE = "compose smoke message"
 ENTITY = {"PartitionKey": "p", "RowKey": "r", "Note": "compose smoke entity"}
@@ -130,20 +137,21 @@ class Client:
             raise SmokeError("the table entity did not survive the restart")
 
 
-def require_free_ports():
-    for port in PORTS:
+def require_free_ports(ports):
+    for port in ports:
         with socket.socket() as probe:
             if probe.connect_ex(("127.0.0.1", port)) == 0:
                 raise SmokeError(f"port {port} is already in use; stop whatever holds it first")
 
 
 class Compose:
-    def __init__(self, project, env):
+    def __init__(self, project, env, file):
         self.project = project
         self.env = env
+        self.file = file
 
     def __call__(self, *args, timeout=180):
-        return run("docker", "compose", "-p", self.project, "-f", str(COMPOSE_FILE), *args,
+        return run("docker", "compose", "-p", self.project, "-f", str(self.file), *args,
                    env=self.env, timeout=timeout)
 
     def up(self):
@@ -187,7 +195,7 @@ def wait_ready(container, seconds=60):
     raise SmokeError(f"the restarted container was not ready within {seconds}s")
 
 
-def smoke(compose, key):
+def smoke(compose, key, doctor_flags):
     client = Client(key)
     compose.up()
     container = compose.container()
@@ -202,7 +210,7 @@ def smoke(compose, key):
     # same volume, once the server is stopped.
     compose("stop", "--timeout", "20", timeout=120)
     doctor = compose("run", "--rm", "--no-deps", "azuifer", "doctor",
-                     "--bind", "0.0.0.0", "--location", "/data", timeout=120)
+                     "--bind", "0.0.0.0", "--location", "/data", *doctor_flags, timeout=120)
     print(f"azuifer doctor (service stopped, same volume):\n{doctor}", flush=True)
     compose.up()
     container = compose.container()
@@ -214,19 +222,27 @@ def smoke(compose, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="azuifer:ci", help="locally built Azuifer image to run")
+    parser.add_argument("--azurite", action="store_true",
+                        help="test packaging/compose.azurite.yaml instead of packaging/compose.yaml")
     args = parser.parse_args()
     project = f"azuifer-smoke-{secrets.token_hex(4)}"
-    key = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
-    env = dict(os.environ, AZUIFER_ACCOUNT_KEY=key)
-    compose = Compose(project, env)
+    if args.azurite:
+        # The public key is not a secret, so it is not redacted from messages.
+        key, env, ports = PUBLIC_DEV_KEY, dict(os.environ), AZURITE_PORTS
+        file, doctor_flags = PACKAGING / "compose.azurite.yaml", ["--allow-dev-key-on-bind"]
+    else:
+        key = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+        env, ports = dict(os.environ, AZUIFER_ACCOUNT_KEY=key), PORTS
+        file, doctor_flags = PACKAGING / "compose.yaml", []
+    compose = Compose(project, env, file)
     failure = None
     try:
-        require_free_ports()
+        require_free_ports(ports)
         run("docker", "image", "inspect", "--format", "{{.Id}}", args.image)
         run("docker", "tag", args.image, COMPOSE_IMAGE)
-        smoke(compose, key)
+        smoke(compose, key, doctor_flags)
     except (SmokeError, *CLI_ERRORS, *HTTP_ERRORS, KeyError, ValueError) as error:
-        failure = str(error).replace(key, "[redacted]")
+        failure = str(error) if args.azurite else str(error).replace(key, "[redacted]")
         try:
             print(compose("logs", "--no-color", "--tail", "80"), file=sys.stderr)
         except (SmokeError, *CLI_ERRORS):

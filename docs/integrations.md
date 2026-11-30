@@ -8,7 +8,7 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 | --- | --- | --- |
 | Started by | The [setup action](#github-actions-native-binary) or `azuifer serve` | Docker, Testcontainers, Aspire or Compose |
 | Binds | `127.0.0.1` by default | `0.0.0.0`, so the published ports work |
-| Account key | The public development key works, so `UseDevelopmentStorage=true` works | You must supply `AZUIFER_ACCOUNT_KEY`; the public key is refused |
+| Account key | The public development key works, so `UseDevelopmentStorage=true` works | `serve` needs `AZUIFER_ACCOUNT_KEY` and refuses the public key; the [`azurite` command](#replacing-azurite) accepts it |
 | `--fault-injection`, `--test-clock`, `--oauth basic` | Available | Refused, because they need a loopback bind |
 
 **Release status.** The recipes pin `0.1.0`, the version in [Cargo.toml](../Cargo.toml). The release archives, `SHA256SUMS` and the `ghcr.io/monk-eee/azuifer:0.1.0` image exist only after the tagged [release workflow](releases.md) has run, and a new GHCR package is private until you make it public. Until then, build the image with `docker build -t azuifer:latest .` and use that tag wherever `ghcr.io/monk-eee/azuifer:0.1.0` appears. No `latest` tag is published.
@@ -27,6 +27,18 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 `--skip-api-version-check` lets SDKs that send a newer `x-ms-version` than the Blob baseline (`2023-11-03`) work; leave it out to test a client pinned to the baseline. The [Testcontainers guide](testcontainers.md) has the full table and per-language details.
 
 Fault injection (`/_admin/faults`) is not reachable in a container: `--fault-injection` requires a loopback bind, and a container must bind `0.0.0.0`. Use the native binary when a test needs injected faults.
+
+## Replacing Azurite
+
+Azuifer's image has `ENTRYPOINT ["/azuifer"]`, so a tool that starts an Azurite container with `azurite --blobHost 0.0.0.0 ...` as its command runs `azuifer azurite --blobHost 0.0.0.0 ...` instead ([ADR-0061](adr.d/0061-azurite-drop-in-cli-and-env-compatibility.md)). The command accepts Azurite's flags, including `--blobHost`, `--queueHost`, `--tableHost`, the three ports, `--location`, `--inMemoryPersistence`, `--loose`, `--skipApiVersionCheck` and `--disableProductStyleUrl`, and reads `AZURITE_ACCOUNTS`. `azurite-blob`, `azurite-queue` and `azurite-table` start one service. It runs Blob, Queue and Table only; DFS and Files need `serve`.
+
+Clients use the public development account, so `UseDevelopmentStorage=true` and `devstoreaccount1` work without a key.
+
+**Security.** That key is public. Bare `azuifer serve --bind 0.0.0.0` still refuses it. The `azurite` command, `--allow-dev-key-on-bind` and `AZUIFER_ALLOW_DEV_KEY_ON_BIND=true` accept it on a non-loopback bind and log a `WARN` at startup. Use that only in an isolated container or private network, and publish the ports on `127.0.0.1`. `--oauth basic`, `--test-clock` and `--fault-injection` stay loopback-only even then.
+
+`--loose` ignores only Azuifer's list of non-semantic headers. A client that relies on Azurite silently ignoring an unimplemented encryption, copy or immutability header still gets `501 NotImplemented`.
+
+The tools below differ in what they override, so the swap is not the same one line for each.
 
 ## GitHub Actions: native binary
 
@@ -94,11 +106,37 @@ jobs:
           AZURE_STORAGE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=dGVzdC1vbmx5LWF6dWlmZXItY2ktc2VydmljZS1rZXktMDE=;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
 ```
 
-Add `10001` to `10004` under `ports` for the other services.
+Add `10001` to `10004` under `ports` for the other services. To use the public development account instead of a key, replace `AZUIFER_ACCOUNT_KEY` with `AZUIFER_ALLOW_DEV_KEY_ON_BIND: "true"` and `AZURE_STORAGE_CONNECTION_STRING` with `UseDevelopmentStorage=true`; the key is public, so do this only for a throwaway service the job alone can reach.
 
 ## Testcontainers
 
-The [Testcontainers guide](testcontainers.md) has complete, copy-paste examples for Java, .NET, Node.js, Python and Go. Each one:
+### .NET: `Testcontainers.Azurite`
+
+Changing only the image does not work. `AzuriteBuilder` overrides the container entrypoint with `azurite`, which the Azuifer image does not contain (`exec: "azurite": executable file not found`), and waits for Azurite's own log lines, which Azuifer does not print. Two overrides fix both:
+
+```csharp
+using DotNet.Testcontainers.Builders;
+using Testcontainers.Azurite;
+
+await using var azurite = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.1.0")
+    .WithEntrypoint("/azuifer", "azurite")
+    .WithInMemoryPersistence()
+    .WithCommand("--loose", "--skipApiVersionCheck")
+    .WithWaitStrategy(Wait.ForUnixContainer()
+        .UntilCommandIsCompleted("/azuifer", "status", "--ready"))
+    .Build();
+await azurite.StartAsync();
+
+var connectionString = azurite.GetConnectionString(); // Blob, Queue and Table, mapped ports
+```
+
+The builder keeps its default arguments (`--blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0`), so the container runs `/azuifer azurite --blobHost 0.0.0.0 ... --inMemoryPersistence --loose --skipApiVersionCheck`. The readiness check runs inside the container because under `azurite` the admin listener stays on the container's loopback, so `/readyz` is not reachable through a mapped port. The image has no shell, so wait with a command like this one, not a shell script.
+
+The connection string uses the public account. To use your own accounts, set `AZURITE_ACCOUNTS` with `.WithEnvironment(...)` and build the connection string yourself. The snippet above was run against a locally built image with the Blob, Queue and Table SDKs. `AZURITE_ACCOUNTS` is covered by the [container smoke test](../tests/azurite_drop_in_smoke.py) but not through Testcontainers.
+
+### Other languages and the private-key form
+
+The [Testcontainers guide](testcontainers.md) has complete, copy-paste examples for Java, .NET, Node.js, Python and Go that start `serve` with a private key. Each one:
 
 - starts `ghcr.io/monk-eee/azuifer:0.1.0` (or your local tag) with `AZUIFER_ACCOUNT_KEY`, `serve --bind 0.0.0.0 --in-memory --skip-api-version-check`, and the six ports exposed;
 - waits on `GET /readyz` on port `10005`;
@@ -107,7 +145,29 @@ The [Testcontainers guide](testcontainers.md) has complete, copy-paste examples 
 
 ## .NET Aspire
 
-Do not use `AddAzureStorage(...).RunAsEmulator(...)` with this image. `RunAsEmulator` starts the container with Azurite's command line (`azurite -l /data --blobHost 0.0.0.0 ...`) and connects with Azurite's public development key. Azuifer has no `azurite` command, and it refuses that key on a non-loopback bind. Add Azuifer as a plain container and hand your projects an ordinary connection string:
+### Blob, Queue and Table: swap the emulator image
+
+`RunAsEmulator` starts its container with `azurite -l /data --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --disableProductStyleUrl --skipApiVersionCheck` and connects with the public development account. Azuifer's `azurite` command accepts exactly that, so only the image changes:
+
+```csharp
+var storage = builder.AddAzureStorage("storage")
+    .RunAsEmulator(emulator => emulator
+        .WithImageRegistry("ghcr.io")
+        .WithImage("monk-eee/azuifer", "0.1.0")
+        .WithDataVolume());
+
+var blobs = storage.AddBlobs("blobs");
+var queues = storage.AddQueues("queues");
+var tables = storage.AddTables("tables");
+```
+
+Set the registry separately. `RunAsEmulator` fixes it to `mcr.microsoft.com`, and `WithImage("ghcr.io/monk-eee/azuifer", ...)` alone leaves it there, so the reference becomes `mcr.microsoft.com/ghcr.io/monk-eee/azuifer`. Use `WithDataVolume()` for state; the image runs as user `65532`, so a bind mount from `WithDataBindMount()` must be writable by that user (not tested). `RunAsEmulator` throws for a storage resource with data lake enabled, so DFS needs the next recipe.
+
+The image reference was confirmed by building the AppHost model with this code. The image was also run with `RunAsEmulator`'s arguments and a fresh named volume: it became healthy, logged the public-key `WARN`, and served a Blob container through the SDK. The AppHost itself was not started.
+
+### All five services: a plain container
+
+The recipe above runs Blob, Queue and Table. To get Data Lake (DFS) and Files too, add Azuifer as a plain container with its own key and hand your projects an ordinary connection string:
 
 ```csharp
 using System.Security.Cryptography;
@@ -143,7 +203,7 @@ builder.AddProject<Projects.Api>("api")
 builder.Build().Run();
 ```
 
-The `api` project reads `ConnectionStrings__blobs` like any storage connection string, for example `new BlobServiceClient(configuration.GetConnectionString("blobs"))`. Build the other services' endpoints the same way from `queue`, `table`, `dfs` and `files`; the DFS endpoint needs `AZUIFER_HNS_ACCOUNTS=devstoreaccount1` as an extra environment variable. This snippet was compiled against `Aspire.Hosting.AppHost` but is not run in CI.
+The `api` project reads `ConnectionStrings__blobs` like any storage connection string, for example `new BlobServiceClient(configuration.GetConnectionString("blobs"))`. Build the other services' endpoints the same way from `queue`, `table`, `dfs` and `files`; the DFS endpoint needs `AZUIFER_HNS_ACCOUNTS=devstoreaccount1` as an extra environment variable. This snippet was compiled against `Aspire.Hosting.AppHost` but is not run in CI. The `admin` endpoint serves `/readyz`, `/healthz` and `/status`; `/_admin/faults` is not available in a container (see above).
 
 ## Docker Compose
 
@@ -154,7 +214,15 @@ export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
 docker compose -f packaging/compose.yaml up --build --wait
 ```
 
-To use Azuifer from your own Compose project, run the image and let your service wait for its healthcheck:
+For an existing Azurite Compose setup, [packaging/compose.azurite.yaml](../packaging/compose.azurite.yaml) runs the `azurite` command with Azurite's flags, `--loose`, `--skipApiVersionCheck` and a persistent `/data` volume, and publishes Blob, Queue and Table on `127.0.0.1` only:
+
+```sh
+docker compose -f packaging/compose.azurite.yaml up --build --wait
+```
+
+Clients then use `UseDevelopmentStorage=true`. It starts no DFS, Files or published admin port, so use `compose.yaml` when you need those or a private key. `python tests/compose_smoke.py --azurite` brings the file up, writes a blob, a queue message and a table entity, restarts the service, and reads them back; CI runs it.
+
+To use Azuifer from your own Compose project with a private key, run the image and let your service wait for its healthcheck:
 
 ```yaml
 services:
@@ -228,5 +296,7 @@ Add `10001` to `10004` to `forwardPorts` to reach the other services from your h
 | Setup action | The script's download, checksum, extraction, start and readiness logic is unit-tested in `packaging/test_setup_action.py`, including a tampered archive and a forged checksum file. CI also installs and starts the freshly built binary through the same code on Linux, macOS and Windows. Running the action from a workflow needs a published release and has not been exercised end to end. |
 | Container settings | The environment-variable configuration, key requirement and healthcheck were run against a locally built image. |
 | Service container, Compose, dev container | Same container settings as above. The YAML has not run on GitHub-hosted runners or in a dev container. |
-| Aspire | Compiled against `Aspire.Hosting.AppHost`; not started. |
+| Aspire | The `RunAsEmulator` swap compiles against `Aspire.Hosting.Azure.Storage`, its resolved image reference was inspected, and its arguments were run against the image. The AppHost itself was not started. The plain-container recipe compiles only. |
+| Testcontainers.Azurite | The snippet was run against a locally built image with the Blob, Queue and Table SDKs. |
+| `compose.azurite.yaml` | `tests/compose_smoke.py --azurite` runs in CI. |
 | Testcontainers | See the [Testcontainers guide](testcontainers.md). |
