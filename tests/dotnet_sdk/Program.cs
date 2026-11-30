@@ -544,5 +544,7 @@ await Step("dfs: lease, delete directory recursive, delete filesystem", async ()
     await fs.DeleteAsync();
 });
 
+await ParityProbes.RunAsync(account, key, Guid.NewGuid().ToString("N")[..8], cred, blobSvc, qsvc, tsvc, dsvc, Step, Check);
+
 Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILED");
 return failures == 0 ? 0 : 1;

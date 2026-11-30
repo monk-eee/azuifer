@@ -250,4 +250,6 @@ func runADRProbes(ctx context.Context, host, sfx, key string, bc *azblob.Client)
 		_, err = fsc.Delete(ctx, nil)
 		return err
 	})
+
+	runParityProbes(ctx, host, sfx, key, bc)
 }
