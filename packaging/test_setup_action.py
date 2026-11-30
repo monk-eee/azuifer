@@ -499,6 +499,53 @@ class ActionDefinitionTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^    - id: setup$")
 
 
+PUBLISHED_CHECKSUMS = Path(__file__).parent / "fixtures" / "v0.1.0" / "SHA256SUMS"
+PLATFORMS = [
+    ("Linux", "x86_64"),
+    ("Linux", "aarch64"),
+    ("Darwin", "x86_64"),
+    ("Darwin", "arm64"),
+    ("Windows", "AMD64"),
+    ("Windows", "ARM64"),
+]
+
+
+class PublishedReleaseTests(unittest.TestCase):
+    """Checks against the `SHA256SUMS` published with v0.1.0, kept as a fixture so no test downloads."""
+
+    def digests(self):
+        return setup.parse_checksums(PUBLISHED_CHECKSUMS.read_text(encoding="ascii"))
+
+    def test_the_published_checksum_file_names_every_archive_the_packager_builds(self):
+        digests = self.digests()
+        for target in release.TARGETS:
+            with self.subTest(target=target):
+                self.assertRegex(digests[release.archive_name("0.1.0", target)], r"^[0-9a-f]{64}$")
+        self.assertEqual(len(digests), len(release.TARGETS) + 1, "six archives and the SBOM")
+        self.assertIn("azuifer-0.1.0-cargo.spdx.json", digests)
+
+    def test_every_platform_asks_for_an_archive_that_release_published(self):
+        digests = self.digests()
+        for system, machine in PLATFORMS:
+            with self.subTest(system=system, machine=machine):
+                target = setup.detect_target(system, machine)
+                self.assertIn(setup.archive_name("0.1.0", target), digests)
+
+    def test_a_forged_archive_cannot_pass_the_published_digest(self):
+        published = PUBLISHED_CHECKSUMS.read_bytes()
+
+        def fetch(url, destination):
+            name = url.rsplit("/", 1)[1]
+            Path(destination).write_bytes(published if name == "SHA256SUMS" else b"not the release")
+
+        for system, machine in PLATFORMS:
+            with self.subTest(system=system, machine=machine), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(setup.SetupError) as raised:
+                    setup.install("v0.1.0", "monk-eee/azuifer", directory, system, machine, fetch)
+                self.assertIn("checksum", str(raised.exception).lower())
+                self.assertEqual([path.name for path in Path(directory).rglob("azuifer*")], [])
+
+
 @unittest.skipUnless(os.environ.get("AZUIFER_SETUP_BINARY"), "set AZUIFER_SETUP_BINARY to a built azuifer")
 class RealBinarySmokeTest(unittest.TestCase):
     def test_install_start_and_wait_with_the_built_binary(self):

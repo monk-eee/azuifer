@@ -11,7 +11,7 @@ use crate::{
 use anyhow::Context as _;
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse as _, Response},
     routing::get,
@@ -210,6 +210,19 @@ fn if_match_header(
     Ok(Some(text.trim().to_owned()))
 }
 
+/// A refused request body in the endpoint's own JSON error shape, not axum's plain text.
+fn body_error(rejection: &JsonRejection) -> (StatusCode, &'static str) {
+    let message = match rejection {
+        JsonRejection::MissingJsonContentType(_) => "request body must be application/json",
+        JsonRejection::JsonSyntaxError(_) => "request body is not valid JSON",
+        JsonRejection::JsonDataError(_) => {
+            "request body must be a JSON object with retention_days and an optional locked"
+        }
+        _ => "request body could not be read",
+    };
+    (rejection.status(), message)
+}
+
 fn json_error((status, message): (StatusCode, &'static str)) -> Response {
     (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
@@ -266,8 +279,12 @@ async fn put_immutability_policy(
     State(store): State<Store>,
     Path((account, container)): Path<(String, String)>,
     headers: HeaderMap,
-    Json(payload): Json<ContainerPolicyPayload>,
+    payload: Result<Json<ContainerPolicyPayload>, JsonRejection>,
 ) -> Response {
+    let Json(payload) = match payload {
+        Ok(payload) => payload,
+        Err(rejection) => return json_error(body_error(&rejection)),
+    };
     let key = match parse_container_key(&account, &container) {
         Ok(key) => key,
         Err(error) => return json_error(error),
