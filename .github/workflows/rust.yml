@@ -211,3 +211,12 @@ jobs:
         with:
           arguments: --all-features --locked
           command: check
+  azcopy:
+    name: AzCopy compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo build --locked
+      - run: python3 -m pip install azure-storage-blob azure-storage-file-share
+      - name: Run the pinned AzCopy against Blob, Files and BlobFS
+        run: python3 tests/azcopy_ci.py --binary ./target/debug/azuifer

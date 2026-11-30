@@ -221,15 +221,19 @@ Limits you meet when using AzCopy against Azuifer:
 - AzCopy does not recognise a bare IP endpoint, so pass `--from-to` (`LocalBlob`, `BlobLocal`, `BlobBlob`, `BlobTrash`) to `copy`, `sync` and `remove`, and `--location Blob` to `list`. `azcopy make` has no such flag and rejects `http://127.0.0.1:10000/…`; use the host-style URL `http://devstoreaccount1.blob.localhost:10000/{container}?{sas}` (it worked here), or create the container with any other client. AzCopy never creates a missing container.
 - AzCopy opens up to 256 connections, but 16 requests are active at a time. A request waits up to 5 seconds for a slot before it is answered `503 ServerBusy`, which AzCopy retries; under heavy load the log still shows some. The in-memory default of 64 MiB of payload is too small for large transfers: raise `--memory-limit`.
 - `azcopy make` and `--from-to` pairs involving Files, and Blob to Files copies, are covered in [files.md](files.md#azcopy). Blob to Files and Files to Blob server-side copies fail because the two services keep separate stores and Azuifer makes no outbound requests, so download to disk first.
+- AzCopy 10.34.2 sends `x-ms-version: 2025-07-05`, newer than the Blob baseline `2023-11-03`. Strict mode refuses a version above the baseline with `400 InvalidHeaderValue` ("The requested API version is not supported"), so AzCopy's requests fail until you start Azuifer with `--skip-api-version-check` ([ADR-0045](../adr.d/0045-data-driven-api-version-policy.md)). A strict-mode `azcopy copy` was refused with exactly that response, and the same smoke test passes with the flag.
 
-`tests/azcopy_smoke.py` runs a compact version of this against a running server and prints `PASS` or `FAIL` for each of 30 steps, Blob and Files together:
+
+`tests/azcopy_smoke.py` runs a compact version of this against a running server and prints `PASS` or `FAIL` for each step: 34 for Blob and Files together on a flat-namespace account, including a round trip of names with a space, `+`, `#` and `&` and an empty file, and 15 more for BlobFS on a hierarchical-namespace account, covered in [dfs.md](dfs.md#azcopy).
 
 ```sh
 azuifer serve --in-memory --memory-limit 1073741824 --skip-api-version-check --services blob,file
-python tests/azcopy_smoke.py --azcopy /path/to/azcopy        # pip install azure-storage-blob azure-storage-file-share
+python tests/azcopy_smoke.py --azcopy /path/to/azcopy --skip-dfs        # pip install azure-storage-blob azure-storage-file-share
 ```
 
-It downloads nothing and keeps AzCopy's logs and job plans in a temporary directory (AzCopy still writes `~/.azcopy/installation_id` and a `pids` folder). It takes `--blob-url`, `--file-url`, `--blob-sas` and `--file-sas` to use your own endpoints and tokens. A pass shows that this AzCopy version completes those workflows with the expected bytes, MD5s and sync decisions; it does not show wire equivalence with Azure Storage. [`tests/azcopy_regressions_http.rs`](../../tests/azcopy_regressions_http.rs) pins each defect AzCopy found as an HTTP test.
+CI runs it on every pull request as the `AzCopy compatibility` job. [`tests/azcopy_ci.py`](../../tests/azcopy_ci.py) downloads the AzCopy release pinned in [`tests/azcopy_version.json`](../../tests/azcopy_version.json) (10.34.2, Linux amd64 in CI), refuses an archive whose SHA-256 differs from the pin, then runs the Blob and Files pass and the BlobFS pass against servers it starts and stops. Run it yourself with `python tests/azcopy_ci.py --binary target/debug/azuifer`. It was run here on Windows amd64 with the pinned archive; the pin file also lists Linux and macOS archives (amd64 and arm64), which were not run here.
+
+The smoke test keeps AzCopy's logs and job plans in a temporary directory (AzCopy still writes `~/.azcopy/installation_id` and a `pids` folder). It takes `--blob-url`, `--file-url`, `--blob-sas` and `--file-sas` to use your own endpoints and tokens. A pass shows that this AzCopy version completes those workflows with the expected bytes, MD5s and sync decisions; it does not show wire equivalence with Azure Storage. [`tests/azcopy_regressions_http.rs`](../../tests/azcopy_regressions_http.rs) pins each defect AzCopy found as an HTTP test.
 
 ## Container
 

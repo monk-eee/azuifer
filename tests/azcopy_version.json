@@ -1,0 +1,26 @@
+{
+  "version": "10.34.2",
+  "release": "https://github.com/Azure/azure-storage-azcopy/releases/tag/v10.34.2",
+  "assets": {
+    "linux-amd64": {
+      "name": "azcopy_linux_amd64_10.34.2.tar.gz",
+      "sha256": "36c875841adf5122fced85a1e6d2cf7ba6ea9a44897226bd4121609b57dd16b9"
+    },
+    "linux-arm64": {
+      "name": "azcopy_linux_arm64_10.34.2.tar.gz",
+      "sha256": "feb9f59e8a7ce701d2ec9521b85176a243a095525bebab34d7bc240e76620fcc"
+    },
+    "darwin-amd64": {
+      "name": "azcopy_darwin_amd64_10.34.2.zip",
+      "sha256": "6b8c0bb95e6b1c7ea9b1e49a9302c41bf8183c067d8a8de11d3559335a471f68"
+    },
+    "darwin-arm64": {
+      "name": "azcopy_darwin_arm64_10.34.2.zip",
+      "sha256": "f00e3e51ac85ea260f7f1765904acdeff7e9ce0d14495fe619389ef697b69ae8"
+    },
+    "windows-amd64": {
+      "name": "azcopy_windows_amd64_10.34.2.zip",
+      "sha256": "7102d4451319f73cdc2722f3ba1d2b151003ab674fac39baa73116a15d7bf5ba"
+    }
+  }
+}
