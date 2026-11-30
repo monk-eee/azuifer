@@ -36,8 +36,10 @@ jobs:
         env:
           AZUIFER_BENCHMARK_BINARY: ${{ runner.os == 'Windows' && 'target/debug/azuifer.exe' || 'target/debug/azuifer' }}
         run: python -B -m unittest scripts.test_benchmark.BenchmarkSmokeTest
-      - if: runner.os == 'Linux'
-        run: python3 -m unittest discover -s packaging
+      - name: Test the release packager and the setup action against the built binary
+        env:
+          AZUIFER_SETUP_BINARY: ${{ runner.os == 'Windows' && 'target/debug/azuifer.exe' || 'target/debug/azuifer' }}
+        run: python -m unittest discover -s packaging
   coverage:
     runs-on: ubuntu-latest
     steps:
