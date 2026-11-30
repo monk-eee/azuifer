@@ -161,6 +161,20 @@ def make_data(root, big_mib):
     return tree
 
 
+def odd_names_roundtrip(azcopy, label, from_to, url, work, data):
+    """Names with a space, `+`, `#` and `&`, and an empty file, up and back down byte for byte."""
+    up_to, down_to = from_to
+    source = data / "odd names"
+    result = azcopy.run("copy", str(source), url(), "--from-to", up_to, "--recursive")
+    uploaded = job_ok(result)
+    down = work / f"{label}-odd"
+    down.mkdir()
+    back = azcopy.run("copy", url("/odd%20names"), str(down), "--from-to", down_to, "--recursive")
+    step(f"{label}: names with a space, +, # and & and an empty file round-trip",
+         uploaded and job_ok(back) and tree_hashes(down / "odd names") == tree_hashes(source),
+         (result[1] if not uploaded else back[1])[-300:])
+
+
 def smoke_blob(azcopy, base, sas, data, tree, work):
     container = f"azcopysmoke{uuid.uuid4().hex[:8]}"
     other = container + "b"
@@ -251,6 +265,8 @@ def smoke_blob(azcopy, base, sas, data, tree, work):
                               "--check-md5", "FailIfDifferent")
     step("blob: --check-md5 FailIfDifferent rejects a wrong Content-MD5",
          status == 200 and "Final Job Status: Completed" not in output)
+
+    odd_names_roundtrip(azcopy, "blob", ("LocalBlob", "BlobLocal"), lambda path="": sas_url(path), work, data)
 
     resume_blob(azcopy, sas_url, sas, work)
 
@@ -343,6 +359,8 @@ def smoke_files(azcopy, base, sas, data, tree, work):
     step("files: copy between shares (Put Range From URL)",
          job_ok(result) and tree_hashes(peer_down / "tree") == tree_hashes(tree), result[1][-300:])
 
+    odd_names_roundtrip(azcopy, "files", ("LocalFile", "FileLocal"), lambda path="": url(path), work, data)
+
     result = azcopy.run("remove", url("/tree"), "--from-to", "FileTrash", "--recursive")
     code, output = azcopy.run("list", url(), "--location", "File")
     step("files: remove --recursive", job_ok(result) and "big.bin" not in output)
@@ -355,7 +373,7 @@ def smoke_files(azcopy, base, sas, data, tree, work):
         http("DELETE", f"{base}/{name}?restype=share&{sas}")
 
 
-def smoke_dfs(azcopy, base, sas, data, tree, work):
+def smoke_dfs(azcopy, base, sas, data, tree, work, blob_base=None):
     filesystem = f"azcopysmoke{uuid.uuid4().hex[:8]}"
     url = lambda path="": f"{base}/{filesystem}{path}?{sas}"
     status, _ = http("PUT", f"{base}/{filesystem}?resource=filesystem&{sas}")
@@ -378,6 +396,44 @@ def smoke_dfs(azcopy, base, sas, data, tree, work):
     result = azcopy.run("sync", str(tree), url("/tree"), "--from-to", "LocalBlobFS", "--recursive")
     step("dfs: sync up transfers nothing when unchanged",
          job_ok(result) and transferred(result[1]) == 0, f"transferred {transferred(result[1])} bytes: {result[1][-300:]}")
+    time.sleep(1.1)
+    (tree / "f000.txt").write_bytes(b"changed on the lake")
+    (tree / "new.txt").write_bytes(b"new on the lake")
+    result = azcopy.run("sync", str(tree), url("/tree"), "--from-to", "LocalBlobFS", "--recursive")
+    step("dfs: sync up sends exactly the changed and new files",
+         job_ok(result) and transferred(result[1]) == len(b"changed on the lake") + len(b"new on the lake"),
+         f"transferred {transferred(result[1])} bytes: {result[1][-300:]}")
+    mirror = work / "dfs-sync-down"
+    mirror.mkdir()
+    result = azcopy.run("sync", url("/tree"), str(mirror), "--from-to", "BlobFSLocal", "--recursive")
+    step("dfs: sync down", job_ok(result) and tree_hashes(mirror) == tree_hashes(tree), result[1][-300:])
+    result = azcopy.run("sync", url("/tree"), str(mirror), "--from-to", "BlobFSLocal", "--recursive")
+    step("dfs: sync down transfers nothing when unchanged",
+         job_ok(result) and transferred(result[1]) == 0, f"transferred {transferred(result[1])} bytes")
+    odd_names_roundtrip(azcopy, "dfs", ("LocalBlobFS", "BlobFSLocal"), lambda path="": url(path), work, data)
+
+    if blob_base:
+        blob_url = lambda path="": f"{blob_base}/{filesystem}{path}?{sas}"
+        source = data / "single.bin"
+        up = azcopy.run("copy", str(source), url("/lake-written.bin"), "--from-to", "LocalBlobFS")
+        seen = work / "dfs-read-by-blob.bin"
+        read = azcopy.run("copy", blob_url("/lake-written.bin"), str(seen), "--from-to", "BlobLocal")
+        step("dfs: a file written through BlobFS reads back through Blob",
+             job_ok(up) and job_ok(read) and seen.exists() and seen.read_bytes() == source.read_bytes(),
+             (up if not job_ok(up) else read)[1][-300:])
+        up = azcopy.run("copy", str(source), blob_url("/blob-written.bin"), "--from-to", "LocalBlob")
+        seen = work / "blob-read-by-dfs.bin"
+        read = azcopy.run("copy", url("/blob-written.bin"), str(seen), "--from-to", "BlobFSLocal")
+        step("dfs: a blob written through Blob reads back through BlobFS",
+             job_ok(up) and job_ok(read) and seen.exists() and seen.read_bytes() == source.read_bytes(),
+             (up if not job_ok(up) else read)[1][-300:])
+        code, output = azcopy.run("list", blob_url(), "--location", "Blob")
+        step("dfs: Blob lists the files BlobFS created, with their directories as names",
+             code == 0 and "tree/a/b/f002.txt" in output and "lake-written.bin" in output, output[-300:])
+
+    result = azcopy.run("remove", url("/lake-written.bin"), "--from-to", "BlobFSTrash")
+    code, output = azcopy.run("list", url(), "--location", "BlobFS")
+    step("dfs: remove a single file", job_ok(result) and "lake-written.bin" not in output, result[1][-300:])
     result = azcopy.run("remove", url("/tree"), "--from-to", "BlobFSTrash", "--recursive")
     code, output = azcopy.run("list", url(), "--location", "BlobFS")
     step("dfs: remove --recursive", job_ok(result) and "big.bin" not in output, result[1][-400:])
@@ -398,6 +454,8 @@ def main():
     parser.add_argument("--skip-blob", action="store_true")
     parser.add_argument("--skip-files", action="store_true")
     parser.add_argument("--skip-dfs", action="store_true")
+    parser.add_argument("--dfs-cross-blob", action="store_true",
+                        help="also check Blob and BlobFS see each other's files (needs --blob-url and an HNS account)")
     options = parser.parse_args()
 
     blob_sas, file_sas = options.blob_sas, options.file_sas
@@ -421,7 +479,8 @@ def main():
         if not options.skip_dfs:
             dfs_tree = work / "dfs-data" / "tree"
             shutil.copytree(tree, dfs_tree)
-            smoke_dfs(azcopy, options.dfs_url, blob_sas, data, dfs_tree, work)
+            smoke_dfs(azcopy, options.dfs_url, blob_sas, data, dfs_tree, work,
+                      options.blob_url if options.dfs_cross_blob else None)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     failed = [name for name, ok in RESULTS if not ok]
