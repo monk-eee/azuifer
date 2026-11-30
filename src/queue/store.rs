@@ -570,6 +570,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn visibility_and_ttl_honor_exact_millisecond_boundaries() {
+        let start = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let clock = Clock::fixed(start);
+        let store = Store::open(None, clock.clone()).unwrap();
+        store
+            .create_queue(account(), "q".into(), Metadata::new())
+            .await
+            .unwrap();
+        store
+            .put_message(account(), "q".into(), message("msg", 1_000, Some(5_000)))
+            .await
+            .unwrap();
+
+        // 1 ms before initial visibility timeout: still invisible.
+        clock.advance(Duration::from_millis(999));
+        assert!(
+            store
+                .get_messages(account(), "q".into(), 1, 2_000)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // Exact visibility boundary: becomes visible and dequeues with 2000 ms visibility.
+        clock.advance(Duration::from_millis(1));
+        let received = store
+            .get_messages(account(), "q".into(), 1, 2_000)
+            .await
+            .unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].dequeue_count, 1);
+
+        // 1 ms before re-visibility: still invisible; exact boundary: visible again.
+        clock.advance(Duration::from_millis(1_999));
+        assert!(
+            store
+                .peek_messages(account(), "q".into(), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        clock.advance(Duration::from_millis(1));
+        assert_eq!(
+            store
+                .peek_messages(account(), "q".into(), 1)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // 1 ms before TTL (elapsed = 4999 ms): still alive; at exact TTL (5000 ms): expired.
+        clock.advance(Duration::from_millis(1_999));
+        assert_eq!(
+            store
+                .peek_messages(account(), "q".into(), 1)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        clock.advance(Duration::from_millis(1));
+        assert!(
+            store
+                .peek_messages(account(), "q".into(), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
     async fn create_is_idempotent_only_for_identical_metadata() {
         let (store, _) = store_with_queue().await;
         let metadata = Metadata::from([("a".into(), "b".into())]);

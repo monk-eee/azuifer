@@ -16,15 +16,45 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 ///
 /// The system clock is used unless `--test-clock` enables a manual offset.
 #[derive(Clone)]
-pub(crate) struct Clock(std::sync::Arc<std::sync::atomic::AtomicI64>);
+pub(crate) struct Clock(std::sync::Arc<ClockState>);
+
+struct ClockState {
+    offset: std::sync::atomic::AtomicI64,
+    #[cfg(test)]
+    fixed_base_millis: Option<i64>,
+}
 
 impl Clock {
     pub(crate) fn new() -> Self {
-        Self(std::sync::Arc::default())
+        Self(std::sync::Arc::new(ClockState {
+            offset: std::sync::atomic::AtomicI64::new(0),
+            #[cfg(test)]
+            fixed_base_millis: None,
+        }))
+    }
+
+    /// A frozen test clock starting at `at` that moves only when [`Self::advance`] is called
+    /// (ADR-0069).
+    #[cfg(test)]
+    pub(crate) fn fixed(at: SystemTime) -> Self {
+        Self(std::sync::Arc::new(ClockState {
+            offset: std::sync::atomic::AtomicI64::new(0),
+            fixed_base_millis: Some(to_millis(at)),
+        }))
     }
 
     pub(crate) fn now(&self) -> SystemTime {
-        let offset = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        let offset = self.0.offset.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(test)]
+        if let Some(base_millis) = self.0.fixed_base_millis {
+            let total = base_millis.saturating_add(offset);
+            let shift = Duration::from_millis(total.unsigned_abs());
+            return if total >= 0 {
+                UNIX_EPOCH + shift
+            } else {
+                UNIX_EPOCH - shift
+            };
+        }
         let base = SystemTime::now();
         let shift = Duration::from_millis(offset.unsigned_abs());
         if offset >= 0 {
@@ -42,12 +72,14 @@ impl Clock {
     pub(crate) fn advance(&self, by: Duration) {
         let millis = i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
         self.0
+            .offset
             .fetch_add(millis, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Resets any manual `--test-clock` offset back to zero (real system time).
+    /// Resets any manual `--test-clock` offset back to zero (real system time, or the initial
+    /// instant for a fixed test clock).
     pub(crate) fn reset(&self) {
-        self.0.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.0.offset.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -136,5 +168,18 @@ mod tests {
         let time = from_millis(1_700_000_000_123).unwrap();
         assert_eq!(to_millis(time), 1_700_000_000_123);
         assert_eq!(to_millis(from_millis(-5).unwrap()), -5);
+    }
+
+    #[test]
+    fn fixed_clock_moves_only_on_advance_and_reset() {
+        let start = from_millis(1_700_000_000_000).unwrap();
+        let clock = Clock::fixed(start);
+        assert_eq!(clock.now_millis(), 1_700_000_000_000);
+        clock.advance(Duration::from_millis(499));
+        assert_eq!(clock.now_millis(), 1_700_000_000_499);
+        clock.advance(Duration::from_millis(1));
+        assert_eq!(clock.now_millis(), 1_700_000_000_500);
+        clock.reset();
+        assert_eq!(clock.now_millis(), 1_700_000_000_000);
     }
 }

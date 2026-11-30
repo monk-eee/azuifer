@@ -6,5 +6,6 @@
 !LICENSE-APACHE
 !src/
 !src/**
+src/hostile/__fuzz__/
 !specs/
 !specs/**

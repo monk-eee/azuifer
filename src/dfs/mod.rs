@@ -596,6 +596,37 @@ fn recursive_response(outcome: crate::store::RecursiveOutcome) -> Result<Respons
     Ok(response)
 }
 
+/// Test-only entry point for Bolero fuzzing of DFS continuation tokens, `x-ms-rename-source`,
+/// and `x-ms-undelete-source` (ADR-0067, ADR-0069).
+#[cfg(test)]
+pub(crate) fn fuzz_params_and_continuation(input: &[u8]) {
+    let Ok(text) = std::str::from_utf8(input) else {
+        return;
+    };
+    if let Ok(token) = Continuation::parse(text) {
+        assert_eq!(
+            Continuation::parse(&token.render()),
+            Ok(token),
+            "valid DFS continuation token must round-trip"
+        );
+    }
+    let container = crate::domain::ContainerKey {
+        account: crate::domain::AccountName::parse("testaccount").expect("valid account"),
+        name: crate::domain::ContainerName::parse("lake").expect("valid container"),
+    };
+    let target = crate::domain::BlobKey {
+        container: container.clone(),
+        path: crate::domain::BlobPath::parse("dir/file.txt".to_owned()).expect("valid path"),
+    };
+    if let Ok(value) = HeaderValue::from_str(text) {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-ms-rename-source", value.clone());
+        headers.insert("x-ms-undelete-source", value);
+        let _ = params::rename_source(&headers, &container);
+        let _ = params::undelete_source(&headers, &target);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

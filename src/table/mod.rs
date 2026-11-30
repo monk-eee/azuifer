@@ -317,3 +317,34 @@ async fn handle(
     }
     Ok(response)
 }
+
+/// Test-only entry points for Bolero fuzzing of Table OData, entity, and batch parsers (ADR-0069).
+#[cfg(test)]
+pub(crate) fn fuzz_odata_filter(text: &str) {
+    if let Ok(expr) = filter::parse(text) {
+        let _ = expr.key_bounds();
+        let pk = model::Value::String("p1".to_owned());
+        let rk = model::Value::String("r1".to_owned());
+        let flag = model::Value::Boolean(true);
+        let num = model::Value::Int64(42);
+        let _ = expr.matches(&|name| match name {
+            "PartitionKey" => Some(std::borrow::Cow::Borrowed(&pk)),
+            "RowKey" => Some(std::borrow::Cow::Borrowed(&rk)),
+            "Active" => Some(std::borrow::Cow::Borrowed(&flag)),
+            "Count" => Some(std::borrow::Cow::Borrowed(&num)),
+            _ => None,
+        });
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fuzz_table_batch(content_type: &str, body: &[u8]) {
+    let policy = crate::compat::Policy::default();
+    let relax = crate::compat::Relax::new(&policy, "table", "fuzz");
+    let _ = batch::parse(content_type, body, "testaccount", &relax);
+}
+
+#[cfg(test)]
+pub(crate) fn fuzz_table_entity(body: &[u8]) {
+    let _ = edm::parse_entity(body);
+}

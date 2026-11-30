@@ -644,3 +644,50 @@ fn a_download_in_flight_survives_the_blob_being_overwritten_and_deleted() {
         "an extent outlived its last reader",
     );
 }
+
+#[test]
+fn interrupted_client_upload_leaves_state_and_extents_clean() {
+    let root = tempfile::tempdir().unwrap();
+    let location = root.path().join("store");
+    let mut server = Server::flat(Some(&location), &[]);
+    server.container("dur");
+
+    // Seed an existing blob whose bytes and ETag must survive an aborted overwrite.
+    let existing = "/testaccount/dur/existing";
+    let created = must(server.put(existing, b"original bytes"), 201);
+    let original_etag = created.header("etag").to_owned();
+    let baseline_extents = extents(&location);
+    assert_eq!(baseline_extents.len(), 1);
+
+    // Abort both a brand-new upload and an overwrite mid-body by closing the client TCP socket.
+    let new_blob = "/testaccount/dur/truncated-new";
+    for path in [new_blob, existing] {
+        let socket = in_flight_upload(&server, path);
+        let _ = socket.shutdown(std::net::Shutdown::Both);
+        drop(socket);
+    }
+
+    // Give the server handler a brief window to observe EOF and drop its staging files.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if extents(&location) == baseline_extents {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "aborted uploads leaked staging or extent files: {:?}",
+            extents(&location)
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    assert!(server.alive());
+    assert_eq!(
+        server.blob("GET", new_blob, &[], b"").code,
+        "BlobNotFound",
+        "an interrupted new upload must never commit"
+    );
+    let after = must(server.blob("GET", existing, &[], b""), 200);
+    assert_eq!(after.text(), "original bytes");
+    assert_eq!(after.header("etag"), original_etag);
+}

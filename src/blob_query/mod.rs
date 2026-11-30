@@ -260,6 +260,20 @@ pub(crate) async fn execute(
     Ok(response)
 }
 
+/// Test-only entry point for Bolero fuzzing of Query Blob Contents SQL (ADR-0069).
+#[cfg(test)]
+pub(crate) fn fuzz_sql(text: &str) {
+    if let Ok(query) = Query::parse(text) {
+        let row = sql::Row::Csv(vec!["7".to_owned(), "alpha".to_owned(), "".to_owned()]);
+        let scope = Scope {
+            headers: None,
+            now_ms: 1_700_000_000_000,
+        };
+        let _ = query.matches(&row, &scope);
+        let _ = query.project(&row, &scope);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

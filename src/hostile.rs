@@ -4,6 +4,7 @@
 //! recurse until the stack overflows, or take time that grows faster than the input. These
 //! helpers build the inputs; each parser's tests decide what a correct answer is.
 
+mod bolero;
 mod corpus;
 pub(crate) use corpus::replay;
 

@@ -17,4 +17,14 @@ The normal workspace test suite also runs the corpus on Linux, macOS, and Window
 | `shared_key` | Shared canonicalization of paths, headers, and query parameters, without signing |
 | `blob_query_sql` | SQL parsing, filtering, and projection over a fixed CSV row |
 
-This is fixed-case replay, not coverage-guided fuzzing. There is no standalone fuzz workspace or nightly fuzz job here.
+This directory holds fixed-case replay fixtures. Coverage-guided fuzzing and structured property targets live in-crate under [`src/hostile/bolero.rs`](../src/hostile/bolero.rs) using `bolero` ([ADR-0069](../docs/adr.d/0069-bolero-fuzzing-and-scoped-mutation-testing.md)):
+
+```sh
+# Fast bounded pass + corpus replay on stable Rust (also part of ordinary `cargo test`)
+cargo test --locked --workspace --all-features hostile::bolero
+
+# Coverage-guided libFuzzer run against a single target (Linux with `cargo-bolero` installed)
+cargo bolero test hostile::bolero::fuzz_files_security_descriptor_binary_and_sddl --time 60s
+```
+
+Any minimized crash or defect found by `bolero` or `cargo-mutants` should be promoted into `fuzz/corpus/` or a named deterministic unit test rather than committing raw `__fuzz__/` working directories under `src/hostile/`.
