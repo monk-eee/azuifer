@@ -103,10 +103,14 @@ fn named_account(
     let host = address::request_host(parts);
     // A static website host names the account but is served to the public; its path begins
     // with a container, not an account.
-    if address::host_label("web", host).is_some() {
+    if !config.disable_product_style_url && address::host_label("web", host).is_some() {
         return None;
     }
-    let candidate = address::account_of_or_secondary(service.name(), parts)?;
+    let candidate = address::account_of_or_secondary_with_host(
+        service.name(),
+        parts,
+        !config.disable_product_style_url,
+    )?;
     config
         .accounts
         .contains_key(&candidate)

@@ -52,7 +52,7 @@ pub(crate) enum Mode {
 pub(crate) struct OAuthOptions {
     /// Bearer token validation: off, basic (claims only, loopback only), or jwks.
     #[arg(long = "oauth", env = "AZUIFER_OAUTH", global = true, value_enum)]
-    mode: Option<Mode>,
+    pub(crate) mode: Option<Mode>,
     /// JWKS file or HTTPS URL holding the RS256 verification keys (`--oauth jwks`).
     #[arg(long = "oauth-jwks", env = "AZUIFER_OAUTH_JWKS", global = true)]
     jwks: Option<String>,

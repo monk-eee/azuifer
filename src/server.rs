@@ -45,6 +45,12 @@ pub(crate) struct App {
 pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Result<()> {
     let config = Arc::new(config);
     let telemetry = Telemetry::start(&config)?;
+    if config.dev_key_on_non_loopback {
+        tracing::warn!(
+            account = "devstoreaccount1",
+            "serving the well-known public development Shared Key on a non-loopback interface; use only inside an isolated container or private development network"
+        );
+    }
     config
         .oauth
         .load_keys()
@@ -371,7 +377,9 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
 
 /// Authenticates, authorizes, and runs one request.
 async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
-    if let Some(account) = crate::blob_web::account_of(parts) {
+    if !app.config.disable_product_style_url
+        && let Some(account) = crate::blob_web::account_of(parts)
+    {
         return telemetry::storage(
             crate::blob_web::serve(app, parts, account, request_id),
             None,
@@ -417,12 +425,12 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
 }
 
 /// The account a request addresses, for CORS lookups made before parsing succeeds.
-fn account_of(parts: &Parts) -> Option<AccountName> {
-    address::account_of_or_secondary("blob", parts)
+fn account_of(config: &Config, parts: &Parts) -> Option<AccountName> {
+    address::account_of_or_secondary_with_host("blob", parts, !config.disable_product_style_url)
 }
 
 async fn cors_rules(app: &App, parts: &Parts) -> Option<Vec<crate::service_props::CorsRule>> {
-    let account = account_of(parts)?;
+    let account = account_of(&app.config, parts)?;
     let properties = app.store.service_properties(account).await.ok()?;
     properties.cors
 }

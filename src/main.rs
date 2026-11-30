@@ -3,6 +3,7 @@ mod acl;
 mod address;
 mod admin;
 mod auth;
+mod azurite_compat;
 mod blob_auth;
 mod blob_batch;
 mod blob_copy;
@@ -82,6 +83,11 @@ enum Command {
         #[arg(long)]
         shutdown_on_stdin_eof: bool,
     },
+    /// Run in Azurite drop-in compatibility mode (Blob, Queue, and Table; ADR-0061).
+    Azurite {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
@@ -130,11 +136,31 @@ enum ConformanceCommand {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Dispatch `azuifer azurite ...` directly so Azurite's `--location` and `--oauth`
+    // flags never collide with Azuifer's global options and `--help`/`-v` match Azurite.
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if raw_args.get(1).is_some_and(|arg| arg == "azurite") {
+        let mut sub_args = Vec::with_capacity(raw_args.len().saturating_sub(1));
+        sub_args.push(std::ffi::OsString::from("azuifer azurite"));
+        sub_args.extend(raw_args.into_iter().skip(2));
+        let (options, shutdown_on_stdin_eof) =
+            azurite_compat::parse_cli(sub_args).into_options()?;
+        return server::serve(Config::load(options)?, shutdown_on_stdin_eof).await;
+    }
+
     let cli = Cli::parse();
     match cli.command {
         Command::Serve {
             shutdown_on_stdin_eof,
         } => server::serve(Config::load(cli.options)?, shutdown_on_stdin_eof).await,
+        Command::Azurite { args } => {
+            let mut sub_args = Vec::with_capacity(args.len() + 1);
+            sub_args.push(std::ffi::OsString::from("azuifer azurite"));
+            sub_args.extend(args);
+            let (options, shutdown_on_stdin_eof) =
+                azurite_compat::parse_cli(sub_args).into_options()?;
+            server::serve(Config::load(options)?, shutdown_on_stdin_eof).await
+        }
         Command::Status {
             admin_url,
             json,

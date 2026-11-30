@@ -157,7 +157,7 @@ enum Target {
     Message(QueueName, MessageId),
 }
 
-pub(super) fn parse(parts: &Parts) -> Result<Request> {
+pub(super) fn parse(parts: &Parts, allow_host_style: bool) -> Result<Request> {
     let headers = &parts.headers;
     if headers.len() > 100
         || headers
@@ -169,7 +169,7 @@ pub(super) fn parse(parts: &Parts) -> Result<Request> {
         return Err(QueueError::MalformedHeaders);
     }
     let query = parse_query(parts.uri.query())?;
-    let resolved = address::resolve_endpoint("queue", parts);
+    let resolved = address::resolve_endpoint_with_host("queue", parts, allow_host_style);
     let (account, target) = parse_path(&resolved.path)?;
     let operation = route(&parts.method, target, &query, headers)?;
     Ok(Request {
@@ -222,8 +222,8 @@ pub(super) fn check(request: &Request, headers: &HeaderMap, relax: &Relax<'_>) -
 }
 
 /// The account a request addresses, used to evaluate CORS when routing failed.
-pub(super) fn account_of(parts: &Parts) -> Option<AccountName> {
-    address::account_of_or_secondary("queue", parts)
+pub(super) fn account_of(parts: &Parts, allow_host_style: bool) -> Option<AccountName> {
+    address::account_of_or_secondary_with_host("queue", parts, allow_host_style)
 }
 
 fn decode(value: &str, plus_is_space: bool) -> Result<String> {
@@ -520,7 +520,7 @@ mod tests {
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
-        parse(&builder.body(()).unwrap().into_parts().0)
+        parse(&builder.body(()).unwrap().into_parts().0, true)
     }
 
     fn operation(method: &str, uri: &str) -> Result<Operation> {

@@ -64,6 +64,7 @@ The [product specification](../specs/azuifer.md) describes the target. An ADR re
 | [ADR-0058: Blob snapshot/version SAS scopes (`sr=bs`/`sr=bv`) and User Delegation SAS bindings (`sduoid`/`skdutid`/`srh`/`srq`)](0058-blob-snapshot-version-and-delegation-sas.md) | Proposed |
 | [ADR-0059: Refuse Bearer share and service management below 2024-11-04, require a source token for Bearer Put Range From URL, and allocate List Ranges in sectors](0059-filerest-bearer-srp-boundary.md) | Proposed |
 | [ADR-0060: Container-level time-based immutability policies and live DFS WORM error codes](0060-container-immutability-policy-and-dfs-worm-codes.md) | Proposed |
+| [ADR-0061: Azurite drop-in CLI, environment, and container compatibility](0061-azurite-drop-in-cli-and-env-compatibility.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

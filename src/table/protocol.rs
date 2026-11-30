@@ -172,11 +172,15 @@ pub(super) fn parse_query(query: Option<&str>) -> Result<Query> {
 }
 
 /// The request path in path-style form, and whether the request used host-style
-/// addressing. `{account}[-secondary].table.{domain}` supplies the account segment.
-pub(super) fn logical_path(parts: &Parts) -> (String, bool) {
-    let label = address::host_label("table", address::request_host(parts)).filter(|label| {
-        AccountName::parse(label.strip_suffix("-secondary").unwrap_or(label)).is_ok()
-    });
+/// addressing. `{account}[-secondary].table.{domain}` supplies the account segment
+/// unless `allow_host_style` is `false` (Azurite `--disableProductStyleUrl`).
+pub(super) fn logical_path(parts: &Parts, allow_host_style: bool) -> (String, bool) {
+    let label = allow_host_style
+        .then(|| address::host_label("table", address::request_host(parts)))
+        .flatten()
+        .filter(|label| {
+            AccountName::parse(label.strip_suffix("-secondary").unwrap_or(label)).is_ok()
+        });
     match label {
         Some(label) => (format!("/{label}{}", parts.uri.path()), true),
         None => (parts.uri.path().to_owned(), false),

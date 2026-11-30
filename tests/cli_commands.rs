@@ -7,6 +7,8 @@ use std::{
 
 #[path = "cli_commands/accounts.rs"]
 mod accounts;
+#[path = "cli_commands/azurite_compat.rs"]
+mod azurite_compat;
 #[path = "cli_commands/compat.rs"]
 mod compat;
 #[path = "cli_commands/doctor_edges.rs"]
@@ -17,11 +19,8 @@ mod versions;
 fn azuifer() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
     for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
+        let upper = name.to_string_lossy().to_ascii_uppercase();
+        if upper.starts_with("AZUIFER_") || upper.starts_with("AZURITE_") {
             command.env_remove(name);
         }
     }

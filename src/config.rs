@@ -21,22 +21,31 @@ const MIB: u64 = 1024 * 1024;
 pub(crate) const PERMIT_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const CONFORMANCE: &str = include_str!("../specs/conformance/blob.json");
 
+/// Per-service bind host overrides used by `azuifer azurite` (ADR-0061).
+#[derive(Default)]
+pub(crate) struct ServiceHosts {
+    pub(crate) blob: Option<IpAddr>,
+    pub(crate) queue: Option<IpAddr>,
+    pub(crate) table: Option<IpAddr>,
+    pub(crate) admin: Option<IpAddr>,
+}
+
 #[derive(Args, Default)]
 pub(crate) struct Options {
     #[arg(long, env = "AZUIFER_CONFIG", global = true)]
-    config: Option<PathBuf>,
+    pub(crate) config: Option<PathBuf>,
     #[arg(long, env = "AZUIFER_BIND", global = true)]
-    bind: Option<IpAddr>,
+    pub(crate) bind: Option<IpAddr>,
     #[arg(long, env = "AZUIFER_PORT", global = true)]
-    port: Option<u16>,
+    pub(crate) port: Option<u16>,
     #[arg(long, env = "AZUIFER_ADMIN_PORT", global = true)]
-    admin_port: Option<u16>,
+    pub(crate) admin_port: Option<u16>,
     #[arg(long, env = "AZUIFER_LOCATION", global = true)]
-    location: Option<PathBuf>,
+    pub(crate) location: Option<PathBuf>,
     #[arg(long, env = "AZUIFER_IN_MEMORY", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    in_memory: Option<bool>,
+    pub(crate) in_memory: Option<bool>,
     #[arg(long, env = "AZUIFER_MEMORY_LIMIT", global = true)]
-    memory_limit: Option<u64>,
+    pub(crate) memory_limit: Option<u64>,
     #[arg(long, env = "AZUIFER_MAX_BLOB_BYTES", global = true)]
     max_blob_bytes: Option<u64>,
     #[arg(long, env = "AZUIFER_MAX_BLOCK_BYTES", global = true)]
@@ -51,30 +60,30 @@ pub(crate) struct Options {
     #[arg(long, env = "AZUIFER_UPLOAD_TIMEOUT_SECONDS", global = true)]
     upload_timeout_seconds: Option<u64>,
     #[arg(long, env = "AZUIFER_SKIP_API_VERSION_CHECK", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    skip_api_version_check: Option<bool>,
+    pub(crate) skip_api_version_check: Option<bool>,
     /// `strict` (the default) rejects every unknown query parameter and `x-ms-*` header an
     /// operation does not implement; `lenient` also ignores the names on a short list and logs
     /// each one.
     #[arg(long, env = "AZUIFER_COMPATIBILITY_MODE", global = true, value_enum)]
-    compatibility_mode: Option<crate::compat::Mode>,
+    pub(crate) compatibility_mode: Option<crate::compat::Mode>,
     /// Comma-separated extra names `lenient` may ignore: `x-ms-*` names are headers, others
     /// are query parameters. Names that carry protocol meaning are refused.
     #[arg(long, env = "AZUIFER_COMPATIBILITY_ALLOW", global = true)]
-    compatibility_allow: Option<String>,
+    pub(crate) compatibility_allow: Option<String>,
     #[arg(long, env = "AZUIFER_SERVICES", global = true)]
-    services: Option<String>,
+    pub(crate) services: Option<String>,
     #[arg(long, env = "AZUIFER_QUEUE_PORT", global = true)]
-    queue_port: Option<u16>,
+    pub(crate) queue_port: Option<u16>,
     #[arg(long, env = "AZUIFER_TABLE_PORT", global = true)]
-    table_port: Option<u16>,
+    pub(crate) table_port: Option<u16>,
     #[arg(long, env = "AZUIFER_DFS_PORT", global = true)]
     dfs_port: Option<u16>,
     /// Comma-separated configured accounts with the DFS namespace enabled.
     #[arg(long, env = "AZUIFER_HNS_ACCOUNTS", global = true)]
-    hns_accounts: Option<String>,
+    pub(crate) hns_accounts: Option<String>,
     /// Comma-separated configured accounts with Blob versioning enabled.
     #[arg(long, env = "AZUIFER_VERSIONING_ACCOUNTS", global = true)]
-    versioning_accounts: Option<String>,
+    pub(crate) versioning_accounts: Option<String>,
     #[arg(long, env = "AZUIFER_FILE_PORT", global = true)]
     file_port: Option<u16>,
     /// Days a deleted Azure Files share stays restorable with Restore Share; 0 deletes at once.
@@ -84,12 +93,20 @@ pub(crate) struct Options {
     /// `...From URL` operations may read from other servers. Off by default.
     #[arg(long, env = "AZUIFER_ALLOW_EXTERNAL_COPY_SOURCES", global = true)]
     allow_external_copy_sources: Option<String>,
+    /// Explicitly permit the well-known public `devstoreaccount1` Shared Key on non-loopback
+    /// binds (intended for isolated Aspire/Testcontainers containers; ADR-0061).
+    #[arg(long, env = "AZUIFER_ALLOW_DEV_KEY_ON_BIND", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub(crate) allow_dev_key_on_bind: Option<bool>,
+    #[arg(skip)]
+    pub(crate) disable_product_style_url: bool,
+    #[arg(skip)]
+    pub(crate) service_hosts: ServiceHosts,
     #[command(flatten)]
-    telemetry: telemetry::TelemetryOptions,
+    pub(crate) telemetry: telemetry::TelemetryOptions,
     #[command(flatten)]
-    tls: crate::tls::TlsOptions,
+    pub(crate) tls: crate::tls::TlsOptions,
     #[command(flatten)]
-    oauth: crate::oauth::OAuthOptions,
+    pub(crate) oauth: crate::oauth::OAuthOptions,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -173,6 +190,7 @@ struct FileConfig {
     file_port: Option<u16>,
     share_retention_days: Option<u32>,
     allow_external_copy_sources: Option<String>,
+    allow_dev_key_on_bind: Option<bool>,
     otlp_endpoint: Option<String>,
     otlp_protocol: Option<telemetry::OtlpProtocol>,
     prometheus: Option<bool>,
@@ -216,6 +234,7 @@ struct Accounts {
     hns: HashSet<AccountName>,
     versioning: HashSet<AccountName>,
     services: HashMap<AccountName, BTreeSet<Service>>,
+    uses_public_dev_key: bool,
 }
 
 pub(crate) struct Config {
@@ -243,6 +262,8 @@ pub(crate) struct Config {
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
     pub(crate) external_copy_sources: crate::blob_external::Allowlist,
+    pub(crate) disable_product_style_url: bool,
+    pub(crate) dev_key_on_non_loopback: bool,
     pub(crate) tls: Option<crate::tls::Settings>,
     pub(crate) oauth: crate::oauth::OAuth,
     pub(crate) delegation: crate::delegation::Keys,
@@ -302,6 +323,18 @@ impl Options {
 
 impl Config {
     pub(crate) fn load(options: Options) -> Result<Self> {
+        Self::load_with_env(options, env_value)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn load_without_env_accounts(options: Options) -> Result<Self> {
+        Self::load_with_env(options, |_| Ok(None))
+    }
+
+    fn load_with_env<F>(options: Options, mut get_env: F) -> Result<Self>
+    where
+        F: FnMut(&str) -> Result<Option<String>>,
+    {
         let file = read_file(options.config.as_ref())?;
         let binding = options
             .bind
@@ -320,43 +353,77 @@ impl Config {
         let service_port = |service: Service, explicit: Option<u16>| {
             explicit.unwrap_or(if port == 0 { 0 } else { service.default_port() })
         };
-        let ports = [
-            (Service::Blob, port),
+        let service_ip = |service: Service| match service {
+            Service::Blob => options.service_hosts.blob.unwrap_or(binding),
+            Service::Queue => options.service_hosts.queue.unwrap_or(binding),
+            Service::Table => options.service_hosts.table.unwrap_or(binding),
+            Service::Dfs | Service::File => binding,
+        };
+        let admin_addr =
+            SocketAddr::new(options.service_hosts.admin.unwrap_or(binding), admin_port);
+        let addrs = [
+            (
+                Service::Blob,
+                SocketAddr::new(service_ip(Service::Blob), port),
+            ),
             (
                 Service::Queue,
-                service_port(Service::Queue, options.queue_port.or(file.queue_port)),
+                SocketAddr::new(
+                    service_ip(Service::Queue),
+                    service_port(Service::Queue, options.queue_port.or(file.queue_port)),
+                ),
             ),
             (
                 Service::Table,
-                service_port(Service::Table, options.table_port.or(file.table_port)),
+                SocketAddr::new(
+                    service_ip(Service::Table),
+                    service_port(Service::Table, options.table_port.or(file.table_port)),
+                ),
             ),
             (
                 Service::Dfs,
-                service_port(Service::Dfs, options.dfs_port.or(file.dfs_port)),
+                SocketAddr::new(
+                    service_ip(Service::Dfs),
+                    service_port(Service::Dfs, options.dfs_port.or(file.dfs_port)),
+                ),
             ),
             (
                 Service::File,
-                service_port(Service::File, options.file_port.or(file.file_port)),
+                SocketAddr::new(
+                    service_ip(Service::File),
+                    service_port(Service::File, options.file_port.or(file.file_port)),
+                ),
             ),
         ];
-        let mut used = BTreeSet::new();
-        for (service, port) in ports
+        let mut bound_listeners: Vec<SocketAddr> = Vec::new();
+        let mut all_loopback = admin_addr.ip().is_loopback();
+        for (service, addr) in addrs
             .iter()
             .filter(|(service, _)| services.contains(service))
-            .chain([&(Service::Blob, admin_port)])
+            .copied()
+            .chain([(Service::Blob, admin_addr)])
         {
-            ensure!(
-                *port == 0 || used.insert(*port),
-                "service ports must differ ({} conflicts)",
-                service.name()
-            );
+            all_loopback &= addr.ip().is_loopback();
+            if addr.port() != 0 {
+                let conflict = bound_listeners.iter().any(|existing| {
+                    existing.port() == addr.port()
+                        && (existing.ip() == addr.ip()
+                            || existing.ip().is_unspecified()
+                            || addr.ip().is_unspecified())
+                });
+                ensure!(
+                    !conflict,
+                    "service ports must differ ({} conflicts)",
+                    service.name()
+                );
+                bound_listeners.push(addr);
+            }
         }
         let address = |service: Service| {
-            let port = ports
+            addrs
                 .iter()
-                .find_map(|(candidate, port)| (*candidate == service).then_some(*port))
-                .unwrap_or(0);
-            SocketAddr::new(binding, port)
+                .find_map(|(candidate, addr)| (*candidate == service).then_some(*addr))
+                .unwrap_or_else(|| SocketAddr::new(binding, 0))
         };
         let in_memory = options.in_memory.or(file.in_memory).unwrap_or(false);
         let location = if in_memory {
@@ -410,12 +477,17 @@ impl Config {
             "upload-timeout-seconds must be between 1 and 600"
         );
 
+        let allow_dev_key = options
+            .allow_dev_key_on_bind
+            .or(file.allow_dev_key_on_bind)
+            .unwrap_or(false);
         let Accounts {
             keys: accounts,
             hns: account_hns,
             versioning: account_versioning,
             services: account_services,
-        } = load_accounts(file.accounts, binding.is_loopback())?;
+            uses_public_dev_key,
+        } = load_accounts(file.accounts, all_loopback, allow_dev_key, &mut get_env)?;
         let mut hns_accounts = HashSet::new();
         if let Some(value) = options.hns_accounts.or(file.hns_accounts)
             && !value.is_empty()
@@ -458,7 +530,7 @@ impl Config {
         );
         let test_clock = options.test_clock.or(file.test_clock).unwrap_or(false);
         ensure!(
-            !test_clock || binding.is_loopback(),
+            !test_clock || all_loopback,
             "--test-clock requires loopback binding"
         );
         let fault_injection = options
@@ -466,7 +538,7 @@ impl Config {
             .or(file.fault_injection)
             .unwrap_or(false);
         ensure!(
-            !fault_injection || binding.is_loopback(),
+            !fault_injection || all_loopback,
             "--fault-injection requires loopback binding"
         );
         let versions = crate::versions::Versions::load(
@@ -484,7 +556,7 @@ impl Config {
             dfs: address(Service::Dfs),
             file: address(Service::File),
             services,
-            admin: SocketAddr::new(binding, admin_port),
+            admin: admin_addr,
             location,
             memory_limit,
             max_blob_bytes,
@@ -507,8 +579,10 @@ impl Config {
             versioning_accounts,
             share_retention_days,
             external_copy_sources,
+            disable_product_style_url: options.disable_product_style_url,
+            dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
             tls: crate::tls::Settings::resolve(options.tls, file.tls)?,
-            oauth: crate::oauth::OAuth::resolve(options.oauth, file.oauth, binding.is_loopback())?,
+            oauth: crate::oauth::OAuth::resolve(options.oauth, file.oauth, all_loopback)?,
             delegation: crate::delegation::Keys::default(),
             api_version,
             telemetry: telemetry::Settings::resolve(
@@ -553,9 +627,27 @@ fn account_list(
     Ok(selected)
 }
 
-fn load_accounts(mut entries: Vec<AccountConfig>, loopback: bool) -> Result<Accounts> {
-    let env_name = env_value("AZUIFER_ACCOUNT_NAME")?;
-    if let Some(key) = env_value("AZUIFER_ACCOUNT_KEY")? {
+fn load_accounts<F>(
+    mut entries: Vec<AccountConfig>,
+    loopback: bool,
+    allow_dev_key_on_bind: bool,
+    get_env: &mut F,
+) -> Result<Accounts>
+where
+    F: FnMut(&str) -> Result<Option<String>>,
+{
+    if let Some(raw) = get_env("AZURITE_ACCOUNTS")?
+        && let Some(azurite_entries) = crate::azurite_compat::parse_azurite_accounts(&raw)?
+    {
+        for (name, keys) in azurite_entries {
+            match entries.iter_mut().find(|entry| entry.name == name) {
+                Some(entry) => entry.keys = keys,
+                None => entries.push(AccountConfig::new(name, keys)),
+            }
+        }
+    }
+    let env_name = get_env("AZUIFER_ACCOUNT_NAME")?;
+    if let Some(key) = get_env("AZUIFER_ACCOUNT_KEY")? {
         let name = env_name.unwrap_or_else(|| DEV_ACCOUNT.into());
         // The environment supplies the credential only; the file keeps the account's settings.
         match entries.iter_mut().find(|entry| entry.name == name) {
@@ -574,7 +666,7 @@ fn load_accounts(mut entries: Vec<AccountConfig>, loopback: bool) -> Result<Acco
             vec![PUBLIC_DEV_KEY.into()],
         ));
     }
-    build_accounts(entries, loopback)
+    build_accounts(entries, loopback, allow_dev_key_on_bind)
 }
 
 /// Data Lake runs on the hierarchical namespace, so an account cannot be limited to it
@@ -593,12 +685,17 @@ fn check_service_limits(
     Ok(())
 }
 
-fn build_accounts(entries: Vec<AccountConfig>, loopback: bool) -> Result<Accounts> {
+fn build_accounts(
+    entries: Vec<AccountConfig>,
+    loopback: bool,
+    allow_dev_key_on_bind: bool,
+) -> Result<Accounts> {
     let mut result = Accounts {
         keys: HashMap::new(),
         hns: HashSet::new(),
         versioning: HashSet::new(),
         services: HashMap::new(),
+        uses_public_dev_key: false,
     };
     for entry in entries {
         let name =
@@ -611,8 +708,12 @@ fn build_accounts(entries: Vec<AccountConfig>, loopback: bool) -> Result<Account
             .keys
             .into_iter()
             .map(|key| {
+                let is_dev_key = key == PUBLIC_DEV_KEY;
+                if is_dev_key {
+                    result.uses_public_dev_key = true;
+                }
                 ensure!(
-                    loopback || key != PUBLIC_DEV_KEY,
+                    loopback || allow_dev_key_on_bind || !is_dev_key,
                     "the public development Shared Key requires loopback"
                 );
                 let key = STANDARD
@@ -653,127 +754,4 @@ fn env_value(name: &str) -> Result<Option<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn key(byte: u8) -> String {
-        STANDARD.encode([byte; 32])
-    }
-
-    fn accounts(toml: &str) -> Result<Accounts> {
-        let file: FileConfig = toml::from_str(toml).unwrap();
-        build_accounts(file.accounts, true)
-    }
-
-    fn name(text: &str) -> AccountName {
-        AccountName::parse(text).unwrap()
-    }
-
-    #[test]
-    fn an_account_with_only_a_name_and_keys_keeps_every_default() {
-        let parsed = accounts(&format!(
-            "[[accounts]]\nname = \"plain\"\nkeys = [\"{}\"]\n",
-            key(1)
-        ))
-        .unwrap();
-        assert!(parsed.keys.contains_key(&name("plain")));
-        assert!(parsed.hns.is_empty() && parsed.versioning.is_empty());
-        assert!(parsed.services.is_empty(), "no limit unless one is listed");
-    }
-
-    #[test]
-    fn each_account_carries_its_own_namespace_versioning_and_services() {
-        let parsed = accounts(&format!(
-            "[[accounts]]\nname = \"lake\"\nkeys = [\"{0}\"]\nhns = true\nversioning = true\n\
-             services = [\"dfs\", \"blob\"]\n\
-             [[accounts]]\nname = \"queues\"\nkeys = [\"{0}\", \"{1}\"]\nservices = [\"queue\", \"table\"]\n\
-             [[accounts]]\nname = \"off\"\nkeys = [\"{0}\"]\nhns = false\n",
-            key(1),
-            key(2)
-        ))
-        .unwrap();
-        assert_eq!(parsed.keys.len(), 3);
-        assert_eq!(parsed.keys[&name("queues")].len(), 2);
-        assert!(parsed.hns == HashSet::from([name("lake")]));
-        assert!(parsed.versioning == HashSet::from([name("lake")]));
-        assert_eq!(
-            parsed.services[&name("lake")],
-            BTreeSet::from([Service::Blob, Service::Dfs])
-        );
-        assert_eq!(
-            parsed.services[&name("queues")],
-            BTreeSet::from([Service::Queue, Service::Table])
-        );
-        assert!(!parsed.services.contains_key(&name("off")));
-    }
-
-    #[test]
-    fn a_bad_services_list_is_refused_with_the_account_it_belongs_to() {
-        let refused = |services: &str| {
-            let toml = format!(
-                "[[accounts]]\nname = \"acct\"\nkeys = [\"{}\"]\nservices = {services}\n",
-                key(1)
-            );
-            format!("{:#}", accounts(&toml).err().expect("refused"))
-        };
-        assert!(refused("[]").contains("at least one service"));
-        assert!(refused("[\"blob\", \"blob\"]").contains("duplicate service `blob`"));
-        let unknown = refused("[\"blob\", \"smtp\"]");
-        assert!(unknown.contains("unknown service `smtp`"), "{unknown}");
-        assert!(unknown.contains("account `acct`"), "{unknown}");
-    }
-
-    #[test]
-    fn unknown_fields_and_wrong_types_are_refused_not_ignored() {
-        let toml = |extra: &str| {
-            format!(
-                "[[accounts]]\nname = \"acct\"\nkeys = [\"{}\"]\n{extra}\n",
-                key(1)
-            )
-        };
-        for bad in [
-            "hnss = true",
-            "hns = \"yes\"",
-            "versioning = 1",
-            "services = \"blob\"",
-        ] {
-            assert!(
-                toml::from_str::<FileConfig>(&toml(bad)).is_err(),
-                "`{bad}` must not parse"
-            );
-        }
-    }
-
-    #[test]
-    fn accounts_are_unique_and_their_keys_valid() {
-        let entry =
-            |name: &str, keys: &str| format!("[[accounts]]\nname = \"{name}\"\nkeys = {keys}\n");
-        let one = format!("[\"{}\"]", key(1));
-        let duplicate = format!("{}{}", entry("same", &one), entry("same", &one));
-        assert!(format!("{:#}", accounts(&duplicate).err().unwrap()).contains("duplicate account"));
-        let three = format!("[\"{0}\", \"{0}\", \"{0}\"]", key(1));
-        assert!(accounts(&entry("many", &three)).is_err(), "one or two keys");
-        assert!(accounts(&entry("none", "[]")).is_err());
-        assert!(
-            accounts(&entry(
-                "short",
-                &format!("[\"{}\"]", STANDARD.encode([1u8; 8]))
-            ))
-            .is_err()
-        );
-        assert!(accounts(&entry("bad", "[\"not base64!\"]")).is_err());
-        assert!(
-            accounts(&entry("Upper_Case", &one)).is_err(),
-            "invalid account name"
-        );
-    }
-
-    #[test]
-    fn data_lake_needs_a_namespace() {
-        let limits = HashMap::from([(name("lake"), BTreeSet::from([Service::Dfs]))]);
-        assert!(check_service_limits(&limits, &HashSet::new()).is_err());
-        assert!(check_service_limits(&limits, &HashSet::from([name("lake")])).is_ok());
-        let blob_only = HashMap::from([(name("lake"), BTreeSet::from([Service::Blob]))]);
-        assert!(check_service_limits(&blob_only, &HashSet::new()).is_ok());
-    }
-}
+mod tests;
