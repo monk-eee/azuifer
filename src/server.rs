@@ -94,6 +94,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                 )
                 .await
                 .map_err(|_| anyhow::anyhow!("could not apply the versioning settings"))?;
+            crate::seed::seed_containers(&store, &config).await?;
             Some((store, Arc::new(Semaphore::new(16))))
         } else {
             None
