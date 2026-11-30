@@ -472,8 +472,27 @@ impl Input<'_> {
                 self.create(key, kind)
             }
             (&Method::PATCH, None, Some("append")) => {
+                let flush = boolean(self.param("flush"))?.unwrap_or(false);
+                if self.param("close").is_some() {
+                    if !flush {
+                        return Err(Error::Unsupported.into());
+                    }
+                    boolean(self.param("close"))?;
+                }
+                for name in [
+                    "x-ms-cache-control",
+                    "x-ms-content-type",
+                    "x-ms-content-encoding",
+                    "x-ms-content-language",
+                    "x-ms-content-disposition",
+                    "x-ms-content-md5",
+                ] {
+                    if self.headers.contains_key(name) {
+                        return Err(Error::InvalidInput.into());
+                    }
+                }
                 self.check(
-                    &["action", "position", "flush"],
+                    &["action", "position", "flush", "close"],
                     &[
                         CONDITIONS,
                         LEASE,
@@ -482,7 +501,6 @@ impl Input<'_> {
                     ],
                 )?;
                 let upload = protocol::upload_options(self.headers, MAX_APPEND_BYTES)?;
-                let flush = boolean(self.param("flush"))?.unwrap_or(false);
                 let lease = lease_use(self.headers)?;
                 // Releasing the lease belongs to a flush (Learn, and the SDK's documentation).
                 if matches!(lease, LeaseUse::Release) && !flush {
@@ -615,7 +633,12 @@ impl Input<'_> {
                     &[
                         CONDITIONS,
                         LEASE,
-                        &["range", "x-ms-range", "x-ms-range-get-content-md5"],
+                        &[
+                            "range",
+                            "x-ms-range",
+                            "x-ms-range-get-content-md5",
+                            "x-ms-range-get-content-crc64",
+                        ],
                     ],
                 )?;
                 let (range, range_checksum) = read_range(self.headers)?;

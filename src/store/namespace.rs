@@ -187,7 +187,7 @@ pub(super) fn validate_staged_path(db: &Connection, key: &BlobKey) -> Result<()>
 
 fn file_target(db: &Connection, key: &BlobKey, create_at: Option<i64>) -> Result<()> {
     if directory(db, &key.container, key.path.as_str())?.is_some() {
-        return Err(Error::PathConflict);
+        return Err(Error::DirectoryWriteConflict);
     }
     parents(db, key, create_at)
 }

@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "create_path_expiry_errors",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "reject_directory_expiry",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "expiry_not_supported_for_directory",
+      "body": {
+        "kind": "dfs_error",
+        "code": "expiry_not_supported_for_directory",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "check_directory_absent",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "reject_relative_to_creation",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "check_relative_file_absent",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "blob_not_found",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "reject_past_absolute",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_non_numeric_relative",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_never_expire_with_time",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_unknown_option",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_time_without_option",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing_required_header",
+      "body": {
+        "kind": "dfs_error",
+        "code": "missing_required_header",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_option_without_time",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing_required_header",
+      "body": {
+        "kind": "dfs_error",
+        "code": "missing_required_header",
+        "correlation": "matches"
+      }
+    }
+  ]
+}

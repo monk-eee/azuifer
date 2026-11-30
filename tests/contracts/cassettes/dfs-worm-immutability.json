@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "worm_immutability",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "worm_create_file",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "worm_append_no_flush",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_append_flush",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_flush",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_overwrite_create",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_set_properties",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_rename_file",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_rename_parent",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_rename_onto_held",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_delete_file",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_delete_parent_recursive",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_immutable_due_to_policy",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_delete_filesystem",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "filesystem_immutability_policy_locked",
+      "body": {
+        "kind": "dfs_error",
+        "code": "filesystem_immutability_policy_locked",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_set_access_control",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "worm_set_path_expiry",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "xml",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "blob_immutable_due_to_policy",
+      "body": {
+        "kind": "xml_error",
+        "code": "blob_immutable_due_to_policy",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "worm_cross_read",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "cross_read",
+        "dfs_matches": true,
+        "blob_status": 200,
+        "blob_matches": true,
+        "etags_equal": true
+      }
+    }
+  ]
+}

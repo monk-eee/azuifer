@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "read_range_checksums",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "read_range_md5",
+      "status": 206,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "matches",
+        "checksum": "matches"
+      }
+    },
+    {
+      "step": "read_conflicting_range_md5",
+      "status": 206,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "matches",
+        "checksum": "matches"
+      }
+    },
+    {
+      "step": "reject_md5_without_range",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_md5_over4_mi_b",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_header_value",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_header_value",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "read_range_crc64",
+      "status": 206,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "matches",
+        "checksum": "matches"
+      }
+    },
+    {
+      "step": "reject_both_checksums",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "both_crc64_and_md5_range_header_present",
+      "body": {
+        "kind": "dfs_error",
+        "code": "both_crc64_and_md5_range_header_present",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "read_if_modified_since",
+      "status": 304,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "condition_not_met",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "read_if_unmodified_since",
+      "status": 412,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "condition_not_met",
+      "body": {
+        "kind": "dfs_error",
+        "code": "condition_not_met",
+        "correlation": "matches"
+      }
+    }
+  ]
+}

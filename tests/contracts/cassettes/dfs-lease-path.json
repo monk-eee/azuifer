@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "lease_path",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "acquire_lease",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "lease",
+        "empty": true,
+        "lease_id": "matches"
+      }
+    },
+    {
+      "step": "reject_append_without_lease",
+      "status": 412,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "lease_id_missing",
+      "body": {
+        "kind": "dfs_error",
+        "code": "lease_id_missing",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "append_with_lease",
+      "status": 202,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "append_ack",
+        "empty": true,
+        "server_encrypted": "matches"
+      }
+    },
+    {
+      "step": "reject_rename_without_lease",
+      "status": 412,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "lease_id_missing",
+      "body": {
+        "kind": "dfs_error",
+        "code": "lease_id_missing",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "release_lease",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "rename_after_release",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "verify_renamed_data",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    }
+  ]
+}

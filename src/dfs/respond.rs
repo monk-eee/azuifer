@@ -60,6 +60,10 @@ pub(super) fn filesystem(
     Ok(response)
 }
 
+pub(super) fn filesystem_updated(entity: Entity) -> Result<Response> {
+    entity_response(StatusCode::OK, entity)
+}
+
 pub(super) fn filesystem_properties(info: ContainerInfo) -> Result<Response> {
     filesystem(StatusCode::OK, info.entity, Some(&info.metadata))
 }
@@ -71,7 +75,7 @@ pub(super) fn list_filesystems(page: Page<Entity>) -> Result<Response> {
         .map(|(name, entity)| {
             Ok(serde_json::json!({
                 "name": name,
-                "eTag": entity.etag().as_str(),
+                "etag": entity.etag().as_str().trim_matches('"'),
                 "lastModified": modified(entity)?,
             }))
         })
@@ -82,7 +86,7 @@ pub(super) fn list_filesystems(page: Page<Entity>) -> Result<Response> {
     )
 }
 
-pub(super) fn list_paths(entity: Entity, page: Page<(PathEntry, Attributes)>) -> Result<Response> {
+pub(super) fn list_paths(_entity: Entity, page: Page<(PathEntry, Attributes)>) -> Result<Response> {
     let paths = page
         .items
         .into_iter()
@@ -97,30 +101,30 @@ pub(super) fn list_paths(entity: Entity, page: Page<(PathEntry, Attributes)>) ->
                 PathEntry::Directory { entity, created } => (entity, true, 0, created, None),
             };
             let creation_time = Ticks::from_seconds(created).filetime()?.to_string();
-            // Azure sends every number and boolean as a string, and omits isDirectory for files.
+            let expiry_time = match expires {
+                Some(expires) => Ticks::from_millis(expires).filetime()?.to_string(),
+                None => "0".to_owned(),
+            };
+            // Azure sends every number and boolean as a string, omits isDirectory for files,
+            // sends unquoted ETags, and emits "0" for expiryTime when no expiry is set.
             let mut path = serde_json::json!({
                 "name": name,
-                "etag": entity.etag().as_str(),
+                "etag": entity.etag().as_str().trim_matches('"'),
                 "lastModified": modified(entity)?,
                 "contentLength": length.to_string(),
                 "owner": attributes.owner,
                 "group": attributes.group,
                 "permissions": attributes.mode().render(),
                 "creationTime": creation_time,
+                "expiryTime": expiry_time,
             });
-            if let Some(expires) = expires {
-                let expiry_time = Ticks::from_millis(expires).filetime()?.to_string();
-                path["expiryTime"] = serde_json::Value::from(expiry_time);
-            }
             if directory {
                 path["isDirectory"] = serde_json::Value::from("true");
             }
             Ok(path)
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut response = list_response(serde_json::json!({ "paths": paths }), &page.next)?;
-    wire::entity_headers(response.headers_mut(), entity)?;
-    Ok(response)
+    list_response(serde_json::json!({ "paths": paths }), &page.next)
 }
 
 pub(super) fn list_response(body: serde_json::Value, next: &str) -> Result<Response> {
@@ -183,6 +187,9 @@ pub(super) fn path_view(view: PathView, body: bool, kind: View) -> Result<Respon
                         "x-ms-expiry-time",
                         &blob_expiry::http_time(expires)?,
                     )?;
+                }
+                if with_acl {
+                    headers.remove("content-type");
                 }
             }
             Ok(response)

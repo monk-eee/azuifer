@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "list_rename",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "list_non_recursive",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_page",
+        "continuation": false,
+        "entries": [
+          {
+            "name": "existing.txt",
+            "is_directory": false,
+            "content_length": 4,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          },
+          {
+            "name": "src",
+            "is_directory": true,
+            "content_length": 0,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          }
+        ]
+      }
+    },
+    {
+      "step": "list_recursive_first",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_page",
+        "continuation": true,
+        "entries": [
+          {
+            "name": "src/a.txt",
+            "is_directory": false,
+            "content_length": 5,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          },
+          {
+            "name": "src/sub",
+            "is_directory": true,
+            "content_length": 0,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          }
+        ]
+      }
+    },
+    {
+      "step": "list_recursive_next",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_page",
+        "continuation": false,
+        "entries": [
+          {
+            "name": "src/sub/b.txt",
+            "is_directory": false,
+            "content_length": 4,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          }
+        ]
+      }
+    },
+    {
+      "step": "rename_guarded",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "old_path_missing",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_not_found",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "list_renamed_tree",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_page",
+        "continuation": false,
+        "entries": [
+          {
+            "name": "dst/a.txt",
+            "is_directory": false,
+            "content_length": 5,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          },
+          {
+            "name": "dst/sub",
+            "is_directory": true,
+            "content_length": 0,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          },
+          {
+            "name": "dst/sub/b.txt",
+            "is_directory": false,
+            "content_length": 4,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          }
+        ]
+      }
+    },
+    {
+      "step": "reject_rename_collision",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "path_already_exists",
+      "body": {
+        "kind": "dfs_error",
+        "code": "path_already_exists",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "verify_no_partial_move",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    }
+  ]
+}

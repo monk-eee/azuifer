@@ -9,7 +9,7 @@ use super::{
 use crate::{
     blob_expiry::ExpiryOption,
     blob_immutability::{PolicyMode, Protection},
-    blob_lifecycle::{Incremental, Lifecycle},
+    blob_lifecycle::{Incremental, Lifecycle, LifecycleError},
     conditions::Guard,
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
@@ -278,7 +278,7 @@ impl Store {
                     _ => internal("unexpected path error during expiry authorization"),
                 })?;
                 if namespace::directory(&tx, &key.container, key.path.as_str())?.is_some() {
-                    return Err(Error::PathConflict);
+                    return Err(Error::Ext(LifecycleError::ExpiryNotSupportedForDirectory));
                 }
             }
             let row = require_blob(&tx, &key, now)?;

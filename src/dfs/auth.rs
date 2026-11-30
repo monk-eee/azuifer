@@ -2,13 +2,14 @@
 //! Lite, account, service and user-delegation SAS, bearer tokens) with DFS addressing
 //! and the shared clock (ADR-0011, ADR-0012).
 
+use super::error::DfsError;
 use crate::{
     address,
     auth::{Query, header},
     blob_auth::{self, Credentials, Presented, Target},
     blob_sas,
     config::{Config, Service},
-    domain::{ApiVersion, BlobKey, BlobPath, Error, Result},
+    domain::{ApiVersion, BlobKey, BlobPath, Error},
     protocol,
 };
 use axum::http::request::Parts;
@@ -25,7 +26,7 @@ pub(super) fn authenticate(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
-) -> Result<Authenticated> {
+) -> std::result::Result<Authenticated, DfsError> {
     let headers = &parts.headers;
     if headers.len() > 100
         || headers
@@ -34,7 +35,7 @@ pub(super) fn authenticate(
             .sum::<usize>()
             > 32768
     {
-        return Err(Error::InvalidHeader);
+        return Err(Error::InvalidHeader.into());
     }
     let requested_version = match header(headers, "x-ms-version")? {
         Some(version) => ApiVersion::parse(version)?,
@@ -42,23 +43,28 @@ pub(super) fn authenticate(
         None if !headers.contains_key("authorization") => {
             ApiVersion::parse(config.versions.baseline(Service::Dfs).as_str())?
         }
-        None => return Err(Error::InvalidVersion),
+        None => return Err(Error::InvalidVersion.into()),
     };
     if config
         .versions
         .admit(Service::Dfs, &requested_version)
         .is_none()
     {
-        return Err(Error::InvalidVersion);
+        return Err(Error::InvalidVersion.into());
     }
     let mut query = protocol::parse_query(parts.uri.query())?;
     // DFS accepts `{account}.dfs.{domain}`; the signature covers the path as sent.
+    // Azure addresses the filesystem root as `/{filesystem}/?action=...` (trailing slash).
     let (logical, _) = address::resolve("dfs", parts);
-    let target = protocol::parse_target(&logical)?;
+    let normalized = logical
+        .strip_suffix('/')
+        .filter(|trimmed| trimmed.matches('/').count() == 2)
+        .unwrap_or(&logical);
+    let target = protocol::parse_target(normalized)?;
     let keys = config
         .accounts
         .get(target.account())
-        .ok_or(Error::AuthenticationFailed)?;
+        .ok_or(DfsError::AuthorizationFailure)?;
     let signed_target = sas_target(&target, &query);
     let credentials = blob_auth::credentials(&Presented {
         keys,

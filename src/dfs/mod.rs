@@ -129,13 +129,14 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
         rewrite_dfs_host(&mut request);
         return crate::server::dispatch(State(app.blob.clone()), request).await;
     }
-    let request_id = Uuid::new_v4().simple().to_string();
+    let request_id = Uuid::new_v4().to_string();
+    let now = app.clock.now();
     let (parts, body) = request.into_parts();
     let head = parts.method == Method::HEAD;
     let client_request_id = parts.headers.get("x-ms-client-request-id").cloned();
     let preflight = parts.method == Method::OPTIONS;
     let mut response = if preflight {
-        cors_preflight(&app, &parts).await
+        cors_preflight(&app, &parts, &request_id, now).await
     } else {
         match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
             Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
@@ -145,9 +146,9 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
                     }
                     response
                 }
-                Err(error) => error_response(error),
+                Err(error) => error_response(error, &request_id, now),
             },
-            _ => error_response(Error::Busy.into()),
+            _ => error_response(Error::Busy.into(), &request_id, now),
         }
     };
     let headers = response.headers_mut();
@@ -159,7 +160,7 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
         .and_then(|()| set(headers, "date", &httpdate::fmt_http_date(app.clock.now())))
         .is_err()
     {
-        return error_response(Error::Internal.into());
+        return error_response(Error::Internal.into(), &request_id, now);
     }
     // After the standard headers, so an exposed `x-ms-*` pattern covers them.
     if !preflight {
@@ -167,6 +168,9 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     }
     if head {
         *response.body_mut() = Body::empty();
+        if response.status().is_client_error() || response.status().is_server_error() {
+            response.headers_mut().remove("content-type");
+        }
     }
     tracing::info!(%request_id, status = response.status().as_u16(), "dfs request");
     response
@@ -185,7 +189,12 @@ async fn cors_rules(app: &App, parts: &Parts) -> Vec<crate::service_props::CorsR
 }
 
 /// Answers a browser preflight, anonymously, from the account's Blob CORS rules.
-async fn cors_preflight(app: &App, parts: &Parts) -> Response {
+async fn cors_preflight(
+    app: &App,
+    parts: &Parts,
+    request_id: &str,
+    now: std::time::SystemTime,
+) -> Response {
     let rules = cors_rules(app, parts).await;
     match cors::answer(&parts.headers, &rules) {
         Ok(headers) => {
@@ -193,8 +202,10 @@ async fn cors_preflight(app: &App, parts: &Parts) -> Response {
             response.headers_mut().extend(headers);
             response
         }
-        Err(cors::Refusal::Malformed(_)) => error_response(Error::CorsHeaderMissing.into()),
-        Err(cors::Refusal::NoRule) => error_response(Error::CorsPreflight.into()),
+        Err(cors::Refusal::Malformed(_)) => {
+            error_response(Error::CorsHeaderMissing.into(), request_id, now)
+        }
+        Err(cors::Refusal::NoRule) => error_response(Error::CorsPreflight.into(), request_id, now),
     }
 }
 
@@ -222,7 +233,7 @@ async fn handle(
     let (operation, caller) = async {
         let authenticated = auth::authenticate(parts, &app.config, now)?;
         if matches!(authenticated.credentials, Credentials::Anonymous) {
-            return Err(Error::AuthenticationFailed.into());
+            return Err(DfsError::AuthorizationFailure);
         }
         let caller = authenticated.credentials.dfs_caller();
         let parsed = request::parse(parts, &authenticated, &app.config, &caller, request_id)?;
@@ -296,7 +307,7 @@ async fn execute(
         }
         Operation::SetFilesystemProperties(key, metadata, guard) => {
             let entity = store.set_container_metadata(key, metadata, guard).await?;
-            respond::filesystem(StatusCode::OK, entity, None)?
+            respond::filesystem_updated(entity)?
         }
         Operation::FilesystemProperties(key) => {
             respond::filesystem_properties(store.container(key, None).await?)?
@@ -349,13 +360,9 @@ async fn execute(
                     flush,
                 })
                 .await?;
-            // Still `202`: the SDKs' generated Append Data accepts only that, flushed or not.
+            // Still `202`: verified against live Azure (WD-041), with both ETag and Last-Modified.
             let mut response = match appended.flushed {
-                Some(entity) => {
-                    let mut response = entity_response(StatusCode::ACCEPTED, entity)?;
-                    response.headers_mut().remove("last-modified");
-                    response
-                }
+                Some(entity) => entity_response(StatusCode::ACCEPTED, entity)?,
                 None => empty(StatusCode::ACCEPTED),
             };
             let reported = appended.lease;
@@ -504,11 +511,18 @@ fn recursive_response(outcome: crate::store::RecursiveOutcome) -> Result<Respons
         "failureCount": failed.len(),
         "failedEntries": failed,
     });
-    let next = outcome
-        .next
-        .map(|path| Continuation::after(&path).render())
-        .unwrap_or_default();
-    respond::list_response(body, &next)
+    let mut response = Response::new(Body::from(body.to_string()));
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert("x-ms-namespace-enabled", HeaderValue::from_static("true"));
+    if let Some(path) = outcome.next {
+        set(
+            headers,
+            "x-ms-continuation",
+            &Continuation::after(&path).render(),
+        )?;
+    }
+    Ok(response)
 }
 
 #[cfg(test)]

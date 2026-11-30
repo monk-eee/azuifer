@@ -3,17 +3,19 @@
 use crate::{
     domain::Error,
     store::PathError,
-    wire::{self, empty, json_response},
+    wire::{self, correlated_error_message, empty, json_response},
 };
 use axum::{
     http::{HeaderValue, StatusCode},
     response::Response,
 };
+use std::time::SystemTime;
 
-pub(super) const JSON: &str = "application/json; charset=utf-8";
+pub(super) const JSON: &str = "application/json;charset=utf-8";
 
 pub(super) enum DfsError {
     NamespaceDisabled,
+    AuthorizationFailure,
     MissingRecursive,
     MissingParameter(&'static str),
     Request(Error),
@@ -81,8 +83,8 @@ fn request_error(error: Error) -> Described {
     match error {
         Error::AuthenticationFailed => (
             S::FORBIDDEN,
-            "AuthorizationFailure",
-            "This request is not authorized to perform this operation.",
+            "AuthenticationFailed",
+            "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
         ),
         Error::InvalidAuthenticationInfo => (
             S::UNAUTHORIZED,
@@ -174,6 +176,11 @@ fn request_error(error: Error) -> Described {
             "Crc64Mismatch",
             "The CRC64 value specified in the request did not match the CRC64 value calculated by the server.",
         ),
+        Error::ConflictingRangeChecksums => (
+            S::BAD_REQUEST,
+            "BothCrc64AndMd5RangeHeaderPresent",
+            "Both x-ms-range-get-content-crc64 header and x-ms-range-get-content-md5 header are present.",
+        ),
         Error::TooLarge => (
             S::PAYLOAD_TOO_LARGE,
             "RequestBodyTooLarge",
@@ -204,7 +211,7 @@ fn request_error(error: Error) -> Described {
             "PathAlreadyExists",
             "The specified path already exists.",
         ),
-        Error::PathConflict => (
+        Error::PathConflict | Error::DirectoryWriteConflict => (
             S::CONFLICT,
             "PathConflict",
             "The path conflicts with a file or directory.",
@@ -304,7 +311,7 @@ fn request_error(error: Error) -> Described {
     }
 }
 
-pub(super) fn error_response(error: DfsError) -> Response {
+pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime) -> Response {
     use StatusCode as S;
     let (status, code, message) = match &error {
         DfsError::NamespaceDisabled => (
@@ -312,24 +319,43 @@ pub(super) fn error_response(error: DfsError) -> Response {
             "HierarchicalNamespaceNotEnabled",
             "The account does not have a hierarchical namespace enabled.",
         ),
+        DfsError::AuthorizationFailure => (
+            S::FORBIDDEN,
+            "AuthorizationFailure",
+            "This request is not authorized to perform this operation.",
+        ),
         DfsError::MissingRecursive => (
             S::BAD_REQUEST,
             "MissingRequiredQueryParameter",
             "The recursive query parameter is required for listing paths.",
         ),
         DfsError::MissingParameter(name) => {
+            let message = format!("The {name} query parameter is required for this operation.");
             return coded(
                 S::BAD_REQUEST,
                 "MissingRequiredQueryParameter",
-                &format!("The {name} query parameter is required for this operation."),
+                &correlated_error_message(&message, request_id, now),
             );
         }
-        DfsError::Request(Error::NotModified) => return empty(S::NOT_MODIFIED),
-        DfsError::Request(Error::InvalidRange(length)) => return range_error(*length),
+        DfsError::Request(Error::NotModified) => {
+            let mut response = empty(S::NOT_MODIFIED);
+            response.headers_mut().insert(
+                "x-ms-error-code",
+                HeaderValue::from_static("ConditionNotMet"),
+            );
+            return response;
+        }
+        DfsError::Request(Error::InvalidRange(length)) => {
+            return range_error(*length, request_id, now);
+        }
         DfsError::Request(error) => request_error(*error),
         DfsError::Path(error) => path_error(*error),
     };
-    coded(status, code, message)
+    coded(
+        status,
+        code,
+        &correlated_error_message(message, request_id, now),
+    )
 }
 
 fn coded(status: StatusCode, code: &'static str, message: &str) -> Response {
@@ -344,19 +370,24 @@ fn coded(status: StatusCode, code: &'static str, message: &str) -> Response {
     response
 }
 
-fn range_error(length: u64) -> Response {
+fn range_error(length: u64, request_id: &str, now: SystemTime) -> Response {
+    let message = correlated_error_message(
+        "The range specified is invalid for the current size of the resource.",
+        request_id,
+        now,
+    );
     let mut response = json_response(
         StatusCode::RANGE_NOT_SATISFIABLE,
         serde_json::json!({ "error": {
             "code": "InvalidRange",
-            "message": "The range specified is invalid for the current size of the resource.",
+            "message": message,
         } }),
         JSON,
     );
     let headers = response.headers_mut();
     headers.insert("x-ms-error-code", HeaderValue::from_static("InvalidRange"));
     if wire::unsatisfied_range(headers, length).is_err() {
-        return error_response(DfsError::Request(Error::Internal));
+        return error_response(DfsError::Request(Error::Internal), request_id, now);
     }
     response
 }

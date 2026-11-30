@@ -1055,7 +1055,7 @@ fn set_path_expiry_agrees_across_blob_and_dfs_and_never_expire_clears_deadline()
         .iter()
         .find(|item| item["name"] == "shared/from-blob.txt")
         .unwrap();
-    assert!(b_after.get("expiryTime").is_none());
+    assert_eq!(b_after["expiryTime"], "0");
 
     // Advance past the 60s deadline: from-dfs.txt disappears from both endpoints.
     server.advance(70);

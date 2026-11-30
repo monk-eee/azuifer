@@ -245,7 +245,7 @@ mod tests {
                 .create_paged(key("a"), options(), Creation::Append)
                 .await
                 .err(),
-            Some(Error::PathConflict),
+            Some(Error::DirectoryWriteConflict),
             "a file cannot shadow a directory"
         );
         assert_eq!(

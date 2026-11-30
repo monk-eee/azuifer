@@ -44,6 +44,7 @@ pub(crate) enum Error {
     ContainerMissing,
     BlobMissing,
     PathConflict,
+    DirectoryWriteConflict,
     DirectoryNotEmpty,
     ConditionNotMet,
     NotModified,
@@ -338,6 +339,12 @@ impl ByteRange {
             Some(end) => format!("bytes={}-{end}", self.start),
             None => format!("bytes={}-", self.start),
         }
+    }
+
+    /// Requested length of a bounded range (`end - start + 1`), or `None` if open-ended.
+    pub(crate) fn requested_len(&self) -> Option<u64> {
+        self.end
+            .map(|end| end.saturating_sub(self.start).saturating_add(1))
     }
 
     pub(crate) fn resolve(&self, len: ContentLength) -> Result<std::ops::Range<u64>> {

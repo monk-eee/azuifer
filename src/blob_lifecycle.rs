@@ -49,6 +49,7 @@ impl Lifecycle {
 /// Failures specific to the lifecycle operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LifecycleError {
+    ExpiryNotSupportedForDirectory,
     ImmutableDueToPolicy,
     ImmutableDueToLegalHold,
     InsufficientAccountPermissions,
@@ -66,6 +67,11 @@ impl LifecycleError {
     pub(crate) fn describe(self) -> (StatusCode, &'static str, &'static str) {
         use StatusCode as S;
         match self {
+            Self::ExpiryNotSupportedForDirectory => (
+                S::BAD_REQUEST,
+                "ExpiryNotSupportedForDirectory",
+                "Set Expiry is not supported for a directory",
+            ),
             Self::ImmutableDueToPolicy => (
                 S::CONFLICT,
                 "BlobImmutableDueToPolicy",

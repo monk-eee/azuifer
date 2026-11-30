@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "acl_recursive",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "set_acl_recursive_first",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "recursive_acl",
+        "continuation": true,
+        "directories_successful": 2,
+        "files_successful": 0,
+        "failure_count": 0,
+        "failed_empty": true,
+        "namespace_enabled": "matches"
+      }
+    },
+    {
+      "step": "set_acl_recursive_next",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "recursive_acl",
+        "continuation": false,
+        "directories_successful": 0,
+        "files_successful": 1,
+        "failure_count": 0,
+        "failed_empty": true,
+        "namespace_enabled": "matches"
+      }
+    },
+    {
+      "step": "verify_descendant_acl",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "missing",
+        "resource_type": "missing",
+        "properties": "missing",
+        "expiry": "missing",
+        "acl_matches": true
+      }
+    },
+    {
+      "step": "modify_acl_recursive",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "recursive_acl",
+        "continuation": false,
+        "directories_successful": 2,
+        "files_successful": 1,
+        "failure_count": 0,
+        "failed_empty": true,
+        "namespace_enabled": "matches"
+      }
+    },
+    {
+      "step": "remove_acl_recursive",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "recursive_acl",
+        "continuation": false,
+        "directories_successful": 2,
+        "files_successful": 1,
+        "failure_count": 0,
+        "failed_empty": true,
+        "namespace_enabled": "matches"
+      }
+    },
+    {
+      "step": "verify_unaffected_acl",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "missing",
+        "resource_type": "missing",
+        "properties": "missing",
+        "expiry": "missing",
+        "acl_matches": true
+      }
+    }
+  ]
+}

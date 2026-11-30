@@ -1616,7 +1616,10 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
     let listed: serde_json::Value = serde_json::from_slice(&page.bytes().unwrap()).unwrap();
     assert_eq!(listed["filesystems"].as_array().unwrap().len(), 1);
     assert_eq!(listed["filesystems"][0]["name"], "container");
-    assert_eq!(listed["filesystems"][0]["eTag"], container_tag);
+    assert_eq!(
+        listed["filesystems"][0]["etag"],
+        container_tag.trim_matches('"')
+    );
     let next = server.dfs(
         Method::GET,
         &format!("/testaccount?resource=account&maxresults=1&continuation={marker}"),
@@ -1818,7 +1821,7 @@ fn dfs_directory_lifecycle_shares_identity_and_pages_the_tree() {
     let page: serde_json::Value = serde_json::from_slice(&listed.bytes().unwrap()).unwrap();
     assert_eq!(page["paths"].as_array().unwrap().len(), 1);
     assert_eq!(page["paths"][0]["name"], "docs/a&b.txt");
-    assert_eq!(page["paths"][0]["etag"], file_tag);
+    assert_eq!(page["paths"][0]["etag"], file_tag.trim_matches('"'));
     assert_eq!(page["paths"][0]["contentLength"], body.len().to_string());
     assert!(page["paths"][0].get("isDirectory").is_none());
     dfs_error(
@@ -1920,7 +1923,7 @@ fn hns_blob_commits_do_not_replace_directories_or_publish_staged_paths() {
     error(
         emulator.put(PARENT, &[], b"overwrite"),
         409,
-        "BlobOperationNotSupported",
+        "OperationNotAllowedInCurrentState",
     );
     error(
         emulator.put(&format!("{PATH}/child"), &[], b"child"),

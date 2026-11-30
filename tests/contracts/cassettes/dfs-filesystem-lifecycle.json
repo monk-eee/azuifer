@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "filesystem_lifecycle",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "create_filesystem",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "filesystem_header",
+        "empty": true,
+        "namespace_enabled": "matches",
+        "properties": "missing"
+      }
+    },
+    {
+      "step": "duplicate_filesystem",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "filesystem_already_exists",
+      "body": {
+        "kind": "dfs_error",
+        "code": "filesystem_already_exists",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "set_filesystem_properties",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "filesystem_header",
+        "empty": true,
+        "namespace_enabled": "missing",
+        "properties": "missing"
+      }
+    },
+    {
+      "step": "get_filesystem_properties",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "filesystem_header",
+        "empty": true,
+        "namespace_enabled": "matches",
+        "properties": "matches"
+      }
+    },
+    {
+      "step": "list_filesystems_first",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "filesystem_page",
+        "continuation": true,
+        "matched_target": true,
+        "etag": "unquoted_match",
+        "last_modified": true
+      }
+    },
+    {
+      "step": "list_filesystems_next",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "filesystem_page",
+        "continuation": false,
+        "matched_target": true,
+        "etag": "unquoted_match",
+        "last_modified": true
+      }
+    },
+    {
+      "step": "delete_filesystem",
+      "status": 202,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "read_missing_filesystem",
+      "status": 404,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "filesystem_not_found",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    }
+  ]
+}

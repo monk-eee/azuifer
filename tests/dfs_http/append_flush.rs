@@ -152,24 +152,28 @@ fn a_rejected_request_changes_nothing(server: &Emulator) {
         "InvalidFlushPosition",
     );
 
-    // Properties that exist only on a flush, and parameters that belong to one.
-    for (query, header_name) in [
-        ("&flush=true", Some("x-ms-content-type")),
-        ("&flush=true", Some("x-ms-content-md5")),
-        ("&close=true", None),
-        ("&retainUncommittedData=true", None),
-    ] {
-        let extra: Vec<(&str, &str)> = header_name
-            .map(|name| (name, "text/x-log"))
-            .into_iter()
-            .collect();
+    // Flush-only content headers on Append Data return 400 InvalidInput (live Azure D-18).
+    for header_name in ["x-ms-content-type", "x-ms-content-md5"] {
+        dfs_error(
+            server.dfs(
+                "PATCH",
+                &format!("{url}?action=append&position=5&flush=true"),
+                &[(header_name, "text/x-log")],
+                b"more",
+            ),
+            400,
+            "InvalidInput",
+        );
+    }
+    // Parameters that belong only to action=flush without flush=true stay 501.
+    for query in ["&close=true", "&retainUncommittedData=true"] {
         let refused = server.dfs(
             "PATCH",
             &format!("{url}?action=append&position=5{query}"),
-            &extra,
+            &[],
             b"more",
         );
-        assert_eq!(refused.status(), 501, "{query} {header_name:?}");
+        assert_eq!(refused.status(), 501, "{query}");
     }
     assert_eq!(read(server, &url).0, b"hello");
 
@@ -187,8 +191,8 @@ fn a_rejected_request_changes_nothing(server: &Emulator) {
     server.directory("folder");
     dfs_error(
         append(server, &format!("{LAKE}/folder"), 0, "&flush=true", b"x"),
-        409,
-        "ResourceTypeMismatch",
+        404,
+        "PathNotFound",
     );
 }
 

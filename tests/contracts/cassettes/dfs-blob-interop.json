@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_interop",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "blob_put",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "dfs_read_blob",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "text_plain",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    },
+    {
+      "step": "dfs_append",
+      "status": 202,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "append_ack",
+        "empty": true,
+        "server_encrypted": "matches"
+      }
+    },
+    {
+      "step": "dfs_flush",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "blob_read_flushed",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    },
+    {
+      "step": "dfs_rename_prefix",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "blob_list_moved",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "xml",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "blob_list",
+        "names": [
+          "new/from-blob.txt",
+          "new/from-dfs.txt"
+        ],
+        "expected_etag": "unquoted_match"
+      }
+    },
+    {
+      "step": "reject_blob_delete_directory",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "xml",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "directory_is_not_empty",
+      "body": {
+        "kind": "xml_error",
+        "code": "directory_is_not_empty",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "reject_blob_put_on_directory",
+      "status": 409,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "xml",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "operation_not_allowed_in_current_state",
+      "body": {
+        "kind": "xml_error",
+        "code": "operation_not_allowed_in_current_state",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "blob_list_old_empty",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "xml",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "blob_list",
+        "names": [],
+        "expected_etag": null
+      }
+    }
+  ]
+}

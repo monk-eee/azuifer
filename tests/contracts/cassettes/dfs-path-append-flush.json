@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "path_append_flush",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "create_directory",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "create_file",
+      "status": 201,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "append_at_zero",
+      "status": 202,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "append_ack",
+        "empty": true,
+        "server_encrypted": "matches"
+      }
+    },
+    {
+      "step": "read_before_flush",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "text_plain",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    },
+    {
+      "step": "flush_contiguous",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    },
+    {
+      "step": "read_flushed",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    },
+    {
+      "step": "reject_flush_gap",
+      "status": 400,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "invalid_flush_position",
+      "body": {
+        "kind": "dfs_error",
+        "code": "invalid_flush_position",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "verify_unchanged_length",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_head",
+        "empty": true,
+        "length": "matches",
+        "resource_type": "matches",
+        "properties": "missing",
+        "expiry": "missing",
+        "acl_matches": null
+      }
+    },
+    {
+      "step": "append_retained_tail",
+      "status": 202,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "append_ack",
+        "empty": true,
+        "server_encrypted": "matches"
+      }
+    },
+    {
+      "step": "flush_retained_tail",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "missing",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "empty",
+        "empty": true
+      }
+    }
+  ]
+}

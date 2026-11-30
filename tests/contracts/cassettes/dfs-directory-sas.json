@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "directory_sas",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "sas_read_inside",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    },
+    {
+      "step": "sas_list_directory",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "missing",
+      "body": {
+        "kind": "path_page",
+        "continuation": false,
+        "entries": [
+          {
+            "name": "scope/sub/inside.txt",
+            "is_directory": false,
+            "content_length": 11,
+            "etag": "unquoted_match",
+            "expiry_zero": true,
+            "has_creation_time": true
+          }
+        ]
+      }
+    },
+    {
+      "step": "sas_deny_outside",
+      "status": 403,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "authentication_failed",
+      "body": {
+        "kind": "dfs_error",
+        "code": "authentication_failed",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "sas_deny_write",
+      "status": 403,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "json_utf8",
+      "etag": "missing",
+      "last_modified": "missing",
+      "error_header": "permission_mismatch",
+      "body": {
+        "kind": "dfs_error",
+        "code": "permission_mismatch",
+        "correlation": "matches"
+      }
+    },
+    {
+      "step": "sas_read_back",
+      "status": 200,
+      "api_version": "matches",
+      "request_id": "matches",
+      "media": "octet_stream",
+      "etag": "matches",
+      "last_modified": "matches",
+      "error_header": "missing",
+      "body": {
+        "kind": "bytes",
+        "matches": true,
+        "length": "matches",
+        "content_range": "missing",
+        "checksum": "missing"
+      }
+    }
+  ]
+}

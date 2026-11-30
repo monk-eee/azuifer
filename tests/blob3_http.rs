@@ -2508,8 +2508,11 @@ fn every_new_writer_creates_missing_parents_on_hns_accounts_and_rejects_collisio
         );
     }
 
-    // A parent that is a file, or a name that is a directory, is a path conflict.
+    // A parent that is a file is a path conflict; writing a blob directly onto an
+    // existing HNS directory returns 409 OperationNotAllowedInCurrentState (verified live).
     let conflict = |response: Response| error(response, 409, "BlobOperationNotSupported");
+    let dir_conflict =
+        |response: Response| error(response, 409, "OperationNotAllowedInCurrentState");
     assert_eq!(
         server
             .put_block_blob("/testaccount/container/file", b"x")
@@ -2533,17 +2536,17 @@ fn every_new_writer_creates_missing_parents_on_hns_accounts_and_rejects_collisio
     ));
     conflict(server.create_page("/testaccount/container/file/disk.vhd", 512, &[]));
     conflict(server.create_append("/testaccount/container/file/log.txt", &[]));
-    conflict(server.put(
+    dir_conflict(server.put(
         "/testaccount/container/backups?comp=incrementalcopy",
         &[("x-ms-copy-source", &source)],
         b"",
     ));
-    conflict(server.put(
+    dir_conflict(server.put(
         "/testaccount/container/copies",
         &[("x-ms-copy-source", &source)],
         b"",
     ));
-    conflict(server.create_page("/testaccount/container/backups", 512, &[]));
+    dir_conflict(server.create_page("/testaccount/container/backups", 512, &[]));
     assert!(!entries(&server).contains("<Name>file/under"));
 
     // Restoring a soft-deleted page blob whose name became a directory conflicts.
@@ -2557,7 +2560,7 @@ fn every_new_writer_creates_missing_parents_on_hns_accounts_and_rejects_collisio
             .status(),
         201
     );
-    conflict(server.put(&format!("{page}?comp=undelete"), &[], b""));
+    dir_conflict(server.put(&format!("{page}?comp=undelete"), &[], b""));
     assert_eq!(
         server
             .request(Method::DELETE, &format!("{page}/child"), &[], b"")

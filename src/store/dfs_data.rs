@@ -251,11 +251,11 @@ fn save_window(
 }
 
 /// The file a data operation targets: it must exist, be a block-blob-like file, and
-/// not be a directory.
+/// not be a directory. Live Azure returns `404 PathNotFound` for an existing directory.
 fn data_target(db: &Connection, key: &BlobKey, now: i64) -> PathResult<BlobRow> {
     container(db, &key.container)?;
     if namespace::directory(db, &key.container, key.path.as_str())?.is_some() {
-        return Err(PathError::ResourceTypeMismatch);
+        return Err(Error::BlobMissing.into());
     }
     let row = require_blob(db, key, now)?;
     if !row.info.kind.is_block() {
@@ -533,8 +533,19 @@ fn publish(
     if cursor != position {
         return Err(PathError::InvalidFlushPosition);
     }
-    let mut options = BlobWrite {
-        headers: old.info.headers.clone(),
+    // Live Azure Flush Data and Append Data (flush=true) replace omitted content headers
+    // with defaults (Content-Type -> application/octet-stream), matching Put Block List.
+    let options = BlobWrite {
+        headers: crate::domain::ContentHeaders {
+            content_type: headers
+                .content_type
+                .clone()
+                .unwrap_or_else(|| "application/octet-stream".into()),
+            encoding: headers.encoding.clone().unwrap_or_default(),
+            language: headers.language.clone().unwrap_or_default(),
+            disposition: headers.disposition.clone().unwrap_or_default(),
+            cache_control: headers.cache_control.clone().unwrap_or_default(),
+        },
         metadata: old.info.metadata.clone(),
         guard: Guard::default(),
         tier: old.info.tier.map(|(tier, _)| tier),
@@ -544,17 +555,6 @@ fn publish(
         protection: Default::default(),
         create_only: false,
     };
-    for (slot, new) in [
-        (&mut options.headers.content_type, &headers.content_type),
-        (&mut options.headers.encoding, &headers.encoding),
-        (&mut options.headers.language, &headers.language),
-        (&mut options.headers.disposition, &headers.disposition),
-        (&mut options.headers.cache_control, &headers.cache_control),
-    ] {
-        if let Some(new) = new {
-            slot.clone_from(new);
-        }
-    }
     let entity;
     let mut released: Vec<Uuid> = Vec::new();
     if chain.is_empty() {
