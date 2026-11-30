@@ -8,6 +8,8 @@ Build the image once from the repository root, or use the tag from your own regi
 docker build -t azuifer:latest .
 ```
 
+Once a release is published, the tagged image `ghcr.io/monk-eee/azuifer:<version>` can replace `azuifer:latest` in every example below (see [Releases](releases.md)). For GitHub Actions, Aspire, Compose and dev containers, see [Integrations](integrations.md).
+
 ## Container contract
 
 | Item | Value |
@@ -164,6 +166,83 @@ with azuifer:
     endpoint = f"http://{host}:{azuifer.get_exposed_port(10000)}/devstoreaccount1"
     service = BlobServiceClient(endpoint, credential={"account_name": "devstoreaccount1", "account_key": key})
     service.create_container("example").upload_blob("hello.txt", b"hello")
+```
+
+## Go
+
+Uses `testcontainers-go` and `azblob`. The current `testcontainers-go` release needs Go 1.26 or newer.
+
+```go
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"log"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+func main() {
+	ctx := context.Background()
+
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		log.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(raw)
+
+	azuifer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image: "azuifer:latest",
+			Env:   map[string]string{"AZUIFER_ACCOUNT_KEY": key},
+			Cmd:   []string{"serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"},
+			ExposedPorts: []string{
+				"10000/tcp", "10001/tcp", "10002/tcp", "10003/tcp", "10004/tcp", "10005/tcp",
+			},
+			WaitingFor: wait.ForHTTP("/readyz").WithPort("10005/tcp").WithStatusCodeMatcher(
+				func(status int) bool { return status == 200 }),
+		},
+		Started: true,
+	})
+	defer func() {
+		if err := testcontainers.TerminateContainer(azuifer); err != nil {
+			log.Printf("terminate: %v", err)
+		}
+	}()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	host, err := azuifer.Host(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	port, err := azuifer.MappedPort(ctx, "10000/tcp")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	credential, err := azblob.NewSharedKeyCredential("devstoreaccount1", key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	endpoint := fmt.Sprintf("http://%s:%s/devstoreaccount1", host, port.Port())
+	client, err := azblob.NewClientWithSharedKeyCredential(endpoint, credential, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := client.CreateContainer(ctx, "example", nil); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := client.UploadBuffer(ctx, "example", "hello.txt", []byte("hello"), nil); err != nil {
+		log.Fatal(err)
+	}
+}
 ```
 
 ## Other services

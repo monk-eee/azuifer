@@ -1,0 +1,77 @@
+name: Set up Azuifer
+description: >-
+  Download a released Azuifer binary, verify it against the release's SHA256SUMS, add it to PATH,
+  and optionally start it in the background and wait until it is ready. Needs Python 3.9 or
+  newer on the runner, which every GitHub-hosted runner provides.
+
+inputs:
+  version:
+    description: >-
+      Release tag to install, for example v0.1.0 (a bare 0.1.0 also works). The release must exist
+      and carry the six native archives and SHA256SUMS. `latest` is not accepted.
+    required: true
+  repository:
+    description: GitHub repository that publishes the release, as owner/name.
+    required: false
+    default: monk-eee/azuifer
+  start:
+    description: Start `azuifer serve` in the background after installing.
+    required: false
+    default: 'false'
+  args:
+    description: >-
+      Extra arguments for `azuifer serve`, split like a shell command line, for example
+      `--in-memory --skip-api-version-check`.
+    required: false
+    default: ''
+  wait-ready:
+    description: >-
+      When `start` is true, wait for `azuifer status --ready` to succeed. The probe uses
+      `--admin-port` from `args`, then AZUIFER_ADMIN_PORT, then 10005.
+    required: false
+    default: 'true'
+  ready-timeout:
+    description: Seconds to wait for readiness before the step fails.
+    required: false
+    default: '60'
+
+outputs:
+  version:
+    description: The installed Azuifer version, without the leading v.
+    value: ${{ steps.setup.outputs.version }}
+  install-dir:
+    description: Directory that holds the azuifer executable, which is also added to PATH.
+    value: ${{ steps.setup.outputs.install-dir }}
+  pid:
+    description: Process ID of the background server, when `start` is true.
+    value: ${{ steps.setup.outputs.pid }}
+  log-file:
+    description: File that receives the background server's output, when `start` is true.
+    value: ${{ steps.setup.outputs.log-file }}
+
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_START: ${{ inputs.start }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_WAIT_READY: ${{ inputs.wait-ready }}
+        INPUT_READY_TIMEOUT: ${{ inputs.ready-timeout }}
+      run: |
+        python_bin=
+        for candidate in python3 python; do
+          if command -v "$candidate" >/dev/null 2>&1 \
+            && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+            python_bin=$candidate
+            break
+          fi
+        done
+        if [[ -z "$python_bin" ]]; then
+          echo "::error::Python 3.9 or newer is required on the runner"
+          exit 1
+        fi
+        "$python_bin" "$GITHUB_ACTION_PATH/setup_azuifer.py"

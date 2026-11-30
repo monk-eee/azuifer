@@ -35,7 +35,7 @@ curl --noproxy 127.0.0.1 --fail --retry 5 --retry-connrefused http://127.0.0.1:1
 
 The readiness endpoint returns `ready`. Blob listens on port `10000`; health, readiness, and status are on `10005`. Both ports are published only on localhost. To reach Queue, Table, DFS, or Azure Files from the host, publish `10001` through `10004` the same way. Check the running instance with `docker exec azuifer-quickstart /azuifer status`.
 
-Observability is opt-in and sends nothing unless you configure a destination: `--prometheus` serves `/metrics` on the admin port, `--otlp-endpoint http://collector:4317` (with `--otlp-protocol grpc|http`) exports traces and metrics, and `--log-format json|text` and `--log-file <path>` select the log output. `azuifer doctor` checks configuration, ports, and the data directory, and `azuifer reset --yes` deletes persisted state while the emulator is stopped. See the [Compose example](packaging/compose.yaml) and the [Testcontainers guide](docs/testcontainers.md).
+Observability is opt-in and sends nothing unless you configure a destination: `--prometheus` serves `/metrics` on the admin port, `--otlp-endpoint http://collector:4317` (with `--otlp-protocol grpc|http`) exports traces and metrics, and `--log-format json|text` and `--log-file <path>` select the log output. `azuifer doctor` checks configuration, ports, and the data directory, and `azuifer reset --yes` deletes persisted state while the emulator is stopped. See the [Compose example](packaging/compose.yaml), the [Testcontainers guide](docs/testcontainers.md) and the [integration recipes](docs/integrations.md) for CI and local development.
 
 ### 2. Upload and download a blob
 
@@ -133,6 +133,7 @@ Native runs use the same ports. Use `--location ./data` for persistence or `--sk
 | [Architecture decision records](docs/adr.d/README.md) | Design choices, alternatives, and the evidence each choice will need |
 | [Contributing](CONTRIBUTING.md) | How to propose, validate, and review changes |
 | [Releases](docs/releases.md) | Native archives, GHCR Azure Linux images, and Docker Hub opt-in |
+| [Integrations](docs/integrations.md) | GitHub Actions setup action, service containers, Testcontainers, .NET Aspire, Compose and dev containers |
 | [Benchmarks](docs/benchmarks.md) | Local performance and memory regression reports across releases |
 | [Code of conduct](CODE_OF_CONDUCT.md) | Community standards and how to report conduct concerns privately |
 | [Security policy](SECURITY.md) | How to report a security issue privately |
