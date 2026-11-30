@@ -8,9 +8,21 @@ The same Linux build stage supplies the executable for the [Azure Linux image](.
 
 1. Run **Release** manually from the intended branch to build a `release-preview` bundle without creating a GitHub release or publishing an image. The [checks workflow](../.github/workflows/rust.yml) runs first.
 2. Confirm the source commit and version in [Cargo.toml](../Cargo.toml) and the lockfile. Only tag a reviewed, tested commit. Restrict who can create `v*` tags on the public repository.
-3. Push a tag matching the package version, such as `v0.1.0`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a Cargo workspace SPDX SBOM, and signed GitHub build provenance. A `0.x` or prerelease version is marked as a prerelease.
+3. Push a tag matching the package version, such as `v0.1.0`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. A `0.x` or prerelease version is marked as a prerelease.
 
 Verify a downloaded archive from the public repo with `gh attestation verify <archive> --repo monk-eee/azuifer`. Attestations are not Windows Authenticode signatures or macOS notarization. Verify the checksum against `SHA256SUMS` before extracting.
+
+## Native package managers (`cargo-binstall` and Homebrew)
+
+No `v*` release tags have been published yet; these install paths become usable once a maintainer tags the first release (such as `v0.1.0`) and the release workflow publishes its assets.
+
+- **`cargo-binstall`:** [Cargo.toml](../Cargo.toml) declares `[package.metadata.binstall]` pointing at the tagged GitHub Release archives (`azuifer-<version>-<target>.tar.gz` on Unix and `azuifer-<version>-<target>.zip` on Windows). Because `publish = false` in `Cargo.toml`, Azuifer is not on crates.io yet; once a release tag is published, `cargo-binstall` users can install directly from the repository manifest without compiling from source:
+
+  ```sh
+  cargo binstall --git https://github.com/monk-eee/azuifer azuifer
+  ```
+
+- **Homebrew formula (`azuifer.rb`):** Every release workflow run (including manual `workflow_dispatch` previews) runs [homebrew.py](../packaging/homebrew.py) against the verified `SHA256SUMS` manifest to emit `azuifer.rb` covering macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and Linux (`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`). The formula is attached as a GitHub Release asset and covered by the workflow's build-provenance attestation so it can be verified with `gh attestation verify` and installed directly or synced into a Homebrew tap once a release is tagged.
 
 ## GitHub Container Registry
 
