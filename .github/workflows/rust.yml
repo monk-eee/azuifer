@@ -60,6 +60,8 @@ jobs:
       - run: docker build --tag azuifer:ci .
       - name: Run packaging/compose.yaml against the image just built
         run: python3 tests/compose_smoke.py
+      - name: Run Azurite drop-in container smoke suite against the image just built
+        run: python3 tests/azurite_drop_in_smoke.py
       - name: Verify the last four Azure CLI releases against the container
         id: azure-cli
         run: python3 tests/azure_cli_matrix.py

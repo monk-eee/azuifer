@@ -88,6 +88,24 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         args: Vec<std::ffi::OsString>,
     },
+    /// Run Blob only with Azurite-compatible CLI flags (ADR-0061).
+    #[command(name = "azurite-blob")]
+    AzuriteBlob {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// Run Queue only with Azurite-compatible CLI flags (ADR-0061).
+    #[command(name = "azurite-queue")]
+    AzuriteQueue {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// Run Table only with Azurite-compatible CLI flags (ADR-0061).
+    #[command(name = "azurite-table")]
+    AzuriteTable {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
@@ -134,18 +152,28 @@ enum ConformanceCommand {
     },
 }
 
+async fn run_azurite(
+    mode: azurite_compat::AzuriteMode,
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<()> {
+    let mut sub_args = vec![std::ffi::OsString::from(mode.command_name())];
+    sub_args.extend(args);
+    let (options, shutdown_on_stdin_eof) =
+        azurite_compat::parse_cli(mode, sub_args)?.into_options_for(mode)?;
+    server::serve(Config::load(options)?, shutdown_on_stdin_eof).await
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Dispatch `azuifer azurite ...` directly so Azurite's `--location` and `--oauth`
-    // flags never collide with Azuifer's global options and `--help`/`-v` match Azurite.
+    // Dispatch `azuifer azurite[-blob|-queue|-table] ...` directly so Azurite's
+    // `--location` and `--oauth` flags never collide with Azuifer's global options
+    // and `--help`/`-v` match Azurite.
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if raw_args.get(1).is_some_and(|arg| arg == "azurite") {
-        let mut sub_args = Vec::with_capacity(raw_args.len().saturating_sub(1));
-        sub_args.push(std::ffi::OsString::from("azuifer azurite"));
-        sub_args.extend(raw_args.into_iter().skip(2));
-        let (options, shutdown_on_stdin_eof) =
-            azurite_compat::parse_cli(sub_args).into_options()?;
-        return server::serve(Config::load(options)?, shutdown_on_stdin_eof).await;
+    if let Some(mode) = raw_args
+        .get(1)
+        .and_then(|arg| azurite_compat::AzuriteMode::from_subcommand(arg))
+    {
+        return run_azurite(mode, raw_args.into_iter().skip(2)).await;
     }
 
     let cli = Cli::parse();
@@ -153,13 +181,13 @@ async fn main() -> Result<()> {
         Command::Serve {
             shutdown_on_stdin_eof,
         } => server::serve(Config::load(cli.options)?, shutdown_on_stdin_eof).await,
-        Command::Azurite { args } => {
-            let mut sub_args = Vec::with_capacity(args.len() + 1);
-            sub_args.push(std::ffi::OsString::from("azuifer azurite"));
-            sub_args.extend(args);
-            let (options, shutdown_on_stdin_eof) =
-                azurite_compat::parse_cli(sub_args).into_options()?;
-            server::serve(Config::load(options)?, shutdown_on_stdin_eof).await
+        Command::Azurite { args } => run_azurite(azurite_compat::AzuriteMode::All, args).await,
+        Command::AzuriteBlob { args } => run_azurite(azurite_compat::AzuriteMode::Blob, args).await,
+        Command::AzuriteQueue { args } => {
+            run_azurite(azurite_compat::AzuriteMode::Queue, args).await
+        }
+        Command::AzuriteTable { args } => {
+            run_azurite(azurite_compat::AzuriteMode::Table, args).await
         }
         Command::Status {
             admin_url,
