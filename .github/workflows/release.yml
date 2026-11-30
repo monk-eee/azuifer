@@ -125,6 +125,7 @@ jobs:
           path: dist
           merge-multiple: true
       - run: python3 packaging/release.py checksums --directory dist
+      - run: python3 packaging/homebrew.py --version "v${{ env.RELEASE_VERSION }}" --checksums dist/SHA256SUMS --repo "${{ github.repository }}" --output dist/azuifer.rb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ github.event_name == 'workflow_dispatch' && 'release-preview' || 'release-bundle' }}
