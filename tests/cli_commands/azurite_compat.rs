@@ -33,12 +33,16 @@ struct AzuriteServer {
 
 impl AzuriteServer {
     fn start(args: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::start_subcommand("azurite", args, env)
+    }
+
+    fn start_subcommand(subcommand: &str, args: &[&str], env: &[(&str, &str)]) -> Self {
         let mut command = azuifer();
         for (k, v) in env {
             command.env(k, v);
         }
         let mut child = command
-            .arg("azurite")
+            .arg(subcommand)
             .args(args)
             .arg("--shutdown-on-stdin-eof")
             .stdin(Stdio::piped())
@@ -579,4 +583,109 @@ fn azurite_disable_product_style_url_debug_log_help_and_version_work() {
     let az_ver = run(&["azurite", "-v"]);
     assert!(az_ver.status.success());
     assert!(stdout(&az_ver).contains("azuifer"), "{}", stdout(&az_ver));
+}
+
+#[test]
+fn single_service_azurite_aliases_run_one_service_and_reject_mismatched_flags() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let dev = (DEV_ACCOUNT, PUBLIC_DEV_KEY);
+
+    // azurite-blob starts only Blob and answers requests.
+    let blob_srv = AzuriteServer::start_subcommand(
+        "azurite-blob",
+        &[
+            "--blobHost",
+            "127.0.0.1",
+            "--blobPort",
+            "0",
+            "--inMemoryPersistence",
+        ],
+        &[],
+    );
+    assert_eq!(blob_srv.services, vec!["blob"]);
+    assert_eq!(
+        send_signed(
+            &client,
+            &blob_srv.blob,
+            Method::PUT,
+            dev,
+            "/devstoreaccount1/blobonly?restype=container",
+            &[],
+            b"",
+        )
+        .status(),
+        201
+    );
+    drop(blob_srv);
+
+    // azurite-queue starts only Queue and answers requests.
+    let queue_srv = AzuriteServer::start_subcommand(
+        "azurite-queue",
+        &[
+            "--queueHost",
+            "127.0.0.1",
+            "--queuePort",
+            "0",
+            "--inMemoryPersistence",
+        ],
+        &[],
+    );
+    assert_eq!(queue_srv.services, vec!["queue"]);
+    assert_eq!(
+        send_signed(
+            &client,
+            &queue_srv.queue,
+            Method::PUT,
+            dev,
+            "/devstoreaccount1/qonly",
+            &[],
+            b"",
+        )
+        .status(),
+        201
+    );
+    drop(queue_srv);
+
+    // azurite-table starts only Table and answers requests.
+    let table_srv = AzuriteServer::start_subcommand(
+        "azurite-table",
+        &[
+            "--tableHost",
+            "127.0.0.1",
+            "--tablePort",
+            "0",
+            "--inMemoryPersistence",
+        ],
+        &[],
+    );
+    assert_eq!(table_srv.services, vec!["table"]);
+    let ct = "application/json";
+    let (date, auth) = sign_table(DEV_ACCOUNT, PUBLIC_DEV_KEY, "/devstoreaccount1/Tables", ct);
+    let post_t = client
+        .post(format!("{}/devstoreaccount1/Tables", table_srv.table))
+        .header("x-ms-date", &date)
+        .header("x-ms-version", "2023-11-03")
+        .header("accept", "application/json;odata=minimalmetadata")
+        .header("content-type", ct)
+        .header("authorization", auth)
+        .body(r#"{"TableName":"tonly"}"#)
+        .send()
+        .unwrap();
+    assert_eq!(post_t.status(), 201);
+    drop(table_srv);
+
+    // Mismatched flags fail cleanly for each alias.
+    for (subcmd, bad_flag, val) in [
+        ("azurite-blob", "--queuePort", "10001"),
+        ("azurite-queue", "--blobHost", "127.0.0.1"),
+        ("azurite-table", "--queueHost", "127.0.0.1"),
+    ] {
+        let out = run(&[subcmd, bad_flag, val]);
+        assert!(!out.status.success(), "{subcmd} {bad_flag} should fail");
+        assert!(
+            stderr(&out).contains(bad_flag),
+            "{subcmd} stderr: {}",
+            stderr(&out)
+        );
+    }
 }
