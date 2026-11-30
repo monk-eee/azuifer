@@ -224,7 +224,7 @@ Limits you meet when using AzCopy against Azuifer:
 - AzCopy 10.34.2 sends `x-ms-version: 2025-07-05`, newer than the Blob baseline `2023-11-03`. Strict mode refuses a version above the baseline with `400 InvalidHeaderValue` ("The requested API version is not supported"), so AzCopy's requests fail until you start Azuifer with `--skip-api-version-check` ([ADR-0045](../adr.d/0045-data-driven-api-version-policy.md)). A strict-mode `azcopy copy` was refused with exactly that response, and the same smoke test passes with the flag.
 
 
-`tests/azcopy_smoke.py` runs a compact version of this against a running server and prints `PASS` or `FAIL` for each step: 33 for Blob and Files together on a flat-namespace account, including a round trip of names with a space, `+`, `#` and `&` and an empty file, and 15 more for BlobFS on a hierarchical-namespace account, covered in [dfs.md](dfs.md#azcopy).
+`tests/azcopy_smoke.py` runs a compact version of this against a running server and prints `PASS` or `FAIL` for each step: 34 for Blob and Files together on a flat-namespace account, including a round trip of names with a space, `+`, `#` and `&` and an empty file, and 15 more for BlobFS on a hierarchical-namespace account, covered in [dfs.md](dfs.md#azcopy).
 
 ```sh
 azuifer serve --in-memory --memory-limit 1073741824 --skip-api-version-check --services blob,file

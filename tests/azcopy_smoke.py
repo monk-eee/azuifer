@@ -348,7 +348,11 @@ def smoke_files(azcopy, base, sas, data, tree, work):
     result = azcopy.run("sync", str(tree), url("/tree"), "--from-to", "LocalFile", "--recursive")
     step("files: sync up sends only the changed file",
          job_ok(result) and transferred(result[1]) == len(b"changed again"), f"transferred {transferred(result[1])} bytes")
-    result = azcopy.run("sync", url("/tree"), str(tree), "--from-to", "FileLocal", "--recursive")
+    mirror = work / "files-sync-down"
+    mirror.mkdir()
+    result = azcopy.run("sync", url("/tree"), str(mirror), "--from-to", "FileLocal", "--recursive")
+    step("files: sync down", job_ok(result) and tree_hashes(mirror) == tree_hashes(tree), result[1][-300:])
+    result = azcopy.run("sync", url("/tree"), str(mirror), "--from-to", "FileLocal", "--recursive")
     step("files: sync down transfers nothing when unchanged",
          job_ok(result) and transferred(result[1]) == 0, f"transferred {transferred(result[1])} bytes")
 
