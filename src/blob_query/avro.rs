@@ -1,7 +1,7 @@
 //! The Avro object container Query Blob Contents answers with: a union of four record types
 //! (`resultData`, `error`, `progress`, `end`) in the schema, then a block per record.
 
-const SCHEMA: &str = r#"[{"type":"record","name":"resultData","namespace":"com.microsoft.azure.storage.queryBlobContents","fields":[{"name":"data","type":"bytes"}]},{"type":"record","name":"error","namespace":"com.microsoft.azure.storage.queryBlobContents","fields":[{"name":"fatal","type":"boolean"},{"name":"name","type":"string"},{"name":"description","type":"string"},{"name":"position","type":"long"}]},{"type":"record","name":"progress","namespace":"com.microsoft.azure.storage.queryBlobContents","fields":[{"name":"bytesScanned","type":"long"},{"name":"totalBytes","type":"long"}]},{"type":"record","name":"end","namespace":"com.microsoft.azure.storage.queryBlobContents","fields":[{"name":"totalBytes","type":"long"}]}]"#;
+const SCHEMA: &str = r#"[{"type":"record","name":"com.microsoft.azure.storage.queryBlobContents.resultData","fields":[{"name":"data","type":"bytes"}]},{"type":"record","name":"com.microsoft.azure.storage.queryBlobContents.error","fields":[{"name":"fatal","type":"boolean"},{"name":"name","type":"string"},{"name":"description","type":"string"},{"name":"position","type":"long"}]},{"type":"record","name":"com.microsoft.azure.storage.queryBlobContents.progress","fields":[{"name":"bytesScanned","type":"long"},{"name":"totalBytes","type":"long"}]},{"type":"record","name":"com.microsoft.azure.storage.queryBlobContents.end","fields":[{"name":"totalBytes","type":"long"}]}]"#;
 
 const DATA: i64 = 0;
 const ERROR: i64 = 1;
@@ -120,5 +120,24 @@ mod tests {
         assert_eq!(file.windows(16).filter(|window| *window == sync).count(), 3);
         let end_block = &file[file.len() - 16 - 4..file.len() - 16];
         assert_eq!(end_block, [2, 4, 6, 4]);
+    }
+
+    #[test]
+    fn schema_uses_fully_qualified_record_names_for_sdk_parsers() {
+        let records: Vec<serde_json::Value> = serde_json::from_str(SCHEMA).unwrap();
+        let names: Vec<&str> = records
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "com.microsoft.azure.storage.queryBlobContents.resultData",
+                "com.microsoft.azure.storage.queryBlobContents.error",
+                "com.microsoft.azure.storage.queryBlobContents.progress",
+                "com.microsoft.azure.storage.queryBlobContents.end",
+            ]
+        );
+        assert!(records.iter().all(|r| r.get("namespace").is_none()));
     }
 }

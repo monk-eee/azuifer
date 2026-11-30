@@ -530,6 +530,8 @@ public class Probe {
             fs.delete();
         });
 
+        ParityProbes.run(host, account, key, sfx, cred, blobSvc, qsvc, tsvc, dsvc);
+
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }

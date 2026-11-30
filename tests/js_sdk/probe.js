@@ -365,7 +365,9 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
     const blob = cont2.getBlobClient("dir2/flushed.txt");
     check((await blob.downloadToBuffer()).toString() === "one request", "Blob bytes");
   });
+const { runParityProbes } = require("./parity_probes");
   await step("dfs: delete recursive and filesystem", async () => { await fs.getDirectoryClient("dir2").delete(true); await fs.delete(); });
+  await runParityProbes({ account, key, sfx, blobSvc, qsvc: qs, tsvc, dsvc, step, check, toBuf });
 
   console.log(failures === 0 ? "ALL PASSED" : failures + " FAILED");
   process.exit(failures === 0 ? 0 : 1);
