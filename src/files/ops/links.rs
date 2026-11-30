@@ -24,7 +24,9 @@ pub(super) async fn create_hard_link(ctx: &Context<'_>) -> Result<Response> {
         value if value.eq_ignore_ascii_case("file") => {}
         _ => return Err(Error::InvalidHeaderValue),
     }
-    let source = ctx.share_path(ctx.headers.required("x-ms-file-target-file")?)?;
+    let source = ctx
+        .share_path(ctx.headers.required("x-ms-file-target-file")?)
+        .await?;
     let node = ctx
         .app
         .store

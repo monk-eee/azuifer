@@ -18,6 +18,8 @@ use std::{
 
 #[path = "files_http/header_contracts.rs"]
 mod header_contracts;
+#[path = "files_http/nfs_trailing_dots.rs"]
+mod nfs_trailing_dots;
 
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";

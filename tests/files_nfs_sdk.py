@@ -231,6 +231,35 @@ def workflow(server):
     kept = at_snapshot.get_file_client("plain/alias.txt").get_file_properties()
     check("a share snapshot keeps both names of a hard-linked file", kept.link_count == 2, repr(kept.link_count))
 
+    CURRENT["step"] = "trailing dots on NFS"
+    nfs.create_directory("dotted.")
+    plain_leaf = nfs.get_file_client("dotted./leaf")
+    plain_leaf.create_file(5)
+    plain_leaf.upload_range(b"plain", offset=0, length=5)
+    dotted_leaf = nfs.get_file_client("dotted./leaf.")
+    dotted_leaf.create_file(6)
+    dotted_leaf.upload_range(b"dotted", offset=0, length=6)
+    check("NFS directories and files preserve trailing dots without x-ms-allow-trailing-dot",
+          plain_leaf.download_file().readall() == b"plain"
+          and dotted_leaf.download_file().readall() == b"dotted"
+          and sorted(item.name for item in nfs.get_directory_client("dotted.").list_directories_and_files())
+          == ["leaf", "leaf."])
+    dotted_link = nfs.get_file_client("dotted./link.")
+    dotted_link.create_hardlink("dotted./leaf.")
+    check("NFS hard links preserve trailing dots on link and target without headers",
+          dotted_link.download_file().readall() == b"dotted"
+          and code_of(lambda: nfs.get_file_client("dotted./link").get_file_properties()) == "ResourceNotFound")
+    dotted_sym = nfs.get_file_client("dotted./sym.")
+    dotted_sym.create_symlink("../dotted./leaf.")
+    check("NFS symbolic links preserve trailing dots without headers",
+          dotted_sym.get_symlink().get("link_text") == "../dotted./leaf."
+          and code_of(lambda: nfs.get_file_client("dotted./sym").get_symlink()) == "ResourceNotFound")
+    dotted_copy = nfs.get_file_client("dotted./copied.")
+    dotted_copy.start_copy_from_url(dotted_leaf.url)
+    check("NFS Copy File preserves trailing dots on source and destination without headers",
+          dotted_copy.download_file().readall() == b"dotted"
+          and code_of(lambda: nfs.get_file_client("dotted./copied").get_file_properties()) == "ResourceNotFound")
+
     CURRENT["step"] = "refused operations"
     check("Get Share ACL is refused on an NFS share", code_of(nfs.get_share_access_policy) == "XNfs4ShareDeniedException")
     check("Rename File is refused on an NFS share",

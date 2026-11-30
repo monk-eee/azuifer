@@ -99,19 +99,20 @@ impl Query {
     }
 }
 
-/// The resource an HTTP path addresses.
+/// The addressed account, share, and decoded entry path, before trailing-dot
+/// normalization (which depends on whether the addressed share is NFS or SMB).
 #[derive(Clone)]
-pub(super) struct Target {
+pub(super) struct RawTarget {
     pub(super) account: AccountName,
     pub(super) share: Option<ShareName>,
-    pub(super) path: EntryPath,
-    /// The decoded path as sent, for SAS canonicalisation.
+    /// The decoded path as sent, for SAS canonicalisation and entry-path parsing.
     pub(super) decoded: String,
 }
 
-impl Target {
-    /// Parses `/{account}[/{share}[/{path}]]`.
-    pub(super) fn parse(raw_path: &str, keep_trailing_dots: bool) -> Result<Self> {
+impl RawTarget {
+    /// Parses `/{account}[/{share}[/{path}]]`, validating account and share names and
+    /// percent-decoding the entry path without applying trailing-dot trimming yet.
+    pub(super) fn parse(raw_path: &str) -> Result<Self> {
         let rest = raw_path.strip_prefix('/').ok_or(Error::InvalidUri)?;
         let mut segments = rest.splitn(3, '/');
         let account = AccountName::parse(segments.next().unwrap_or_default())
@@ -136,16 +137,53 @@ impl Target {
         Ok(Self {
             account,
             share,
-            path: EntryPath::parse(&decoded, keep_trailing_dots)?,
             decoded,
         })
+    }
+
+    pub(super) fn is_root(&self) -> bool {
+        self.decoded
+            .strip_suffix('/')
+            .unwrap_or(&self.decoded)
+            .is_empty()
+    }
+
+    /// True when any component ends with `.`, so SMB vs NFS trailing-dot rules differ.
+    pub(super) fn has_trailing_dot(&self) -> bool {
+        let trimmed = self.decoded.strip_suffix('/').unwrap_or(&self.decoded);
+        !trimmed.is_empty() && trimmed.split('/').any(|part| part.ends_with('.'))
+    }
+
+    pub(super) fn into_target(self, keep_trailing_dots: bool) -> Result<Target> {
+        let path = EntryPath::parse(&self.decoded, keep_trailing_dots)?;
+        Ok(Target {
+            account: self.account,
+            share: self.share,
+            path,
+        })
+    }
+}
+
+/// The resource an HTTP path addresses.
+#[derive(Clone)]
+pub(super) struct Target {
+    pub(super) account: AccountName,
+    pub(super) share: Option<ShareName>,
+    pub(super) path: EntryPath,
+}
+
+impl Target {
+    /// Parses `/{account}[/{share}[/{path}]]`.
+    #[cfg(test)]
+    pub(super) fn parse(raw_path: &str, keep_trailing_dots: bool) -> Result<Self> {
+        RawTarget::parse(raw_path)?.into_target(keep_trailing_dots)
     }
 }
 
 /// Maps an HTTP request to an operation. Pure, so every route is unit-testable.
 pub(super) fn route(
     method: &Method,
-    target: &Target,
+    target: &RawTarget,
     query: &Query,
     headers: &Headers<'_>,
 ) -> Result<Operation> {
@@ -169,7 +207,7 @@ pub(super) fn route(
         };
     }
     match restype {
-        Some("share") if target.path.is_root() => match (comp, get, head, put, delete) {
+        Some("share") if target.is_root() => match (comp, get, head, put, delete) {
             (None, _, _, true, _) => Ok(O::CreateShare),
             (None, true, _, _, _) | (None, _, true, _, _) => Ok(O::GetShareProperties),
             (None, _, _, _, true) => Ok(O::DeleteShare),
@@ -219,7 +257,7 @@ pub(super) fn route(
             ) => wrong_verb,
             _ => Err(Error::InvalidQueryParameterValue),
         },
-        None if !target.path.is_root() => match (comp, get, head, put, delete) {
+        None if !target.is_root() => match (comp, get, head, put, delete) {
             (None, _, _, true, _) if headers.has("x-ms-copy-source") => Ok(O::CopyFile),
             (None, _, _, true, _) => Ok(O::CreateFile),
             (None, true, _, _, _) => Ok(O::GetFile),
@@ -250,14 +288,14 @@ pub(super) fn route(
             ) => wrong_verb,
             _ => Err(Error::InvalidQueryParameterValue),
         },
-        Some("hardlink") if !target.path.is_root() && comp.is_none() => {
+        Some("hardlink") if !target.is_root() && comp.is_none() => {
             if put {
                 Ok(O::CreateHardLink)
             } else {
                 wrong_verb
             }
         }
-        Some("symboliclink") if !target.path.is_root() && comp.is_none() => match (get, put) {
+        Some("symboliclink") if !target.is_root() && comp.is_none() => match (get, put) {
             (_, true) => Ok(O::CreateSymbolicLink),
             (true, _) => Ok(O::GetSymbolicLink),
             _ => wrong_verb,
@@ -291,7 +329,7 @@ mod tests {
         }
         route(
             &method,
-            &target(path),
+            &RawTarget::parse(path).unwrap(),
             &Query::parse(Some(query)).unwrap(),
             &Headers(&map),
         )
@@ -322,10 +360,22 @@ mod tests {
 
     #[test]
     fn targets_split_account_share_and_path() {
+        let raw = RawTarget::parse("/acct123/share1/Dir%20One/file.txt").unwrap();
+        assert_eq!(raw.decoded, "Dir One/file.txt");
+        assert!(!raw.has_trailing_dot());
+        assert!(
+            RawTarget::parse("/acct123/share1/dir./file.txt")
+                .unwrap()
+                .has_trailing_dot()
+        );
+        assert!(
+            RawTarget::parse("/acct123/share1/dir/file.")
+                .unwrap()
+                .has_trailing_dot()
+        );
         let parsed = target("/acct123/share1/Dir%20One/file.txt");
         assert_eq!(parsed.share.as_ref().map(ShareName::as_str), Some("share1"));
         assert_eq!(parsed.path.components(), ["Dir One", "file.txt"]);
-        assert_eq!(parsed.decoded, "Dir One/file.txt");
         assert!(target("/acct123").share.is_none());
         assert!(target("/acct123/").share.is_none());
         assert!(Target::parse("/acct123/Share", false).is_err());
