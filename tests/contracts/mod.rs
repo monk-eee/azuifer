@@ -13,6 +13,7 @@ mod sas_reads;
 mod service_reads;
 mod table_entities;
 mod table_transactions;
+mod wire;
 
 use super::{ACCOUNT, Server, VERSION, basic_token, client, iso, sas_query};
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -39,6 +40,7 @@ const SAS_RESPONSE_FIELDS: [&str; 5] = ["rscc", "rscd", "rsce", "rscl", "rsct"];
 #[derive(Clone, Copy)]
 enum Service {
     Blob,
+    File,
     Queue,
     Table,
 }
@@ -47,6 +49,7 @@ impl Service {
     fn name(self) -> &'static str {
         match self {
             Self::Blob => "blob",
+            Self::File => "file",
             Self::Queue => "queue",
             Self::Table => "table",
         }

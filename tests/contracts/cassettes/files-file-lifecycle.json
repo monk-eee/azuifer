@@ -1,0 +1,368 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create File with a sparse length",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-crc64": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File with a hole",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "accept-ranges": {
+          "is": "bytes"
+        },
+        "content-length": {
+          "is": "16"
+        },
+        "content-type": {
+          "is": "application/octet-stream"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-lease-state": {
+          "is": "available"
+        },
+        "x-ms-lease-status": {
+          "is": "unlocked"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-type": {
+          "is": "File"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Ranges",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-length": {
+          "is": "16"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "Ranges/Range/Start",
+            "0"
+          ],
+          [
+            "Ranges/Range/End",
+            "15"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Clear Range",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": "missing",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File reads zeros",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "accept-ranges": {
+          "is": "bytes"
+        },
+        "content-length": {
+          "is": "16"
+        },
+        "content-type": {
+          "is": "application/octet-stream"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-lease-state": {
+          "is": "available"
+        },
+        "x-ms-lease-status": {
+          "is": "unlocked"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-type": {
+          "is": "File"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set File Properties to grow the file",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Properties shows the new length",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "accept-ranges": "missing",
+        "content-length": {
+          "is": "32"
+        },
+        "content-type": {
+          "is": "application/octet-stream"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-lease-state": {
+          "is": "available"
+        },
+        "x-ms-lease-status": {
+          "is": "unlocked"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-type": {
+          "is": "File"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range past the end of the file",
+      "version": "2023-11-03",
+      "status": 416,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvalidRange"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidRange",
+        "message": "The range specified is invalid for the current size of the resource.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get File Properties is unchanged",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "accept-ranges": "missing",
+        "content-length": {
+          "is": "32"
+        },
+        "content-type": {
+          "is": "application/octet-stream"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Archive"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-lease-state": {
+          "is": "available"
+        },
+        "x-ms-lease-status": {
+          "is": "unlocked"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-type": {
+          "is": "File"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

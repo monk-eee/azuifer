@@ -7,14 +7,14 @@ use super::{
     store::{Listing, ShareRef},
     time, xml,
 };
-use crate::wire::{Xml, xml_error};
+use crate::wire::{Xml, correlated_error_message, xml_error, xml_error_with_details};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use std::ops::Range;
+use std::{ops::Range, time::SystemTime};
 
 pub(super) fn empty(status: StatusCode) -> Response {
     let mut response = Response::new(Body::empty());
@@ -38,6 +38,59 @@ pub(super) fn error_response(error: Error) -> Response {
         return empty(status);
     }
     xml_error(status, code, message)
+}
+
+/// The error Azure sends: the message ends with the request ID and time, and an error about
+/// the intent header names that header and, if it was sent, its value.
+pub(super) fn correlated_error_response(
+    error: Error,
+    request_id: &str,
+    now: SystemTime,
+    request: &HeaderMap,
+) -> Response {
+    let (status, code, message) = error.info();
+    if error == Error::NotModified {
+        return empty(status);
+    }
+    let message = correlated_error_message(message, request_id, now);
+    let sent = request
+        .get("x-ms-file-request-intent")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    match error {
+        Error::MissingRequestIntent => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[("HeaderName", "x-ms-file-request-intent")],
+        ),
+        Error::InvalidRequestIntent => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[
+                ("HeaderName", "x-ms-file-request-intent"),
+                ("HeaderValue", sent),
+            ],
+        ),
+        // Azure parses a rename source with the copy-source code and names that header.
+        Error::InvalidRenameSource => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[
+                ("HeaderName", "x-ms-copy-source"),
+                (
+                    "HeaderValue",
+                    request
+                        .get("x-ms-file-rename-source")
+                        .and_then(|value| value.to_str().ok())
+                        .unwrap_or_default(),
+                ),
+            ],
+        ),
+        _ => xml_error_with_details(status, code, &message, &[]),
+    }
 }
 
 pub(super) fn encode_marker(text: &str) -> String {
@@ -333,14 +386,14 @@ pub(super) fn list_entries(view: &ListEntriesView<'_>, listing: &Listing) -> Res
         .map(|(name, value)| (*name, value.as_str()))
         .collect();
     let mut xml = Xml::root("EnumerationResults", &attributes);
-    if let Some(marker) = view.marker {
-        xml.element("Marker", marker);
-    }
     if let Some(prefix) = view.prefix {
         match xml::encode_xml_value(prefix, false) {
             Some(encoded) => xml.element_with("Prefix", &[("Encoded", "true")], &encoded),
             None => xml.element("Prefix", prefix),
         }
+    }
+    if let Some(marker) = view.marker {
+        xml.element("Marker", marker);
     }
     if let Some(limit) = view.limit {
         xml.element("MaxResults", &limit.to_string());
@@ -351,11 +404,11 @@ pub(super) fn list_entries(view: &ListEntriesView<'_>, listing: &Listing) -> Res
     for node in &listing.entries {
         let tag = if node.directory { "Directory" } else { "File" };
         xml.open(tag);
-        xml.element("FileId", &node.file_id.to_string());
         match xml::encode_xml_value(&node.name, false) {
             Some(encoded) => xml.element_with("Name", &[("Encoded", "true")], &encoded),
             None => xml.element("Name", &node.name),
         }
+        xml.element("FileId", &node.file_id.to_string());
         if node.nfs.is_some() {
             // An NFS share lists only the id, the name and a file's length.
             if !node.directory {

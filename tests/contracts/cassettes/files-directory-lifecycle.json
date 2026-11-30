@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "directories",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Directory",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Directory"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Directory Metadata",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Directory Metadata",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-kind": {
+          "is": "dir"
+        },
+        "x-ms-meta-purpose": {
+          "is": "contract"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Directory Properties",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Directory"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Directory Properties",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Directory"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-meta-kind": {
+          "is": "dir"
+        },
+        "x-ms-meta-purpose": {
+          "is": "contract"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Rename Directory",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-attributes": {
+          "is": "Directory"
+        },
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Directory that is not empty",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "DirectoryNotEmpty"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "DirectoryNotEmpty",
+        "message": "The specified directory is not empty.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Delete Directory after emptying it",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

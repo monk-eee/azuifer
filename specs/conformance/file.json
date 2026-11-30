@@ -322,7 +322,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "Allocated ranges with adjacent ranges merged, an optional x-ms-range window, and prevsharesnapshot diffs reporting Range and ClearRange. Diffs return PreviousSnapshotNotFound, PreviousSnapshotCannotBeNewer and FileGenerationMismatch. A rewrite with identical bytes still counts as changed. NFS: NFS shares: a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Allocated ranges with adjacent ranges merged, an optional x-ms-range window, and prevsharesnapshot diffs reporting Range and ClearRange. Diffs return PreviousSnapshotNotFound, PreviousSnapshotCannotBeNewer and FileGenerationMismatch. A rewrite with identical bytes still counts as changed. NFS: NFS shares: a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). Known difference (row F-05): Azure reported the whole 16-byte file as allocated after an 8-byte write, where Azuifer reports the bytes written."
     },
     {
       "name": "List Shares",
@@ -387,7 +387,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "One row update moves the whole subtree. The source is a same-share URL; other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
+      "notes": "One row update moves the whole subtree. The source is the URL of a same-share entry, and a bare path is 400 InvalidHeaderValue naming x-ms-copy-source as Azure answers (recording-plan row F-06); other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
     },
     {
       "name": "Rename File",
@@ -399,7 +399,7 @@
         "ServiceSAS",
         "Bearer"
       ],
-      "notes": "Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
+      "notes": "The source must be a URL, not a bare path (400 InvalidHeaderValue naming x-ms-copy-source, recorded from Azure in row F-06). Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
     },
     {
       "name": "Restore Share",
@@ -517,11 +517,48 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 0,
-    "target_exchanges": 381,
-    "recorded_exchanges": 0,
-    "matched_exchanges": 0,
-    "matched_operation_auth": {},
+    "cassettes": 6,
+    "target_exchanges": 393,
+    "recorded_exchanges": 44,
+    "matched_exchanges": 30,
+    "matched_operation_auth": {
+      "Create Directory": {
+        "Bearer": "F-04"
+      },
+      "Set Directory Metadata": {
+        "Bearer": "F-04"
+      },
+      "Get Directory Metadata": {
+        "Bearer": "F-04"
+      },
+      "Set Directory Properties": {
+        "Bearer": "F-04"
+      },
+      "Get Directory Properties": {
+        "Bearer": "F-04"
+      },
+      "Rename Directory": {
+        "Bearer": "F-04"
+      },
+      "Delete Directory": {
+        "Bearer": "F-04"
+      },
+      "Set File Metadata": {
+        "Bearer": "F-06"
+      },
+      "Get File Metadata": {
+        "Bearer": "F-06"
+      },
+      "Rename File": {
+        "Bearer": "F-06"
+      },
+      "Delete File": {
+        "Bearer": "F-06"
+      },
+      "List Directories and Files": {
+        "Bearer": "F-09"
+      }
+    },
     "matched_unsupported_boundaries": {},
     "wire_discrepancies": 2
   }

@@ -59,7 +59,10 @@ pub(super) async fn put_range(ctx: &Context<'_>, body: Body) -> Result<Response>
                     last_write,
                 )
                 .await?;
-            range_response(&node, None)
+            // Azure's Clear Range response does not report encryption.
+            let mut reply = range_response(&node, None)?;
+            reply.headers_mut().remove("x-ms-request-server-encrypted");
+            Ok(reply)
         }
         "update" => {
             if length > MAX_RANGE_BYTES || request_length != length {

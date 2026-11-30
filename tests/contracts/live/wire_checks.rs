@@ -1,0 +1,52 @@
+use super::{Record, Source, run_live, save_azure, wire};
+use anyhow::Result;
+
+fn live_wire(case: wire::Case) -> Result<()> {
+    run_live(
+        case.service(),
+        || wire::reviewed(case),
+        |client, _, endpoint, bearer| wire::observe(client, endpoint, bearer, Source::Azure, case),
+        || wire::local(case),
+        wire::Cassette::compare,
+        |azure| {
+            azure.validate()?;
+            save_azure(Record::Wire(azure))
+        },
+    )
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_directory_lifecycle() -> Result<()> {
+    live_wire(wire::Case::Directories)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_file_lifecycle() -> Result<()> {
+    live_wire(wire::Case::Files)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_metadata_rename_delete() -> Result<()> {
+    live_wire(wire::Case::Metadata)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_listing() -> Result<()> {
+    live_wire(wire::Case::Listing)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_request_intent() -> Result<()> {
+    live_wire(wire::Case::Intent)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_management_apis() -> Result<()> {
+    live_wire(wire::Case::ManagementApis)
+}

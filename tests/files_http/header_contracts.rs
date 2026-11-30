@@ -268,7 +268,17 @@ fn the_intent_header_accepts_only_backup_on_every_credential() {
             201,
         );
     }
-    for value in ["bogus", "", "backup,backup", "restore"] {
+    // An empty value counts as absent, so Shared Key needs no intent and accepts it.
+    expect(
+        emulator.send(
+            "PUT",
+            &format!("/{ACCOUNT}/empty?restype=share"),
+            &[(INTENT, "")],
+            b"",
+        ),
+        201,
+    );
+    for value in ["bogus", "backup,backup", "restore"] {
         expect_error(
             emulator.send(
                 "PUT",

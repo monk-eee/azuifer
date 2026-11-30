@@ -853,7 +853,8 @@ fn directories_files_properties_listing_and_errors() {
         ["2026", "A.txt", "b.txt", "c.txt", "Q1.TXT"]
     );
     assert!(all.text().contains("DirectoryPath=\"Reports\""));
-    assert!(all.text().contains("<Directory><FileId>"));
+    // Azure lists `Name` before `FileId` (live recording, F-09).
+    assert!(all.text().contains("<Directory><Name>"));
     let first = expect(
         emulator.send(
             "GET",
@@ -1153,7 +1154,12 @@ fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
             )],
             b"",
         );
-        expect(renamed, 200);
+        // Azure takes only the URL of a rename source; the bare path is 400 (live, F-06).
+        if source.starts_with('/') {
+            expect_error(renamed, 400, "InvalidHeaderValue");
+        } else {
+            expect(renamed, 200);
+        }
     }
     // `%252F` is a name holding the text `%2F`, not a separator and not decoded twice.
     let literal = format!("{base}/{ACCOUNT}/enc/d/p%252Fq");
