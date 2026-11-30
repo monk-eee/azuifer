@@ -1,6 +1,8 @@
 //! End-to-end HTTP tests for ADR-0066: Get User Delegation Key and User Delegation SAS
 //! across Queue, Table, and FileREST.
 
+#[path = "delegation_sas/concurrent.rs"]
+mod concurrent;
 #[path = "delegation_sas/file_rbac.rs"]
 mod file_rbac;
 #[path = "delegation_sas/queue_table.rs"]

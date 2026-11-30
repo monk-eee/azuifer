@@ -375,10 +375,40 @@ fn an_issued_key_is_found_only_by_its_exact_identity_and_expired_keys_are_droppe
         keys.find(&other, &named(ZERO_GUID, "2029-01-01T00:00:00Z"))
             .is_err()
     );
+    // A SAS names its key only by account, service, principal, window and delegated tenant,
+    // so a second request for the same identity must hand back the key the first one got:
+    // otherwise a SAS signed with the second key never verifies.
     let second = keys
         .issue(&account, &principal, (start, expiry), None, start)
         .unwrap();
-    assert_ne!(issued.value, second.value, "every key is random");
+    assert_eq!(issued.value, second.value, "one identity, one key");
+    let queue = keys
+        .issue_for(
+            &account,
+            SignedService::Queue,
+            &principal,
+            (start, expiry),
+            None,
+            start,
+        )
+        .unwrap();
+    assert_ne!(issued.value, queue.value, "each service has its own key");
+    let found = keys.find_for(
+        &account,
+        SignedService::Queue,
+        &named(ZERO_GUID, "2029-01-01T00:00:00Z"),
+    );
+    assert_eq!(found, Ok((queue.value.to_vec(), (start, expiry))));
+    let later = keys
+        .issue(
+            &account,
+            &principal,
+            (start, expiry + Duration::from_secs(1)),
+            None,
+            start,
+        )
+        .unwrap();
+    assert_ne!(issued.value, later.value, "another window is another key");
     keys.issue(&account, &principal, (expiry, expiry), None, expiry)
         .unwrap();
     assert!(
