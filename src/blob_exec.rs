@@ -24,7 +24,7 @@ use crate::{
 };
 use axum::{
     body::{Body, to_bytes},
-    http::{HeaderValue, StatusCode},
+    http::StatusCode,
     response::Response,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -48,7 +48,7 @@ pub(crate) fn copy_trace(app: &App, op: &Operation, ctx: &Context<'_>) -> Option
     let (name, source) = match op {
         Operation::CopyBlob(_, _, source) => ("Copy Blob", source),
         Operation::PutBlobFromUrl(_, _, source) => ("Put Blob From URL", source),
-        Operation::PutBlockFromUrl(_, _, _, source) => ("Put Block From URL", source),
+        Operation::PutBlockFromUrl(_, _, _, source, _) => ("Put Block From URL", source),
         Operation::Page(PageOperation::PutPageFromUrl(_, _, source)) => {
             ("Put Page From URL", source)
         }
@@ -199,8 +199,12 @@ pub(crate) async fn execute(
             options.create_only = !ctx.credentials.allows_overwrite();
             let upload = receive_upload(app, body, &body_options).await?;
             let checksum = upload.checksums.response(body_options.checksum);
-            let entity = store.put_blob(key, options, upload).await?;
-            write_response(entity_response(StatusCode::CREATED, entity)?, checksum)
+            let (entity, encryption) = store.put_blob(key, options, upload).await?;
+            write_response(
+                entity_response(StatusCode::CREATED, entity)?,
+                checksum,
+                &encryption,
+            )
         }
         Operation::PutBlobFromUrl(key, mut options, request) => {
             options.create_only = !ctx.credentials.allows_overwrite();
@@ -214,36 +218,43 @@ pub(crate) async fn execute(
                 options.tags = source.info.tags.clone();
             }
             let checksum = source.upload.checksums.source_response(declared);
-            let entity = store.put_blob(key, options, source.upload).await?;
-            write_response(entity_response(StatusCode::CREATED, entity)?, checksum)
+            let (entity, encryption) = store.put_blob(key, options, source.upload).await?;
+            write_response(
+                entity_response(StatusCode::CREATED, entity)?,
+                checksum,
+                &encryption,
+            )
         }
-        Operation::PutBlock(key, id, options, lease) => {
+        Operation::PutBlock(key, id, options, lease, encryption) => {
             let create_only = !ctx.credentials.allows_overwrite();
             let upload = receive_upload(app, body, &options).await?;
             let checksum = upload.checksums.response(options.checksum);
-            store.put_block(key, id, upload, lease, create_only).await?;
-            write_response(empty(StatusCode::CREATED), checksum)
+            let effective = store
+                .put_block(key, id, upload, lease, create_only, encryption)
+                .await?;
+            write_response(empty(StatusCode::CREATED), checksum, &effective)
         }
-        Operation::PutBlockFromUrl(key, id, lease, request) => {
+        Operation::PutBlockFromUrl(key, id, lease, request, encryption) => {
             let create_only = !ctx.credentials.allows_overwrite();
             let declared = request.checksum;
             let (source, _) = read_source_detailed(app, ctx, request).await?;
             let checksum = source.upload.checksums.source_response(declared);
-            store
-                .put_block(key, id, source.upload, lease, create_only)
+            let effective = store
+                .put_block(key, id, source.upload, lease, create_only, encryption)
                 .await?;
-            write_response(empty(StatusCode::CREATED), checksum)
+            write_response(empty(StatusCode::CREATED), checksum, &effective)
         }
         Operation::PutBlockList(key, body_options, mut options) => {
             options.create_only = !ctx.credentials.allows_overwrite();
             let (bytes, checksums) = read_bounded(app, body, &body_options).await?;
             let blocks = protocol::parse_block_list(&bytes)?;
-            let entity = store
+            let (entity, encryption) = store
                 .commit_blocks(key, options, blocks, app.config.max_assembled_blob_bytes)
                 .await?;
             write_response(
                 entity_response(StatusCode::CREATED, entity)?,
                 checksums.response(body_options.checksum),
+                &encryption,
             )
         }
         Operation::GetBlockList(key, kind, guard) => {
@@ -265,7 +276,7 @@ pub(crate) async fn execute(
                 }
             }
         }
-        Operation::BlobMetadata(key, guard) => {
+        Operation::BlobMetadata(key, guard, customer_key) => {
             let download = store
                 .read_path(
                     key,
@@ -274,6 +285,7 @@ pub(crate) async fn execute(
                         range: None,
                         with_body: false,
                         range_checksum: None,
+                        customer_key,
                     },
                 )
                 .await?;
@@ -298,13 +310,12 @@ pub(crate) async fn execute(
             }
             Ok(response)
         }
-        Operation::SetBlobMetadata(key, metadata, guard) => {
-            let entity = store.set_blob_metadata(key, metadata, guard).await?;
+        Operation::SetBlobMetadata(key, metadata, guard, encryption) => {
+            let (entity, effective) = store
+                .set_blob_metadata(key, metadata, guard, encryption)
+                .await?;
             let mut response = entity_response(StatusCode::OK, entity)?;
-            response.headers_mut().insert(
-                "x-ms-request-server-encrypted",
-                HeaderValue::from_static("false"),
-            );
+            crate::blob_encryption::write_response_headers(response.headers_mut(), &effective);
             Ok(response)
         }
         Operation::SetBlobTier(key, selector, tier, guard) => {
@@ -340,10 +351,11 @@ pub(crate) async fn execute(
                 .as_ref()
                 .map(|copy| copy.id.clone())
                 .unwrap_or_default();
-            let entity = store.put_blob(key, write, source.upload).await?;
+            let (entity, encryption) = store.put_blob(key, write, source.upload).await?;
             let mut response = entity_response(StatusCode::ACCEPTED, entity)?;
             set(response.headers_mut(), "x-ms-copy-id", &id)?;
             set(response.headers_mut(), "x-ms-copy-status", "success")?;
+            crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &encryption);
             Ok(response)
         }
         Operation::AbortCopy(key, copy_id, lease) => {

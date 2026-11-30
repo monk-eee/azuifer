@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 303 | 1 | 365 | 244 | 609 |
+| Blob | 55 | 303 | 1 | 375 | 244 | 619 |
 | DFS | 19 | 112 | 0 | 166 | 91 | 257 |
 | FileREST | 45 | 198 | 0 | 260 | 152 | 412 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **919** | **591** | **1,510** |
+| **Total** | **155** | **757** | **2** | **929** | **591** | **1,520** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,510-exchange**
+target can record, not Azuifer's advertised scope or the full **1,520-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -143,6 +143,7 @@ profile.
 | B-56 | history + config | Mixed | Try Delete Blob with deletetype=permanent on a soft-deleted snapshot while AllowPermanentDelete is disabled and record the 409 error code; enable AllowPermanentDelete and try deletetype=permanent without snapshot or versionid on a live or soft-deleted base blob and record the 409 error code; try deletetype=permanent on a live snapshot and record the 409 error code; try deletetype=permanent on a soft-deleted snapshot using a SAS with sp=d only to verify 403 AuthorizationPermissionMismatch; permanently delete the soft-deleted snapshot using a SAS with sp=y and verify 202 with x-ms-delete-type-permanent true; list blobs with include=deleted,snapshots to confirm the snapshot is gone; permanently delete a soft-deleted blob version via versionid and deletetype=Permanent; try deleting that permanently deleted version a second time to verify 404 BlobNotFound | 8 | [fixture](../../tests/contracts/cassettes/blob-permanent-delete.json) |
 | B-57 | flat | Bearer | Query Blob Contents over JSON with IS MISSING; IS NULL rejected; CASE rejected; a table alias rejected; TRIM, SUBSTRING and LIKE with ESCAPE; SUBSTRING FROM and FOR rejected; timestamp functions (CAST, EXTRACT with timezone parts, DATE_ADD, DATE_DIFF, TO_STRING); a timestamp compared with UTCNOW; a malformed ESCAPE; a TO_TIMESTAMP that is not a timestamp; projecting a field some rows lack | 11 | [fixture](../../tests/contracts/cassettes/blob-query-sql-extensions.json) |
 | B-58 | history + flat | Mixed | Access a blob snapshot via sr=bs SAS for read, Set Blob Immutability Policy, and copy source, then reject base-blob and wrong-snapshot requests with 403; access a blob version via sr=bv SAS for read, Set/Get Blob Tags, and verify Delete Blob on version requires sp=x rather than sp=d; request Get User Delegation Key with DelegatedUserTid and verify SignedDelegatedUserTid; present a sv=2025-07-05 sduoid/skdutid User Delegation SAS without Bearer and with a mismatched Bearer to verify 403, then with a matching Bearer to verify 200; present a sv=2026-04-06 User Delegation SAS with srh and srq matching request headers and custom query parameters to verify 200 and live srq delimiter behavior; tamper with a signed header or query parameter in srh/srq to verify 403; try sr=bs on a disallowed base-blob operation to record exact 403 code; verify sr=bs/sr=bv over User Delegation SAS on sv=2023-11-03 | 8 | [fixture](../../tests/contracts/cassettes/blob-sas-scopes-and-delegation.json) |
+| B-59 | config + flat | Bearer | Create Container with x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override true; Get Container Properties and List Containers to verify stored scope and override flag; Put Blob inheriting the default scope and verify x-ms-encryption-scope on write and read; try Put Blob with a different x-ms-encryption-scope and with CPK headers on the deny-override container to record 403 RequestForbiddenByContainerEncryptionPolicy; Put Blob with CPK headers (x-ms-encryption-key, x-ms-encryption-key-sha256, x-ms-encryption-algorithm AES256) and metadata on a standard container; try Get Blob and Set Blob Metadata without CPK and with a mismatched key to record 409 BlobUsesCustomerSpecifiedEncryption; Get Blob and Set Blob Metadata with matching CPK to verify x-ms-encryption-key-sha256; List Blobs with include=metadata to verify CustomerProvidedKeySha256 and Metadata Encrypted=true; try Get Blob with CPK headers on a non-CPK blob to record 409 BlobDoesNotUseCustomerSpecifiedEncryption; stage CPK Put Block and commit via Put Block List with matching and mismatched keys | 10 | pending |
 
 ### DFS and Blob/DFS
 

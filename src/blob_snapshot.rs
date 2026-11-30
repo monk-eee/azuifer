@@ -172,7 +172,7 @@ fn list_response(mut xml: Xml, listing: ExtendedListing, include: &[Include]) ->
                     &extra,
                 )?;
                 if include.contains(&Include::Metadata) {
-                    xml.metadata(blob.info.metadata);
+                    xml.blob_metadata(blob.info.metadata, blob.info.encryption.is_cpk());
                 }
                 if include.contains(&Include::Tags) && !blob.tags.is_empty() {
                     xml.open("Tags");
@@ -223,14 +223,20 @@ pub(crate) async fn execute(
 ) -> Result<Response> {
     let store = &app.store;
     match op {
-        Operation::SnapshotBlob(key, metadata, guard) => {
-            let snapshot = store.snapshot_blob(key, metadata, guard).await?;
+        Operation::SnapshotBlob(key, metadata, guard, encryption) => {
+            let snapshot = store
+                .snapshot_blob(key, metadata, guard, encryption)
+                .await?;
             let mut response = entity_response(StatusCode::CREATED, snapshot.entity)?;
             set(
                 response.headers_mut(),
                 "x-ms-snapshot",
                 &snapshot.time.text(),
             )?;
+            crate::blob_encryption::write_response_headers(
+                response.headers_mut(),
+                &snapshot.encryption,
+            );
             Ok(response)
         }
         Operation::UndeleteBlob(key) => {

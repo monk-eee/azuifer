@@ -67,16 +67,14 @@ pub(crate) fn entity_headers(headers: &mut HeaderMap, entity: Entity) -> Result<
     Ok(())
 }
 
-/// Adds a checksum header and the encryption flag Put operations report.
+/// Adds a checksum header and the encryption headers Put operations report.
 pub(crate) fn write_response(
     mut response: Response,
     (name, value): (&'static str, String),
+    encryption: &crate::blob_encryption::BlobEncryption,
 ) -> Result<Response> {
     set(response.headers_mut(), name, &value)?;
-    response.headers_mut().insert(
-        "x-ms-request-server-encrypted",
-        HeaderValue::from_static("true"),
-    );
+    crate::blob_encryption::write_response_headers(response.headers_mut(), encryption);
     Ok(response)
 }
 
@@ -152,7 +150,7 @@ fn blob_headers(
     set(headers, "x-ms-creation-time", &http_date(info.created)?)?;
     set(headers, "x-ms-blob-type", info.kind.name())?;
     kind_headers(headers, info.kind)?;
-    set(headers, "x-ms-server-encrypted", "true")?;
+    crate::blob_encryption::read_response_headers(headers, &info.encryption);
     if !info.tags.is_empty() {
         set(headers, "x-ms-tag-count", &info.tags.len().to_string())?;
     }
@@ -274,6 +272,7 @@ pub(crate) fn blob_metadata_response(download: Download) -> Result<Response> {
     let info = download.info;
     let mut response = entity_response(StatusCode::OK, info.entity)?;
     lease_headers(response.headers_mut(), info.lease)?;
+    crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &info.encryption);
     metadata_headers(response.headers_mut(), info.metadata)?;
     Ok(response)
 }
@@ -290,9 +289,13 @@ pub(crate) fn container_response(info: ContainerInfo, metadata_only: bool) -> Re
         set(
             headers,
             "x-ms-default-encryption-scope",
-            "$account-encryption-key",
+            info.encryption.display_scope(),
         )?;
-        set(headers, "x-ms-deny-encryption-scope-override", "false")?;
+        set(
+            headers,
+            "x-ms-deny-encryption-scope-override",
+            info.encryption.deny_override_str(),
+        )?;
     }
     metadata_headers(headers, info.metadata)?;
     Ok(response)
@@ -370,8 +373,11 @@ pub(crate) fn list_containers(
         if let Some(access) = info.public_access.name() {
             xml.element("PublicAccess", access);
         }
-        xml.element("DefaultEncryptionScope", "$account-encryption-key");
-        xml.element("DenyEncryptionScopeOverride", "false");
+        xml.element("DefaultEncryptionScope", info.encryption.display_scope());
+        xml.element(
+            "DenyEncryptionScopeOverride",
+            info.encryption.deny_override_str(),
+        );
         xml.element("HasImmutabilityPolicy", "false");
         xml.element("HasLegalHold", "false");
         xml.close("Properties");
@@ -423,7 +429,7 @@ pub(crate) fn list_blobs(
                     &[],
                 )?;
                 if include.contains(&Include::Metadata) && !info.uncommitted {
-                    xml.metadata(info.metadata);
+                    xml.blob_metadata(info.metadata, info.encryption.is_cpk());
                 }
                 xml.element("OrMetadata", "");
                 xml.close("Blob");
@@ -511,6 +517,12 @@ pub(crate) fn blob_properties(
         xml.element("CopyCompletionTime", &http_date(copy.completed)?);
     }
     xml.element("ServerEncrypted", "true");
+    if let Some(sha) = &info.encryption.cpk_sha256 {
+        xml.element("CustomerProvidedKeySha256", sha);
+    }
+    if let Some(scope) = &info.encryption.scope {
+        xml.element("EncryptionScope", scope);
+    }
     crate::blob_lifecycle::lifecycle_elements(xml, &info.lifecycle, force_legal_hold)?;
     for (name, value) in extra {
         xml.element(name, value);
@@ -536,5 +548,13 @@ impl Xml {
             self.element(&name, &value);
         }
         self.close("Metadata");
+    }
+
+    pub(crate) fn blob_metadata(&mut self, metadata: Metadata, cpk: bool) {
+        if cpk && !metadata.is_empty() {
+            self.element_with("Metadata", &[("Encrypted", "true")], "");
+        } else {
+            self.metadata(metadata);
+        }
     }
 }

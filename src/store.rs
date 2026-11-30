@@ -431,10 +431,11 @@ fn check_memory_quota(db: &Connection, mode: &Mode, removed: u64, added: u64) ->
 const BLOB_COLUMNS: &str = "id, modified, COALESCE(etag, id), created, length, content_type, \
     content_encoding, content_language, content_disposition, cache_control, md5, metadata, \
     access_tier, access_tier_changed, lease_id, lease_state, lease_duration, lease_expiry, \
-    copy_id, copy_source, copy_completed, blob_type, sequence_number, append_count, sealed";
+    copy_id, copy_source, copy_completed, blob_type, sequence_number, append_count, sealed, \
+    encryption_scope, cpk_sha256";
 
 /// The number of `BLOB_COLUMNS`; a query that selects more starts them at this index.
-const BLOB_COLUMN_COUNT: usize = 25;
+const BLOB_COLUMN_COUNT: usize = 27;
 
 /// A blob row with its stored lease, for operations that must check or change it.
 struct BlobRow {
@@ -449,11 +450,21 @@ struct Content {
     computed_md5: Option<[u8; 16]>,
 }
 
+/// Inputs to [`save_row`] that describe the blob metadata and content to publish.
+struct RowWrite<'a> {
+    options: &'a crate::domain::BlobWrite,
+    encryption: &'a crate::blob_encryption::BlobEncryption,
+    length: ContentLength,
+    bytes: Option<&'a [u8]>,
+    computed_md5: Option<[u8; 16]>,
+}
+
 fn save_blob(
     db: &Connection,
     mode: &Mode,
     key: &BlobKey,
     options: &crate::domain::BlobWrite,
+    encryption: &crate::blob_encryption::BlobEncryption,
     content: Content,
     now: i64,
 ) -> Result<Entity> {
@@ -463,22 +474,32 @@ fn save_blob(
         computed_md5,
     } = content;
     crate::blob_page::check_tier(crate::blob_page::BlobKind::Block, options.tier)?;
-    let entity = save_row(db, key, options, length, data.bytes(), computed_md5, now)?;
+    let entity = save_row(
+        db,
+        key,
+        RowWrite {
+            options,
+            encryption,
+            length,
+            bytes: data.bytes(),
+            computed_md5,
+        },
+        now,
+    )?;
     data.persist(mode, entity.id)?;
     Ok(entity)
 }
 
 /// Publishes the blob row and resets its type to a block blob; page and append
 /// callers set their type afterwards. Content persistence is the caller's job.
-fn save_row(
-    db: &Connection,
-    key: &BlobKey,
-    options: &crate::domain::BlobWrite,
-    length: ContentLength,
-    bytes: Option<&[u8]>,
-    computed_md5: Option<[u8; 16]>,
-    now: i64,
-) -> Result<Entity> {
+fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Result<Entity> {
+    let RowWrite {
+        options,
+        encryption,
+        length,
+        bytes,
+        computed_md5,
+    } = write;
     let entity = new_entity(now)?;
     let metadata = serde_json::to_string(&options.metadata)
         .map_err(|_| internal("could not encode metadata"))?;
@@ -492,8 +513,9 @@ fn save_row(
     db.execute(
         "INSERT INTO blobs (account, container, name, id, etag, modified, created, length, \
             content_type, content_encoding, content_language, content_disposition, cache_control, \
-            md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source, copy_completed)
-         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+            md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source, \
+            copy_completed, encryption_scope, cpk_sha256)
+         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
          ON CONFLICT(account,container,name) DO UPDATE SET
            id=excluded.id, etag=excluded.etag, modified=excluded.modified, created=excluded.created,
            length=excluded.length, content_type=excluded.content_type,
@@ -503,6 +525,7 @@ fn save_row(
            access_tier=excluded.access_tier, access_tier_changed=excluded.access_tier_changed,
            copy_id=excluded.copy_id, copy_source=excluded.copy_source,
            copy_completed=excluded.copy_completed,
+           encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256,
            blob_type=0, sequence_number=0, append_count=0, sealed=0",
         params![
             account,
@@ -520,10 +543,16 @@ fn save_row(
             metadata,
             bytes,
             tier,
-            if options.tier.is_some() { sqlite_int(entity.modified)? } else { 0 },
+            if options.tier.is_some() {
+                sqlite_int(entity.modified)?
+            } else {
+                0
+            },
             copy_id,
             copy_source,
             sqlite_int(copy_completed)?,
+            encryption.stored_scope(),
+            encryption.stored_cpk(),
         ],
     )
     .map_err(db_error)?;
@@ -541,6 +570,26 @@ fn container(db: &Connection, key: &ContainerKey) -> Result<Entity> {
         "SELECT id,modified,COALESCE(etag, id) FROM containers WHERE account=?1 AND name=?2",
         params![key.account.as_str(), key.name.as_str()],
         entity_row,
+    )
+    .optional()
+    .map_err(db_error)?
+    .ok_or(Error::ContainerMissing)
+}
+
+fn container_encryption(
+    db: &Connection,
+    key: &ContainerKey,
+) -> Result<crate::blob_encryption::ContainerEncryption> {
+    db.query_row(
+        "SELECT default_encryption_scope, deny_encryption_scope_override
+         FROM containers WHERE account=?1 AND name=?2",
+        params![key.account.as_str(), key.name.as_str()],
+        |row| {
+            Ok(crate::blob_encryption::ContainerEncryption::from_stored(
+                row.get(0)?,
+                row.get(1)?,
+            ))
+        },
     )
     .optional()
     .map_err(db_error)?
@@ -685,6 +734,10 @@ fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
             ),
             tags: Tags::new(),
             lifecycle: Default::default(),
+            encryption: crate::blob_encryption::BlobEncryption::from_stored(
+                row.get(25)?,
+                row.get(26)?,
+            ),
         },
         lease,
     })

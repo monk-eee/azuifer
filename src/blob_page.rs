@@ -3,6 +3,7 @@
 
 use crate::{
     auth::header,
+    blob_encryption::EncryptionRequest,
     blob_sas::{Need, Public, ScopePolicy},
     conditions::Guard,
     domain::{AccessTier, BlobKey, BlobWrite, ByteRange, Error, Result},
@@ -365,12 +366,14 @@ pub(crate) struct PageWrite {
     pub(crate) range: Range<u64>,
     pub(crate) sequence: SequenceConditions,
     pub(crate) guard: Guard,
+    pub(crate) encryption: EncryptionRequest,
 }
 
 /// The conditions of an Append Block or Seal.
 pub(crate) struct AppendWrite {
     pub(crate) condition: AppendCondition,
     pub(crate) guard: Guard,
+    pub(crate) encryption: EncryptionRequest,
 }
 
 /// Get Page Ranges: an optional byte window and a page of results. `snapshot`

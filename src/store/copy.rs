@@ -31,6 +31,9 @@ impl Store {
     ) -> Result<SourceBytes> {
         self.run(move |db, mode, now| {
             let (row, source) = snapshots::resolve_source(db, &key, selector, now)?;
+            if row.info.encryption.is_cpk() {
+                return Err(Error::BlobUsesCustomerSpecifiedEncryption);
+            }
             row.lease
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             guard

@@ -6,12 +6,13 @@
 //! it any more, so same-instance copies can share extents.
 
 use super::{
-    BlobRow, ContentSource, Mode, Store, Uploaded, UploadedData, blob, blob_params,
+    BlobRow, ContentSource, Mode, RowWrite, Store, Uploaded, UploadedData, blob, blob_params,
     blobs::{check_overwrite, ensure_parents, guard_write, touch},
-    check_memory_quota, container, db_error, internal, remove_staged, require_blob, row_uint,
-    save_row, snapshots, sqlite_int,
+    check_memory_quota, container_encryption, db_error, internal, remove_staged, require_blob,
+    row_uint, save_row, snapshots, sqlite_int,
 };
 use crate::{
+    blob_encryption::{BlobEncryption, check_existing_write, resolve_create},
     blob_page::{
         BlobKind, Creation, PageError, PageWrite, PropertyChange, check_tier, check_within,
     },
@@ -43,6 +44,7 @@ pub(super) fn block_length(info: &BlobInfo) -> u64 {
 pub(crate) struct PageWritten {
     pub(crate) entity: Entity,
     pub(crate) sequence: u64,
+    pub(crate) encryption: BlobEncryption,
 }
 
 /// A page of Get Page Ranges results; `next` resumes after the last returned range.
@@ -59,6 +61,7 @@ pub(crate) struct PageRanges {
 pub(crate) struct Copied {
     pub(crate) entity: Entity,
     pub(crate) copy_id: String,
+    pub(crate) encryption: BlobEncryption,
 }
 
 type Rows = Vec<(u64, Mapping<Uuid>)>;
@@ -391,11 +394,12 @@ impl Store {
         key: BlobKey,
         options: BlobWrite,
         creation: Creation,
-    ) -> Result<Entity> {
+    ) -> Result<(Entity, BlobEncryption)> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            container(&tx, &key.container)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
+            let encryption = resolve_create(&container_enc, &options.encryption)?;
             let old = blob(&tx, &key, now)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
@@ -415,7 +419,18 @@ impl Store {
             reclaim.add_blob(&tx, &key)?;
             let mut discard = remove_staged(&tx, mode, &key)?;
             let length = ContentLength(creation.length());
-            let entity = save_row(&tx, &key, &options, length, None, None, now)?;
+            let entity = save_row(
+                &tx,
+                &key,
+                RowWrite {
+                    options: &options,
+                    encryption: &encryption,
+                    length,
+                    bytes: None,
+                    computed_md5: None,
+                },
+                now,
+            )?;
             set_kind(&tx, &key, kind)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
@@ -426,7 +441,7 @@ impl Store {
                 super::reclaim(mode, old.info.entity.id);
             }
             self::discard(mode, &discard);
-            Ok(entity)
+            Ok((entity, encryption))
         })
         .await
     }
@@ -440,7 +455,10 @@ impl Store {
     ) -> Result<PageWritten> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
             let old = require_blob(&tx, &key, now)?;
+            let encryption =
+                check_existing_write(&container_enc, &old.info.encryption, &write.encryption)?;
             let sequence = page_blob(&old)?;
             guard_write(&write.guard, Some(&old), false, now)?;
             if old.info.lifecycle.incremental.is_some() {
@@ -494,7 +512,11 @@ impl Store {
             }
             tx.commit().map_err(db_error)?;
             discard(mode, &free);
-            Ok(PageWritten { entity, sequence })
+            Ok(PageWritten {
+                entity,
+                sequence,
+                encryption,
+            })
         })
         .await
     }
@@ -528,6 +550,9 @@ impl Store {
             if src.info.kind.is_block() {
                 return Ok(None);
             }
+            if src.info.encryption.is_cpk() {
+                return Err(Error::BlobUsesCustomerSpecifiedEncryption);
+            }
             src.lease.check(
                 source_guard.lease,
                 LeaseNeed::Optional,
@@ -541,9 +566,10 @@ impl Store {
                     Error::ConditionNotMet => Error::SourceConditionNotMet,
                     other => other,
                 })?;
-            container(&tx, &dest.container)?;
+            let container_enc = container_encryption(&tx, &dest.container)?;
             let old = blob(&tx, &dest, now)?;
             let options = make(&src.info);
+            let encryption = resolve_create(&container_enc, &options.encryption)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
@@ -579,7 +605,18 @@ impl Store {
             let mut reclaim = Reclaim::default();
             reclaim.add_blob(&tx, &dest)?;
             let mut discard = remove_staged(&tx, mode, &dest)?;
-            let entity = save_row(&tx, &dest, &options, src.info.length, None, None, now)?;
+            let entity = save_row(
+                &tx,
+                &dest,
+                RowWrite {
+                    options: &options,
+                    encryption: &encryption,
+                    length: src.info.length,
+                    bytes: None,
+                    computed_md5: None,
+                },
+                now,
+            )?;
             set_kind(&tx, &dest, kind)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &dest, entity, version, Some(created))?;
@@ -592,7 +629,11 @@ impl Store {
             }
             self::discard(mode, &discard);
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
-            Ok(Some(Copied { entity, copy_id }))
+            Ok(Some(Copied {
+                entity,
+                copy_id,
+                encryption,
+            }))
         })
         .await
     }

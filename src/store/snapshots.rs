@@ -87,7 +87,7 @@ struct Retained {
 const HISTORY_BLOB: &str = "content_id, modified, etag, created, length, content_type, \
     content_encoding, content_language, content_disposition, cache_control, md5, metadata, \
     access_tier, access_tier_changed, NULL, 0, 0, 0, copy_id, copy_source, copy_completed, \
-    blob_type, sequence_number, append_count, sealed";
+    blob_type, sequence_number, append_count, sealed, encryption_scope, cpk_sha256";
 
 fn retained(row: &Row<'_>, now: i64) -> rusqlite::Result<Retained> {
     let mut blob = blob_row(row, now)?;
@@ -264,13 +264,13 @@ fn archive(db: &Connection, mode: &Mode, key: &BlobKey, id: Uuid, entry: Archive
              content_type, content_encoding, content_language, content_disposition, cache_control,
              md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, copy_completed,
              bytes, deleted_at, expires_at, blob_type, sequence_number, append_count, sealed,
-             immutable_until, immutability_mode, legal_hold)
+             immutable_until, immutability_mode, legal_hold, encryption_scope, cpk_sha256)
          SELECT account, container, name, ?4, ?5, id, modified, COALESCE(etag, id),
                 CASE WHEN created=0 THEN modified ELSE created END, length,
                 content_type, content_encoding, content_language, content_disposition, cache_control,
                 md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, copy_completed,
                 CASE WHEN ?6 THEN bytes END, ?7, ?8, blob_type, sequence_number, append_count, sealed,
-                ?9, ?10, ?11
+                ?9, ?10, ?11, encryption_scope, cpk_sha256
          FROM blobs WHERE account=?1 AND container=?2 AND name=?3",
         params![
             account,
@@ -582,6 +582,7 @@ pub(crate) struct Selected {
 pub(crate) struct Snapshot {
     pub(crate) entity: Entity,
     pub(crate) time: Ticks,
+    pub(crate) encryption: crate::blob_encryption::BlobEncryption,
 }
 
 impl Store {
@@ -607,11 +608,18 @@ impl Store {
         key: BlobKey,
         metadata: Option<Metadata>,
         guard: Guard,
+        encryption: crate::blob_encryption::EncryptionRequest,
     ) -> Result<Snapshot> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
             let released = purge_expired(&tx, mode, now)?;
+            let container_enc = super::container_encryption(&tx, &key.container)?;
             let row = require_blob(&tx, &key, now)?;
+            let effective = crate::blob_encryption::check_existing_write(
+                &container_enc,
+                &row.info.encryption,
+                &encryption,
+            )?;
             row.lease
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             guard.conditions.check(Some(row.info.entity), false)?;
@@ -646,6 +654,7 @@ impl Store {
             Ok(Snapshot {
                 entity: row.info.entity,
                 time,
+                encryption: effective,
             })
         })
         .await

@@ -205,6 +205,7 @@ pub(in crate::store) fn create_file(
         tags: Tags::new(),
         protection: Default::default(),
         create_only: false,
+        encryption: Default::default(),
     };
     let content = Content {
         length: ContentLength(0),
@@ -225,7 +226,12 @@ pub(in crate::store) fn create_file(
         old.as_ref().map_or(0, |row| pages::block_length(&row.info)),
         0,
     )?;
-    let entity = save_blob(tx, mode, &key, &options, content, now)?;
+    let container_enc = crate::store::container_encryption(tx, &key.container)?;
+    let encryption = crate::blob_encryption::resolve_create(
+        &container_enc,
+        &crate::blob_encryption::EncryptionRequest::None,
+    )?;
+    let entity = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
     let entity = snapshots::finish_write(
         tx,
         &key,

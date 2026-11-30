@@ -650,6 +650,7 @@ impl Input<'_> {
                             range,
                             with_body: true,
                             range_checksum,
+                            customer_key: None,
                         },
                     ),
                     sas(Some("r"), ('o', "r")),

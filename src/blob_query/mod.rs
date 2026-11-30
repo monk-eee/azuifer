@@ -218,6 +218,7 @@ pub(crate) async fn execute(
         range: None,
         with_body: true,
         range_checksum: None,
+        customer_key: None,
     };
     let download = match selector {
         Some(selector) => {

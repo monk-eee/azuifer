@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     auth::header,
+    blob_encryption::{BLOB_WRITE_HEADERS, EncryptionRequest},
     blob_page::{
         AppendCondition, AppendWrite, Creation, MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES,
         PageOperation, PageWrite, RangeQuery, SequenceConditions, page_blob_length, page_range,
@@ -70,6 +71,7 @@ impl Request<'_> {
                 CREATE,
                 TAGS,
                 PROTECTION,
+                BLOB_WRITE_HEADERS,
                 &["x-ms-blob-content-length", "x-ms-blob-sequence-number"],
             ],
             true,
@@ -100,6 +102,7 @@ impl Request<'_> {
                 CREATE,
                 TAGS,
                 PROTECTION,
+                BLOB_WRITE_HEADERS,
             ],
             true,
         )?;
@@ -119,6 +122,7 @@ impl Request<'_> {
             range: page_range(range)?,
             sequence: SequenceConditions::parse(self.headers)?,
             guard: Guard::parse(self.headers)?,
+            encryption: EncryptionRequest::parse(self.headers)?,
         })
     }
 
@@ -130,6 +134,7 @@ impl Request<'_> {
                 LEASE,
                 CHECKSUMS,
                 SEQUENCE_CONDITIONS,
+                BLOB_WRITE_HEADERS,
                 // Live Azure B-50 (WD-059) returns 201 and ignores x-ms-legal-hold on Put Page.
                 &["x-ms-page-write", "x-ms-range", "range", "x-ms-legal-hold"],
             ],
@@ -160,6 +165,7 @@ impl Request<'_> {
                 CONDITIONS,
                 LEASE,
                 SEQUENCE_CONDITIONS,
+                BLOB_WRITE_HEADERS,
                 &[
                     "x-ms-range",
                     "range",
@@ -224,6 +230,7 @@ impl Request<'_> {
         Ok(AppendWrite {
             condition: AppendCondition::parse(self.headers)?,
             guard: Guard::parse(self.headers)?,
+            encryption: EncryptionRequest::parse(self.headers)?,
         })
     }
 
@@ -235,6 +242,7 @@ impl Request<'_> {
                 LEASE,
                 CHECKSUMS,
                 APPEND_CONDITIONS,
+                BLOB_WRITE_HEADERS,
                 // Live Azure B-50 (WD-059) returns 201 and ignores x-ms-legal-hold on Append Block.
                 &["x-ms-legal-hold"],
             ],
@@ -261,6 +269,7 @@ impl Request<'_> {
                 CONDITIONS,
                 LEASE,
                 APPEND_CONDITIONS,
+                BLOB_WRITE_HEADERS,
                 &["x-ms-source-range"],
             ],
             false,
@@ -282,6 +291,13 @@ impl Request<'_> {
             &[CONDITIONS, LEASE, &["x-ms-blob-condition-appendpos"]],
             false,
         )?;
-        Ok(PageOperation::Seal(key, self.append_write()?))
+        Ok(PageOperation::Seal(
+            key,
+            AppendWrite {
+                condition: AppendCondition::parse(self.headers)?,
+                guard: Guard::parse(self.headers)?,
+                encryption: EncryptionRequest::None,
+            },
+        ))
     }
 }

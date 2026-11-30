@@ -86,6 +86,7 @@ mod tests {
         let container = ContainerCreate {
             metadata: Metadata::new(),
             public_access: PublicAccess::Private,
+            encryption: Default::default(),
         };
         store
             .create_container(container_key(), container)

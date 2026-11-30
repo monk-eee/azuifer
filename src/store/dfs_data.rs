@@ -556,6 +556,7 @@ fn publish(
         tags: old.info.tags.clone(),
         protection: Default::default(),
         create_only: false,
+        encryption: Default::default(),
     };
     let entity;
     let mut released: Vec<Uuid> = Vec::new();
@@ -593,10 +594,13 @@ fn publish(
         let saved = save_row(
             tx,
             key,
-            &options,
-            ContentLength(position),
-            assembled.bytes(),
-            None,
+            super::RowWrite {
+                options: &options,
+                encryption: &old.info.encryption,
+                length: ContentLength(position),
+                bytes: assembled.bytes(),
+                computed_md5: None,
+            },
             now,
         )?;
         entity = snapshots::finish_write(

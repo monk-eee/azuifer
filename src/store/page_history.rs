@@ -10,7 +10,7 @@
 use super::{
     Store, blob, blob_params,
     blobs::{check_overwrite, ensure_parents, guard_write},
-    check_memory_quota, container, db_error,
+    check_memory_quota, db_error,
     pages::{
         Copied, PageRanges, RangeSource, Reclaim, discard, load_source_window, page_blob,
         save_window, set_kind,
@@ -242,7 +242,12 @@ impl Store {
             let BlobKind::Page { .. } = src.info.kind else {
                 return Err(Error::Ext(LifecycleError::InvalidSourceBlobType));
             };
-            container(&tx, &dest.container)?;
+            if src.info.encryption.is_cpk() {
+                return Err(Error::BlobUsesCustomerSpecifiedEncryption);
+            }
+            let container_enc = super::container_encryption(&tx, &dest.container)?;
+            let encryption =
+                crate::blob_encryption::resolve_create(&container_enc, &options.encryption)?;
             let old = blob(&tx, &dest, now)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), false, now)?;
@@ -278,7 +283,18 @@ impl Store {
             )?;
             let mut reclaim = Reclaim::default();
             reclaim.add_blob(&tx, &dest)?;
-            let entity = save_row(&tx, &dest, &options, length, None, None, now)?;
+            let entity = save_row(
+                &tx,
+                &dest,
+                super::RowWrite {
+                    options: &options,
+                    encryption: &encryption,
+                    length,
+                    bytes: None,
+                    computed_md5: None,
+                },
+                now,
+            )?;
             set_kind(&tx, &dest, src.info.kind)?;
             let entity = snapshots::finish_write(&tx, &dest, entity, version, None)?;
             save_window(&tx, &dest, &RangeMap::new(length.0), &rows)?;
@@ -299,7 +315,11 @@ impl Store {
             }
             discard(mode, &free);
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
-            Ok(Copied { entity, copy_id })
+            Ok(Copied {
+                entity,
+                copy_id,
+                encryption,
+            })
         })
         .await
     }

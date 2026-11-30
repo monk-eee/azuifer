@@ -373,6 +373,21 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "CorsPreflightFailure",
             "CORS is not enabled or no matching rule was found for this request.",
         ),
+        Error::EncryptionPolicyForbidden => (
+            S::FORBIDDEN,
+            "RequestForbiddenByContainerEncryptionPolicy",
+            "The encryption scope specified is not allowed by the container's encryption policy.",
+        ),
+        Error::BlobUsesCustomerSpecifiedEncryption => (
+            S::CONFLICT,
+            "BlobUsesCustomerSpecifiedEncryption",
+            "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        ),
+        Error::BlobDoesNotUseCustomerSpecifiedEncryption => (
+            S::CONFLICT,
+            "BlobDoesNotUseCustomerSpecifiedEncryption",
+            "The blob is not encrypted with customer specified encryption, but one was provided in the request.",
+        ),
         Error::Page(error) => error.describe(),
         Error::Ext(error) => error.describe(),
     }
@@ -509,6 +524,9 @@ pub(crate) fn request_error_response(
             | Error::LeaseMismatchContainerLease
             | Error::LeaseBreakingNoAcquire
             | Error::SnapshotsPresent
+            | Error::EncryptionPolicyForbidden
+            | Error::BlobUsesCustomerSpecifiedEncryption
+            | Error::BlobDoesNotUseCustomerSpecifiedEncryption
             | Error::Ext(
                 LifecycleError::OperationNotAllowedOnIncrementalCopyBlob
                     | LifecycleError::ExpiryNotSupportedForDirectory,

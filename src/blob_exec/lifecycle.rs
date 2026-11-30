@@ -127,8 +127,11 @@ pub(super) fn list_containers(
         if let Some(access) = info.public_access.name() {
             xml.element("PublicAccess", access);
         }
-        xml.element("DefaultEncryptionScope", "$account-encryption-key");
-        xml.element("DenyEncryptionScopeOverride", "false");
+        xml.element("DefaultEncryptionScope", info.encryption.display_scope());
+        xml.element(
+            "DenyEncryptionScopeOverride",
+            info.encryption.deny_override_str(),
+        );
         xml.element("HasImmutabilityPolicy", "false");
         xml.element("HasLegalHold", "false");
         if let Some(deleted) = &deleted {

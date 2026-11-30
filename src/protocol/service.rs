@@ -98,27 +98,39 @@ impl Request<'_> {
             return Ok(Operation::Lifecycle(operation));
         }
         Ok(match (restype, comp) {
-            (Some("container"), None) => {
-                self.check(
-                    &["restype"],
-                    &[&["x-ms-blob-public-access"], LEASE, DATE_CONDITIONS],
-                    true,
-                )?;
-                match *self.method {
-                    Method::PUT => Operation::CreateContainer(
+            (Some("container"), None) => match *self.method {
+                Method::PUT => {
+                    self.check(
+                        &["restype"],
+                        &[
+                            &["x-ms-blob-public-access"],
+                            crate::blob_encryption::CONTAINER_HEADERS,
+                            LEASE,
+                            DATE_CONDITIONS,
+                        ],
+                        true,
+                    )?;
+                    Operation::CreateContainer(
                         key,
                         ContainerCreate {
                             metadata: metadata(self.headers)?,
                             public_access: public_access(self.headers)?,
+                            encryption: crate::blob_encryption::ContainerEncryption::parse(
+                                self.headers,
+                            )?,
                         },
-                    ),
-                    Method::GET | Method::HEAD => {
-                        Operation::ContainerProperties(key, lease()?, ContainerView::Properties)
-                    }
-                    Method::DELETE => Operation::DeleteContainer(key, Guard::parse(self.headers)?),
-                    _ => return Err(Error::Unsupported),
+                    )
                 }
-            }
+                Method::GET | Method::HEAD => {
+                    self.check(&["restype"], &[LEASE, DATE_CONDITIONS], false)?;
+                    Operation::ContainerProperties(key, lease()?, ContainerView::Properties)
+                }
+                Method::DELETE => {
+                    self.check(&["restype"], &[LEASE, DATE_CONDITIONS], false)?;
+                    Operation::DeleteContainer(key, Guard::parse(self.headers)?)
+                }
+                _ => return Err(Error::Unsupported),
+            },
             (Some("container"), Some("metadata")) if reading => {
                 self.check(&["restype", "comp"], &[LEASE], false)?;
                 Operation::ContainerProperties(key, lease()?, ContainerView::Metadata)
