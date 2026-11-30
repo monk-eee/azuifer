@@ -1,5 +1,10 @@
+import contextlib
 import hashlib
+import io
 import json
+import re
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -158,6 +163,86 @@ class ReleaseTests(unittest.TestCase):
             lines = checksums.read_text(encoding="ascii").splitlines()
             self.assertEqual(len(lines), len(release.TARGETS) + 1)
             self.assertIn(f"{hashlib.sha256(sbom.read_bytes()).hexdigest()}  {sbom.name}", lines)
+
+    def test_archives_are_byte_for_byte_reproducible(self):
+        value = release.version()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            binary = root / "azuifer-bin"
+            binary.write_bytes(b"reproducible-binary")
+            for target in ("x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"):
+                first = release.make_archive(binary, target, value, root / "a")
+                second = release.make_archive(binary, target, value, root / "b")
+                self.assertEqual(
+                    hashlib.sha256(first.read_bytes()).hexdigest(),
+                    hashlib.sha256(second.read_bytes()).hexdigest(),
+                    f"archive for {target} was not deterministic",
+                )
+
+    def test_archive_cli_verifies_the_binary_version(self):
+        value = release.version()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            binary = root / "fake-azuifer"
+            binary.write_bytes(b"fake")
+            script = release.ROOT / "packaging" / "release.py"
+
+            with (
+                patch.object(subprocess, "check_output", return_value=f"azuifer {value}\n"),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(script),
+                        "archive",
+                        "--target",
+                        "x86_64-unknown-linux-musl",
+                        "--binary",
+                        str(binary),
+                        "--output",
+                        str(root / "out-ok"),
+                    ],
+                ),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                release.main()
+            self.assertIn(release.archive_name(value, "x86_64-unknown-linux-musl"), stdout.getvalue())
+            self.assertTrue((root / "out-ok" / release.archive_name(value, "x86_64-unknown-linux-musl")).is_file())
+
+            with (
+                patch.object(subprocess, "check_output", return_value="azuifer 9.9.9\n"),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        str(script),
+                        "archive",
+                        "--target",
+                        "x86_64-unknown-linux-musl",
+                        "--binary",
+                        str(binary),
+                        "--output",
+                        str(root / "out-bad"),
+                    ],
+                ),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit) as exited,
+            ):
+                release.main()
+            self.assertEqual(exited.exception.code, 1)
+            self.assertIn(f"azuifer {value}", stderr.getvalue())
+            self.assertFalse((root / "out-bad").exists())
+
+    def test_release_workflow_targets_and_non_linux_build_steps_stay_aligned(self):
+        workflow = (release.ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        targets = tuple(re.findall(r"^\s*target:\s*(\S+)\s*$", workflow, re.M))
+        self.assertEqual(targets, release.TARGETS)
+        # Keep cargo test and cargo build in separate steps so Windows PowerShell cannot
+        # swallow a failing cargo test exit code and still package a release archive.
+        self.assertNotRegex(
+            workflow,
+            r"cargo test[^\n]*\n\s+cargo build",
+        )
 
 
 if __name__ == "__main__":

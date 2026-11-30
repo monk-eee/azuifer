@@ -488,8 +488,13 @@ mod tests {
 
     #[test]
     fn a_contended_lock_records_at_least_the_time_it_was_held_against_it() {
-        // Counters of its own, so no other test's locking is mixed in, and no sleep: the
-        // holder releases only after the waiter reports it found the lock taken.
+        // Counters of its own, so no other test's locking is mixed in: the holder waits
+        // until the waiter reports contention, holds briefly so the measured span is
+        // non-zero on coarse clocks, and samples `held_for` BEFORE releasing the lock.
+        // That yields a strict happens-before chain:
+        //   waiter.started <= holder.since < holder.before_drop <= waiter.after_lock
+        // so `wait_nanos >= held_for` holds regardless of scheduling delays or llvm-cov
+        // instrumentation overhead.
         let counters = Lock::default();
         let mutex = Mutex::new(0);
         let (blocked, is_blocked) = std::sync::mpsc::channel();
@@ -501,17 +506,22 @@ mod tests {
             });
             is_blocked.recv().unwrap();
             let since = Instant::now();
-            drop(held);
+            std::thread::sleep(std::time::Duration::from_millis(5));
             let held_for = since.elapsed();
+            drop(held);
             waiter.join().unwrap();
             held_for
         });
 
         assert_eq!(counters.acquired.load(Relaxed), 1);
         assert_eq!(counters.contended.load(Relaxed), 1);
-        // The wait began before the waiter reported and ends only after the release, so it
-        // covers the span measured here whatever the clock granularity.
-        assert!(u128::from(counters.wait_nanos.load(Relaxed)) >= held_for.as_nanos());
+        assert!(held_for > std::time::Duration::ZERO);
+        let waited = u128::from(counters.wait_nanos.load(Relaxed));
+        assert!(
+            waited >= held_for.as_nanos(),
+            "recorded lock wait {waited}ns was shorter than held span {}ns",
+            held_for.as_nanos()
+        );
     }
 
     #[test]

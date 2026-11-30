@@ -1,14 +1,32 @@
 //! State across graceful restarts, crashes and damaged content, and downloads in flight.
 
 use super::harness::*;
-use reqwest::Url;
+use reqwest::{Url, blocking::Client};
 use std::{
     fs,
     io::{Read as _, Write as _},
     net::TcpStream,
+    path::Path,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// Waits for background `Pins::drop` reclamation (`spawn_blocking`) to finish unlinking
+/// doomed extents on disk without racing the HTTP response completion.
+fn wait_for_no_extents(location: &Path, timeout: Duration, context: &str) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = extents(location);
+        if remaining.is_empty() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{context}; remaining extents: {remaining:?}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
 
 fn in_flight_upload(server: &Server, path: &str) -> TcpStream {
     let url = Url::parse(&format!("{}{path}", server.blob)).unwrap();
@@ -409,10 +427,10 @@ fn deleting_everything_reclaims_every_extent_even_after_a_crash() {
         server.blob("DELETE", "/testaccount/race?restype=container", &[], b""),
         202,
     );
-    assert_eq!(
-        extents(&location),
-        Vec::<String>::new(),
-        "deleting the container left content behind"
+    wait_for_no_extents(
+        &location,
+        Duration::from_secs(10),
+        "deleting the container left content behind",
     );
 }
 
@@ -507,7 +525,11 @@ fn missing_or_damaged_content_answers_cleanly_and_does_not_stop_the_server() {
         server.blob("DELETE", "/testaccount/dur?restype=container", &[], b""),
         202,
     );
-    assert_eq!(extents(&location), Vec::<String>::new());
+    wait_for_no_extents(
+        &location,
+        Duration::from_secs(10),
+        "deleting the durability container left content behind",
+    );
 }
 
 /// A page blob of `ranges` 4 MiB ranges, each written on its own so that each is an extent.
@@ -546,10 +568,20 @@ fn a_download_in_flight_survives_the_blob_being_overwritten_and_deleted() {
     let ranges = 16;
     fragmented_page_blob(&server, path, ranges, b'A');
 
+    // Use a dedicated client with a generous total-request timeout for the paused 64 MiB
+    // stream so slow CI runners cannot time out the download while the 16 x 4 MiB
+    // overwrites run on `server.client`.
+    let stream_client = Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(300))
+        .build()
+        .unwrap();
+
     // Start the download, take the first bytes, and leave the rest unread.
     let url = Url::parse(&format!("{}{path}", server.blob)).unwrap();
     let headers = signed("GET", &url, &[], None, server.now());
-    let mut request = server.client.get(url);
+    let mut request = stream_client.get(url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
@@ -580,6 +612,13 @@ fn a_download_in_flight_survives_the_blob_being_overwritten_and_deleted() {
         );
     }
     must(server.blob("DELETE", path, &[], b""), 202);
+    // Confirm the download is genuinely still in-flight: all overwritten `'z'` extents
+    // were unlinked on delete while the 16 original extents stay pinned for this reader.
+    assert_eq!(
+        extents(&location).len(),
+        ranges,
+        "the in-flight download should keep every original extent pinned until it finishes"
+    );
 
     let mut rest = Vec::new();
     response
@@ -599,9 +638,9 @@ fn a_download_in_flight_survives_the_blob_being_overwritten_and_deleted() {
         server.blob("DELETE", "/testaccount/dur?restype=container", &[], b""),
         202,
     );
-    assert_eq!(
-        extents(&location),
-        Vec::<String>::new(),
-        "an extent outlived its last reader"
+    wait_for_no_extents(
+        &location,
+        Duration::from_secs(10),
+        "an extent outlived its last reader",
     );
 }
