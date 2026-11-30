@@ -43,7 +43,7 @@ const RANGE_END: usize = 8;
 const SAS_CASSETTE: &[u8] = include_bytes!("cassettes/blob-user-delegation-sas-read-only.json");
 const SAS_RESPONSE_FIELDS: [&str; 5] = ["rscc", "rscd", "rsce", "rscl", "rsct"];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum Service {
     Blob,
     File,
@@ -346,18 +346,21 @@ fn with_local_service<T>(
     service: Service,
     observe: impl FnOnce(&Client, &Url, &str) -> Result<T>,
 ) -> Result<T> {
+    let is_file = service == Service::File;
     let service = service.name();
-    let server = Server::start(
-        &[
-            "--in-memory",
-            "--services",
-            service,
-            "--tls-generate",
-            "--oauth",
-            "basic",
-        ],
-        &[],
-    );
+    let mut args = vec![
+        "--in-memory",
+        "--services",
+        service,
+        "--tls-generate",
+        "--oauth",
+        "basic",
+    ];
+    // Files setup creates shares with a bearer token, which Azure allows from 2024-11-04.
+    if is_file {
+        args.push("--skip-api-version-check");
+    }
+    let server = Server::start(&args, &[]);
     let trusting = client(Some(&server.generated_certificate()));
     let endpoint = Url::parse(&format!("{}/{ACCOUNT}/", server.url(service)))?;
     observe(&trusting, &endpoint, &basic_token())

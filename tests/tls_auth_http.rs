@@ -209,7 +209,11 @@ fn list_requests(server: &Server) -> Vec<ListRequest> {
         (
             "file",
             format!("{}?comp=list", account("file")),
-            vec![("x-ms-file-request-intent", "backup")],
+            // List Shares is share management, which a bearer token may call from 2024-11-04.
+            vec![
+                ("x-ms-file-request-intent", "backup"),
+                ("x-ms-version", "2024-11-04"),
+            ],
         ),
         (
             "dfs",
@@ -225,7 +229,10 @@ fn send_list(
     headers: &[(&str, &str)],
     token: Option<&str>,
 ) -> Response {
-    let mut request = client.get(url).header("x-ms-version", VERSION);
+    let mut request = client.get(url);
+    if !headers.iter().any(|(name, _)| *name == "x-ms-version") {
+        request = request.header("x-ms-version", VERSION);
+    }
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -516,7 +523,13 @@ fn invalid_tls_and_oauth_configuration_is_refused() {
 #[test]
 fn bearer_is_rejected_with_the_azure_error_unless_oauth_is_enabled() {
     let server = Server::start(
-        &["--in-memory", "--tls-generate", "--hns-accounts", ACCOUNT],
+        &[
+            "--in-memory",
+            "--tls-generate",
+            "--hns-accounts",
+            ACCOUNT,
+            "--skip-api-version-check",
+        ],
         &[],
     );
     let trusting = client(Some(&server.generated_certificate()));
@@ -548,6 +561,7 @@ fn reduced_validation_accepts_unsigned_tokens_on_every_service() {
             "basic",
             "--hns-accounts",
             ACCOUNT,
+            "--skip-api-version-check",
         ],
         &[],
     );
@@ -624,7 +638,7 @@ fn reduced_validation_accepts_unsigned_tokens_on_every_service() {
             "{}/{ACCOUNT}/docs?restype=share",
             server.url("file")
         ))
-        .header("x-ms-version", VERSION)
+        .header("x-ms-version", "2024-11-04")
         .header("x-ms-file-request-intent", "backup")
         .header("authorization", format!("Bearer {token}"))
         .send()
@@ -644,7 +658,16 @@ fn reduced_validation_accepts_unsigned_tokens_on_every_service() {
 
 #[test]
 fn reduced_validation_rejects_malformed_expired_and_foreign_tokens() {
-    let server = Server::start(&["--in-memory", "--tls-generate", "--oauth", "basic"], &[]);
+    let server = Server::start(
+        &[
+            "--in-memory",
+            "--tls-generate",
+            "--oauth",
+            "basic",
+            "--skip-api-version-check",
+        ],
+        &[],
+    );
     let trusting = client(Some(&server.generated_certificate()));
     let bad = [
         ("garbage", "not-a-jwt".to_owned()),
@@ -708,6 +731,7 @@ fn jwks_server(directory: &Path, extra: &[&str]) -> Server {
         "--oauth-issuer",
         "https://issuer.example/,https://other-issuer.example",
     ];
+    args.push("--skip-api-version-check");
     args.extend_from_slice(extra);
     Server::start(&args, &[])
 }

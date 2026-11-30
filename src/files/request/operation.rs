@@ -173,6 +173,30 @@ impl Operation {
         Self::GetSymbolicLink,
     ];
 
+    /// The File service and share operations Azure keeps for the Storage Resource Provider when
+    /// the caller holds a bearer token, before 2024-11-04 (live, F-36). Create and Get Permission
+    /// and every directory and file operation are data-plane.
+    pub(crate) fn is_share_management(self) -> bool {
+        matches!(
+            self,
+            Self::ListShares
+                | Self::GetFileServiceProperties
+                | Self::SetFileServiceProperties
+                | Self::CreateShare
+                | Self::GetShareProperties
+                | Self::SetShareProperties
+                | Self::GetShareMetadata
+                | Self::SetShareMetadata
+                | Self::DeleteShare
+                | Self::GetShareAcl
+                | Self::SetShareAcl
+                | Self::GetShareStats
+                | Self::LeaseShare
+                | Self::SnapshotShare
+                | Self::RestoreShare
+        )
+    }
+
     /// The operation name in the Microsoft REST reference.
     pub(crate) fn name(self) -> &'static str {
         match self {

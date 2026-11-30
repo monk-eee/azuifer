@@ -145,9 +145,10 @@ def sdk_flows(server):
     sparse.upload_range(b"hello", offset=512, length=5)
     sparse.upload_range(b"world", offset=2048, length=5)
     ranges = sparse.get_ranges()
-    check("list ranges", [(r["start"], r["end"]) for r in ranges] == [(512, 516), (2048, 2052)], ranges)
+    # Azure allocates in 512-byte sectors, so each 5-byte write lists as its whole sector.
+    check("list ranges", [(r["start"], r["end"]) for r in ranges] == [(512, 1023), (2048, 2559)], ranges)
     sparse.clear_range(offset=512, length=512)
-    check("clear range", [(r["start"], r["end"]) for r in sparse.get_ranges()] == [(2048, 2052)])
+    check("clear range", [(r["start"], r["end"]) for r in sparse.get_ranges()] == [(2048, 2559)])
     content = sparse.download_file(offset=0, length=2060).readall()
     check("holes read as zeros", content[:600] == b"\0" * 600 and content[2048:2052] == b"worl")
     sparse.resize_file(2050)

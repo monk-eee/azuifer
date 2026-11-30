@@ -4,7 +4,7 @@ use super::{Context, local_source, with_etag};
 use crate::{
     checksum::{Checksum, Checksums as Digests},
     files::{
-        auth::{Signed, verify_sas},
+        auth::{Signed, verify_bearer, verify_sas},
         error::{Error, Result},
         model::{Metadata, NodeInfo, TimeSpec},
         name::ShareName,
@@ -203,6 +203,49 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) ->
         .map_err(refused)
 }
 
+/// A Put Range From URL made with a bearer token reads a source without a SAS only with a token
+/// of its own in `x-ms-copy-source-authorization`: Azure refuses it with `401
+/// CannotVerifyCopySource` otherwise, where Copy File reads a same-account source with the
+/// request's token (live, F-10).
+fn verify_source_token(ctx: &Context<'_>, source: &Target) -> Result<()> {
+    let bearer_request = ctx
+        .headers
+        .get("authorization")?
+        .is_some_and(|value| value.len() > 7 && value[..7].eq_ignore_ascii_case("bearer "));
+    if !bearer_request {
+        return Ok(());
+    }
+    let token = ctx
+        .headers
+        .get("x-ms-copy-source-authorization")?
+        .and_then(|value| {
+            let (scheme, token) = value.split_once(' ')?;
+            scheme
+                .eq_ignore_ascii_case("bearer")
+                .then_some(token.trim())
+        })
+        .filter(|token| !token.is_empty())
+        .ok_or(Error::CopySourceTokenRefused)?;
+    let signed = Signed {
+        account: &source.account,
+        keys: ctx
+            .app
+            .config
+            .accounts
+            .get(&source.account)
+            .ok_or(Error::CopySourceTokenRefused)?,
+        method: &Method::GET,
+        raw_path: "",
+        query: &Query::default(),
+        headers: ctx.headers.0,
+        now: ctx.app.clock.now(),
+        share: source.share.as_ref().map(ShareName::as_str),
+        path: &source.decoded,
+        client_ip: ctx.client_ip,
+    };
+    verify_bearer(&ctx.app.config.oauth, token, &signed).map_err(|_| Error::CopySourceTokenRefused)
+}
+
 /// Resolves the source of Copy File or Put Range From URL and checks the caller may read
 /// it. A source in the destination's account is read with the request's own credentials
 /// unless its URL carries a SAS. A source in another account configured on this instance
@@ -211,7 +254,11 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) ->
 /// destination's account and share (`SnapshotAcrossSharesNotSupported`) and must match
 /// whether the destination request uses signed access
 /// (`FileSnapshotSourceSignedAccessNotSupported`, ADR-0046).
-async fn authorized_source(ctx: &Context<'_>, url: &str) -> Result<(Target, ShareRef)> {
+async fn authorized_source(
+    ctx: &Context<'_>,
+    url: &str,
+    needs_source_token: bool,
+) -> Result<(Target, ShareRef)> {
     let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?;
     let (source, query) = local_source(ctx, url, keep)?;
     let source_has_sas = query.get("sig").is_some();
@@ -220,6 +267,9 @@ async fn authorized_source(ctx: &Context<'_>, url: &str) -> Result<(Target, Shar
         return Err(Error::CopySourceNotAuthorized);
     }
     verify_source_sas(ctx, &source, &query).await?;
+    if needs_source_token && !source_has_sas {
+        verify_source_token(ctx, &source)?;
+    }
     let snapshot = query.snapshot("sharesnapshot")?;
     if snapshot.is_some() {
         let same_share = !foreign && source.share == ctx.target.share;
@@ -260,7 +310,8 @@ pub(super) async fn put_range_from_url(ctx: &Context<'_>) -> Result<Response> {
         .crc64("x-ms-source-content-crc64")?
         .map(Checksum::Crc64);
     let conditions = SourceConditions::parse(ctx)?;
-    let (source, from) = authorized_source(ctx, ctx.headers.required("x-ms-copy-source")?).await?;
+    let (source, from) =
+        authorized_source(ctx, ctx.headers.required("x-ms-copy-source")?, true).await?;
     let read = ctx
         .app
         .store
@@ -349,7 +400,7 @@ pub(super) async fn list_ranges(ctx: &Context<'_>) -> Result<Response> {
 
 pub(super) async fn copy_file(ctx: &Context<'_>) -> Result<Response> {
     let url = ctx.headers.required("x-ms-copy-source")?;
-    let (source, from) = authorized_source(ctx, url).await?;
+    let (source, from) = authorized_source(ctx, url, false).await?;
     let copy_mode_override = match ctx.headers.get("x-ms-file-copy-mode")? {
         None | Some("source") => false,
         Some("override") => true,

@@ -1,5 +1,5 @@
 //! The FileREST journeys behind recording-plan rows F-07 (permissions), F-08 (leases),
-//! F-10 (copies) and F-34 (trailing dots).
+//! F-10 (copies), F-34 (trailing dots), F-37 (versions) and F-39 (range allocation).
 
 use super::{
     Expect, Show,
@@ -377,6 +377,123 @@ impl Probe<'_> {
             "Get File Properties of the copy with the dot allowed",
             kept(Call::new(HEAD, "/d2.")),
             NOTHING,
+        )?;
+        Ok(())
+    }
+}
+
+const LISTED: Show<'static> = Show {
+    present: &["etag", "last-modified"],
+    exact: &["x-ms-content-length", "content-type"],
+    body: Expect::Leaves,
+};
+const RANGE_WRITE: Show<'static> = Show {
+    present: &[
+        "etag",
+        "last-modified",
+        "content-md5",
+        "x-ms-file-last-write-time",
+    ],
+    exact: &["content-length", "x-ms-request-server-encrypted"],
+    body: Expect::Empty,
+};
+
+impl Probe<'_> {
+    /// Row F-39: Azure Files allocates in 512-byte sectors, which List Ranges reports whole,
+    /// joined where they touch and cut at the window, and a clear frees only sectors it covers.
+    pub(super) fn range_allocation(&mut self) -> Result<()> {
+        let write = |path: &str, from: u64, mode: &str| {
+            Call::new(PUT, path)
+                .header("x-ms-write", mode)
+                .header("x-ms-range", &format!("bytes={from}-{}", from + 7))
+        };
+        self.step(
+            "Create File of a mebibyte",
+            Call::new(PUT, "/sectors")
+                .header("x-ms-type", "file")
+                .header("x-ms-content-length", "1048576"),
+            CREATED,
+        )?;
+        for (name, from) in [
+            ("Put Range of 8 bytes at 0", 0),
+            ("Put Range of 8 bytes at 512", 512),
+            ("Put Range of 8 bytes at 10000", 10_000),
+        ] {
+            self.step(
+                name,
+                write("/sectors?comp=range", from, "update").body(BYTES),
+                RANGE_WRITE,
+            )?;
+        }
+        self.step(
+            "List Ranges reports whole sectors and joins touching ones",
+            Call::new(GET, "/sectors?comp=rangelist"),
+            LISTED,
+        )?;
+        self.step(
+            "List Ranges in a window",
+            Call::new(GET, "/sectors?comp=rangelist").header("x-ms-range", "bytes=100-10000"),
+            LISTED,
+        )?;
+        self.step(
+            "Clear Range over part of two sectors and all of two more",
+            Call::new(PUT, "/sectors?comp=range")
+                .header("x-ms-write", "clear")
+                .header("x-ms-range", "bytes=100-1999"),
+            WRITTEN,
+        )?;
+        self.step(
+            "List Ranges after the partial clear",
+            Call::new(GET, "/sectors?comp=rangelist"),
+            LISTED,
+        )?;
+        self.step(
+            "Clear Range of exactly the bytes written",
+            Call::new(PUT, "/sectors?comp=range")
+                .header("x-ms-write", "clear")
+                .header("x-ms-range", "bytes=0-7"),
+            WRITTEN,
+        )?;
+        self.step(
+            "List Ranges after clearing exactly the bytes written",
+            Call::new(GET, "/sectors?comp=rangelist"),
+            LISTED,
+        )?;
+        Ok(())
+    }
+
+    /// Row F-37: a bearer token manages shares and the service from 2024-11-04, and not before.
+    pub(super) fn management_versions(&mut self) -> Result<()> {
+        let opaque = Show {
+            body: Expect::Opaque,
+            ..Show::default()
+        };
+        for version in ["2024-08-04", "2024-11-04"] {
+            self.step(
+                &format!("List Shares at {version}"),
+                Call::new(GET, "?comp=list").account().version(version),
+                opaque,
+            )?;
+        }
+        let share = |intent| {
+            Call::new(GET, "?restype=share")
+                .version("2024-11-04")
+                .intent(intent)
+        };
+        self.step(
+            "Get Share Properties at 2024-11-04 without the intent",
+            share(None),
+            opaque,
+        )?;
+        self.step(
+            "Get Share Properties at 2024-11-04 with the intent",
+            share(Some("backup")),
+            opaque,
+        )?;
+        self.step(
+            "Get Share Properties at 2024-11-04 with intent bogus",
+            share(Some("bogus")),
+            opaque,
         )?;
         Ok(())
     }

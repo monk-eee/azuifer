@@ -178,6 +178,11 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
                     return Err(Error::AuthenticationFailed);
                 }
                 auth::verify_bearer(&app.config.oauth, token, &signed)?;
+                if operation.is_share_management()
+                    && !feature_enabled(Feature::BearerShareManagement, &version)
+                {
+                    return Err(Error::OAuthManagementRestricted);
+                }
                 auth::Overrides::default()
             }
             header => {
@@ -189,7 +194,11 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     }
     .instrument(telemetry::authenticate_span())
     .await?;
-    headers.check_request_intent(&version, bearer)?;
+    // A token on share or service management takes no intent: Azure answers 200 without it and
+    // with a bogus one (live, F-37). Shared Key and SAS were not recorded, so they keep the check.
+    if !(bearer && operation.is_share_management()) {
+        headers.check_request_intent(&version, bearer)?;
+    }
     let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
     operation.check(&query, &parts.headers, is_sas, &relax)?;
     let context = ops::Context {

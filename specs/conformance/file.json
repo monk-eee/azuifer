@@ -517,10 +517,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 11,
-    "target_exchanges": 401,
-    "recorded_exchanges": 86,
-    "matched_exchanges": 38,
+    "cassettes": 13,
+    "target_exchanges": 412,
+    "recorded_exchanges": 101,
+    "matched_exchanges": 91,
     "matched_operation_auth": {
       "Create Directory": {
         "Bearer": "F-04"
@@ -543,6 +543,24 @@
       "Delete Directory": {
         "Bearer": "F-04"
       },
+      "Create File": {
+        "Bearer": "F-05"
+      },
+      "Put Range": {
+        "Bearer": "F-05"
+      },
+      "Get File": {
+        "Bearer": "F-05"
+      },
+      "List Ranges": {
+        "Bearer": "F-05"
+      },
+      "Set File Properties": {
+        "Bearer": "F-05"
+      },
+      "Get File Properties": {
+        "Bearer": "F-05"
+      },
       "Set File Metadata": {
         "Bearer": "F-06"
       },
@@ -555,11 +573,41 @@
       "Delete File": {
         "Bearer": "F-06"
       },
+      "Create Permission": {
+        "Bearer": "F-07"
+      },
+      "Get Permission": {
+        "Bearer": "F-07"
+      },
+      "Get Share Stats": {
+        "Bearer": "F-07"
+      },
+      "Lease File": {
+        "Bearer": "F-08"
+      },
+      "Lease Share": {
+        "Bearer": "F-08"
+      },
       "List Directories and Files": {
         "Bearer": "F-09"
+      },
+      "Copy File": {
+        "Bearer": "F-10"
+      },
+      "Put Range From URL": {
+        "Bearer": "F-10"
+      },
+      "Abort Copy File": {
+        "Bearer": "F-10"
+      },
+      "Snapshot Share": {
+        "Bearer": "F-11"
+      },
+      "Restore Share": {
+        "Bearer": "F-11"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 9
+    "wire_discrepancies": 11
   }
 }

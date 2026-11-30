@@ -163,6 +163,7 @@ fn all_services_export_correlated_request_phases_and_copy_spans() {
             "basic",
             "--hns-accounts",
             ACCOUNT,
+            "--skip-api-version-check",
         ],
         &[("AZUIFER_ACCOUNT_KEY", &key)],
     );
@@ -172,13 +173,15 @@ fn all_services_export_correlated_request_phases_and_copy_spans() {
     let send = |method, service, path| {
         let request = client
             .request(method, url(service, path))
-            .header("x-ms-version", VERSION)
             .bearer_auth(&bearer);
-        // A bearer request to Azure Files names its intent.
+        // A bearer request to Azure Files names its intent, and manages shares only from
+        // 2024-11-04.
         if service == "file" {
-            request.header("x-ms-file-request-intent", "backup")
-        } else {
             request
+                .header("x-ms-version", "2024-11-04")
+                .header("x-ms-file-request-intent", "backup")
+        } else {
+            request.header("x-ms-version", VERSION)
         }
     };
     let account_path = format!("/{ACCOUNT}");

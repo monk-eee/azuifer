@@ -31,15 +31,15 @@ Recording-plan rows F-33 and F-36, with fixtures `files-request-intent.json` and
 
 - **Trailing dots work as this ADR decided.** On a Bearer Copy File, a destination named `d1.` with only `x-ms-allow-trailing-dot: true` does not find the source `dotted.` (`404 ResourceNotFound`), and a destination `d2.` with only `x-ms-source-allow-trailing-dot: true` finds it and creates `d2` without the dot. A name with a trailing dot is found only with the header. Row F-34 (Shared Key, Rename and Put Range From URL, NFS) stays pending; F-38 is the Bearer subset.
 - **A copy whose source is missing is `404 ResourceNotFound`**, not `CannotVerifyCopySource`. Azuifer now answers the same for a source on the same instance.
-- **A Bearer Put Range From URL needs `x-ms-copy-source-authorization: Bearer <token>`**: without it Azure answers `401 CannotVerifyCopySource`. Azuifer accepts the header (it answered `501 NotImplemented` before) but does not require it; that step is a recorded gap.
+- **A Bearer Put Range From URL needs `x-ms-copy-source-authorization: Bearer <token>`**: without it Azure answers `401 CannotVerifyCopySource`. Azuifer now accepts the header (it answered `501 NotImplemented` before) and requires it when the source has no SAS ([ADR-0059](0059-filerest-bearer-srp-boundary.md)).
 - **File lease errors** are `412 LeaseIdMissing` (a write or delete without the lease ID) and `409 LeaseIdMismatchWithLeaseOperation` (a release with the wrong ID). Azuifer used `LeaseIdMissingWithFileOperation` and `LeaseIdMismatchWithFileLeaseOperation`, names that no live response used. The share-lease and mismatch-on-write codes were not recorded and are unchanged.
 - **Both `x-ms-file-permission` and `x-ms-file-permission-key`** is `400 BothPermissionAndPermissionKeyHeaderPresent`, not `InvalidHeaderValue`.
-- **Lease Share and Get Share Stats** with Bearer are `409 FileOAuthManagementApiRestrictedToSrp` at the baseline, like the other management calls. Azuifer serves them (recorded gaps).
+- **Lease Share and Get Share Stats** with Bearer are `409 FileOAuthManagementApiRestrictedToSrp` at the baseline, like the other management calls. Azuifer now refuses them too ([ADR-0059](0059-filerest-bearer-srp-boundary.md)).
 
 ## Decision and scope
 
 - **Intent value.** At 2022-11-02 and later any non-empty value other than `backup` (ASCII case-insensitive) is `400 InvalidHeaderValue`, whatever the credential. Learn does not say whether Azure checks the value for Shared Key and SAS, so that stays unverified (row F-35).
-- **Intent requirement.** At 2022-11-02 and later a Bearer request without the header, or with an empty one, is `400 MissingRequiredHeader`, for every FileREST operation. Authentication runs first, so an invalid token is still 401.
+- **Intent requirement.** At 2022-11-02 and later a Bearer request without the header, or with an empty one, is `400 MissingRequiredHeader`, for every FileREST data operation. Service and share management is exempt (ADR-0059). Authentication runs first, so an invalid token is still 401.
 - **Both intent errors** name `x-ms-file-request-intent` in `HeaderName`, and the invalid one echoes `HeaderValue`, as Azure does.
 - **Before 2022-11-02** a Bearer request is `403 AuthenticationFailed`.
 - **Where.** `Headers::check_request_intent` runs once in the Files front door, after authentication and before the per-operation header check. The threshold is the feature `request_intent` in `specs/versions.json` ([ADR-0045](0045-data-driven-api-version-policy.md)), 2022-11-02, and it also starts OAuth.
@@ -48,9 +48,9 @@ Recording-plan rows F-33 and F-36, with fixtures `files-request-intent.json` and
 - **Trailing dots.** `local_source` takes the flag as an argument. Copy File, Put Range From URL, Rename File and Rename Directory pass `x-ms-source-allow-trailing-dot`; the Create Hard Link target passes `x-ms-allow-trailing-dot`, as its path form already did. The destination's flag never reaches a source, and the source's flag never reaches a destination.
 - **Tests.** `tests/files_http/header_contracts.rs` runs each of the four operations through six combinations of the two headers and checks which of two files that differ only by a trailing dot is read and which name is written. `tests/tls_auth_http/file_intent.rs` covers the Bearer rules over HTTPS. The live fixtures above replay against Azuifer in `tests/contracts/wire.rs`.
 
-## Known difference: Bearer management at the baseline
+## Superseded: Bearer management at the baseline
 
-Azuifer serves only the `2023-11-03` baseline, where Azure itself refuses Bearer service and share management. If Azuifer refused too, a developer could not create a share with a token at all, and the versions where Azure allows it (2024-11-04 and later) are answered with the baseline unless `--skip-api-version-check` is set. So Azuifer still allows it. Row F-36 records the difference as a gap, and the replay test fails if the gap closes without the plan being updated. Row F-37, pending, holds the 2024-08-04 and 2024-11-04 observations that cannot replay yet.
+This ADR first left Bearer service and share management allowed at the baseline as a recorded gap (rows F-36, F-07, F-08 and F-11). [ADR-0059](0059-filerest-bearer-srp-boundary.md) closes it: Azuifer now refuses it below 2024-11-04 as Azure does, and the rows replay exactly.
 
 ## Unverified until live Azure Files recording
 

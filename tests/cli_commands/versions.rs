@@ -58,7 +58,7 @@ fn the_markdown_export_carries_the_version_policy() {
         text.contains("| table | `2023-11-03` | the requested version, up to the baseline | - |")
     );
     assert!(text.contains(
-        "| file | `2023-11-03` | the baseline | `binary_permission_create` from `2024-11-04`"
+        "| file | `2023-11-03` | the baseline | `bearer_share_management` from `2024-11-04`"
     ));
     assert!(text.contains("--skip-api-version-check"));
 }

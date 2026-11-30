@@ -963,7 +963,7 @@ fn clear_range_list_ranges_and_snapshot_diffs() {
         (starts, ends),
         (
             vec!["0".into(), "2048".into()],
-            vec!["1023".into(), "2147".into()]
+            vec!["1023".into(), "2559".into()]
         )
     );
     assert_eq!(reply.header("x-ms-content-length"), "4096");

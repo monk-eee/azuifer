@@ -9,8 +9,8 @@ use std::time::SystemTime;
 use uuid::Uuid;
 
 pub(super) const BASELINE: &str = "2023-11-03";
-/// The version local setup uses.
-const MANAGEMENT: &str = BASELINE;
+/// The version local setup uses: the first at which Azure lets a bearer token manage shares.
+const MANAGEMENT: &str = "2024-11-04";
 
 /// One request of a journey: a path below the share, and the headers that differ from the
 /// default Bearer request at the baseline version that names the `backup` intent.
@@ -186,7 +186,14 @@ fn setup_store(
     let url = endpoint.join(&format!("{name}?restype={kind}"))?;
     let mut request = client
         .request(method.clone(), url)
-        .header("x-ms-version", MANAGEMENT)
+        .header(
+            "x-ms-version",
+            if store == Store::Share {
+                MANAGEMENT
+            } else {
+                BASELINE
+            },
+        )
         .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
         .bearer_auth(bearer)
         .body(Vec::new());

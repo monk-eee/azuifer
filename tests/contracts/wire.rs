@@ -82,14 +82,18 @@ pub(super) enum Case {
     Permissions,
     Copies,
     TrailingDots,
+    RangeAllocation,
+    ManagementVersions,
     BlobSealedCopy,
     BlobTags,
     BlobSourceChecksums,
     BlobQuerySql,
 }
 
-/// Why Azuifer lets Bearer manage the service and shares at the baseline version.
-const MANAGEMENT: &str = "Azure refuses Bearer service and share management before 2024-11-04 (409 FileOAuthManagementApiRestrictedToSrp); Azuifer serves only the 2023-11-03 baseline, where it could not otherwise create shares with Bearer";
+/// Azure zero-fills the sectors a clear only partly covers, and so allocates them even when
+/// they held nothing (a 1536-2047 range appears after clearing 100-1999 of a file written at 0, 512
+/// and 10000); Azuifer frees every byte a clear covers.
+const CLEAR_ALLOCATES: &str = "Azure keeps or creates an allocated sector where a clear covers it only in part; Azuifer allocates only bytes that were written and not cleared";
 
 impl Case {
     pub(super) fn service(self) -> Service {
@@ -113,25 +117,13 @@ impl Case {
     /// still differ, so closing a gap fails the test until it is removed here and in the plan.
     fn gaps(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Files => &[(
-                "List Ranges",
-                "Azure reports the whole 16-byte file as allocated after an 8-byte write; Azuifer reports the bytes written",
-            )],
-            Self::ManagementApis => &[
-                ("List Shares at 2023-11-03", MANAGEMENT),
-                ("Get Share Properties at 2023-11-03", MANAGEMENT),
-                ("Get File Service Properties at 2023-11-03", MANAGEMENT),
+            Self::RangeAllocation => &[
+                ("List Ranges after the partial clear", CLEAR_ALLOCATES),
                 (
-                    "Get Share Properties at 2023-11-03 without the intent",
-                    MANAGEMENT,
+                    "List Ranges after clearing exactly the bytes written",
+                    CLEAR_ALLOCATES,
                 ),
             ],
-            Self::Leases => &[("Lease Share acquire", MANAGEMENT)],
-            Self::Permissions => &[("Get Share Stats", MANAGEMENT)],
-            Self::Copies => &[(
-                "Put Range From URL without source authorization",
-                "Azure answers 401 CannotVerifyCopySource to a Bearer Put Range From URL that carries no x-ms-copy-source-authorization; Azuifer reads a source on the same instance with the request's own authorization",
-            )],
             _ => &[],
         }
     }
@@ -148,6 +140,8 @@ impl Case {
             Self::Permissions => "files-permissions",
             Self::Copies => "files-copy-from-url",
             Self::TrailingDots => "files-trailing-dot",
+            Self::RangeAllocation => "files-range-allocation",
+            Self::ManagementVersions => "files-management-versions",
             Self::BlobSealedCopy => "blob-copy-seal-blob",
             Self::BlobTags => "blob-tags-and-find",
             Self::BlobSourceChecksums => "blob-from-url-source-checksums",
@@ -550,6 +544,8 @@ pub(super) fn observe(
             Case::Permissions => probe.permissions()?,
             Case::Copies => probe.copies()?,
             Case::TrailingDots => probe.trailing_dots()?,
+            Case::RangeAllocation => probe.range_allocation()?,
+            Case::ManagementVersions => probe.management_versions()?,
             Case::BlobSealedCopy => probe.sealed_copy()?,
             Case::BlobTags => probe.tags()?,
             Case::BlobSourceChecksums => probe.source_checksums()?,
@@ -642,6 +638,16 @@ fn replay_files_trailing_dots() -> Result<()> {
 }
 
 #[test]
+fn replay_files_range_allocation() -> Result<()> {
+    reviewed(Case::RangeAllocation)?.compare(&local(Case::RangeAllocation)?)
+}
+
+#[test]
+fn replay_files_management_versions() -> Result<()> {
+    reviewed(Case::ManagementVersions)?.compare(&local(Case::ManagementVersions)?)
+}
+
+#[test]
 fn replay_blob_sealed_copy() -> Result<()> {
     reviewed(Case::BlobSealedCopy)?.compare(&local(Case::BlobSealedCopy)?)
 }
@@ -677,6 +683,8 @@ fn dump_local_files_observations() -> Result<()> {
         Case::Permissions,
         Case::Copies,
         Case::TrailingDots,
+        Case::RangeAllocation,
+        Case::ManagementVersions,
         Case::BlobSealedCopy,
         Case::BlobTags,
         Case::BlobSourceChecksums,
