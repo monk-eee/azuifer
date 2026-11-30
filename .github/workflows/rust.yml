@@ -20,7 +20,7 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Validate Azure evidence and Python tooling
         run: |
           python scripts/audit-docs.py
@@ -41,9 +41,9 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: rustup component add llvm-tools-preview
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: cargo-llvm-cov@0.8.7
       - run: cargo llvm-cov --workspace --all-features --locked --lcov --output-path coverage.lcov
@@ -56,7 +56,7 @@ jobs:
     name: Azure Linux and Azure CLI compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: docker build --tag azuifer:ci .
       - name: Run packaging/compose.yaml against the image just built
         run: python3 tests/compose_smoke.py
@@ -74,7 +74,7 @@ jobs:
     name: Python Azure SDK compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: cargo build --locked
       - run: >
           python3 -m pip install azure-storage-blob azure-storage-queue
@@ -117,7 +117,7 @@ jobs:
     name: .NET Azure SDK compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: cargo build --locked
       - name: Run the .NET SDK scenarios against all five services
         run: |
@@ -136,7 +136,7 @@ jobs:
     name: JavaScript Azure SDK compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: cargo build --locked
       - run: npm ci
         working-directory: tests/js_sdk
@@ -159,7 +159,7 @@ jobs:
     name: Java Azure SDK compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: cargo build --locked
       - name: Run the Java SDK scenarios against all five services
         run: |
@@ -181,7 +181,7 @@ jobs:
     name: Go Azure SDK compatibility
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: cargo build --locked
       - name: Run the Go SDK scenarios against all five services
         run: |
@@ -200,7 +200,7 @@ jobs:
   dependencies:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda
         with:
           arguments: --all-features --locked
