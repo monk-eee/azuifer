@@ -2,7 +2,7 @@
 
 The [Rust harness](../../tests/contracts/mod.rs) runs the same requests against Azure and the built Azuifer binary over HTTPS. Each case pins API version `2023-11-03`. The reviewed Azure cassette is the baseline. A live check compares each service with it independently: Azure drift, Azuifer drift, or both can fail the check. Matching each other is not enough.
 
-The [recording plan](azure-recording-plan.md) tracks **300 of 1,478 planned exchanges matched** at `2023-11-03`: 187 Blob, 35 Queue, 48 Table and 30 FileREST. There are **57 reviewed cassette files** (34 Blob, 7 Queue, 10 Table, 6 FileREST); the 58 offline replay tests include a drift-detection test, not a 58th Azure file. DFS has no reviewed live cassettes. The [wire ledger](wire-discrepancies.json) tracks 32 pinned entries; some are documentation or SDK findings still awaiting a live run.
+The [recording plan](azure-recording-plan.md) tracks **300 of 1,486 planned exchanges matched** at `2023-11-03`: 187 Blob, 35 Queue, 48 Table and 30 FileREST. There are **57 reviewed cassette files** (34 Blob, 7 Queue, 10 Table, 6 FileREST); the 58 offline replay tests include a drift-detection test, not a 58th Azure file. DFS has no reviewed live cassettes. The [wire ledger](wire-discrepancies.json) tracks 36 pinned entries; some are documentation or SDK findings still awaiting a live run.
 
 Use `azuifer conformance export --format markdown` (or omit the format flag for JSON) for the audited totals and explicit operation/auth credits. A scenario can verify a rejection without establishing full operation parity. The legacy JSON `azure_differential_verified` flag remains `false` for full Blob/SharedKey verification; use `live_azure_evidence` for the actual recorded progress.
 
