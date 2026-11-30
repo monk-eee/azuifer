@@ -284,6 +284,12 @@ impl Store {
             let row = require_blob(&tx, &key, now)?;
             row.lease
                 .check(guard.lease, LeaseNeed::Required, LeaseOwner::Blob, now)?;
+            super::immutability::check_blob_expiry_policy(
+                &tx,
+                &key.container,
+                row.info.created,
+                now,
+            )?;
             let mut lifecycle = row.info.lifecycle;
             lifecycle.expires = option.deadline(row.info.created, now)?;
             write(&tx, &key, &lifecycle)?;

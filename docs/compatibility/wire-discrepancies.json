@@ -1254,7 +1254,7 @@
       "category": "undocumented_live",
       "summary": "Under an active container time-based retention policy on HNS, DFS path mutations return 409 PathImmutableDueToPolicy, Delete File System returns 409 FilesystemImmutabilityPolicyLocked, Set Path Expiry returns 409 BlobImmutableDueToPolicy, and Set Access Control succeeds with 200.",
       "expected_by_docs_or_sdk": "Learn documents container-level WORM restrictions on HNS accounts but does not list the DFS JSON error codes or clarify Set Access Control and Set Path Expiry behavior.",
-      "observed_behavior": "All mutating DFS path operations (append with or without flush, flush, recreate, setProperties, rename file/parent/onto-held, delete file/parent recursive) return 409 PathImmutableDueToPolicy, Delete File System returns 409 FilesystemImmutabilityPolicyLocked even for an unlocked policy, PUT ?comp=expiry on Blob returns 409 BlobImmutableDueToPolicy, and Set Access Control returns 200 OK. Recorded in gap cassette D-19 because container-level WORM policies are not yet implemented locally.",
+      "observed_behavior": "All mutating DFS path operations (append with or without flush, flush, recreate, setProperties, rename file/parent/onto-held, delete file/parent recursive) return 409 PathImmutableDueToPolicy, Delete File System returns 409 FilesystemImmutabilityPolicyLocked even for an unlocked policy, PUT ?comp=expiry on Blob returns 409 BlobImmutableDueToPolicy, and Set Access Control returns 200 OK while preserving the path's ETag. Implemented locally in ADR-0060 and matched in D-19.",
       "evidence": [
         {
           "kind": "docs",

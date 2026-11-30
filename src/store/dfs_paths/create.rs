@@ -174,6 +174,14 @@ pub(in crate::store) fn create_file(
     let parent = ensure_parents(tx, &key, default_owner.as_deref(), now)?;
     let old = blob(tx, &key, now)?;
     guard_write(&guard, old.as_ref(), true, now)?;
+    if let Some(old) = &old {
+        crate::store::immutability::check_file_container_policy(
+            tx,
+            &key.container,
+            old.info.created,
+            now,
+        )?;
+    }
     let mut discard = remove_staged(tx, mode, &key)?;
     if let Some(old) = &old {
         discard.extend(pages::retire(tx, mode, &key, old.info.kind)?);

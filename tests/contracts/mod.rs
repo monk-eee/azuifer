@@ -364,6 +364,12 @@ fn with_local_service<T>(
 }
 
 fn with_local_hns<T>(observe: impl FnOnce(&Client, &Url, &Url, &str) -> Result<T>) -> Result<T> {
+    with_local_hns_admin(|client, blob, dfs, _, bearer| observe(client, blob, dfs, bearer))
+}
+
+fn with_local_hns_admin<T>(
+    observe: impl FnOnce(&Client, &Url, &Url, &Url, &str) -> Result<T>,
+) -> Result<T> {
     let dir = tempfile::tempdir()?;
     let jwks_file = dir.path().join("jwks.json");
     std::fs::write(&jwks_file, jwks("test-key"))?;
@@ -390,11 +396,12 @@ fn with_local_hns<T>(observe: impl FnOnce(&Client, &Url, &Url, &str) -> Result<T
     let trusting = client(Some(&server.generated_certificate()));
     let blob = Url::parse(&format!("{}/{ACCOUNT}/", server.url("blob")))?;
     let dfs = Url::parse(&format!("{}/{ACCOUNT}/", server.url("dfs")))?;
+    let admin = Url::parse(&format!("{}/", server.url("admin")))?;
     let owner = signed(&with_roles(
         claims(ISSUER_V1, STORAGE, 3600),
         &["Storage Blob Data Owner"],
     ));
-    observe(&trusting, &blob, &dfs, &owner)
+    observe(&trusting, &blob, &dfs, &admin, &owner)
 }
 
 #[test]

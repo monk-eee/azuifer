@@ -97,6 +97,10 @@ pub(crate) enum PathError {
     InvalidRenameSource,
     /// Rename needs a file for a file and a directory for a directory.
     RenameTypeMismatch,
+    /// Container-level time-based retention blocks mutating this DFS path (ADR-0060).
+    ImmutableDueToPolicy,
+    /// Container-level immutability policy blocks deleting the filesystem (ADR-0060).
+    FilesystemImmutabilityPolicyLocked,
 }
 
 impl From<Error> for PathError {
@@ -460,6 +464,12 @@ impl Store {
             } else {
                 let old = require_blob(&tx, &key, now)?;
                 guard_write(&guard, Some(&old), false, now)?;
+                super::immutability::check_file_container_policy(
+                    &tx,
+                    &key.container,
+                    old.info.created,
+                    now,
+                )?;
                 let version = snapshots::begin_write(
                     &tx,
                     mode,
@@ -510,7 +520,7 @@ impl Store {
         guard: Guard,
         caller: Caller,
     ) -> PathResult<Entity> {
-        self.run_path(move |db, _, now| {
+        self.run_path(move |db, _, _now| {
             let tx = db.transaction().map_err(db_error)?;
             container(&tx, &key)?;
             let name = path.as_ref().map_or("", BlobPath::as_str);
@@ -538,9 +548,9 @@ impl Store {
                 attributes.replace_acl(acl, found.kind);
             }
             save_attributes(&tx, &key, name, found.kind, &attributes)?;
-            let entity = touch_path(&tx, &key, name, found.kind, now)?;
             tx.commit().map_err(db_error)?;
-            Ok(entity)
+            // Live Azure (D-19 / DirectoryApiTests) preserves ETag and Last-Modified on setAccessControl.
+            Ok(found.entity)
         })
         .await
     }

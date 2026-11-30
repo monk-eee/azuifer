@@ -171,6 +171,13 @@ ALTER TABLE blob_history ADD COLUMN immutable_until INTEGER;
 ALTER TABLE blob_history ADD COLUMN immutability_mode TEXT NOT NULL DEFAULT '';
 ALTER TABLE blob_history ADD COLUMN legal_hold INTEGER NOT NULL DEFAULT 0;";
 
+/// Version 8 (ADR-0060): container-level time-based immutability retention policies
+/// (`immutability_retention_days > 0` when active).
+const V8: &str = "
+ALTER TABLE containers ADD COLUMN immutability_retention_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE containers ADD COLUMN immutability_locked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE containers ADD COLUMN immutability_etag TEXT NOT NULL DEFAULT '';";
+
 /// Each migration is keyed by the `PRAGMA user_version` it leaves behind. Numbers
 /// need not be consecutive: branches that add migrations in parallel reserve their
 /// own number, and a database applies every migration above its version.
@@ -182,6 +189,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (5, super::dfs_paths::SCHEMA),
     (6, V6),
     (7, V7),
+    (8, V8),
 ];
 
 /// The newest schema this build writes.
@@ -237,7 +245,15 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
+        let (days, locked, etag): (i64, i64, String) = db
+            .query_row(
+                "SELECT immutability_retention_days, immutability_locked, immutability_etag FROM containers",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((days, locked, etag.as_str()), (0, 0, ""));
     }
 
     #[test]
@@ -359,7 +375,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, 99, "the version is not lowered");
-        assert_eq!(supported(), 7);
+        assert_eq!(supported(), 8);
     }
 
     #[test]
@@ -373,11 +389,11 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
     }
 
     #[test]
-    fn v6_database_migrates_to_v7_preserving_current_lifecycle_and_adding_history_protection() {
+    fn v6_database_migrates_to_v8_preserving_current_lifecycle_and_adding_protection_columns() {
         let mut db = Connection::open_in_memory().unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();
         db.execute_batch(BASE).unwrap();
@@ -403,7 +419,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         let lifecycle: (Option<i64>, String, i64) = db
             .query_row(
                 "SELECT immutable_until, immutability_mode, legal_hold FROM blob_lifecycle",

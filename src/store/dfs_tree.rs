@@ -165,6 +165,8 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
         return Err(PathError::InvalidRenameSource);
     }
     check_protected(&tx, container_key, from, true, now)?;
+    let (src_low, src_high) = subtree(from);
+    immutability::check_tree_container_policy(&tx, container_key, from, &src_low, &src_high, now)?;
     if let Some((parent, _)) = to.rsplit_once('/') {
         match located(&tx, container_key, parent)? {
             Some(directory) if directory.kind == PathKind::Directory => (),
@@ -183,6 +185,14 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
     match &existing {
         Some(target) if target.kind != found.kind => return Err(PathError::RenameTypeMismatch),
         Some(target) if target.kind == PathKind::File => {
+            if let Some(dest) = blob(&tx, &destination, now)? {
+                immutability::check_file_container_policy(
+                    &tx,
+                    container_key,
+                    dest.info.created,
+                    now,
+                )?;
+            }
             let guard = Guard {
                 lease: destination_guard.lease,
                 ..Guard::default()
@@ -277,6 +287,9 @@ fn delete_tree(
     let mut released: Vec<Uuid> = Vec::new();
     let mut remaining = false;
     if found.kind == PathKind::File {
+        if let Some(file) = blob(&tx, key, now)? {
+            immutability::check_file_container_policy(&tx, &key.container, file.info.created, now)?;
+        }
         snapshots::delete_current(
             &tx,
             mode,
@@ -295,6 +308,8 @@ fn delete_tree(
             // Before the first batch, so a protected file deep in the tree stops the whole
             // delete rather than a later batch of it.
             check_protected(&tx, &key.container, path, false, now)?;
+            let (low, high) = subtree(path);
+            immutability::check_tree_container_policy(&tx, &key.container, path, &low, &high, now)?;
         }
         let (low, high) = subtree(path);
         let limit = sqlite_int(if recursive { batch as u64 } else { 0 })?;

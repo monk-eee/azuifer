@@ -60,6 +60,7 @@ pub(crate) use dfs_paths::{
     AccessUpdate, Caller, CreatePath, Need, PathError, PathView, PropertyUpdate,
 };
 pub(crate) use dfs_tree::Rename;
+pub(crate) use immutability::{ContainerImmutabilityPolicy, ContainerPolicyError};
 pub(crate) use pages::{PageRanges, PageWritten, RangeBody};
 pub(crate) use snapshots::{Deletion, ExtendedListing, Listed, Selected};
 pub(crate) use tags::TaggedBlob;

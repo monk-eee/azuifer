@@ -1,11 +1,18 @@
 //! The admin listener: health, readiness, instance status, and optional Prometheus metrics.
 
-use crate::{compat, config::Config, metrics::Metrics, telemetry::Telemetry};
+use crate::{
+    compat,
+    config::Config,
+    domain::{AccountName, ContainerKey, ContainerName},
+    metrics::Metrics,
+    store::{ContainerImmutabilityPolicy, ContainerPolicyError, Store},
+    telemetry::Telemetry,
+};
 use anyhow::Context as _;
 use axum::{
     Json, Router,
-    extract::State,
-    http::{HeaderValue, header},
+    extract::{Path, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse as _, Response},
     routing::get,
 };
@@ -155,4 +162,143 @@ async fn metrics(State(admin): State<Admin>) -> Response {
         body,
     )
         .into_response()
+}
+
+#[derive(Deserialize)]
+struct ContainerPolicyPayload {
+    retention_days: u32,
+    #[serde(default)]
+    locked: bool,
+}
+
+/// Loopback-only control-plane endpoints for container-level time-based immutability policies (ADR-0060).
+pub(crate) fn immutability_router(store: Store) -> Router {
+    Router::new()
+        .route(
+            "/_admin/containers/{account}/{container}/immutability-policy",
+            get(get_immutability_policy)
+                .put(put_immutability_policy)
+                .delete(delete_immutability_policy),
+        )
+        .with_state(store)
+}
+
+fn parse_container_key(
+    account: &str,
+    container: &str,
+) -> std::result::Result<ContainerKey, (StatusCode, &'static str)> {
+    let account = AccountName::parse(account)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid account name"))?;
+    let name = ContainerName::parse(container)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid container name"))?;
+    Ok(ContainerKey { account, name })
+}
+
+fn if_match_header(
+    headers: &HeaderMap,
+) -> std::result::Result<Option<String>, (StatusCode, &'static str)> {
+    let Some(value) = headers.get(header::IF_MATCH) else {
+        return Ok(None);
+    };
+    let text = value
+        .to_str()
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid If-Match header"))?;
+    Ok(Some(text.trim().to_owned()))
+}
+
+fn json_error((status, message): (StatusCode, &'static str)) -> Response {
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+fn policy_response(policy: ContainerImmutabilityPolicy) -> Response {
+    let mut response = (StatusCode::OK, Json(&policy)).into_response();
+    if let Ok(etag) = HeaderValue::from_str(&policy.etag) {
+        response.headers_mut().insert(header::ETAG, etag);
+    }
+    response
+}
+
+fn policy_error(error: ContainerPolicyError) -> Response {
+    let (status, message) = match error {
+        ContainerPolicyError::NotFound => (
+            StatusCode::NOT_FOUND,
+            "container or immutability policy not found",
+        ),
+        ContainerPolicyError::InvalidRetentionDays => (
+            StatusCode::BAD_REQUEST,
+            "retention_days must be between 1 and 146000",
+        ),
+        ContainerPolicyError::Locked => (
+            StatusCode::CONFLICT,
+            "locked container immutability policy cannot be shortened, unlocked, or deleted",
+        ),
+        ContainerPolicyError::PreconditionFailed => (
+            StatusCode::PRECONDITION_FAILED,
+            "If-Match ETag did not match the current immutability policy",
+        ),
+        ContainerPolicyError::Storage(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed to update container immutability policy",
+        ),
+    };
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+async fn get_immutability_policy(
+    State(store): State<Store>,
+    Path((account, container)): Path<(String, String)>,
+) -> Response {
+    let key = match parse_container_key(&account, &container) {
+        Ok(key) => key,
+        Err(error) => return json_error(error),
+    };
+    match store.get_container_immutability_policy(key).await {
+        Ok(policy) => policy_response(policy),
+        Err(error) => policy_error(error),
+    }
+}
+
+async fn put_immutability_policy(
+    State(store): State<Store>,
+    Path((account, container)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(payload): Json<ContainerPolicyPayload>,
+) -> Response {
+    let key = match parse_container_key(&account, &container) {
+        Ok(key) => key,
+        Err(error) => return json_error(error),
+    };
+    let if_match = match if_match_header(&headers) {
+        Ok(value) => value,
+        Err(error) => return json_error(error),
+    };
+    match store
+        .set_container_immutability_policy(key, payload.retention_days, payload.locked, if_match)
+        .await
+    {
+        Ok(policy) => policy_response(policy),
+        Err(error) => policy_error(error),
+    }
+}
+
+async fn delete_immutability_policy(
+    State(store): State<Store>,
+    Path((account, container)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let key = match parse_container_key(&account, &container) {
+        Ok(key) => key,
+        Err(error) => return json_error(error),
+    };
+    let if_match = match if_match_header(&headers) {
+        Ok(value) => value,
+        Err(error) => return json_error(error),
+    };
+    match store
+        .delete_container_immutability_policy(key, if_match)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": true }))).into_response(),
+        Err(error) => policy_error(error),
+    }
 }

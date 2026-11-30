@@ -1187,7 +1187,11 @@ fn update_path_sets_properties_and_access_control() {
         b"",
     );
     assert_eq!(set.status(), 200);
-    assert_ne!(etag(&set), etag(&head), "an ACL change updates the ETag");
+    assert_eq!(
+        etag(&set),
+        etag(&head),
+        "setAccessControl preserves the ETag"
+    );
     let shown = server.dfs("HEAD", &format!("{doc}?action=getAccessControl"), &[], b"");
     assert_eq!(
         header(&shown, "x-ms-acl"),

@@ -345,6 +345,7 @@ fn append(
     let row = data_target(&tx, &key, now)?;
     let plan = LeasePlan::begin(&row, &guard, lease, now)?;
     row.info.lifecycle.check_write(now)?;
+    super::immutability::check_file_container_policy(&tx, &key.container, row.info.created, now)?;
     guard.conditions.check(Some(row.info.entity), false)?;
     let end = position
         .checked_add(length)
@@ -435,6 +436,7 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
     let old = data_target(&tx, &key, now)?;
     let plan = LeasePlan::begin(&old, &guard, lease, now)?;
     old.info.lifecycle.check_write(now)?;
+    super::immutability::check_file_container_policy(&tx, &key.container, old.info.created, now)?;
     let [account, container_name, name] = blob_params(&key);
     let pending: bool = tx
         .query_row(

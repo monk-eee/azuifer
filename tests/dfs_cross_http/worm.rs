@@ -288,3 +288,195 @@ fn a_versioned_account_keeps_the_blob_rule_for_dfs_writes_and_refuses_deletes_an
         "{listing}"
     );
 }
+
+fn put_container_policy(
+    server: &Emulator,
+    url: &str,
+    if_match: Option<&str>,
+    days: u32,
+    locked: bool,
+) -> Response {
+    let mut req = server
+        .client
+        .put(url)
+        .header("content-type", "application/json")
+        .body(format!(r#"{{"retention_days":{days},"locked":{locked}}}"#));
+    if let Some(tag) = if_match {
+        req = req.header("if-match", tag);
+    }
+    req.send().unwrap()
+}
+
+#[test]
+fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
+    let server = server(false);
+    let policy_url = format!(
+        "{}/_admin/containers/{ACCOUNT}/lake/immutability-policy",
+        server.admin
+    );
+
+    // No policy initially.
+    assert_eq!(server.client.get(&policy_url).send().unwrap().status(), 404);
+    // Retention days outside 1..=146000 are rejected.
+    assert_eq!(
+        put_container_policy(&server, &policy_url, None, 0, false).status(),
+        400
+    );
+    assert_eq!(
+        put_container_policy(&server, &policy_url, None, 146_001, false).status(),
+        400
+    );
+
+    // Create an unlocked 1-day policy via the admin control plane.
+    let created = put_container_policy(&server, &policy_url, None, 1, false);
+    assert_eq!(created.status(), 200);
+    let policy_etag = etag(&created);
+    let fetched = server.client.get(&policy_url).send().unwrap();
+    assert_eq!(fetched.status(), 200);
+    let body: Value = serde_json::from_slice(&fetched.bytes().unwrap()).unwrap();
+    assert_eq!(body["retention_days"], 1);
+    assert_eq!(body["locked"], false);
+
+    // Mismatched If-Match is refused with 412.
+    assert_eq!(
+        server
+            .client
+            .delete(&policy_url)
+            .header("if-match", "\"wrong\"")
+            .send()
+            .unwrap()
+            .status(),
+        412
+    );
+
+    // Under an active container policy, creating a new file succeeds while mutating existing paths
+    // returns live Azure's PathImmutableDueToPolicy and Delete File System returns
+    // FilesystemImmutabilityPolicyLocked.
+    let fresh = server.dfs(
+        "PUT",
+        &format!("{LAKE}/dir/fresh.txt?resource=file"),
+        &[],
+        b"",
+    );
+    assert_eq!(fresh.status(), 201);
+    let before = state(&server);
+    for operation in OPERATIONS {
+        let expected_code = if operation == "delete the filesystem" {
+            "FilesystemImmutabilityPolicyLocked"
+        } else {
+            "PathImmutableDueToPolicy"
+        };
+        dfs_error(attempt(&server, operation), 409, expected_code);
+    }
+    assert_eq!(state(&server), before);
+
+    // Set Access Control succeeds and preserves ETag; Set Path Expiry returns 409 BlobImmutableDueToPolicy.
+    let acl = server.dfs(
+        "PATCH",
+        &format!("{FILE}?action=setAccessControl"),
+        &[("x-ms-permissions", "0644")],
+        b"",
+    );
+    assert_eq!(acl.status(), 200);
+    assert_eq!(etag(&acl), before.etag);
+
+    let expiry = server.blob(
+        "PUT",
+        &format!("{FILE}?comp=expiry"),
+        &[
+            ("x-ms-expiry-option", "RelativeToNow"),
+            ("x-ms-expiry-time", "60000"),
+        ],
+        b"",
+    );
+    assert_eq!(expiry.status(), 409);
+    assert_eq!(header(&expiry, "x-ms-error-code"), POLICY);
+    let xml = expiry.text().unwrap();
+    assert!(xml.contains("RequestId:") && xml.contains("Time:"), "{xml}");
+
+    // Locking prevents shortening, unlocking, or deleting, while allowing extensions.
+    let locked = put_container_policy(&server, &policy_url, Some(&policy_etag), 2, true);
+    assert_eq!(locked.status(), 200);
+    let locked_etag = etag(&locked);
+    assert_eq!(
+        put_container_policy(&server, &policy_url, None, 1, true).status(),
+        409
+    );
+    assert_eq!(
+        put_container_policy(&server, &policy_url, None, 2, false).status(),
+        409
+    );
+    assert_eq!(
+        server
+            .client
+            .delete(&policy_url)
+            .header("if-match", &locked_etag)
+            .send()
+            .unwrap()
+            .status(),
+        409
+    );
+    let extended = put_container_policy(&server, &policy_url, Some(&locked_etag), 3, true);
+    assert_eq!(extended.status(), 200);
+
+    // Advancing the shared clock past 3 days lifts per-file retention so path mutations work again,
+    // while Delete File System remains blocked by the active container policy.
+    server.advance(3 * 86_400 + 5);
+    assert_eq!(attempt(&server, "append and flush").status(), 202);
+    dfs_error(
+        attempt(&server, "delete the filesystem"),
+        409,
+        "FilesystemImmutabilityPolicyLocked",
+    );
+
+    // On a separate filesystem with an unlocked policy, deleting the policy unlocks filesystem delete.
+    assert_eq!(
+        server
+            .dfs(
+                "PUT",
+                "/testaccount/unlockedfs?resource=filesystem",
+                &[],
+                b""
+            )
+            .status(),
+        201
+    );
+    let unlocked_url = format!(
+        "{}/_admin/containers/{ACCOUNT}/unlockedfs/immutability-policy",
+        server.admin
+    );
+    let u = put_container_policy(&server, &unlocked_url, None, 1, false);
+    assert_eq!(u.status(), 200);
+    let u_etag = etag(&u);
+    dfs_error(
+        server.dfs(
+            "DELETE",
+            "/testaccount/unlockedfs?resource=filesystem",
+            &[],
+            b"",
+        ),
+        409,
+        "FilesystemImmutabilityPolicyLocked",
+    );
+    assert_eq!(
+        server
+            .client
+            .delete(&unlocked_url)
+            .header("if-match", &u_etag)
+            .send()
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        server
+            .dfs(
+                "DELETE",
+                "/testaccount/unlockedfs?resource=filesystem",
+                &[],
+                b""
+            )
+            .status(),
+        202
+    );
+}
