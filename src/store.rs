@@ -18,6 +18,7 @@ mod pages;
 mod probe;
 mod readers;
 mod recovery;
+mod reset;
 mod schema;
 mod service;
 mod snapshots;
@@ -62,6 +63,7 @@ pub(crate) use dfs_paths::{
 pub(crate) use dfs_tree::Rename;
 pub(crate) use immutability::{ContainerImmutabilityPolicy, ContainerPolicyError};
 pub(crate) use pages::{PageRanges, PageWritten, RangeBody};
+pub(crate) use reset::NamespaceReset;
 pub(crate) use snapshots::{Deletion, ExtendedListing, Listed, Selected};
 pub(crate) use tags::TaggedBlob;
 

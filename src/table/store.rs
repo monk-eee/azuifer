@@ -49,7 +49,14 @@ CREATE TABLE IF NOT EXISTS service_properties (
 ) STRICT, WITHOUT ROWID;";
 
 #[derive(Clone)]
-pub(super) struct Store(Arc<Inner>);
+pub(crate) struct Store(Arc<Inner>);
+
+/// Counts of rows cleared when resetting the Table store (ADR-0063).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct TableReset {
+    pub(crate) tables: u64,
+    pub(crate) entities: u64,
+}
 
 struct Inner {
     db: Mutex<Db>,
@@ -323,6 +330,31 @@ impl Store {
             tx.commit().map_err(db_error)
         })
         .await
+    }
+
+    /// Clears all tables, entities, and service properties in one transaction while
+    /// preserving the monotonic ETag tick counter so post-reset ETags never repeat (ADR-0063).
+    pub(crate) async fn reset(&self) -> anyhow::Result<TableReset> {
+        self.run(|db| {
+            let tx = db.conn.transaction().map_err(db_error)?;
+            let tables: i64 = tx
+                .query_row("SELECT COUNT(*) FROM tables", [], |row| row.get(0))
+                .map_err(db_error)?;
+            let entities: i64 = tx
+                .query_row("SELECT COUNT(*) FROM entities", [], |row| row.get(0))
+                .map_err(db_error)?;
+            tx.execute("DELETE FROM entities", []).map_err(db_error)?;
+            tx.execute("DELETE FROM tables", []).map_err(db_error)?;
+            tx.execute("DELETE FROM service_properties", [])
+                .map_err(db_error)?;
+            tx.commit().map_err(db_error)?;
+            Ok(TableReset {
+                tables: u64::try_from(tables).unwrap_or(0),
+                entities: u64::try_from(entities).unwrap_or(0),
+            })
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("table reset failed"))
     }
 
     pub(super) async fn entity(

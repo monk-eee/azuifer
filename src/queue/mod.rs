@@ -11,7 +11,7 @@ mod model;
 pub(crate) use model::QueueName;
 mod protocol;
 mod store;
-pub(crate) use store::SCHEMA_VERSION;
+pub(crate) use store::{QueueReset, SCHEMA_VERSION, Store};
 mod time;
 mod xml;
 
@@ -34,7 +34,7 @@ use error::{QueueError, Result};
 use model::{MAX_MESSAGE_BYTES, Metadata};
 use protocol::Operation;
 use std::{net::SocketAddr, sync::Arc};
-use store::{Created, NewMessage, QueueListing, Store};
+use store::{Created, NewMessage, QueueListing};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -50,17 +50,31 @@ struct App {
     address: SocketAddr,
 }
 
+pub(crate) async fn open_store(config: &Config, clock: Clock) -> anyhow::Result<Store> {
+    let location = config.location.clone();
+    let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref(), clock))
+        .await
+        .context("queue storage initialization did not complete")??;
+    seed_queues(&store, config).await?;
+    Ok(store)
+}
+
+#[cfg(test)]
 pub(crate) async fn router(
     config: Arc<Config>,
     address: SocketAddr,
     clock: Clock,
 ) -> anyhow::Result<Router> {
-    let location = config.location.clone();
-    let store_clock = clock.clone();
-    let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref(), store_clock))
-        .await
-        .context("queue storage initialization did not complete")??;
-    seed_queues(&store, &config).await?;
+    let store = open_store(&config, clock.clone()).await?;
+    router_with_store(config, address, clock, store)
+}
+
+pub(crate) fn router_with_store(
+    config: Arc<Config>,
+    address: SocketAddr,
+    clock: Clock,
+    store: Store,
+) -> anyhow::Result<Router> {
     build(config, address, clock, store)
 }
 

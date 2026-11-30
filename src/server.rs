@@ -16,6 +16,7 @@ use crate::{
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
+    admin_reset::{self, ResetHandles},
     telemetry::{self, Telemetry},
 };
 use anyhow::Context as _;
@@ -49,6 +50,12 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
         tracing::warn!(
             account = "devstoreaccount1",
             "serving the well-known public development Shared Key on a non-loopback interface; use only inside an isolated container or private development network"
+        );
+    }
+    if config.admin_reset && !config.admin.ip().is_loopback() {
+        tracing::warn!(
+            admin = %config.admin,
+            "opt-in POST /_admin/reset is enabled on a non-loopback admin listener; publish the admin port on 127.0.0.1 only"
         );
     }
     config
@@ -109,6 +116,9 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     };
     let mut services = Vec::new();
     let mut bound = Vec::new();
+    let mut queue_store = None;
+    let mut table_store = None;
+    let mut files_store = None;
     for service in Service::ALL {
         if !config.services.contains(&service) {
             continue;
@@ -154,9 +164,21 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                     )?
                 }
             }
-            Service::Queue => queue::router(config.clone(), address, clock.clone()).await?,
-            Service::Table => table::router(config.clone(), address, clock.clone()).await?,
-            Service::File => files::router(config.clone(), address, clock.clone()).await?,
+            Service::Queue => {
+                let store = queue::open_store(&config, clock.clone()).await?;
+                queue_store = Some(store.clone());
+                queue::router_with_store(config.clone(), address, clock.clone(), store)?
+            }
+            Service::Table => {
+                let store = table::open_store(&config).await?;
+                table_store = Some(store.clone());
+                table::router_with_store(config.clone(), address, clock.clone(), store)
+            }
+            Service::File => {
+                let store = files::open_store(&config, clock.clone()).await?;
+                files_store = Some(store.clone());
+                files::router_with_store(config.clone(), address, clock.clone(), store)?
+            }
         };
         let router = match &faults {
             Some(faults) => faults.attach(router, service),
@@ -184,11 +206,22 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     if config.test_clock {
         admin_router = admin_router.merge(clock::router(clock.clone()));
     }
-    if let Some(faults) = faults {
+    if let Some(faults) = faults.clone() {
         admin_router = admin_router.merge(faults::router(faults));
     }
     if let Some((store, _)) = &namespace {
         admin_router = admin_router.merge(admin::immutability_router(store.clone()));
+    }
+    if config.admin_reset {
+        admin_router = admin_router.merge(admin_reset::router(ResetHandles {
+            running: config.services.clone(),
+            namespace: namespace.as_ref().map(|(store, _)| store.clone()),
+            queue: queue_store,
+            table: table_store,
+            files: files_store,
+            faults,
+            clock: config.test_clock.then(|| clock.clone()),
+        }));
     }
     tracing::info!(admin = %admin_address, "listening");
     println!("admin_url=http://{admin_address}");

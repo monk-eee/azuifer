@@ -254,7 +254,7 @@ impl Faults {
         true
     }
 
-    fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.lock().rules.clear();
     }
 

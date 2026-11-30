@@ -2,6 +2,7 @@ mod account_guard;
 mod acl;
 mod address;
 mod admin;
+mod admin_reset;
 mod auth;
 mod azurite_compat;
 mod blob_auth;

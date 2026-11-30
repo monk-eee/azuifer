@@ -444,8 +444,29 @@ fn azurite_cli_treats_blank_optional_env_vars_as_unset() {
         .expect("blank optional env vars must fall back to defaults");
     let config = Config::load_without_env_accounts(options).unwrap();
     assert_eq!(config.admin.port(), 10005);
+    assert!(!config.admin_reset);
     assert_eq!(
         config.services.iter().copied().collect::<Vec<_>>(),
         vec![Service::Blob, Service::Queue, Service::Table]
     );
+
+    let (enabled, _) = parse(&["--inMemoryPersistence"])
+        .into_options_with_env(AzuriteMode::All, |name| {
+            Ok((name == "AZUIFER_ADMIN_RESET").then(|| "true".to_owned()))
+        })
+        .unwrap();
+    assert!(
+        Config::load_without_env_accounts(enabled)
+            .unwrap()
+            .admin_reset
+    );
+
+    let err = parse(&["--inMemoryPersistence"])
+        .into_options_with_env(AzuriteMode::All, |name| {
+            Ok((name == "AZUIFER_ADMIN_RESET").then(|| "maybe".to_owned()))
+        })
+        .err()
+        .expect("invalid AZUIFER_ADMIN_RESET must fail")
+        .to_string();
+    assert!(err.contains("AZUIFER_ADMIN_RESET"), "{err}");
 }

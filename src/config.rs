@@ -57,6 +57,9 @@ pub(crate) struct Options {
     /// Enable opt-in deterministic fault injection endpoints at `/_admin/faults` (loopback only).
     #[arg(long, env = "AZUIFER_FAULT_INJECTION", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     fault_injection: Option<bool>,
+    /// Enable opt-in live state reset at `POST /_admin/reset` on the admin listener (ADR-0063).
+    #[arg(long, env = "AZUIFER_ADMIN_RESET", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub(crate) admin_reset: Option<bool>,
     #[arg(long, env = "AZUIFER_UPLOAD_TIMEOUT_SECONDS", global = true)]
     upload_timeout_seconds: Option<u64>,
     #[arg(long, env = "AZUIFER_SKIP_API_VERSION_CHECK", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -177,6 +180,7 @@ struct FileConfig {
     max_assembled_blob_bytes: Option<u64>,
     test_clock: Option<bool>,
     fault_injection: Option<bool>,
+    admin_reset: Option<bool>,
     upload_timeout_seconds: Option<u64>,
     skip_api_version_check: Option<bool>,
     compatibility_mode: Option<crate::compat::Mode>,
@@ -266,6 +270,7 @@ pub(crate) struct Config {
     pub(crate) max_assembled_blob_bytes: u64,
     pub(crate) test_clock: bool,
     pub(crate) fault_injection: bool,
+    pub(crate) admin_reset: bool,
     pub(crate) upload_timeout: Duration,
     pub(crate) versions: crate::versions::Versions,
     pub(crate) compat: crate::compat::Policy,
@@ -558,6 +563,7 @@ impl Config {
             !fault_injection || all_loopback,
             "--fault-injection requires loopback binding"
         );
+        let admin_reset = options.admin_reset.or(file.admin_reset).unwrap_or(false);
         let versions = crate::versions::Versions::load(
             options
                 .skip_api_version_check
@@ -581,6 +587,7 @@ impl Config {
             max_assembled_blob_bytes,
             test_clock,
             fault_injection,
+            admin_reset,
             upload_timeout: Duration::from_secs(upload_timeout),
             versions,
             compat: crate::compat::Policy::resolve(

@@ -43,7 +43,14 @@ CREATE TABLE IF NOT EXISTS service_properties (
 
 /// Queue state for every account, in its own SQLite database (ADR-0010, ADR-0013).
 #[derive(Clone)]
-pub(super) struct Store(Arc<Inner>);
+pub(crate) struct Store(Arc<Inner>);
+
+/// Counts of rows cleared when resetting the Queue store (ADR-0063).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct QueueReset {
+    pub(crate) queues: u64,
+    pub(crate) messages: u64,
+}
 
 struct Inner {
     db: Mutex<Connection>,
@@ -284,6 +291,24 @@ impl Store {
             Ok(())
         })
         .await
+    }
+
+    /// Clears all queues, messages, and service properties in one transaction (ADR-0063).
+    pub(crate) async fn reset(&self) -> anyhow::Result<QueueReset> {
+        self.run(|tx, _| {
+            let queues: i64 = tx.query_row("SELECT COUNT(*) FROM queues", [], |row| row.get(0))?;
+            let messages: i64 =
+                tx.query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))?;
+            tx.execute("DELETE FROM messages", [])?;
+            tx.execute("DELETE FROM queues", [])?;
+            tx.execute("DELETE FROM service_properties", [])?;
+            Ok(QueueReset {
+                queues: u64::try_from(queues).unwrap_or(0),
+                messages: u64::try_from(messages).unwrap_or(0),
+            })
+        })
+        .await
+        .map_err(|error| anyhow::anyhow!("queue reset failed: {}", error.code()))
     }
 }
 
