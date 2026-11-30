@@ -205,6 +205,7 @@ pub(crate) async fn execute(
         Operation::PutBlobFromUrl(key, mut options, request) => {
             options.create_only = !ctx.credentials.allows_overwrite();
             let (copy_properties, copy_tags) = (request.copy_properties, request.copy_tags);
+            let declared = request.checksum;
             let (source, _) = read_source(app, ctx, request).await?;
             if copy_properties {
                 options.headers = source.info.headers.clone();
@@ -212,7 +213,7 @@ pub(crate) async fn execute(
             if copy_tags {
                 options.tags = source.info.tags.clone();
             }
-            let checksum = ("content-md5", source.upload.checksums.md5_text());
+            let checksum = source.upload.checksums.source_response(declared);
             let entity = store.put_blob(key, options, source.upload).await?;
             write_response(entity_response(StatusCode::CREATED, entity)?, checksum)
         }
@@ -225,8 +226,9 @@ pub(crate) async fn execute(
         }
         Operation::PutBlockFromUrl(key, id, lease, request) => {
             let create_only = !ctx.credentials.allows_overwrite();
+            let declared = request.checksum;
             let (source, _) = read_source(app, ctx, request).await?;
-            let checksum = ("content-md5", source.upload.checksums.md5_text());
+            let checksum = source.upload.checksums.source_response(declared);
             store
                 .put_block(key, id, source.upload, lease, create_only)
                 .await?;

@@ -1,0 +1,354 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_source_checksums",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Put Blob From URL with a matching source MD5",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "missing",
+        "x-ms-blob-sequence-number": "missing",
+        "x-ms-content-crc64": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Blob From URL with a wrong source MD5",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Md5Mismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Md5Mismatch",
+        "message": "The MD5 value specified in the request did not match with the MD5 value calculated by the server.",
+        "correlation": "matches",
+        "extras": {
+          "ServerCalculatedMd5": "(present)",
+          "UserSpecifiedMd5": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Get Blob of the refused destination",
+      "version": "2023-11-03",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobNotFound",
+        "message": "The specified blob does not exist.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Put Block From URL with a matching source MD5",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-blob-append-offset": "missing",
+        "x-ms-blob-sequence-number": "missing",
+        "x-ms-content-crc64": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block From URL with a matching source CRC64",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "missing",
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-blob-append-offset": "missing",
+        "x-ms-blob-sequence-number": "missing",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block From URL with a wrong source CRC64",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Crc64Mismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Crc64Mismatch",
+        "message": "The CRC64 value specified in the request did not match with the CRC64 value calculated by the server.",
+        "correlation": "matches",
+        "extras": {
+          "ServerCalculatedCrc": "(present)",
+          "UserSpecifiedCrc": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Get Block List of the uncommitted blocks",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "BlockList/UncommittedBlocks/Block/Name",
+            "MDAwMQ=="
+          ],
+          [
+            "BlockList/UncommittedBlocks/Block/Size",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Put Page From URL with a matching source MD5",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "present",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "missing",
+        "x-ms-blob-sequence-number": "present",
+        "x-ms-content-crc64": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Page From URL with a wrong source MD5",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Md5Mismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Md5Mismatch",
+        "message": "The MD5 value specified in the request did not match with the MD5 value calculated by the server.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Put Page From URL with both source hash headers",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BothSourceCrc64AndMd5HeaderPresent"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BothSourceCrc64AndMd5HeaderPresent",
+        "message": "Both x-ms-source-content-crc64 header and x-ms-source-content-md5 header are present.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Page Ranges",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PageList/PageRange/Start",
+            "0"
+          ],
+          [
+            "PageList/PageRange/End",
+            "511"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Append Block From URL with a matching source CRC64",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "content-md5": "missing",
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-sequence-number": "missing",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block From URL with a wrong source MD5",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Md5Mismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Md5Mismatch",
+        "message": "The MD5 value specified in the request did not match with the MD5 value calculated by the server.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Blob of the append blob",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "512"
+        },
+        "date": "present",
+        "x-ms-blob-type": {
+          "is": "AppendBlob"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    }
+  ]
+}

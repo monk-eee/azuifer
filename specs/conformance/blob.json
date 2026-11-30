@@ -456,7 +456,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "A SQL subset (SELECT, WHERE, LIMIT, comparisons, LIKE ... ESCAPE, IN, BETWEEN, IS [NOT] NULL, IS [NOT] MISSING, searched/simple CASE, CAST including TIMESTAMP, string functions including TRIM(... FROM ...) and SUBSTRING(... FROM ... FOR ...), date functions UTCNOW/TO_TIMESTAMP/EXTRACT/DATE_ADD/DATE_DIFF/TO_STRING, and COUNT/SUM/AVG/MIN/MAX without GROUP BY) over delimited text and JSON lines, answered as an Avro stream (ADR-0027, ADR-0056). Small bearer CSV/JSON queries, empty results, projection conversion errors, invalid SQL and malformed XML are covered by Azure cassettes at the baseline. The whole blob is read into memory, and the extended SQL expressions, serialization, progress cadence and runtime error cases remain unverified (pending B-57). Arrow and Parquet answer NotImplemented."
+      "notes": "A SQL subset (SELECT, WHERE, LIMIT, comparisons, LIKE ... ESCAPE, IN, BETWEEN, IS [NOT] NULL, IS [NOT] MISSING, searched/simple CASE, CAST including TIMESTAMP, string functions including TRIM(... FROM ...) and SUBSTRING(... FROM ... FOR ...), date functions UTCNOW/TO_TIMESTAMP/EXTRACT/DATE_ADD/DATE_DIFF/TO_STRING, and COUNT/SUM/AVG/MIN/MAX without GROUP BY) over delimited text and JSON lines, answered as an Avro stream (ADR-0027, ADR-0056). Small bearer CSV/JSON queries, empty results, projection conversion errors, invalid SQL and malformed XML are covered by Azure cassettes at the baseline. The whole blob is read into memory. Live row B-57 shows Azure refuses IS [NOT] NULL, CASE, table aliases and SUBSTRING ... FROM ... FOR with a syntax error that Azuifer accepts, counts SUBSTRING from 0, omits missing JSON keys, takes bare date parts, refuses a malformed ESCAPE with 400 and reports a bad TO_TIMESTAMP as one fatal ClientError record (ADR-0056 live findings); Azuifer does not yet match, so nine B-57 steps are recorded gaps. Progress cadence and CSV remain unverified. Arrow and Parquet answer NotImplemented."
     },
     {
       "name": "Rename Container",
@@ -691,10 +691,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 47,
-    "target_exchanges": 604,
-    "recorded_exchanges": 286,
-    "matched_exchanges": 264,
+    "cassettes": 51,
+    "target_exchanges": 609,
+    "recorded_exchanges": 326,
+    "matched_exchanges": 272,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
@@ -806,6 +806,15 @@
       },
       "Restore Container": {
         "Bearer": "B-27"
+      },
+      "Set Blob Tags": {
+        "Bearer": "B-28"
+      },
+      "Get Blob Tags": {
+        "Bearer": "B-28"
+      },
+      "Find Blobs by Tags": {
+        "Bearer": "B-28"
       },
       "Set Blob Tier": {
         "Bearer": "B-29"

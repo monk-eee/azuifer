@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_sealed_copy",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Copy Blob of an append blob with seal true",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob Properties of the sealed copy",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "8"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-committed-block-count": {
+          "is": "1"
+        },
+        "x-ms-blob-sealed": {
+          "is": "true"
+        },
+        "x-ms-blob-type": {
+          "is": "AppendBlob"
+        },
+        "x-ms-copy-id": "present",
+        "x-ms-copy-progress": "present",
+        "x-ms-copy-source": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block to the sealed copy",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobIsSealed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobIsSealed",
+        "message": "The blob is sealed and its contents cannot be modified.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Copy Blob of the sealed copy with seal false",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob Properties of the unsealed copy",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "8"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-committed-block-count": {
+          "is": "1"
+        },
+        "x-ms-blob-sealed": "missing",
+        "x-ms-blob-type": {
+          "is": "AppendBlob"
+        },
+        "x-ms-copy-id": "present",
+        "x-ms-copy-progress": "present",
+        "x-ms-copy-source": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Copy Blob of a page blob with seal true",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob Properties of the page copy",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "512"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-committed-block-count": "missing",
+        "x-ms-blob-sealed": {
+          "is": "true"
+        },
+        "x-ms-blob-type": {
+          "is": "PageBlob"
+        },
+        "x-ms-copy-id": "present",
+        "x-ms-copy-progress": "present",
+        "x-ms-copy-source": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

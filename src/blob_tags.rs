@@ -4,7 +4,7 @@
 use crate::{
     blob_batch,
     blob_exec::{self, Context},
-    domain::{Error, Result},
+    domain::{Error, PageRequest, Result},
     protocol::Operation,
     respond::empty,
     server::App,
@@ -276,11 +276,18 @@ impl TagFilter {
 fn find_response(
     endpoint: &str,
     filter: &TagFilter,
+    page: &PageRequest,
     items: Vec<(String, TaggedBlob)>,
     next: &str,
 ) -> Response {
     let mut xml = Xml::root("EnumerationResults", &[("ServiceEndpoint", endpoint)]);
+    if let Some(marker) = page.marker() {
+        xml.element("Marker", &marker);
+    }
     xml.element("Where", &filter.text);
+    if page.limit_given {
+        xml.element("MaxResults", &page.limit.to_string());
+    }
     xml.open("Blobs");
     for (_, blob) in items {
         xml.open("Blob");
@@ -318,9 +325,15 @@ pub(crate) async fn execute(
             let endpoint = blob_exec::storage_endpoint(app, account.as_str());
             let found = app
                 .store
-                .find_blobs_by_tags(account, scope, filter.clone(), page)
+                .find_blobs_by_tags(account, scope, filter.clone(), page.clone())
                 .await?;
-            Ok(find_response(&endpoint, &filter, found.items, &found.next))
+            Ok(find_response(
+                &endpoint,
+                &filter,
+                &page,
+                found.items,
+                &found.next,
+            ))
         }
         other => blob_batch::execute(app, other, body, ctx).await,
     }

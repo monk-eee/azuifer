@@ -50,3 +50,27 @@ fn check_live_files_request_intent() -> Result<()> {
 fn check_live_files_management_apis() -> Result<()> {
     live_wire(wire::Case::ManagementApis)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_sealed_copy() -> Result<()> {
+    live_wire(wire::Case::BlobSealedCopy)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_tags() -> Result<()> {
+    live_wire(wire::Case::BlobTags)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_source_checksums() -> Result<()> {
+    live_wire(wire::Case::BlobSourceChecksums)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_query_sql() -> Result<()> {
+    live_wire(wire::Case::BlobQuerySql)
+}

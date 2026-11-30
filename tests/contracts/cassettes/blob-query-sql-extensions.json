@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_query_sql",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Query with IS MISSING",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":2}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query with IS NULL",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ErrorProcessingQueryExpression"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ErrorProcessingQueryExpression",
+        "message": "Syntax error in query: SELECT id FROM BlobStorage WHERE tag IS NULL",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Query with a CASE expression",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ErrorProcessingQueryExpression"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ErrorProcessingQueryExpression",
+        "message": "Syntax error in query: SELECT CASE WHEN id = 1 THEN 'one' ELSE 'other' END AS kind FROM BlobStorage",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Query with a table alias",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ErrorProcessingQueryExpression"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ErrorProcessingQueryExpression",
+        "message": "Syntax error in query: SELECT s.tag FROM BlobStorage s",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Query with TRIM, SUBSTRING and LIKE with ESCAPE",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"t\":\"Bob\",\"sub\":\"%b\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query with SUBSTRING FROM and FOR",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ErrorProcessingQueryExpression"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ErrorProcessingQueryExpression",
+        "message": "Syntax error in query: SELECT SUBSTRING(code FROM 1 FOR 2) AS sub FROM BlobStorage",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Query with timestamp functions",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"c\":\"2024-01-15T10:30:00+05:30\",\"y\":2024,\"h\":5,\"m\":30,\"a\":\"2024-01-16T10:30:00+05:30\",\"d\":350,\"s\":\"2024-01-15\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query comparing a timestamp with UTCNOW",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":1}\n{\"id\":2}\n{\"id\":3}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query with a malformed ESCAPE",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ErrorProcessingQueryExpression"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ErrorProcessingQueryExpression",
+        "message": "An invalid escape character was specified in the LIKE predicate.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Query with a TO_TIMESTAMP that is not a timestamp",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "",
+        "scanned": 218,
+        "errors": [
+          [
+            true,
+            "ClientError",
+            "String can't be converted to TimeStamp: not a date",
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query projecting a field some rows lack",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"tag\":null}\n{}\n{\"tag\":\"x\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    }
+  ]
+}

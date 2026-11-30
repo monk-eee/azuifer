@@ -521,7 +521,7 @@ fn page_blob_reads_writes_and_clears_sparse_content() {
         assert_eq!(created.status(), 201);
         assert_eq!(
             header_text(&created, "x-ms-request-server-encrypted"),
-            "false"
+            "true"
         );
         let created_tag = etag(&created);
 
@@ -1669,11 +1669,18 @@ fn from_url_source_checksums_are_verified_before_anything_commits() {
             400,
             "Crc64Mismatch",
         );
+        error(
+            page(
+                "bytes=0-1023",
+                &[
+                    ("x-ms-source-content-md5", md5.as_str()),
+                    ("x-ms-source-content-crc64", crc.as_str()),
+                ],
+            ),
+            400,
+            "BothSourceCrc64AndMd5HeaderPresent",
+        );
         for malformed in [
-            vec![
-                ("x-ms-source-content-md5", md5.as_str()),
-                ("x-ms-source-content-crc64", crc.as_str()),
-            ],
             vec![("x-ms-source-content-md5", "not base64!")],
             vec![("x-ms-source-content-md5", crc.as_str())],
             vec![("x-ms-source-content-crc64", md5.as_str())],
@@ -1719,7 +1726,7 @@ fn from_url_source_checksums_are_verified_before_anything_commits() {
                 ("x-ms-source-content-crc64", &crc),
             ]),
             400,
-            "InvalidHeaderValue",
+            "BothSourceCrc64AndMd5HeaderPresent",
         );
         assert_eq!(header_text(&server.head(APPEND), "content-length"), "0");
         let first = append(&[("x-ms-source-content-md5", &md5)]);
