@@ -230,10 +230,15 @@ pub(super) fn write(columns: &[(String, Value)], format: &Format) -> String {
             .join(&config.column.to_string()),
         Format::Json { .. } => {
             let mut out = String::from("{");
-            for (index, (name, value)) in columns.iter().enumerate() {
-                if index > 0 {
+            let mut wrote = false;
+            for (name, value) in columns {
+                if matches!(value, Value::Missing) {
+                    continue;
+                }
+                if wrote {
                     out.push(',');
                 }
+                wrote = true;
                 out.push_str(&Json::String(name.clone()).to_string());
                 out.push(':');
                 out.push_str(&value.to_json().to_string());

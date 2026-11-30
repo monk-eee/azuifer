@@ -45,3 +45,11 @@ B-50 in the [recording plan](../compatibility/azure-recording-plan.md) is pendin
 - Unit tests in `src/blob_immutability.rs` cover `Requested::parse` and `resolve`: no headers, hold only, mode without a time, both, a past time, and a malformed hold.
 - HTTP tests in `tests/blob_versions_http/creation_immutability.rs` (written failing-first, in memory and on disk) cover Put Blob with a Locked policy and a hold read back by `HEAD`, `GET`, and `List Blobs` and persisting across a restart; the default mode; protection against delete and overwrite until the hold is cleared and the policy ends on the test clock; versioned overwrites keeping the old version protected; Put Block List; Copy Blob (destination protected, source untouched, protected source copied to an unprotected destination, and the synchronous form); page and append creation; every bad or incomplete header combination failing with no blob created and no existing blob changed; and `501` on the operations Azure does not define the headers for.
 - The official Python SDK check in `tests/blob_snapshots_sdk.py` exercises `upload_blob`, `commit_block_list`, `start_copy_from_url`, `create_append_blob`, and `create_page_blob` with `immutability_policy` and `legal_hold`, reads the state back with `get_blob_properties` and `list_blobs`, and releases it.
+
+## Live findings and alignment (row B-50)
+
+Live Azure recording `blob-creation-immutability.json` (16 exchanges, `WD-059`) settled the creation-time header behavior, and Azuifer now matches all 16 exchanges:
+
+- `Put Blob` with `x-ms-immutability-policy-mode` without `x-ms-immutability-policy-until-date` returns `400 ImmutableStorageWithVersioningHeaderConflict`, and a past `until-date` returns `400 InvalidHeaderValue`.
+- `Put Blob From URL` applies creation-time protection headers (`201`).
+- `Append Block` and `Put Page` return `201` and silently ignore `x-ms-legal-hold: true` without applying a legal hold; Azuifer now matches this behavior.

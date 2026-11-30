@@ -54,6 +54,22 @@ impl Checksums {
         }
     }
 
+    /// Like [`Self::verify`], but carries both digests for operations whose XML error
+    /// echoes `UserSpecified*` and `ServerCalculated*` (Put Blob / Put Block From URL).
+    pub(crate) fn verify_detailed(&self, expected: Option<Checksum>) -> Result<()> {
+        match expected {
+            Some(Checksum::Md5(user)) if user != self.md5 => Err(Error::SourceMd5Mismatch {
+                user,
+                server: self.md5,
+            }),
+            Some(Checksum::Crc64(user)) if user != self.crc64 => Err(Error::SourceCrc64Mismatch {
+                user,
+                server: self.crc64,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn md5_text(&self) -> String {
         STANDARD.encode(self.md5)
     }

@@ -339,7 +339,7 @@ pub(super) fn apply_change(
     info: &BlobInfo,
     change: PropertyChange,
 ) -> Result<(Option<u64>, Vec<Uuid>)> {
-    let BlobKind::Page { sequence } = info.kind else {
+    let BlobKind::Page { sequence, .. } = info.kind else {
         return if change.is_empty() {
             Ok((None, Vec::new()))
         } else {
@@ -379,7 +379,7 @@ pub(super) fn apply_change(
 
 pub(super) fn page_blob(row: &BlobRow) -> Result<u64> {
     match row.info.kind {
-        BlobKind::Page { sequence } => Ok(sequence),
+        BlobKind::Page { sequence, .. } => Ok(sequence),
         _ => Err(Error::Page(PageError::InvalidBlobType)),
     }
 }
@@ -553,7 +553,10 @@ impl Store {
                     committed,
                     sealed: seal == Some(true),
                 },
-                _ if seal == Some(true) => return Err(Error::InvalidHeader),
+                BlobKind::Page { sequence, .. } => BlobKind::Page {
+                    sequence,
+                    sealed: seal == Some(true),
+                },
                 other => other,
             };
             check_tier(kind, options.tier)?;

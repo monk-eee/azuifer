@@ -1,8 +1,8 @@
 //! Recursive-descent parser from tokens to the syntax tree.
 
 use super::{
-    Agg, BetweenExpr, CaseExpr, CastType, DatePart, Expr, Item, LikeExpr, Op, Part, Query,
-    SqlError, TrimExpr, TrimSide, Value, contains_aggregate, parse_error,
+    Agg, BetweenExpr, CastType, DatePart, Expr, Item, LikeExpr, Op, Part, Query, SqlError,
+    TrimExpr, TrimSide, Value, contains_aggregate, parse_error,
 };
 
 use super::lexer::{Token, tokens};
@@ -112,17 +112,6 @@ impl Parser {
             Some(Token::Word(table)) if table.eq_ignore_ascii_case("blobstorage") => (),
             _ => return parse_error("the table must be BlobStorage"),
         }
-        let alias = if self.take_keyword("as") {
-            Some(self.name()?)
-        } else if let Some(Token::Word(word)) = self.peek()
-            && !RESERVED.contains(&word.to_ascii_lowercase().as_str())
-        {
-            let alias = word.clone();
-            self.at += 1;
-            Some(alias)
-        } else {
-            None
-        };
         let filter = if self.take_keyword("where") {
             Some(self.or()?)
         } else {
@@ -158,7 +147,6 @@ impl Parser {
         }
         Ok(Query {
             items,
-            alias,
             filter,
             limit,
             aggregate,
@@ -255,7 +243,18 @@ impl Parser {
     fn like_predicate(&mut self, left: Expr, negated: bool) -> Result<Expr, SqlError> {
         let pattern = self.concat()?;
         let escape = if self.take_keyword("escape") {
-            Some(self.concat()?)
+            let esc = self.concat()?;
+            if let Expr::Literal(Value::Str(ref text)) = esc
+                && text.chars().count() != 1
+            {
+                return Err(SqlError {
+                    name: "InvalidEscape",
+                    message: "An invalid escape character was specified in the LIKE predicate."
+                        .into(),
+                    fatal: true,
+                });
+            }
+            Some(esc)
         } else {
             None
         };
@@ -291,13 +290,10 @@ impl Parser {
 
     fn is_predicate(&mut self, left: Expr) -> Result<Expr, SqlError> {
         let negated = self.take_keyword("not");
-        if self.take_keyword("null") {
-            return Ok(Expr::IsNull(Box::new(left), negated));
-        }
         if self.take_keyword("missing") {
             return Ok(Expr::IsMissing(Box::new(left), negated));
         }
-        parse_error("expected NULL or MISSING")
+        parse_error("expected MISSING")
     }
 
     fn concat(&mut self) -> Result<Expr, SqlError> {
@@ -386,7 +382,6 @@ impl Parser {
                     "null" => return Ok(Expr::Literal(Value::Null)),
                     "true" => return Ok(Expr::Literal(Value::Bool(true))),
                     "false" => return Ok(Expr::Literal(Value::Bool(false))),
-                    "case" => return self.case_expr(),
                     _ => (),
                 }
                 if self.symbol("(") {
@@ -399,39 +394,6 @@ impl Parser {
             }
             _ => parse_error("expected an expression"),
         }
-    }
-
-    fn case_expr(&mut self) -> Result<Expr, SqlError> {
-        let outer = self.depth;
-        self.deeper(2 * NESTED)?;
-        let operand = if self.keyword("when") {
-            None
-        } else {
-            Some(self.or()?)
-        };
-        let mut whens = Vec::new();
-        while self.take_keyword("when") {
-            self.deeper(CHAIN)?;
-            let cond = self.or()?;
-            self.expect_keyword("then")?;
-            let result = self.or()?;
-            whens.push((cond, result));
-        }
-        if whens.is_empty() {
-            return parse_error("CASE needs at least one WHEN branch");
-        }
-        let else_branch = if self.take_keyword("else") {
-            Some(self.or()?)
-        } else {
-            None
-        };
-        self.expect_keyword("end")?;
-        self.depth = outer;
-        Ok(Expr::Case(Box::new(CaseExpr {
-            operand,
-            whens,
-            else_branch,
-        })))
     }
 
     fn path(&mut self, first: String) -> Result<Expr, SqlError> {
@@ -470,6 +432,7 @@ impl Parser {
             "extract" => return self.extract_args(),
             "trim" => return self.trim_args(),
             "substring" => return self.substring_args(),
+            "date_add" | "date_diff" => return self.date_arith_args(name),
             _ => (),
         }
         let aggregate = match name {
@@ -590,18 +553,28 @@ impl Parser {
         Ok(Expr::Trim(Box::new(TrimExpr { side, chars, expr })))
     }
 
+    fn date_arith_args(&mut self, name: &str) -> Result<Expr, SqlError> {
+        // Live Azure B-57 accepts bare date-part identifiers (e.g. `day`) as well as string literals.
+        let part = if let Some(Token::Word(word)) = self.peek()
+            && DatePart::parse_arith(word).is_some()
+            && matches!(self.tokens.get(self.at + 1), Some(Token::Symbol(",")))
+        {
+            let word = word.clone();
+            self.at += 1;
+            Expr::Literal(Value::Str(word))
+        } else {
+            self.or()?
+        };
+        self.expect_symbol(",")?;
+        let second = self.or()?;
+        self.expect_symbol(",")?;
+        let third = self.or()?;
+        self.expect_symbol(")")?;
+        Ok(Expr::Function(name.to_owned(), vec![part, second, third]))
+    }
+
     fn substring_args(&mut self) -> Result<Expr, SqlError> {
-        let source = self.or()?;
-        if self.take_keyword("from") {
-            let start = self.or()?;
-            let mut args = vec![source, start];
-            if self.take_keyword("for") {
-                args.push(self.or()?);
-            }
-            self.expect_symbol(")")?;
-            return Ok(Expr::Function("substring".to_owned(), args));
-        }
-        let mut args = vec![source];
+        let mut args = vec![self.or()?];
         while self.take_symbol(",") {
             args.push(self.or()?);
         }

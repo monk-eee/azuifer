@@ -1,5 +1,6 @@
-//! Unit tests for ADR-0056 Query Blob Contents SQL extensions: CASE, IS [NOT] MISSING,
-//! SQL-standard TRIM/SUBSTRING, LIKE ... ESCAPE, TIMESTAMP/date functions, and 1 MiB stack bounds.
+//! Unit tests for ADR-0056 Query Blob Contents SQL extensions aligned with live Azure B-57:
+//! IS [NOT] MISSING, SQL-standard TRIM, 0-based SUBSTRING, LIKE ... ESCAPE, TIMESTAMP/date
+//! functions (including bare date parts), live syntax rejections, and 1 MiB stack bounds.
 
 use super::*;
 
@@ -8,7 +9,7 @@ fn csv(fields: &[&str]) -> Row {
 }
 
 fn eval_with(expr: &str, row: &Row, now_ms: i64) -> Result<Value, SqlError> {
-    let query = Query::parse(&format!("SELECT {expr} FROM BlobStorage s"))?;
+    let query = Query::parse(&format!("SELECT {expr} FROM BlobStorage"))?;
     let scope = Scope {
         headers: None,
         now_ms,
@@ -22,48 +23,34 @@ fn eval_csv(expr: &str) -> Result<Value, SqlError> {
 }
 
 #[test]
-fn case_expressions_support_searched_simple_short_circuit_and_null_rules() {
-    let text = |s: &str| Value::Str(s.to_owned());
-    for (expr, expected) in [
-        (
-            "CASE WHEN _1 > 10 THEN 'big' WHEN _1 = 5 THEN 'five' ELSE 'other' END",
-            text("five"),
-        ),
-        ("CASE WHEN _1 = 99 THEN 'x' END", Value::Null),
-        // Short-circuit: unselected branch dividing by zero is NOT evaluated.
-        ("CASE WHEN _1 = 5 THEN 'safe' ELSE 1 / 0 END", text("safe")),
-        (
-            "CASE WHEN _1 = 0 THEN 1 / 0 WHEN _1 = 5 THEN 'ok' END",
-            text("ok"),
-        ),
-        // Simple CASE expression.
-        (
-            "CASE _2 WHEN 'xyz' THEN 1 WHEN 'abc' THEN 2 ELSE 3 END",
-            Value::Int(2),
-        ),
-        ("CASE _2 WHEN 'nope' THEN 1 END", Value::Null),
-        // SQL NULL operand never matches WHEN NULL; falls through to ELSE.
-        (
-            "CASE NULL WHEN NULL THEN 'matched' ELSE 'else' END",
-            text("else"),
-        ),
-        ("CASE NULL WHEN NULL THEN 'matched' END", Value::Null),
-        // Nested CASE inside CASE and inside functions.
-        (
-            "UPPER(CASE WHEN _1 = 5 THEN CASE _2 WHEN 'abc' THEN 'nested' END END)",
-            text("NESTED"),
-        ),
+fn azure_disallowed_sql_extensions_are_rejected_at_parse_time() {
+    // Live Azure B-57 (WD-062) refuses CASE, IS [NOT] NULL, table aliases,
+    // and SUBSTRING(... FROM ... FOR ...) with a syntax error.
+    for rejected in [
+        "SELECT CASE WHEN _1 = 5 THEN 'five' ELSE 'other' END FROM BlobStorage",
+        "SELECT CASE _2 WHEN 'abc' THEN 1 ELSE 0 END FROM BlobStorage",
+        "SELECT _1 FROM BlobStorage WHERE _3 IS NULL",
+        "SELECT _1 FROM BlobStorage WHERE _1 IS NOT NULL",
+        "SELECT s._1 FROM BlobStorage s",
+        "SELECT SUBSTRING(_2 FROM 1 FOR 2) FROM BlobStorage",
     ] {
-        assert_eq!(eval_csv(expr), Ok(expected), "{expr}");
+        assert_eq!(
+            Query::parse(rejected).unwrap_err().name,
+            "ParseError",
+            "{rejected}"
+        );
     }
-    for bad in [
-        "SELECT CASE END FROM BlobStorage",
-        "SELECT CASE WHEN 1=1 THEN 1 FROM BlobStorage",
-        "SELECT CASE WHEN 1=1 1 END FROM BlobStorage",
-        "SELECT CASE _1 ELSE 1 END FROM BlobStorage",
-        "SELECT * FROM BlobStorage WHERE CASE WHEN COUNT(*) > 0 THEN TRUE END",
+    // Live Azure B-57 (WD-063) refuses a malformed ESCAPE literal at parse time.
+    for bad_escape in [
+        "SELECT _1 FROM BlobStorage WHERE _2 LIKE 'a' ESCAPE ''",
+        "SELECT _1 FROM BlobStorage WHERE _2 LIKE 'a' ESCAPE 'ab'",
     ] {
-        assert_eq!(Query::parse(bad).unwrap_err().name, "ParseError", "{bad}");
+        let err = Query::parse(bad_escape).unwrap_err();
+        assert_eq!(err.name, "InvalidEscape", "{bad_escape}");
+        assert_eq!(
+            err.message,
+            "An invalid escape character was specified in the LIKE predicate."
+        );
     }
 }
 
@@ -74,58 +61,42 @@ fn is_missing_distinguishes_absent_json_fields_from_explicit_null() {
     let present = Row::Json(serde_json::json!({"a": 1, "b": "hi", "arr": [10, 20]}));
 
     // Absent JSON object key & out-of-bounds array index.
+    assert_eq!(eval_with("b IS MISSING", &absent, 0), Ok(Value::Bool(true)));
     assert_eq!(
-        eval_with("s.b IS MISSING", &absent, 0),
-        Ok(Value::Bool(true))
-    );
-    assert_eq!(
-        eval_with("s.b IS NOT MISSING", &absent, 0),
+        eval_with("b IS NOT MISSING", &absent, 0),
         Ok(Value::Bool(false))
     );
-    assert_eq!(eval_with("s.b IS NULL", &absent, 0), Ok(Value::Bool(true)));
     assert_eq!(
-        eval_with("s.arr[1] IS MISSING", &absent, 0),
+        eval_with("arr[1] IS MISSING", &absent, 0),
         Ok(Value::Bool(true))
     );
     assert_eq!(
-        eval_with("s.nested.deep IS MISSING", &absent, 0),
+        eval_with("nested.deep IS MISSING", &absent, 0),
         Ok(Value::Bool(true))
     );
 
     // Explicit JSON null is NULL, NOT MISSING.
     assert_eq!(
-        eval_with("s.b IS MISSING", &explicit_null, 0),
+        eval_with("b IS MISSING", &explicit_null, 0),
         Ok(Value::Bool(false))
     );
     assert_eq!(
-        eval_with("s.b IS NOT MISSING", &explicit_null, 0),
+        eval_with("b IS NOT MISSING", &explicit_null, 0),
         Ok(Value::Bool(true))
     );
     assert_eq!(
-        eval_with("s.b IS NULL", &explicit_null, 0),
-        Ok(Value::Bool(true))
-    );
-    assert_eq!(
-        eval_with("s.arr[0] IS MISSING", &explicit_null, 0),
+        eval_with("arr[0] IS MISSING", &explicit_null, 0),
         Ok(Value::Bool(false))
-    );
-    assert_eq!(
-        eval_with("s.arr[0] IS NULL", &explicit_null, 0),
-        Ok(Value::Bool(true))
     );
 
-    // Present non-null value is neither MISSING nor NULL.
+    // Present non-null value is not MISSING.
     assert_eq!(
-        eval_with("s.b IS MISSING", &present, 0),
+        eval_with("b IS MISSING", &present, 0),
         Ok(Value::Bool(false))
     );
     assert_eq!(
-        eval_with("s.b IS NOT MISSING", &present, 0),
+        eval_with("b IS NOT MISSING", &present, 0),
         Ok(Value::Bool(true))
-    );
-    assert_eq!(
-        eval_with("s.b IS NULL", &present, 0),
-        Ok(Value::Bool(false))
     );
 
     // Missing CSV column behaves consistently, and COALESCE / NULLIF handle Missing like Null.
@@ -133,15 +104,15 @@ fn is_missing_distinguishes_absent_json_fields_from_explicit_null() {
     assert_eq!(eval_csv("_1 IS MISSING"), Ok(Value::Bool(false)));
     assert_eq!(eval_csv("_3 IS MISSING"), Ok(Value::Bool(false)));
     assert_eq!(
-        eval_with("COALESCE(s.b, 'fallback')", &absent, 0),
+        eval_with("COALESCE(b, 'fallback')", &absent, 0),
         Ok(Value::Str("fallback".into()))
     );
-    assert_eq!(eval_with("NULLIF(s.b, 'x')", &absent, 0), Ok(Value::Null));
-    assert_eq!(eval_with("s.b || 'x'", &absent, 0), Ok(Value::Null));
+    assert_eq!(eval_with("NULLIF(b, 'x')", &absent, 0), Ok(Value::Null));
+    assert_eq!(eval_with("b || 'x'", &absent, 0), Ok(Value::Null));
 
     // Unreserved contextual keyword: a JSON field named `missing` still works unquoted.
     let named = Row::Json(serde_json::json!({"missing": 42}));
-    assert_eq!(eval_with("s.missing", &named, 0), Ok(Value::Int(42)));
+    assert_eq!(eval_with("missing", &named, 0), Ok(Value::Int(42)));
 }
 
 #[test]
@@ -167,10 +138,11 @@ fn sql_standard_trim_substring_and_like_escape() {
         ("TRIM(BOTH FROM '  hi  ')", text("hi")),
         ("TRIM(BOTH NULL FROM 'abc')", Value::Null),
         ("TRIM(BOTH 'a' FROM NULL)", Value::Null),
-        // SQL-standard SUBSTRING(... FROM ... [FOR ...]).
-        ("SUBSTRING('hello' FROM 2 FOR 3)", text("ell")),
-        ("SUBSTRING('hello' FROM 2)", text("ello")),
-        ("SUBSTRING('hello' FROM 2 FOR NULL)", Value::Null),
+        // 0-based SUBSTRING(str, start[, len]) matching live Azure B-57 & Learn.
+        ("SUBSTRING('123456789', 1, 5)", text("23456")),
+        ("SUBSTRING('a%b', 1, 2)", text("%b")),
+        ("SUBSTRING('hello', 1)", text("ello")),
+        ("SUBSTRING('hello', 1, NULL)", Value::Null),
         // LIKE ... ESCAPE.
         ("'50%_off' LIKE '50!%!_off' ESCAPE '!'", Value::Bool(true)),
         ("'50a_off' LIKE '50!%!_off' ESCAPE '!'", Value::Bool(false)),
@@ -195,20 +167,14 @@ fn sql_standard_trim_substring_and_like_escape() {
     }));
     assert_eq!(eval_with("TRIM(both)", &cols, 0), Ok(text("ok")));
     assert_eq!(
-        eval_with("'a%b' LIKE 'a!%b' ESCAPE s.escape", &cols, 0),
+        eval_with("'a%b' LIKE 'a!%b' ESCAPE escape", &cols, 0),
         Ok(Value::Bool(true))
     );
 
-    // Invalid ESCAPE errors.
-    for bad_escape in [
-        "'abc' LIKE 'a%' ESCAPE ''",
-        "'abc' LIKE 'a%' ESCAPE '!!'",
-        "'abc' LIKE 'abc!' ESCAPE '!'",
-    ] {
-        let err = eval_csv(bad_escape).unwrap_err();
-        assert_eq!(err.name, "InvalidInput", "{bad_escape}");
-        assert!(!err.fatal);
-    }
+    // Dangling escape at runtime returns InvalidInput.
+    let err = eval_csv("'abc' LIKE 'abc!' ESCAPE '!'").unwrap_err();
+    assert_eq!(err.name, "InvalidInput");
+    assert!(!err.fatal);
 }
 
 #[test]
@@ -328,9 +294,21 @@ fn timestamps_and_learn_date_functions_work_and_handle_edge_cases() {
         assert_eq!(eval_csv(expr), Ok(expected), "{expr}");
     }
 
-    // Aggregates MIN / MAX work on TIMESTAMP values.
+    // Aggregates MIN / MAX work on TIMESTAMP values, and bare date parts work in DATE_ADD/DATE_DIFF.
+    assert_eq!(
+        eval_csv(
+            "TO_STRING(DATE_ADD(day, 1, TO_TIMESTAMP('2024-01-15T10:30:00+05:30')), 'yyyy-MM-dd')"
+        ),
+        Ok(text("2024-01-16"))
+    );
+    assert_eq!(
+        eval_csv(
+            "DATE_DIFF(day, TO_TIMESTAMP('2024-01-15T10:30:00+05:30'), TO_TIMESTAMP('2024-12-31T00:00:00Z'))"
+        ),
+        Ok(Value::Int(350))
+    );
     let q = Query::parse(
-        "SELECT MIN(CAST(s.t AS TIMESTAMP)), MAX(CAST(s.t AS TIMESTAMP)) FROM BlobStorage s",
+        "SELECT MIN(CAST(t AS TIMESTAMP)), MAX(CAST(t AS TIMESTAMP)) FROM BlobStorage",
     )
     .unwrap();
     let scope = Scope {
@@ -351,13 +329,10 @@ fn timestamps_and_learn_date_functions_work_and_handle_edge_cases() {
 
     // Invalid timestamp / format / datepart / overflow errors.
     for (expr, expected_err) in [
-        ("TO_TIMESTAMP('not-a-date')", "InvalidTypeConversion"),
-        ("TO_TIMESTAMP('2023-02-29T')", "InvalidTypeConversion"),
-        ("TO_TIMESTAMP('2024-01-01T25:00Z')", "InvalidTypeConversion"),
-        (
-            "TO_TIMESTAMP('2024-01-01T00:00:00.Z')",
-            "InvalidTypeConversion",
-        ),
+        ("TO_TIMESTAMP('not-a-date')", "ClientError"),
+        ("TO_TIMESTAMP('2023-02-29T')", "ClientError"),
+        ("TO_TIMESTAMP('2024-01-01T25:00Z')", "ClientError"),
+        ("TO_TIMESTAMP('2024-01-01T00:00:00.Z')", "ClientError"),
         ("CAST(123 AS TIMESTAMP)", "InvalidTypeConversion"),
         (
             "CAST(TO_TIMESTAMP('2024-01-01T') AS INT)",
@@ -377,30 +352,9 @@ fn timestamps_and_learn_date_functions_work_and_handle_edge_cases() {
 }
 
 #[test]
-fn hostile_deep_case_trim_and_date_expressions_respect_1mib_stack() {
+fn hostile_deep_trim_and_date_expressions_respect_1mib_stack() {
     type Shape = (&'static str, fn(usize) -> String, usize);
-    let shapes: [Shape; 4] = [
-        (
-            "nested CASE",
-            |n| {
-                format!(
-                    "SELECT {}1{} FROM BlobStorage",
-                    "CASE WHEN _1 = 1 THEN ".repeat(n),
-                    " ELSE 0 END".repeat(n)
-                )
-            },
-            15,
-        ),
-        (
-            "chained WHEN",
-            |n| {
-                format!(
-                    "SELECT CASE{} ELSE 0 END FROM BlobStorage",
-                    " WHEN _1 = 2 THEN 1".repeat(n)
-                )
-            },
-            80,
-        ),
+    let shapes: [Shape; 2] = [
         (
             "nested TRIM",
             |n| {
@@ -417,7 +371,7 @@ fn hostile_deep_case_trim_and_date_expressions_respect_1mib_stack() {
             |n| {
                 format!(
                     "SELECT {}'2020-01-01T'{} FROM BlobStorage",
-                    "DATE_ADD('day', 1, ".repeat(n),
+                    "DATE_ADD(day, 1, ".repeat(n),
                     ")".repeat(n)
                 )
             },

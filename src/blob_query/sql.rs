@@ -1,7 +1,7 @@
-//! The SQL subset of Query Blob Contents: `SELECT <items> FROM BlobStorage [alias] [WHERE <expr>]
+//! The SQL subset of Query Blob Contents: `SELECT <items> FROM BlobStorage [WHERE <expr>]
 //! [LIMIT n]` with comparison, boolean, arithmetic, `LIKE ... ESCAPE`, `BETWEEN`, `IN`,
-//! `IS [NOT] NULL`, `IS [NOT] MISSING`, `CASE`, `CAST`, string and date functions, and the
-//! aggregates COUNT, SUM, AVG, MIN and MAX (ADR-0027, ADR-0056).
+//! `IS [NOT] MISSING`, `CAST`, string and date functions, and the aggregates COUNT, SUM,
+//! AVG, MIN and MAX (ADR-0027, ADR-0056).
 
 use serde_json::Value as Json;
 
@@ -152,13 +152,6 @@ enum Agg {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct CaseExpr {
-    operand: Option<Expr>,
-    whens: Vec<(Expr, Expr)>,
-    else_branch: Option<Expr>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct TrimExpr {
     side: TrimSide,
     chars: Option<Expr>,
@@ -189,11 +182,9 @@ enum Expr {
     Not(Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
     Like(Box<LikeExpr>),
-    IsNull(Box<Expr>, bool),
     IsMissing(Box<Expr>, bool),
     Between(Box<BetweenExpr>),
     In(Box<Expr>, Vec<Expr>, bool),
-    Case(Box<CaseExpr>),
     Trim(Box<TrimExpr>),
     Extract(DatePart, Box<Expr>),
     Cast(Box<Expr>, CastType),
@@ -210,7 +201,6 @@ enum Item {
 #[derive(Debug)]
 pub(super) struct Query {
     items: Vec<Item>,
-    alias: Option<String>,
     filter: Option<Expr>,
     pub(super) limit: Option<u64>,
     aggregate: bool,
@@ -222,7 +212,6 @@ fn contains_aggregate(expr: &Expr) -> bool {
         Expr::Literal(_) | Expr::Column(_) => false,
         Expr::Negate(inner)
         | Expr::Not(inner)
-        | Expr::IsNull(inner, _)
         | Expr::IsMissing(inner, _)
         | Expr::Extract(_, inner)
         | Expr::Cast(inner, _) => contains_aggregate(inner),
@@ -237,14 +226,6 @@ fn contains_aggregate(expr: &Expr) -> bool {
             .any(|e| contains_aggregate(e)),
         Expr::In(value, list, _) => {
             contains_aggregate(value) || list.iter().any(contains_aggregate)
-        }
-        Expr::Case(case) => {
-            case.operand.as_ref().is_some_and(contains_aggregate)
-                || case
-                    .whens
-                    .iter()
-                    .any(|(cond, result)| contains_aggregate(cond) || contains_aggregate(result))
-                || case.else_branch.as_ref().is_some_and(contains_aggregate)
         }
         Expr::Trim(trim) => {
             trim.chars.as_ref().is_some_and(contains_aggregate) || contains_aggregate(&trim.expr)

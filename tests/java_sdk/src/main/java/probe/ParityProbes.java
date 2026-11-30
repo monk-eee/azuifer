@@ -323,11 +323,11 @@ final class ParityProbes {
             BlobQueryJsonSerialization jsonSer = new BlobQueryJsonSerialization().setRecordSeparator('\n');
             String q1 = "SELECT id, "
                 + "TRIM(BOTH ' ' FROM name) AS trimmed, "
-                + "SUBSTRING(TRIM(BOTH ' ' FROM name) FROM 1 FOR 5) AS short_name, "
-                + "CASE WHEN score IS MISSING THEN 'absent' WHEN score IS NULL THEN 'null' WHEN score >= 90 THEN 'high' ELSE 'low' END AS bucket, "
+                + "SUBSTRING(TRIM(BOTH ' ' FROM name), 0, 5) AS short_name, "
+                + "score, "
                 + "EXTRACT(DAY FROM TO_TIMESTAMP(ts)) AS day_num, "
-                + "DATE_DIFF('day', TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days, "
-                + "DATE_ADD('day', 2, TO_TIMESTAMP(ts)) AS plus_two, "
+                + "DATE_DIFF(day, TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days, "
+                + "DATE_ADD(day, 2, TO_TIMESTAMP(ts)) AS plus_two, "
                 + "UTCNOW() AS now_ts "
                 + "FROM BlobStorage";
             String out1;
@@ -338,20 +338,20 @@ final class ParityProbes {
             String[] lines1 = out1.trim().split("\n");
             Probe.check(lines1.length == 3, "query1 rows=" + lines1.length);
             Probe.check(lines1[0].contains("\"trimmed\":\"alice_1\"") && lines1[0].contains("\"short_name\":\"alice\"")
-                && lines1[0].contains("\"bucket\":\"high\"") && lines1[0].contains("\"day_num\":15")
+                && lines1[0].contains("\"score\":95") && lines1[0].contains("\"day_num\":15")
                 && lines1[0].contains("\"delta_days\":5") && lines1[0].contains("\"plus_two\":\"2026-01-17")
                 && lines1[0].contains("\"now_ts\":\""), "row1=" + lines1[0]);
-            Probe.check(lines1[1].contains("\"bucket\":\"null\""), "row2=" + lines1[1]);
-            Probe.check(lines1[2].contains("\"bucket\":\"absent\""), "row3=" + lines1[2]);
+            Probe.check(lines1[1].contains("\"score\":null"), "row2=" + lines1[1]);
+            Probe.check(!lines1[2].contains("\"score\""), "row3=" + lines1[2]);
 
-            String q2 = "SELECT id FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\\_1' ESCAPE '\\'";
+            String q2 = "SELECT id FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\\_1' ESCAPE '\\' OR score IS MISSING";
             String out2;
             try (InputStream in = bb.openQueryInputStreamWithResponse(
                 new BlobQueryOptions(q2).setInputSerialization(jsonSer).setOutputSerialization(jsonSer)).getValue()) {
                 out2 = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
             String[] lines2 = out2.trim().split("\n");
-            Probe.check(lines2.length == 1 && lines2[0].contains("\"id\":1"), "LIKE ESCAPE=" + out2);
+            Probe.check(lines2.length == 2 && lines2[0].contains("\"id\":1") && lines2[1].contains("\"id\":3"), "LIKE ESCAPE + IS MISSING=" + out2);
 
             c.delete();
         });

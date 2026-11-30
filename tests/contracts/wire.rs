@@ -91,15 +91,6 @@ pub(super) enum Case {
 /// Why Azuifer lets Bearer manage the service and shares at the baseline version.
 const MANAGEMENT: &str = "Azure refuses Bearer service and share management before 2024-11-04 (409 FileOAuthManagementApiRestrictedToSrp); Azuifer serves only the 2023-11-03 baseline, where it could not otherwise create shares with Bearer";
 
-/// Why Azuifer refuses `x-ms-seal-blob` on a page blob.
-const PAGE_SEAL: &str = "Azure accepts x-ms-seal-blob: true when copying a page blob and reports the copy as sealed; Azuifer follows Learn, which limits the header to append blobs, and answers 400";
-
-/// What Azure adds to a source checksum mismatch that Azuifer leaves out.
-const HASH_EXTRAS: &str = "Azure names the user and server hashes in ServerCalculatedMd5/UserSpecifiedMd5 (or ...Crc) on Put Blob and Put Block From URL, and in no element on Put Page and Append Block From URL; Azuifer adds none";
-
-/// Why Azuifer accepts SQL that Azure rejects with a syntax error.
-const ACCEPTS_MORE: &str = "Azure answers 400 ErrorProcessingQueryExpression (Syntax error in query); Azuifer's ADR-0056 extension accepts the syntax";
-
 impl Case {
     pub(super) fn service(self) -> Service {
         match self {
@@ -133,40 +124,6 @@ impl Case {
                 (
                     "Get Share Properties at 2023-11-03 without the intent",
                     MANAGEMENT,
-                ),
-            ],
-            Self::BlobSealedCopy => &[
-                ("Copy Blob of a page blob with seal true", PAGE_SEAL),
-                ("Get Blob Properties of the page copy", PAGE_SEAL),
-            ],
-            Self::BlobSourceChecksums => &[
-                ("Put Blob From URL with a wrong source MD5", HASH_EXTRAS),
-                ("Put Block From URL with a wrong source CRC64", HASH_EXTRAS),
-            ],
-            Self::BlobQuerySql => &[
-                ("Query with IS NULL", ACCEPTS_MORE),
-                ("Query with a CASE expression", ACCEPTS_MORE),
-                ("Query with a table alias", ACCEPTS_MORE),
-                ("Query with SUBSTRING FROM and FOR", ACCEPTS_MORE),
-                (
-                    "Query with TRIM, SUBSTRING and LIKE with ESCAPE",
-                    "Azure's SUBSTRING(str, start, length) counts from 0, as Learn's SUBSTRING('123456789', 1, 5) = '23456' shows; Azuifer counts from 1",
-                ),
-                (
-                    "Query with timestamp functions",
-                    "Azure accepts a bare date part such as day in DATE_ADD and DATE_DIFF; Azuifer returns null for it",
-                ),
-                (
-                    "Query with a malformed ESCAPE",
-                    "Azure refuses the request with 400 ErrorProcessingQueryExpression; Azuifer answers 200 with error records",
-                ),
-                (
-                    "Query with a TO_TIMESTAMP that is not a timestamp",
-                    "Azure sends one fatal ClientError record that names the value; Azuifer sends a non-fatal InvalidTypeConversion per row",
-                ),
-                (
-                    "Query projecting a field some rows lack",
-                    "Azure leaves the key out of a row whose field is missing; Azuifer writes null",
                 ),
             ],
             Self::Leases => &[("Lease Share acquire", MANAGEMENT)],

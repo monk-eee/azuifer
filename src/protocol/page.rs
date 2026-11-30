@@ -130,7 +130,8 @@ impl Request<'_> {
                 LEASE,
                 CHECKSUMS,
                 SEQUENCE_CONDITIONS,
-                &["x-ms-page-write", "x-ms-range", "range"],
+                // Live Azure B-50 (WD-059) returns 201 and ignores x-ms-legal-hold on Put Page.
+                &["x-ms-page-write", "x-ms-range", "range", "x-ms-legal-hold"],
             ],
             false,
         )?;
@@ -229,7 +230,14 @@ impl Request<'_> {
     fn append_block(&self, key: BlobKey) -> Result<PageOperation> {
         self.check(
             &["comp"],
-            &[CONDITIONS, LEASE, CHECKSUMS, APPEND_CONDITIONS],
+            &[
+                CONDITIONS,
+                LEASE,
+                CHECKSUMS,
+                APPEND_CONDITIONS,
+                // Live Azure B-50 (WD-059) returns 201 and ignores x-ms-legal-hold on Append Block.
+                &["x-ms-legal-hold"],
+            ],
             false,
         )?;
         let options = upload_options(self.headers, MAX_APPEND_BLOCK_BYTES)?;

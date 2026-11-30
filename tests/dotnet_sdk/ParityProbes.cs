@@ -269,11 +269,11 @@ static class ParityProbes
             var q1 = """
                 SELECT id,
                        TRIM(BOTH ' ' FROM name) AS trimmed,
-                       SUBSTRING(TRIM(BOTH ' ' FROM name) FROM 1 FOR 5) AS short_name,
-                       CASE WHEN score IS MISSING THEN 'absent' WHEN score IS NULL THEN 'null' WHEN score >= 90 THEN 'high' ELSE 'low' END AS bucket,
+                       SUBSTRING(TRIM(BOTH ' ' FROM name), 0, 5) AS short_name,
+                       score,
                        EXTRACT(DAY FROM TO_TIMESTAMP(ts)) AS day_num,
-                       DATE_DIFF('day', TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days,
-                       DATE_ADD('day', 2, TO_TIMESTAMP(ts)) AS plus_two,
+                       DATE_DIFF(day, TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days,
+                       DATE_ADD(day, 2, TO_TIMESTAMP(ts)) AS plus_two,
                        UTCNOW() AS now_ts
                 FROM BlobStorage
                 """;
@@ -286,19 +286,21 @@ static class ParityProbes
             var doc3 = JsonDocument.Parse(lines1[2]).RootElement;
             check(doc1.GetProperty("trimmed").GetString() == "alice_1", "TRIM");
             check(doc1.GetProperty("short_name").GetString() == "alice", "SUBSTRING");
-            check(doc1.GetProperty("bucket").GetString() == "high", "CASE high");
+            check(doc1.GetProperty("score").GetInt32() == 95, "score present");
             check(doc1.GetProperty("day_num").GetInt32() == 15, "EXTRACT DAY");
             check(doc1.GetProperty("delta_days").GetInt32() == 5, "DATE_DIFF DAY");
             check(doc1.GetProperty("plus_two").GetString()!.StartsWith("2026-01-17"), "DATE_ADD DAY");
             check(!string.IsNullOrEmpty(doc1.GetProperty("now_ts").GetString()), "UTCNOW");
-            check(doc2.GetProperty("bucket").GetString() == "null", "IS NULL");
-            check(doc3.GetProperty("bucket").GetString() == "absent", "IS MISSING");
+            check(doc2.GetProperty("score").ValueKind == JsonValueKind.Null, "explicit null kept");
+            check(!doc3.TryGetProperty("score", out _), "missing key omitted");
 
-            var q2 = """SELECT id FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\_1' ESCAPE '\'""";
+            var q2 = """SELECT id FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\_1' ESCAPE '\' OR score IS MISSING""";
             var res2 = (await bb.QueryAsync(q2, opts)).Value;
             using var r2 = new StreamReader(res2.Content);
             var lines2 = (await r2.ReadToEndAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            check(lines2.Length == 1 && JsonDocument.Parse(lines2[0]).RootElement.GetProperty("id").GetInt32() == 1, "LIKE ESCAPE");
+            check(lines2.Length == 2
+                && JsonDocument.Parse(lines2[0]).RootElement.GetProperty("id").GetInt32() == 1
+                && JsonDocument.Parse(lines2[1]).RootElement.GetProperty("id").GetInt32() == 3, "LIKE ESCAPE + IS MISSING");
 
             await c.DeleteAsync();
         });

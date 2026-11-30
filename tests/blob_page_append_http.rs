@@ -1835,16 +1835,27 @@ fn copy_blob_seals_an_append_destination_only_when_asked() {
 
         assert_eq!(server.create_page(PAGE, 512, &[]).status(), 201);
         assert_eq!(server.put_block_blob(BLOCK, b"block").status(), 201);
-        for source in [PAGE, BLOCK] {
-            let target = "/testaccount/container/refused.bin";
-            error(copy(target, source, "true"), 400, "InvalidHeaderValue");
-            assert_eq!(server.head(target).status(), 404, "nothing was copied");
-            assert_eq!(copy(target, source, "false").status(), 202);
-            assert_eq!(
-                server.request(Method::DELETE, target, &[], b"").status(),
-                202
-            );
-        }
+        // Live Azure B-48 (WD-064) accepts x-ms-seal-blob: true on a page blob copy and
+        // reports the destination as sealed, while block blobs continue to refuse it.
+        let sealed_page = "/testaccount/container/sealed-page.bin";
+        assert_eq!(copy(sealed_page, PAGE, "true").status(), 202);
+        let page_head = server.head(sealed_page);
+        assert_eq!(header_text(&page_head, "x-ms-blob-type"), "PageBlob");
+        assert_eq!(header_text(&page_head, "x-ms-blob-sealed"), "true");
+        assert_eq!(
+            server
+                .request(Method::DELETE, sealed_page, &[], b"")
+                .status(),
+            202
+        );
+        let target = "/testaccount/container/refused.bin";
+        error(copy(target, BLOCK, "true"), 400, "InvalidHeaderValue");
+        assert_eq!(server.head(target).status(), 404, "nothing was copied");
+        assert_eq!(copy(target, BLOCK, "false").status(), 202);
+        assert_eq!(
+            server.request(Method::DELETE, target, &[], b"").status(),
+            202
+        );
         error(
             copy("/testaccount/container/x", APPEND, "maybe"),
             400,

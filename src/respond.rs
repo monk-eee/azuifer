@@ -249,8 +249,11 @@ pub(crate) fn download_response(
 pub(crate) fn kind_headers(headers: &mut HeaderMap, kind: BlobKind) -> Result<()> {
     match kind {
         BlobKind::Block => (),
-        BlobKind::Page { sequence } => {
+        BlobKind::Page { sequence, sealed } => {
             set(headers, "x-ms-blob-sequence-number", &sequence.to_string())?;
+            if sealed {
+                set(headers, "x-ms-blob-sealed", "true")?;
+            }
         }
         BlobKind::Append { committed, sealed } => {
             set(
@@ -479,8 +482,11 @@ pub(crate) fn blob_properties(
     xml.element("BlobType", info.kind.name());
     match info.kind {
         BlobKind::Block => (),
-        BlobKind::Page { sequence } => {
+        BlobKind::Page { sequence, sealed } => {
             xml.element("x-ms-blob-sequence-number", &sequence.to_string());
+            if sealed {
+                xml.element("Sealed", "true");
+            }
         }
         BlobKind::Append { sealed: true, .. } => xml.element("Sealed", "true"),
         BlobKind::Append { .. } => (),

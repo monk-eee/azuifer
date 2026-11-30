@@ -496,13 +496,14 @@ fn operations_that_define_no_such_headers_still_refuse_them() {
         b"",
     );
     assert_eq!(status_of(append), 201);
+    // Live Azure B-50 (WD-059) returns 201 and ignores x-ms-legal-hold on Append Block and Put Page.
     let appended = server.send(
         Method::PUT,
         &format!("{}?comp=appendblock", blob("log")),
         &[hold],
         b"line",
     );
-    assert_eq!(status_of(appended), 501, "Append Block");
+    assert_eq!(status_of(appended), 201, "Append Block ignores legal hold");
     assert_unprotected(&head(&server, &blob("log")));
 
     let page = server.send(
@@ -525,6 +526,6 @@ fn operations_that_define_no_such_headers_still_refuse_them() {
         ],
         &[0; 512],
     );
-    assert_eq!(status_of(written), 501, "Put Page");
+    assert_eq!(status_of(written), 201, "Put Page ignores legal hold");
     assert_unprotected(&head(&server, &blob("disk")));
 }

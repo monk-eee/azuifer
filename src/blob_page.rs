@@ -26,6 +26,7 @@ pub(crate) enum BlobKind {
     Block,
     Page {
         sequence: u64,
+        sealed: bool,
     },
     Append {
         committed: u64,
@@ -52,6 +53,7 @@ impl BlobKind {
         match kind {
             1 => Self::Page {
                 sequence: u64::try_from(sequence).unwrap_or_default(),
+                sealed: sealed != 0,
             },
             2 => Self::Append {
                 committed: u64::try_from(committed).unwrap_or_default(),
@@ -66,7 +68,7 @@ impl BlobKind {
         let number = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
         match self {
             Self::Block => (0, 0, 0, 0),
-            Self::Page { sequence } => (1, number(sequence), 0, 0),
+            Self::Page { sequence, sealed } => (1, number(sequence), 0, i64::from(sealed)),
             Self::Append { committed, sealed } => (2, 0, number(committed), i64::from(sealed)),
         }
     }
@@ -341,6 +343,7 @@ impl Creation {
         match self {
             Self::Page { sequence, .. } => BlobKind::Page {
                 sequence: *sequence,
+                sealed: false,
             },
             Self::Append => BlobKind::Append {
                 committed: 0,
@@ -576,7 +579,14 @@ mod tests {
     fn kinds_round_trip_through_their_columns_and_gate_tiers() {
         for kind in [
             BlobKind::Block,
-            BlobKind::Page { sequence: 7 },
+            BlobKind::Page {
+                sequence: 7,
+                sealed: false,
+            },
+            BlobKind::Page {
+                sequence: 7,
+                sealed: true,
+            },
             BlobKind::Append {
                 committed: 3,
                 sealed: true,
@@ -588,7 +598,10 @@ mod tests {
                 kind
             );
         }
-        let page = BlobKind::Page { sequence: 0 };
+        let page = BlobKind::Page {
+            sequence: 0,
+            sealed: false,
+        };
         assert!(check_tier(page, Some(AccessTier::P10)).is_ok());
         assert!(check_tier(page, Some(AccessTier::Hot)).is_err());
         assert!(check_tier(BlobKind::Block, Some(AccessTier::P10)).is_err());

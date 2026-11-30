@@ -469,29 +469,10 @@ fn replay_worm_cassettes() -> Result<()> {
         "../cassettes/blob-version-snapshot-worm.json"
     ))?
     .compare(&observe_b49(&ver)?)?;
-    // B-50: 14 of 16 steps match live Azure; steps 11-12 document an honest strict-mode gap
-    // (Azure returns 201 and silently ignores x-ms-legal-hold on Append Block and Put Page,
-    // while Azuifer strict mode refuses unsupported headers with 501 NotImplemented).
-    let b50_azure = HistoryCassette::load_azure(include_bytes!(
+    HistoryCassette::load_azure(include_bytes!(
         "../cassettes/blob-creation-immutability.json"
-    ))?;
-    let b50_local = super::worm_create::observe_b50(&ver)?;
-    assert_eq!(b50_azure.responses.len(), b50_local.responses.len());
-    for i in (0..16).filter(|i| !matches!(i, 10 | 11)) {
-        assert_eq!(
-            b50_azure.responses[i], b50_local.responses[i],
-            "B-50 step {i}"
-        );
-    }
-    for i in [10, 11] {
-        assert_eq!(b50_azure.responses[i].status, 201);
-        assert_eq!(b50_azure.responses[i].checks["hold_applied"], json!(false));
-        assert_eq!(b50_local.responses[i].status, 501);
-        assert_eq!(
-            b50_local.responses[i].error_code.as_deref(),
-            Some("NotImplemented")
-        );
-    }
+    ))?
+    .compare(&super::worm_create::observe_b50(&ver)?)?;
     Ok(())
 }
 

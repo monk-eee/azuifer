@@ -1,1 +1,1 @@
-SELECT TRIM(BOTH 'a' FROM _2) AS Trimmed, SUBSTRING(_2 FROM 2 FOR 3) AS Mid FROM BlobStorage WHERE '50%_off' LIKE '50!%!_off' ESCAPE '!'
+SELECT TRIM(BOTH 'a' FROM _2) AS Trimmed, SUBSTRING(_2, 1, 3) AS Mid FROM BlobStorage WHERE '50%_off' LIKE '50!%!_off' ESCAPE '!'

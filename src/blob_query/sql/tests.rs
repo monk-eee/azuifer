@@ -50,7 +50,7 @@ fn positional_and_named_columns_project_in_order() {
     assert_eq!(positional[0], ("_3".into(), Value::Str("NZ".into())));
     assert_eq!(positional[1].1, Value::Str("ann".into()));
     let named = select(
-        "select s.name as who, AGE from BlobStorage s",
+        "select BlobStorage.name as who, AGE from BlobStorage",
         &row,
         Some(&headers),
     );
@@ -79,7 +79,7 @@ fn where_compares_numbers_and_text_with_three_valued_logic() {
         &row
     ));
     assert!(passes(
-        "SELECT * FROM BlobStorage WHERE _4 IS NULL OR _2 < 3",
+        "SELECT * FROM BlobStorage WHERE _4 IS MISSING OR _2 < 3",
         &row
     ));
     assert!(passes(
@@ -95,7 +95,7 @@ fn where_compares_numbers_and_text_with_three_valued_logic() {
         &row
     ));
     assert!(passes(
-        "SELECT * FROM BlobStorage WHERE SUBSTRING(_1, 2, 2) = 'nn'",
+        "SELECT * FROM BlobStorage WHERE SUBSTRING(_1, 1, 2) = 'nn'",
         &row
     ));
 }
@@ -104,8 +104,7 @@ fn where_compares_numbers_and_text_with_three_valued_logic() {
 fn json_paths_reach_nested_fields_and_array_items() {
     let row = Row::Json(serde_json::json!({"a": {"b": [10, 20]}, "name": "x"}));
     let query =
-        Query::parse("SELECT s.a.b[1] AS second, name FROM BlobStorage s WHERE s.a.b[0] = 10")
-            .unwrap();
+        Query::parse("SELECT a.b[1] AS second, name FROM BlobStorage WHERE a.b[0] = 10").unwrap();
     let scope = Scope {
         headers: None,
         now_ms: 0,
@@ -235,8 +234,9 @@ fn expressions_follow_sql_arithmetic_text_and_cast_rules() {
         ("UPPER(NULL)", Value::Null),
         ("TRIM('  x ')", text("x")),
         ("CHARACTER_LENGTH('héllo')", Value::Int(5)),
-        ("SUBSTRING('hello', 2)", text("ello")),
-        ("SUBSTRING('hello', 2, 3)", text("ell")),
+        ("SUBSTRING('hello', 1)", text("ello")),
+        ("SUBSTRING('hello', 1, 3)", text("ell")),
+        ("SUBSTRING('123456789', 1, 5)", text("23456")),
         ("SUBSTRING('hello', 9)", text("")),
         (
             "SUBSTRING('abc', CAST('-9223372036854775808' AS INT))",
@@ -287,8 +287,8 @@ fn comparisons_and_predicates_keep_three_valued_logic() {
         ("NULL OR FALSE", &null),
         ("NOT NULL", &null),
         ("NOT 1 = 2", &yes),
-        ("NULL IS NULL", &yes),
-        ("1 IS NOT NULL", &yes),
+        ("_9 IS MISSING", &yes),
+        ("_1 IS NOT MISSING", &yes),
     ] {
         assert_eq!(eval(expr).as_ref(), Ok(expected), "{expr}");
     }
@@ -334,7 +334,7 @@ fn rows_resolve_columns_case_insensitively_and_name_their_output() {
     let values: Vec<&Value> = out.iter().map(|(_, value)| value).collect();
     assert_eq!(values[0], &Value::Str("x".into()));
     assert_eq!(values[1], &Value::Str("a".into()));
-    assert_eq!(&values[2..4], [&Value::Null, &Value::Null]);
+    assert_eq!(&values[2..4], [&Value::Missing, &Value::Missing]);
 
     let star = run("SELECT * FROM BlobStorage", &json, &scope);
     assert_eq!(star.len(), 3);
@@ -368,7 +368,10 @@ fn rows_resolve_columns_case_insensitively_and_name_their_output() {
     );
     let values: Vec<&Value> = named.iter().map(|(_, value)| value).collect();
     assert_eq!(values[0], &Value::Str("x".into()));
-    assert_eq!(&values[1..4], [&Value::Null, &Value::Null, &Value::Null]);
+    assert_eq!(
+        &values[1..4],
+        [&Value::Missing, &Value::Missing, &Value::Missing]
+    );
     assert_eq!(values[4], &Value::Int(2));
     assert_eq!(named[4].0, "_5");
 }
@@ -635,10 +638,9 @@ fn json_values_keep_their_type_through_projection_and_output() {
         "flag": true, "none": null, "price": 1.5, "count": 3, "name": "x",
         "nested": {"k": [1, 2]}, "list": [true, null]
     }));
-    let query = Query::parse(
-        "SELECT s.flag, s.none, s.price, s.count, s.name, s.nested, s.list FROM BlobStorage s",
-    )
-    .unwrap();
+    let query =
+        Query::parse("SELECT flag, none, price, count, name, nested, list FROM BlobStorage")
+            .unwrap();
     let out = query
         .project(
             &row,

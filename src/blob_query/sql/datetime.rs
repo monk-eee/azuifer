@@ -100,6 +100,14 @@ impl Timestamp {
     /// `2007T`, `2010-01-01T`, `1969-07-20T20:18Z`, `2017-01-02T03:04:05.006Z`,
     /// `2018-11-09T00:00+05:30`).
     pub(super) fn parse_iso8601(raw: &str) -> Result<Self, SqlError> {
+        Self::parse_iso8601_inner(raw).map_err(|_| SqlError {
+            name: "ClientError",
+            message: format!("String can't be converted to TimeStamp: {raw}"),
+            fatal: true,
+        })
+    }
+
+    fn parse_iso8601_inner(raw: &str) -> Result<Self, SqlError> {
         let s = raw.trim();
         let bytes = s.as_bytes();
         if !bytes.is_ascii() || bytes.len() < 5 {

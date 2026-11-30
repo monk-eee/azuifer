@@ -1,0 +1,1 @@
+SELECT s._1 FROM BlobStorage s

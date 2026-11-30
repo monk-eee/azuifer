@@ -21,10 +21,9 @@ pub(in crate::blob_query) struct Scope<'a> {
     pub(in crate::blob_query) now_ms: i64,
 }
 
-fn strip_alias<'a>(path: &'a [Part], alias: Option<&str>) -> &'a [Part] {
+fn strip_alias(path: &[Part]) -> &[Part] {
     if let Some(Part::Key(first)) = path.first()
-        && (alias.is_some_and(|alias| first.eq_ignore_ascii_case(alias))
-            || first.eq_ignore_ascii_case("blobstorage"))
+        && first.eq_ignore_ascii_case("blobstorage")
     {
         return &path[1..];
     }
@@ -372,7 +371,8 @@ fn function(name: &str, args: &[Value], now_ms: i64) -> Result<Value, SqlError> 
             else {
                 return runtime_error("TypeMismatch", "SUBSTRING positions are whole numbers");
             };
-            let skip = usize::try_from(start.saturating_sub(1).max(0)).unwrap_or(usize::MAX);
+            // Live Azure B-57 & Learn: SUBSTRING(str, start, length) counts from 0.
+            let skip = usize::try_from(start.max(0)).unwrap_or(usize::MAX);
             let source = text(&args[0]);
             let chars = source.chars().skip(skip);
             Value::Str(match length {
@@ -391,14 +391,13 @@ fn function(name: &str, args: &[Value], now_ms: i64) -> Result<Value, SqlError> 
 struct Eval<'a> {
     row: &'a Row,
     scope: &'a Scope<'a>,
-    alias: Option<&'a str>,
 }
 
 impl Eval<'_> {
     fn expr(&self, expr: &Expr) -> Result<Value, SqlError> {
         Ok(match expr {
             Expr::Literal(value) => value.clone(),
-            Expr::Column(path) => lookup(self.row, strip_alias(path, self.alias), self.scope),
+            Expr::Column(path) => lookup(self.row, strip_alias(path), self.scope),
             Expr::Negate(inner) => match number(&self.expr(inner)?) {
                 Some(Number::Int(int)) => match int.checked_neg() {
                     Some(negated) => Value::Int(negated),
@@ -451,13 +450,11 @@ impl Eval<'_> {
                 })
             }
             Expr::Like(like_expr) => self.eval_like(like_expr)?,
-            Expr::IsNull(value, negated) => Value::Bool(self.expr(value)?.is_null() != *negated),
             Expr::IsMissing(value, negated) => {
                 Value::Bool(matches!(self.expr(value)?, Value::Missing) != *negated)
             }
             Expr::Between(between) => self.eval_between(between)?,
             Expr::In(value, list, negated) => self.eval_in(value, list, *negated)?,
-            Expr::Case(case) => self.eval_case(case)?,
             Expr::Trim(trim) => self.eval_trim(trim)?,
             Expr::Extract(part, expr) => {
                 let value = self.expr(expr)?;
@@ -538,29 +535,6 @@ impl Eval<'_> {
         })
     }
 
-    fn eval_case(&self, case: &super::CaseExpr) -> Result<Value, SqlError> {
-        if let Some(operand_expr) = &case.operand {
-            let target = self.expr(operand_expr)?;
-            if !target.is_null() {
-                for (when_expr, then_expr) in &case.whens {
-                    if compare(&target, &self.expr(when_expr)?) == Some(Ordering::Equal) {
-                        return self.expr(then_expr);
-                    }
-                }
-            }
-        } else {
-            for (cond_expr, then_expr) in &case.whens {
-                if truth(&self.expr(cond_expr)?) == Some(true) {
-                    return self.expr(then_expr);
-                }
-            }
-        }
-        match &case.else_branch {
-            Some(expr) => self.expr(expr),
-            None => Ok(Value::Null),
-        }
-    }
-
     fn eval_trim(&self, trim: &super::TrimExpr) -> Result<Value, SqlError> {
         let target = self.expr(&trim.expr)?;
         let chars = trim
@@ -590,11 +564,7 @@ impl Query {
         let Some(filter) = &self.filter else {
             return Ok(true);
         };
-        let eval = Eval {
-            row,
-            scope,
-            alias: self.alias.as_deref(),
-        };
+        let eval = Eval { row, scope };
         Ok(truth(&eval.expr(filter)?) == Some(true))
     }
 
@@ -608,11 +578,7 @@ impl Query {
         row: &Row,
         scope: &Scope<'_>,
     ) -> Result<Vec<(String, Value)>, SqlError> {
-        let eval = Eval {
-            row,
-            scope,
-            alias: self.alias.as_deref(),
-        };
+        let eval = Eval { row, scope };
         let mut out = Vec::new();
         for (index, item) in self.items.iter().enumerate() {
             match item {
@@ -638,17 +604,13 @@ impl Query {
                 },
                 Item::Expr(expr, alias) => {
                     let name = alias.clone().unwrap_or_else(|| match expr {
-                        Expr::Column(path) => match strip_alias(path, self.alias.as_deref()).last()
-                        {
+                        Expr::Column(path) => match strip_alias(path).last() {
                             Some(Part::Key(key)) => key.clone(),
                             _ => format!("_{}", index + 1),
                         },
                         _ => format!("_{}", index + 1),
                     });
-                    let value = match eval.expr(expr)? {
-                        Value::Missing => Value::Null,
-                        other => other,
-                    };
+                    let value = eval.expr(expr)?;
                     out.push((name, value));
                 }
             }
@@ -673,11 +635,7 @@ impl Query {
         row: &Row,
         scope: &Scope<'_>,
     ) -> Result<(), SqlError> {
-        let eval = Eval {
-            row,
-            scope,
-            alias: self.alias.as_deref(),
-        };
+        let eval = Eval { row, scope };
         for (item, accumulator) in self.items.iter().zip(accumulators) {
             if let Item::Expr(Expr::Aggregate(_, argument), _) = item {
                 let value = match argument {

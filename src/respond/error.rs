@@ -79,12 +79,12 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "RequestBodyTooLarge",
             "The upload exceeds the configured limit.",
         ),
-        Error::Md5Mismatch => (
+        Error::Md5Mismatch | Error::SourceMd5Mismatch { .. } => (
             S::BAD_REQUEST,
             "Md5Mismatch",
             "The MD5 value specified in the request did not match with the MD5 value calculated by the server.",
         ),
-        Error::Crc64Mismatch => (
+        Error::Crc64Mismatch | Error::SourceCrc64Mismatch { .. } => (
             S::BAD_REQUEST,
             "Crc64Mismatch",
             "The CRC64 value specified in the request did not match with the CRC64 value calculated by the server.",
@@ -421,6 +421,36 @@ pub(crate) fn request_error_response(
                 &[
                     ("QueryParameterName", "comp"),
                     ("QueryParameterValue", "stats"),
+                ],
+            );
+        }
+        Error::SourceMd5Mismatch { user, server } => {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            let (status, code, message) = describe(error);
+            let user = STANDARD.encode(user);
+            let server = STANDARD.encode(server);
+            return xml_error_with_details(
+                status,
+                code,
+                &correlated_error_message(message, request_id, now),
+                &[
+                    ("UserSpecifiedMd5", user.as_str()),
+                    ("ServerCalculatedMd5", server.as_str()),
+                ],
+            );
+        }
+        Error::SourceCrc64Mismatch { user, server } => {
+            use base64::{Engine as _, engine::general_purpose::STANDARD};
+            let (status, code, message) = describe(error);
+            let user = STANDARD.encode(user.to_le_bytes());
+            let server = STANDARD.encode(server.to_le_bytes());
+            return xml_error_with_details(
+                status,
+                code,
+                &correlated_error_message(message, request_id, now),
+                &[
+                    ("UserSpecifiedCrc", user.as_str()),
+                    ("ServerCalculatedCrc", server.as_str()),
                 ],
             );
         }
