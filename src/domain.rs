@@ -33,6 +33,14 @@ pub(crate) enum Error {
     TooLarge,
     Md5Mismatch,
     Crc64Mismatch,
+    SourceMd5Mismatch {
+        user: [u8; 16],
+        server: [u8; 16],
+    },
+    SourceCrc64Mismatch {
+        user: u64,
+        server: u64,
+    },
     ConflictingRangeChecksums,
     ConflictingSourceChecksums,
     InvalidBlockId,

@@ -196,15 +196,16 @@ pub(crate) async fn execute(
     let expression = root.text_of("Expression").ok_or(Error::InvalidXml)?;
     let request = match parse_request(&root, expression)? {
         Ok(request) => request,
-        Err(_) => {
+        Err(error) => {
             if !xml_safe(expression) {
                 return Err(Error::InvalidXml);
             }
-            let message = correlated_error_message(
-                &format!("Syntax error in query: {expression}"),
-                ctx.request_id,
-                app.clock.now(),
-            );
+            let detail = if error.name == "InvalidEscape" {
+                error.message
+            } else {
+                format!("Syntax error in query: {expression}")
+            };
+            let message = correlated_error_message(&detail, ctx.request_id, app.clock.now());
             return Ok(xml_error(
                 StatusCode::BAD_REQUEST,
                 "ErrorProcessingQueryExpression",

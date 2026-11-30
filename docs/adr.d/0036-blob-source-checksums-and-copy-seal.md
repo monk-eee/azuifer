@@ -36,5 +36,12 @@ Ignoring the headers, as an emulator may be tempted to do, would let a corrupted
 
 - For each of Put Blob From URL, Put Block From URL, Put Page From URL, and Append Block From URL, a matching hash succeeds, a mismatch answers 400 and leaves the destination as it was, and (where both are documented) both headers together are refused.
 - A source window smaller than the blob is hashed over the window, not the whole blob.
-- Copy Blob with `x-ms-seal-blob: true` of an append blob yields a sealed destination that answers `BlobIsSealed` to an append, and leaves the source open; the same header on a page or block blob source is refused and creates nothing.
+- Copy Blob with `x-ms-seal-blob: true` of an append blob yields a sealed destination that answers `BlobIsSealed` to an append, and leaves the source open; the same header on a block blob source is refused and creates nothing.
 - The official Python SDK's `source_content_md5` and `seal_destination_blob` options work against Azuifer.
+
+## Live findings and alignment (rows B-47 and B-48)
+
+Live Azure recordings (`blob-from-url-source-checksums.json`, 14 exchanges, and `blob-copy-seal-blob.json`, 7 exchanges) settled the unverified points above, and Azuifer now matches all 21 recorded exchanges:
+
+- **B-47:** `Put Blob From URL` and `Put Block From URL` wrong-hash errors echo `<UserSpecifiedMd5>`/`<ServerCalculatedMd5>` and `<UserSpecifiedCrc>`/`<ServerCalculatedCrc>` respectively; `Put Page From URL` and `Append Block From URL` emit no extra hash elements; sending both source hash headers returns `400 BothSourceCrc64AndMd5HeaderPresent` (`WD-065`).
+- **B-48:** `Copy Blob` of a page blob with `x-ms-seal-blob: true` succeeds with `202` and reports `x-ms-blob-sealed: true` on `Get Blob Properties` (`WD-064`). Azuifer now accepts `x-ms-seal-blob: true` on page-blob copies and persists the sealed flag while continuing to refuse it on block-blob copies.

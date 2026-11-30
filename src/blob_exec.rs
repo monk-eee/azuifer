@@ -206,7 +206,7 @@ pub(crate) async fn execute(
             options.create_only = !ctx.credentials.allows_overwrite();
             let (copy_properties, copy_tags) = (request.copy_properties, request.copy_tags);
             let declared = request.checksum;
-            let (source, _) = read_source(app, ctx, request).await?;
+            let (source, _) = read_source_detailed(app, ctx, request).await?;
             if copy_properties {
                 options.headers = source.info.headers.clone();
             }
@@ -227,7 +227,7 @@ pub(crate) async fn execute(
         Operation::PutBlockFromUrl(key, id, lease, request) => {
             let create_only = !ctx.credentials.allows_overwrite();
             let declared = request.checksum;
-            let (source, _) = read_source(app, ctx, request).await?;
+            let (source, _) = read_source_detailed(app, ctx, request).await?;
             let checksum = source.upload.checksums.source_response(declared);
             store
                 .put_block(key, id, source.upload, lease, create_only)
@@ -379,15 +379,34 @@ async fn read_source(
     request: SourceRequest,
 ) -> Result<(SourceBytes, String)> {
     let expected = request.checksum;
-    let (source, display) = if is_external(app, ctx, &request) {
-        read_external(app, request).await?
-    } else {
-        let resolved = resolve_source(app, ctx, &request).await?;
-        read_resolved(app, resolved, request).await?
-    };
+    let (source, display) = fetch_source(app, ctx, request).await?;
     // Nothing is written unless the bytes that arrived are the ones the caller hashed.
     source.upload.checksums.verify(expected)?;
     Ok((source, display))
+}
+
+async fn read_source_detailed(
+    app: &App,
+    ctx: &Context<'_>,
+    request: SourceRequest,
+) -> Result<(SourceBytes, String)> {
+    let expected = request.checksum;
+    let (source, display) = fetch_source(app, ctx, request).await?;
+    source.upload.checksums.verify_detailed(expected)?;
+    Ok((source, display))
+}
+
+async fn fetch_source(
+    app: &App,
+    ctx: &Context<'_>,
+    request: SourceRequest,
+) -> Result<(SourceBytes, String)> {
+    if is_external(app, ctx, &request) {
+        read_external(app, request).await
+    } else {
+        let resolved = resolve_source(app, ctx, &request).await?;
+        read_resolved(app, resolved, request).await
+    }
 }
 
 /// Only an append blob can be sealed: a copy of any other type that asks for it is invalid.

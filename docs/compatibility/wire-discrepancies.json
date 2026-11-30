@@ -1518,7 +1518,7 @@
       "category": "live_vs_docs",
       "summary": "Put Blob with mode without until-date returns 400 ImmutableStorageWithVersioningHeaderConflict; Put Blob From URL applies x-ms-legal-hold; Append Block and Put Page return 201 and silently ignore x-ms-legal-hold.",
       "expected_by_docs_or_sdk": "Learn documents immutability policy and legal hold headers on Put Blob, Put Block List, Copy Blob, and Put Blob From URL, and does not document them on Append Block or Put Page.",
-      "observed_behavior": "Live Azure at 2023-11-03 returned 400 ImmutableStorageWithVersioningHeaderConflict for mode without until-date on Put Blob and applied x-ms-legal-hold on Put Blob From URL (both matched by Azuifer). On Append Block and Put Page, Azure returned 201 and ignored x-ms-legal-hold: true, whereas Azuifer returns 501 NotImplemented (recorded as an open gap on B-50).",
+      "observed_behavior": "Live Azure at 2023-11-03 returned 400 ImmutableStorageWithVersioningHeaderConflict for mode without until-date on Put Blob, applied x-ms-legal-hold on Put Blob From URL, and returned 201 while silently ignoring x-ms-legal-hold: true on Append Block and Put Page. Azuifer now matches all 16 exchanges in B-50.",
       "evidence": [
         {
           "kind": "docs",
@@ -1542,7 +1542,7 @@
           "detail": "status=201; Azure ignores x-ms-legal-hold: true on Append Block (and Put Page) without applying a legal hold."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-060",
@@ -1601,7 +1601,7 @@
       "category": "live_vs_docs",
       "summary": "Azure refuses IS NULL, CASE, table aliases and SUBSTRING ... FROM ... FOR with a syntax error; Learn's reference lists none of them.",
       "expected_by_docs_or_sdk": "The query acceleration SQL reference lists the supported operators and functions, calls IS MISSING the only non-standard operator, and shows SUBSTRING with comma arguments. It does not list CASE, IS NULL, table aliases or SUBSTRING FROM and FOR.",
-      "observed_behavior": "Each of the four answered 400 ErrorProcessingQueryExpression with the message Syntax error in query. IS MISSING, TRIM(BOTH ... FROM ...), LIKE ... ESCAPE, the date functions and UTCNOW were accepted. Azuifer's ADR-0056 extensions accept all four refused forms, so the replay test keeps those steps as gaps that must still differ.",
+      "observed_behavior": "Each of the four answered 400 ErrorProcessingQueryExpression with the message Syntax error in query. IS MISSING, TRIM(BOTH ... FROM ...), LIKE ... ESCAPE, the date functions and UTCNOW were accepted. Azuifer now rejects all four disallowed forms with 400 ErrorProcessingQueryExpression to match live Azure (B-57).",
       "evidence": [
         {
           "kind": "docs",
@@ -1650,7 +1650,7 @@
       "category": "undocumented_live",
       "summary": "Azure omits a missing JSON key from the row, refuses a malformed LIKE ESCAPE with 400, and reports a bad TO_TIMESTAMP as one fatal ClientError record.",
       "expected_by_docs_or_sdk": "Learn says IS MISSING is true for a field absent from a record and that TO_TIMESTAMP supports only ISO 8601 formats. It does not describe how a missing field is projected, how a malformed ESCAPE is reported, or the error record for a bad timestamp.",
-      "observed_behavior": "Projecting tag gave {\"tag\":null}, {} and {\"tag\":\"x\"}. ESCAPE 'ab' gave 400 ErrorProcessingQueryExpression (An invalid escape character was specified in the LIKE predicate.). TO_TIMESTAMP('not a date') gave status 200 and one fatal ClientError record naming the value. SUBSTRING(str, 1, 2) counted from 0, as Learn's SUBSTRING('123456789', 1, 5) = '23456' shows. Azuifer writes null for the missing key, answers the ESCAPE with 200 and error records, sends per-row InvalidTypeConversion, and counts from 1; each is a recorded gap.",
+      "observed_behavior": "Projecting tag gave {\"tag\":null}, {} and {\"tag\":\"x\"}. ESCAPE 'ab' gave 400 ErrorProcessingQueryExpression (An invalid escape character was specified in the LIKE predicate.). TO_TIMESTAMP('not a date') gave status 200 and one fatal ClientError record naming the value. SUBSTRING(str, 1, 2) counted from 0, as Learn's SUBSTRING('123456789', 1, 5) = '23456' shows, and DATE_ADD/DATE_DIFF accepted bare date parts such as day. Azuifer now matches all of these behaviors in B-57.",
       "evidence": [
         {
           "kind": "docs",
@@ -1691,7 +1691,7 @@
       "category": "live_vs_docs",
       "summary": "Azure accepts x-ms-seal-blob: true when copying a page blob and reports the copy as sealed.",
       "expected_by_docs_or_sdk": "Learn says x-ms-seal-blob is valid for append blobs only.",
-      "observed_behavior": "The copy answered 202 and Get Blob Properties of the destination reported x-ms-blob-type PageBlob and x-ms-blob-sealed true. Azuifer follows Learn and answers 400 InvalidHeaderValue; the replay keeps both steps as gaps that must still differ.",
+      "observed_behavior": "The copy answered 202 and Get Blob Properties of the destination reported x-ms-blob-type PageBlob and x-ms-blob-sealed true. Azuifer now accepts x-ms-seal-blob: true when copying a page blob and reports the copy as sealed to match live Azure (B-48).",
       "evidence": [
         {
           "kind": "docs",

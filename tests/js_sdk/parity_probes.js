@@ -254,11 +254,11 @@ async function runParityProbes({ account, key, sfx, blobSvc, qsvc, tsvc, dsvc, s
     };
     const q1 = `SELECT id,
       TRIM(BOTH ' ' FROM name) AS trimmed,
-      SUBSTRING(TRIM(BOTH ' ' FROM name) FROM 1 FOR 5) AS short_name,
-      CASE WHEN score IS MISSING THEN 'absent' WHEN score IS NULL THEN 'null' WHEN score >= 90 THEN 'high' ELSE 'low' END AS bucket,
+      SUBSTRING(TRIM(BOTH ' ' FROM name), 0, 5) AS short_name,
+      score,
       EXTRACT(DAY FROM TO_TIMESTAMP(ts)) AS day_num,
-      DATE_DIFF('day', TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days,
-      DATE_ADD('day', 2, TO_TIMESTAMP(ts)) AS plus_two,
+      DATE_DIFF(day, TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days,
+      DATE_ADD(day, 2, TO_TIMESTAMP(ts)) AS plus_two,
       UTCNOW() AS now_ts
       FROM BlobStorage`;
     const r1 = await bb.query(q1, queryOpts);
@@ -266,18 +266,18 @@ async function runParityProbes({ account, key, sfx, blobSvc, qsvc, tsvc, dsvc, s
     check(lines1.length === 3, `query1 rows=${lines1.length}`);
     check(lines1[0].trimmed === "alice_1", "TRIM");
     check(lines1[0].short_name === "alice", "SUBSTRING");
-    check(lines1[0].bucket === "high", "CASE high");
+    check(lines1[0].score === 95, "score present");
     check(lines1[0].day_num === 15, "EXTRACT DAY");
     check(lines1[0].delta_days === 5, "DATE_DIFF DAY");
     check(String(lines1[0].plus_two).startsWith("2026-01-17"), "DATE_ADD DAY");
     check(Boolean(lines1[0].now_ts), "UTCNOW");
-    check(lines1[1].bucket === "null", "IS NULL");
-    check(lines1[2].bucket === "absent", "IS MISSING");
+    check(lines1[1].score === null, "explicit null kept");
+    check(!("score" in lines1[2]), "missing key omitted");
 
-    const q2 = `SELECT id FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\\_1' ESCAPE '\\'`;
+    const q2 = `SELECT id FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\\_1' ESCAPE '\\' OR score IS MISSING`;
     const r2 = await bb.query(q2, queryOpts);
     const lines2 = (await toBuf(r2.readableStreamBody)).toString().trim().split("\n").map((l) => JSON.parse(l));
-    check(lines2.length === 1 && lines2[0].id === 1, "LIKE ESCAPE");
+    check(lines2.length === 2 && lines2[0].id === 1 && lines2[1].id === 3, "LIKE ESCAPE + IS MISSING");
 
     await c.delete();
   });

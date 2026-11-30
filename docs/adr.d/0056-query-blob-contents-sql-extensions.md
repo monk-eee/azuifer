@@ -63,3 +63,14 @@ A live recording of Query Blob Contents over JSON against Azure Storage (`tests/
 - `TRIM(BOTH ... FROM ...)`, `TRIM(LEADING ...)`, `LIKE ... ESCAPE`, `CAST ... AS TIMESTAMP`, `EXTRACT` with `TIMEZONE_HOUR` and `TIMEZONE_MINUTE`, `TO_STRING`, `UTCNOW`, `COALESCE` and `NULLIF` (the last two probed, not recorded) are accepted. Azuifer matches Azure on the `IS MISSING` and `UTCNOW` steps and on the `TRIM` result.
 
 Nothing here has changed Azuifer's behavior yet. Rejecting the four syntax extensions, counting `SUBSTRING` from 0, omitting missing keys, accepting bare date parts and answering the malformed `ESCAPE` and `TO_TIMESTAMP` cases as Azure does is follow-up work; each gap in the cassette closes when its fix lands. Still unverified: `DATE_DIFF` for `year` and `month`, `TO_STRING` month names, and CSV input.
+
+## Alignment with live findings (row B-57)
+
+All nine `B-57` gaps above are now closed so Azuifer matches all 11 exchanges in `tests/contracts/cassettes/blob-query-sql-extensions.json` (`WD-062`, `WD-063`):
+
+- `IS [NOT] NULL`, `CASE`, table aliases (`FROM BlobStorage s`), and `SUBSTRING(... FROM ... FOR ...)` are rejected with `400 ErrorProcessingQueryExpression` (`Syntax error in query: ...`).
+- `SUBSTRING(str, start[, len])` counts from `0` (matching Learn's `SUBSTRING('123456789', 1, 5) = '23456'`).
+- `DATE_ADD` and `DATE_DIFF` accept bare date-part identifiers (such as `day`) alongside quoted literals.
+- Malformed `LIKE ... ESCAPE` literals return `400 ErrorProcessingQueryExpression` with `"An invalid escape character was specified in the LIKE predicate."`.
+- Bad `TO_TIMESTAMP(...)` strings emit a single fatal `ClientError` Avro error record (`"String can't be converted to TimeStamp: <raw>"`) and stop.
+- Projecting a missing JSON key omits that key from the JSON output object (`{}`), while an explicit JSON `null` emits `"key":null`.

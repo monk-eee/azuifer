@@ -343,7 +343,7 @@ def query_contents(ctx):
     events = ctx.blob("events.json")
     events.upload_blob(b'{"a":1,"b":{"c":"x"}}\n{"a":2,"b":{"c":"y"}}\n')
     nested = events.query_blob(
-        "SELECT s.b.c FROM BlobStorage s WHERE s.a = 2",
+        "SELECT b.c FROM BlobStorage WHERE a = 2",
         blob_format=DelimitedJsonDialect(),
         output_format=DelimitedTextDialect(),
     )
@@ -354,23 +354,23 @@ def query_contents(ctx):
         b'{"id":2,"note":null,"name":"alpha","code":"50a_off","when":"2018-11-09T00:00+05:30"}\n'
     )
     extended = rich.query_blob(
-        "SELECT s.id, CASE WHEN s.note IS MISSING THEN 'absent' WHEN s.note IS NULL THEN 'null' ELSE s.note END, "
-        "TRIM(BOTH '12' FROM s.name), EXTRACT(YEAR FROM s.\"when\") FROM BlobStorage s",
+        "SELECT id, TRIM(BOTH '12' FROM name), EXTRACT(YEAR FROM \"when\") "
+        "FROM BlobStorage WHERE note IS MISSING",
         blob_format=DelimitedJsonDialect(),
         output_format=DelimitedTextDialect(),
     )
     require(
-        extended.readall() == b"1,absent,Microsoft,1969\n2,null,alpha,2018\n",
-        "CASE, IS MISSING, TRIM(... FROM ...), EXTRACT",
+        extended.readall() == b"1,Microsoft,1969\n",
+        "IS MISSING, TRIM(... FROM ...), EXTRACT",
     )
     escaped = rich.query_blob(
-        "SELECT SUBSTRING(TRIM(BOTH '12' FROM s.name) FROM 1 FOR 5), "
-        "TO_STRING(CAST(s.\"when\" AS TIMESTAMP), 'MMMM d, y') "
-        "FROM BlobStorage s WHERE s.code LIKE '50!%!_off' ESCAPE '!'",
+        "SELECT SUBSTRING(TRIM(BOTH '12' FROM name), 0, 5), "
+        "TO_STRING(CAST(\"when\" AS TIMESTAMP), 'MMMM d, y') "
+        "FROM BlobStorage WHERE code LIKE '50!%!_off' ESCAPE '!'",
         blob_format=DelimitedJsonDialect(),
         output_format=DelimitedTextDialect(),
     )
-    require(escaped.readall() == b'Micro,"July 20, 1969"\n', "SUBSTRING FROM/FOR, TO_STRING, LIKE ESCAPE")
+    require(escaped.readall() == b'Micro,"July 20, 1969"\n', "0-based SUBSTRING, TO_STRING, LIKE ESCAPE")
     errors = []
     failing = people.query_blob(
         "SELECT CAST(name AS INT) FROM BlobStorage",

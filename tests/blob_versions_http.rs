@@ -1887,7 +1887,7 @@ fn query_blob_contents_runs_sql_over_csv_and_json_and_streams_avro() {
             "events.json",
             "",
             query_body(
-                "SELECT s.b.c AS c, s.a + 10 AS shifted FROM BlobStorage s WHERE s.a = 2",
+                "SELECT b.c AS c, a + 10 AS shifted FROM BlobStorage WHERE a = 2",
                 JSON_LINES,
                 JSON_LINES,
             ),

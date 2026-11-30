@@ -140,10 +140,9 @@ func runParitySasAndDfsProbes(ctx context.Context, host, sfx, key string, bcred 
 		if err != nil {
 			return err
 		}
-		expr := "SELECT id, TRIM(BOTH ' ' FROM name) AS trimmed, SUBSTRING(TRIM(BOTH ' ' FROM name) FROM 1 FOR 5) AS short_name, " +
-			"CASE WHEN score IS MISSING THEN 'absent' WHEN score IS NULL THEN 'null' WHEN score &gt;= 90 THEN 'high' ELSE 'low' END AS bucket, " +
-			"EXTRACT(DAY FROM TO_TIMESTAMP(ts)) AS day_num, DATE_DIFF('day', TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days, " +
-			"DATE_ADD('day', 2, TO_TIMESTAMP(ts)) AS plus_two, UTCNOW() AS now_ts FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\\_1' ESCAPE '\\' OR score IS MISSING"
+		expr := "SELECT id, TRIM(BOTH ' ' FROM name) AS trimmed, SUBSTRING(TRIM(BOTH ' ' FROM name), 0, 5) AS short_name, " +
+			"score, EXTRACT(DAY FROM TO_TIMESTAMP(ts)) AS day_num, DATE_DIFF(day, TO_TIMESTAMP('2026-01-10T00:00:00Z'), TO_TIMESTAMP(ts)) AS delta_days, " +
+			"DATE_ADD(day, 2, TO_TIMESTAMP(ts)) AS plus_two, UTCNOW() AS now_ts FROM BlobStorage WHERE TRIM(BOTH ' ' FROM name) LIKE '%\\_1' ESCAPE '\\' OR score IS MISSING"
 		xmlBody := "<QueryRequest><QueryType>SQL</QueryType><Expression>" + expr + "</Expression>" +
 			"<InputSerialization><Format><Type>json</Type><JsonTextConfiguration><RecordSeparator>\n</RecordSeparator></JsonTextConfiguration></Format></InputSerialization>" +
 			"<OutputSerialization><Format><Type>json</Type><JsonTextConfiguration><RecordSeparator>\n</RecordSeparator></JsonTextConfiguration></Format></OutputSerialization></QueryRequest>"
@@ -165,11 +164,11 @@ func runParitySasAndDfsProbes(ctx context.Context, host, sfx, key string, bcred 
 		if err := check(strings.Contains(text, "com.microsoft.azure.storage.queryBlobContents.resultData") &&
 			strings.Contains(text, `"trimmed":"alice_1"`) &&
 			strings.Contains(text, `"short_name":"alice"`) &&
-			strings.Contains(text, `"bucket":"high"`) &&
+			strings.Contains(text, `"score":95`) &&
 			strings.Contains(text, `"day_num":15`) &&
 			strings.Contains(text, `"delta_days":5`) &&
 			strings.Contains(text, `"plus_two":"2026-01-17`) &&
-			strings.Contains(text, `"bucket":"absent"`), "query Avro payload mismatch"); err != nil {
+			strings.Contains(text, `"trimmed":"carol"`), "query Avro payload mismatch"); err != nil {
 			return err
 		}
 		_, err = bc.DeleteContainer(ctx, cName, nil)

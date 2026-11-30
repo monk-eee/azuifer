@@ -39,32 +39,34 @@ fn query_sql_extensions_case_missing_trim_substring_like_escape_and_dates() {
         201
     );
 
-    // 1. IS MISSING vs IS NULL + searched CASE WHEN + simple CASE.
+    // 1. IS MISSING vs explicit null JSON projection: missing key is omitted ({}), null is written.
+    let proj_resp = post_query(
+        &server,
+        "events.json",
+        "SELECT note FROM BlobStorage",
+        JSON_LINES,
+        JSON_LINES,
+    );
+    assert_eq!(proj_resp.status(), 200);
+    let proj = decode_query(&proj_resp.bytes().unwrap());
+    assert!(proj.errors.is_empty(), "{:?}", proj.errors);
+    assert_eq!(proj.data, "{}\n{\"note\":null}\n{\"note\":\"ok\"}\n");
+
+    // Filter with IS MISSING and IS NOT MISSING distinguishes absent (id=1) from null (id=2) and present (id=3).
     let missing_resp = post_query(
         &server,
         "events.json",
-        "SELECT s.id, \
-         CASE WHEN s.note IS MISSING THEN 'absent' \
-              WHEN s.note IS NULL THEN 'explicit-null' \
-              ELSE s.note END AS state, \
-         CASE s.id WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END AS label \
-         FROM BlobStorage s",
+        "SELECT id FROM BlobStorage WHERE note IS MISSING",
         JSON_LINES,
         CSV_PLAIN,
     );
     assert_eq!(missing_resp.status(), 200);
-    let missing = decode_query(&missing_resp.bytes().unwrap());
-    assert!(missing.errors.is_empty(), "{:?}", missing.errors);
-    assert_eq!(
-        missing.data,
-        "1,absent,one\n2,explicit-null,two\n3,ok,other\n"
-    );
+    assert_eq!(decode_query(&missing_resp.bytes().unwrap()).data, "1\n");
 
-    // Filter with IS NOT MISSING distinguishes explicit null (id=2) and present (id=3) from missing (id=1).
     let not_missing_resp = post_query(
         &server,
         "events.json",
-        "SELECT s.id FROM BlobStorage s WHERE s.note IS NOT MISSING",
+        "SELECT id FROM BlobStorage WHERE note IS NOT MISSING",
         JSON_LINES,
         CSV_PLAIN,
     );
@@ -74,12 +76,12 @@ fn query_sql_extensions_case_missing_trim_substring_like_escape_and_dates() {
         "2\n3\n"
     );
 
-    // 2. TRIM(BOTH/LEADING/TRAILING ... FROM ...), SUBSTRING(... FROM ... FOR ...), and LIKE ... ESCAPE.
+    // 2. TRIM(BOTH/LEADING/TRAILING ... FROM ...), 0-based SUBSTRING(str, start, len), and LIKE ... ESCAPE.
     let str_resp = post_query(
         &server,
         "events.json",
-        "SELECT TRIM(BOTH '123' FROM s.name), SUBSTRING(TRIM(BOTH '123' FROM s.name) FROM 1 FOR 5) \
-         FROM BlobStorage s WHERE s.code LIKE '50!%!_off' ESCAPE '!'",
+        "SELECT TRIM(BOTH '123' FROM name), SUBSTRING(TRIM(BOTH '123' FROM name), 0, 5) \
+         FROM BlobStorage WHERE code LIKE '50!%!_off' ESCAPE '!'",
         JSON_LINES,
         CSV_PLAIN,
     );
@@ -89,18 +91,18 @@ fn query_sql_extensions_case_missing_trim_substring_like_escape_and_dates() {
     assert_eq!(str_out.data, "Microsoft,Micro\n");
 
     // 3. Date functions: TO_TIMESTAMP, CAST AS TIMESTAMP, EXTRACT (including timezone parts),
-    //    DATE_ADD, DATE_DIFF, TO_STRING, and timestamp + days.
+    //    bare & quoted date parts in DATE_ADD / DATE_DIFF, and TO_STRING.
     let date_resp = post_query(
         &server,
         "events.json",
         "SELECT \
-         EXTRACT(YEAR FROM s.\"when\") AS yr, \
-         EXTRACT(TIMEZONE_HOUR FROM s.\"when\") AS tzh, \
-         EXTRACT(TIMEZONE_MINUTE FROM s.\"when\") AS tzm, \
-         TO_STRING(CAST(s.\"when\" AS TIMESTAMP), 'MMMM d, y') AS pretty, \
-         DATE_DIFF('hour', '2018-11-09T00:00+05:30', '2018-11-09T01:00:23-08:00') AS diff_h, \
-         TO_STRING(DATE_ADD('minute', 1, CAST('2017-01-02T03:04:05.006Z' AS TIMESTAMP)), 'yyyy-MM-dd HH:mm:ss.SSS X') AS added \
-         FROM BlobStorage s WHERE s.id = 3",
+         EXTRACT(YEAR FROM \"when\") AS yr, \
+         EXTRACT(TIMEZONE_HOUR FROM \"when\") AS tzh, \
+         EXTRACT(TIMEZONE_MINUTE FROM \"when\") AS tzm, \
+         TO_STRING(CAST(\"when\" AS TIMESTAMP), 'MMMM d, y') AS pretty, \
+         DATE_DIFF(hour, '2018-11-09T00:00+05:30', '2018-11-09T01:00:23-08:00') AS diff_h, \
+         TO_STRING(DATE_ADD(minute, 1, CAST('2017-01-02T03:04:05.006Z' AS TIMESTAMP)), 'yyyy-MM-dd HH:mm:ss.SSS X') AS added \
+         FROM BlobStorage WHERE id = 3",
         JSON_LINES,
         CSV_PLAIN,
     );
@@ -112,19 +114,32 @@ fn query_sql_extensions_case_missing_trim_substring_like_escape_and_dates() {
         "1969,0,0,\"July 20, 1969\",14,2017-01-02 03:05:05.006 Z\n"
     );
 
-    // Non-fatal row error on invalid LIKE ESCAPE length or bad TO_TIMESTAMP string.
+    // 4. Live Azure B-57 refusals: CASE, IS NULL, table aliases, SUBSTRING FROM/FOR, malformed ESCAPE -> 400.
+    for rejected in [
+        "SELECT CASE WHEN id = 1 THEN 'one' ELSE 'other' END FROM BlobStorage",
+        "SELECT id FROM BlobStorage WHERE note IS NULL",
+        "SELECT s.id FROM BlobStorage s",
+        "SELECT SUBSTRING(code FROM 1 FOR 2) FROM BlobStorage",
+        "SELECT id FROM BlobStorage WHERE code LIKE 'a' ESCAPE 'ab'",
+    ] {
+        let resp = post_query(&server, "events.json", rejected, JSON_LINES, CSV_PLAIN);
+        assert_eq!(resp.status(), 400, "{rejected}");
+        assert_eq!(error_code(resp), "ErrorProcessingQueryExpression");
+    }
+
+    // 5. Fatal ClientError record on bad TO_TIMESTAMP string.
     let bad_ts_resp = post_query(
         &server,
         "events.json",
-        "SELECT TO_TIMESTAMP(s.code) FROM BlobStorage s WHERE s.id = 3",
+        "SELECT TO_TIMESTAMP(code) FROM BlobStorage WHERE id = 3",
         JSON_LINES,
         CSV_PLAIN,
     );
     assert_eq!(bad_ts_resp.status(), 200);
     let bad_ts = decode_query(&bad_ts_resp.bytes().unwrap());
     assert_eq!(bad_ts.errors.len(), 1);
-    assert!(!bad_ts.errors[0].0);
-    assert_eq!(bad_ts.errors[0].1, "InvalidTypeConversion");
+    assert!(bad_ts.errors[0].0);
+    assert_eq!(bad_ts.errors[0].1, "ClientError");
 }
 
 #[test]
