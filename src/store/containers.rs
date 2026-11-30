@@ -13,7 +13,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use uuid::Uuid;
 
-pub(super) const CONTAINER_COLUMNS: &str = "id, modified, COALESCE(etag, id), metadata, public_access, acl, lease_id, lease_state, lease_duration, lease_expiry";
+pub(super) const CONTAINER_COLUMNS: &str = "id, modified, COALESCE(etag, id), metadata, public_access, acl, lease_id, lease_state, lease_duration, lease_expiry, default_encryption_scope, deny_encryption_scope_override";
 
 pub(crate) struct LeaseResult {
     pub(crate) entity: Entity,
@@ -33,6 +33,8 @@ pub(super) fn container_row(row: &Row<'_>, now: i64) -> rusqlite::Result<Contain
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(error))
     })?;
     let lease = lease_row(row, 6)?;
+    let encryption =
+        crate::blob_encryption::ContainerEncryption::from_stored(row.get(10)?, row.get(11)?);
     Ok(ContainerRow {
         info: ContainerInfo {
             entity: entity_row(row)?,
@@ -40,6 +42,7 @@ pub(super) fn container_row(row: &Row<'_>, now: i64) -> rusqlite::Result<Contain
             public_access: PublicAccess::parse(&public).unwrap_or_default(),
             identifiers,
             lease: lease.view(now),
+            encryption,
         },
         lease,
     })
@@ -148,8 +151,9 @@ impl Store {
                 .map_err(|_| internal("could not encode metadata"))?;
             let changed = db
                 .execute(
-                    "INSERT INTO containers (account, name, id, modified, etag, metadata, public_access)
-                     VALUES (?1, ?2, ?3, ?4, ?3, ?5, ?6) ON CONFLICT(account, name) DO NOTHING",
+                    "INSERT INTO containers (account, name, id, modified, etag, metadata, \
+                        public_access, default_encryption_scope, deny_encryption_scope_override)
+                     VALUES (?1, ?2, ?3, ?4, ?3, ?5, ?6, ?7, ?8) ON CONFLICT(account, name) DO NOTHING",
                     params![
                         key.account.as_str(),
                         key.name.as_str(),
@@ -157,6 +161,8 @@ impl Store {
                         sqlite_int(entity.modified)?,
                         metadata,
                         options.public_access.name().unwrap_or_default(),
+                        options.encryption.stored_scope(),
+                        i64::from(options.encryption.deny_override),
                     ],
                 )
                 .map_err(db_error)?;
@@ -363,7 +369,7 @@ impl Store {
                         page.limit + 1,
                         include_system
                     ],
-                    |row| Ok((row.get(10)?, container_row(row, now)?.info)),
+                    |row| Ok((row.get(12)?, container_row(row, now)?.info)),
                 )
                 .map_err(db_error)?
                 .collect::<rusqlite::Result<Vec<_>>>()

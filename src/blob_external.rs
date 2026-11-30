@@ -373,6 +373,7 @@ pub(crate) async fn read(store: &Store, mut remote: Remote, now: u64) -> Result<
             kind: crate::blob_page::BlobKind::Block,
             tags: Default::default(),
             lifecycle: Default::default(),
+            encryption: Default::default(),
         },
         upload,
     })

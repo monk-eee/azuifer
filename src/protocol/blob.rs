@@ -12,6 +12,7 @@ use super::{
 use crate::{
     auth::header,
     blob_copy::CopySource,
+    blob_encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
     blob_snapshot::{self, Selector},
     conditions::{self, Conditions, Guard, lease_id},
     domain::{AccessTier, BlobKey, BlobRead, BlockId, BlockListKind, ByteRange, Error, Result},
@@ -77,6 +78,7 @@ impl Request<'_> {
                             LEASE,
                             BLOB_PROPERTIES,
                             PLAIN_PROPERTIES,
+                            BLOB_WRITE_HEADERS,
                         ],
                         true,
                     )?;
@@ -104,6 +106,7 @@ impl Request<'_> {
                             SOURCE,
                             CONDITIONS,
                             LEASE,
+                            BLOB_WRITE_HEADERS,
                         ],
                         true,
                     )?;
@@ -133,6 +136,7 @@ impl Request<'_> {
                         SOURCE_BEARER,
                         SOURCE_CHECKSUMS,
                         LEASE,
+                        BLOB_WRITE_HEADERS,
                         &["x-ms-source-range", "content-md5", "x-ms-content-crc64"],
                     ],
                     false,
@@ -145,16 +149,22 @@ impl Request<'_> {
                     BlockId::parse(self.param("blockid").ok_or(Error::InvalidQuery)?)?,
                     lease()?,
                     self.source(range, true)?,
+                    EncryptionRequest::parse(self.headers)?,
                 )
             }
             (&Method::PUT, Some("block")) => {
-                self.check(&["comp", "blockid"], &[CHECKSUMS, LEASE], false)?;
+                self.check(
+                    &["comp", "blockid"],
+                    &[CHECKSUMS, LEASE, BLOB_WRITE_HEADERS],
+                    false,
+                )?;
                 let id = BlockId::parse(self.param("blockid").ok_or(Error::InvalidQuery)?)?;
                 Operation::PutBlock(
                     key,
                     id,
                     upload_options(self.headers, self.config.max_block_bytes)?,
                     lease()?,
+                    EncryptionRequest::parse(self.headers)?,
                 )
             }
             (&Method::PUT, Some("blocklist")) => {
@@ -167,6 +177,7 @@ impl Request<'_> {
                         CHECKSUMS,
                         TAGS,
                         PROTECTION,
+                        BLOB_WRITE_HEADERS,
                         &["x-ms-access-tier"],
                     ],
                     true,
@@ -208,6 +219,7 @@ impl Request<'_> {
                         CHECKSUMS,
                         TAGS,
                         PROTECTION,
+                        BLOB_WRITE_HEADERS,
                         &["x-ms-blob-type", "x-ms-access-tier"],
                     ],
                     true,
@@ -236,17 +248,19 @@ impl Request<'_> {
                 } else {
                     &["snapshot", "versionid"]
                 };
-                self.check(params, &[CONDITIONS, LEASE, ranged], false)?;
+                self.check(params, &[CONDITIONS, LEASE, CPK_HEADERS, ranged], false)?;
+                let customer_key = CustomerKey::parse(self.headers)?;
                 if comp.is_some() {
                     let read = BlobRead {
                         guard: guard()?,
                         range: None,
                         with_body: false,
                         range_checksum: None,
+                        customer_key,
                     };
                     return Ok(match selector {
                         Some(selector) => Operation::ReadSelected(key, selector, read, true),
-                        None => Operation::BlobMetadata(key, read.guard),
+                        None => Operation::BlobMetadata(key, read.guard, read.customer_key),
                     });
                 }
                 let range = header(self.headers, "x-ms-range")?
@@ -258,6 +272,7 @@ impl Request<'_> {
                     range,
                     with_body,
                     range_checksum: range_checksum(self.headers)?,
+                    customer_key,
                 };
                 match selector {
                     Some(selector) => Operation::ReadSelected(key, selector, read, false),
@@ -296,13 +311,23 @@ impl Request<'_> {
                 )
             }
             (&Method::PUT, Some("metadata")) => {
-                self.check(&["comp"], &[CONDITIONS, LEASE], true)?;
-                Operation::SetBlobMetadata(key, metadata(self.headers)?, guard()?)
+                self.check(&["comp"], &[CONDITIONS, LEASE, BLOB_WRITE_HEADERS], true)?;
+                Operation::SetBlobMetadata(
+                    key,
+                    metadata(self.headers)?,
+                    guard()?,
+                    EncryptionRequest::parse(self.headers)?,
+                )
             }
             (&Method::PUT, Some("snapshot")) => {
-                self.check(&["comp"], &[CONDITIONS, LEASE], true)?;
+                self.check(&["comp"], &[CONDITIONS, LEASE, BLOB_WRITE_HEADERS], true)?;
                 let metadata = metadata(self.headers)?;
-                Operation::SnapshotBlob(key, (!metadata.is_empty()).then_some(metadata), guard()?)
+                Operation::SnapshotBlob(
+                    key,
+                    (!metadata.is_empty()).then_some(metadata),
+                    guard()?,
+                    EncryptionRequest::parse(self.headers)?,
+                )
             }
             (&Method::PUT, Some("undelete")) => {
                 self.check(&["comp"], &[], false)?;

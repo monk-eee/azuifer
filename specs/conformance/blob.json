@@ -56,14 +56,14 @@
     },
     {
       "name": "Create Container",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Accepts x-ms-meta-* and x-ms-blob-public-access. $web, $root, and $logs can be created like any container; Azuifer writes nothing into $logs. A service SAS cannot create containers."
+      "notes": "Accepts x-ms-meta-*, x-ms-blob-public-access, x-ms-default-encryption-scope, and x-ms-deny-encryption-scope-override (ADR-0064; container encryption scope behavior is unverified against live Azure until B-59 is recorded). $web, $root, and $logs can be created like any container; Azuifer writes nothing into $logs. A service SAS cannot create containers."
     },
     {
       "name": "Delete Blob",
@@ -144,7 +144,7 @@
     },
     {
       "name": "Get Blob Metadata",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -154,7 +154,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "GET and HEAD with comp=metadata, conditions, and an optional lease id. Metadata names are returned in lowercase."
+      "notes": "GET and HEAD with comp=metadata, conditions, optional lease id, and customer-provided encryption keys (ADR-0064; CPK enforcement and error codes are unverified until B-59 is recorded). Metadata names are returned in lowercase."
     },
     {
       "name": "Get Blob Properties",
@@ -248,7 +248,7 @@
     },
     {
       "name": "Get Container Properties",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -258,7 +258,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "Returns ETag, Last-Modified, metadata, lease headers, and public access. Anonymous access requires container-level public access. Encryption scope and immutability headers carry fixed values."
+      "notes": "Returns ETag, Last-Modified, metadata, lease headers, public access, and stored x-ms-default-encryption-scope / x-ms-deny-encryption-scope-override headers (ADR-0064; pending live recording in B-59). Anonymous access requires container-level public access. Immutability headers carry fixed values."
     },
     {
       "name": "Get Page Ranges",
@@ -365,7 +365,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Block, page, and append blobs (x-ms-blob-type). Supports content headers, x-ms-blob-content-md5, metadata, access tier, lease, x-ms-tags, and all conditions; If-None-Match: * on an existing blob is BlobAlreadyExists. The single-request limit defaults to 256 MiB (--max-blob-bytes). Page blobs are sparse up to 8 TiB, are created with Content-Length 0, and carry a sequence number; append blobs start empty and refuse access tiers. An overwrite retires the old state as a version (accounts in --versioning-accounts) or a soft-deleted snapshot (delete retention enabled). Reports x-ms-request-server-encrypted: false. Encryption scopes are unsupported. x-ms-immutability-policy-until-date, x-ms-immutability-policy-mode (default Unlocked), and x-ms-legal-hold create the blob protected in the same transaction, for block, page, and append blobs (ADR-0041); a past or malformed time or a mode without a time is refused and nothing is created, and what Azure answers for those cases is unverified until B-50 is recorded. A create-only SAS (c without w, including via stored access policy) creates a new blob and refuses overwriting an existing live blob with 403 AuthorizationPermissionMismatch inside the store transaction (ADR-0044; unverified until B-51 is recorded)."
+      "notes": "Block, page, and append blobs (x-ms-blob-type). Supports content headers, x-ms-blob-content-md5, metadata, access tier, lease, x-ms-tags, and all conditions; If-None-Match: * on an existing blob is BlobAlreadyExists. The single-request limit defaults to 256 MiB (--max-blob-bytes). Page blobs are sparse up to 8 TiB, are created with Content-Length 0, and carry a sequence number; append blobs start empty and refuse access tiers. An overwrite retires the old state as a version (accounts in --versioning-accounts) or a soft-deleted snapshot (delete retention enabled). Reports x-ms-request-server-encrypted: true and supports x-ms-encryption-scope and customer-provided encryption keys (CPK, digest-only without re-encrypting extent bytes on disk; ADR-0064, unverified until B-59 is recorded). x-ms-immutability-policy-until-date, x-ms-immutability-policy-mode (default Unlocked), and x-ms-legal-hold create the blob protected in the same transaction, for block, page, and append blobs (ADR-0041); a past or malformed time or a mode without a time is refused and nothing is created, and what Azure answers for those cases is unverified until B-50 is recorded. A create-only SAS (c without w, including via stored access policy) creates a new blob and refuses overwriting an existing live blob with 403 AuthorizationPermissionMismatch inside the store transaction (ADR-0044; unverified until B-51 is recorded)."
     },
     {
       "name": "Put Blob From URL",
@@ -544,7 +544,7 @@
     },
     {
       "name": "Set Blob Metadata",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -553,7 +553,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Replaces all metadata and changes the ETag. Requires the lease id while leased. Metadata names are validated and stored in lowercase."
+      "notes": "Replaces all metadata and changes the ETag. Requires the lease id while leased and enforces customer-provided encryption keys and container encryption override policy (ADR-0064; unverified until B-59 is recorded). Metadata names are validated and stored in lowercase."
     },
     {
       "name": "Set Blob Properties",
@@ -692,7 +692,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 55,
-    "target_exchanges": 609,
+    "target_exchanges": 619,
     "recorded_exchanges": 345,
     "matched_exchanges": 339,
     "matched_operation_auth": {

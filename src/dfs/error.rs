@@ -306,6 +306,21 @@ fn request_error(error: Error) -> Described {
             "ServerBusy",
             "Too many active requests.",
         ),
+        Error::EncryptionPolicyForbidden => (
+            S::FORBIDDEN,
+            "RequestForbiddenByContainerEncryptionPolicy",
+            "The encryption scope specified is not allowed by the container's encryption policy.",
+        ),
+        Error::BlobUsesCustomerSpecifiedEncryption => (
+            S::CONFLICT,
+            "BlobUsesCustomerSpecifiedEncryption",
+            "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        ),
+        Error::BlobDoesNotUseCustomerSpecifiedEncryption => (
+            S::CONFLICT,
+            "BlobDoesNotUseCustomerSpecifiedEncryption",
+            "The blob is not encrypted with customer specified encryption, but one was provided in the request.",
+        ),
         // Immutability and the other Blob lifecycle refusals keep their Blob status and code.
         Error::Ext(error) => error.describe(),
         other => {

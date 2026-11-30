@@ -41,6 +41,7 @@ async fn put(store: &Store, name: &str, bytes: &[u8]) {
         tags: Tags::new(),
         protection: Default::default(),
         create_only: false,
+        encryption: Default::default(),
     };
     store.put_blob(key(name), options, upload).await.unwrap();
 }
@@ -57,6 +58,7 @@ async fn open(root: &Path) -> Store {
             ContainerCreate {
                 metadata: Metadata::new(),
                 public_access: PublicAccess::Private,
+                encryption: Default::default(),
             },
         )
         .await;
@@ -95,6 +97,7 @@ pub(super) fn options() -> BlobWrite {
         tags: Tags::new(),
         protection: Default::default(),
         create_only: false,
+        encryption: Default::default(),
     }
 }
 
@@ -109,6 +112,7 @@ async fn write_page(store: &Store, name: &str, start: u64, bytes: &[u8]) {
         range: start..start + bytes.len() as u64,
         sequence: Default::default(),
         guard: Guard::default(),
+        encryption: Default::default(),
     };
     store
         .put_page(key(name), write, Some(upload))
@@ -122,6 +126,7 @@ async fn read_snapshot(store: &Store, name: &str, time: Ticks) -> Vec<u8> {
         range: None,
         with_body: true,
         range_checksum: None,
+        customer_key: None,
     };
     let selected = store
         .read_selected(key(name), Selector::Snapshot(time), read)
@@ -150,7 +155,7 @@ async fn a_page_blob_snapshot_shares_extents_and_outlives_later_writes_and_delet
         .unwrap();
     write_page(&store, "disk", 0, &[b'a'; 512]).await;
     let snapshot = store
-        .snapshot_blob(key("disk"), None, Guard::default())
+        .snapshot_blob(key("disk"), None, Guard::default(), Default::default())
         .await
         .unwrap();
     assert_eq!(extents(dir.path()), 1, "a snapshot shares the extent");
@@ -210,13 +215,14 @@ async fn history_ranges_keep_extents_across_restart_until_the_last_reference_goe
                 crate::blob_page::AppendWrite {
                     condition: Default::default(),
                     guard: Guard::default(),
+                    encryption: Default::default(),
                 },
                 upload,
             )
             .await
             .unwrap();
         let snapshot = store
-            .snapshot_blob(key("log"), None, Guard::default())
+            .snapshot_blob(key("log"), None, Guard::default(), Default::default())
             .await
             .unwrap();
         snapshot.time
@@ -228,6 +234,7 @@ async fn history_ranges_keep_extents_across_restart_until_the_last_reference_goe
         range: None,
         with_body: true,
         range_checksum: None,
+        customer_key: None,
     };
     let selected = store
         .read_selected(key("log"), Selector::Snapshot(time), read)
@@ -245,7 +252,7 @@ async fn an_extent_lives_until_no_blob_snapshot_or_version_references_it() {
     let store = open(dir.path()).await;
     put(&store, "a", b"one").await;
     let snapshot = store
-        .snapshot_blob(key("a"), None, Guard::default())
+        .snapshot_blob(key("a"), None, Guard::default(), Default::default())
         .await
         .unwrap();
     assert_eq!(extents(dir.path()), 1, "a snapshot shares the extent");
@@ -284,6 +291,7 @@ async fn an_extent_lives_until_no_blob_snapshot_or_version_references_it() {
                     range: None,
                     with_body: false,
                     range_checksum: None,
+                    customer_key: None,
                 },
             )
             .await
@@ -299,7 +307,7 @@ async fn a_snapshot_keeps_the_content_of_an_overwritten_blob_across_restart() {
         put(&store, "a", b"keep me").await;
         put(&store, "b", b"other").await;
         let snapshot = store
-            .snapshot_blob(key("a"), None, Guard::default())
+            .snapshot_blob(key("a"), None, Guard::default(), Default::default())
             .await
             .unwrap();
         put(&store, "a", b"replaced content").await;
@@ -316,6 +324,7 @@ async fn a_snapshot_keeps_the_content_of_an_overwritten_blob_across_restart() {
                 range: None,
                 with_body: true,
                 range_checksum: None,
+                customer_key: None,
             },
         )
         .await
@@ -342,7 +351,7 @@ async fn deleting_a_container_frees_the_extents_its_history_pinned() {
     let store = open(dir.path()).await;
     put(&store, "a", b"one").await;
     store
-        .snapshot_blob(key("a"), None, Guard::default())
+        .snapshot_blob(key("a"), None, Guard::default(), Default::default())
         .await
         .unwrap();
     put(&store, "a", b"two").await;

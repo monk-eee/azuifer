@@ -162,7 +162,7 @@ impl Store {
                          ON d.account=c.account AND d.hidden=c.name
                       WHERE d.account=?1 AND d.expires_at>?5 AND d.name || '!' || d.version>?2
                         AND instr(d.name, ?3)=1 AND (?6 OR d.name != '$logs')
-                     ORDER BY 11 LIMIT ?4"
+                     ORDER BY 13 LIMIT ?4"
                 ))
                 .map_err(db_error)?;
             let rows = query
@@ -177,9 +177,9 @@ impl Store {
                     ],
                     |row| {
                         let ContainerRow { info, .. } = container_row(row, now)?;
-                        let version: Option<String> = row.get(12)?;
-                        let deleted_at: Option<i64> = row.get(13)?;
-                        let expires_at: Option<i64> = row.get(14)?;
+                        let version: Option<String> = row.get(14)?;
+                        let deleted_at: Option<i64> = row.get(15)?;
+                        let expires_at: Option<i64> = row.get(16)?;
                         let deleted = version.zip(deleted_at).zip(expires_at).map(
                             |((version, at), expires)| DeletedContainer {
                                 version,
@@ -191,9 +191,9 @@ impl Store {
                             },
                         );
                         Ok((
-                            row.get::<_, String>(10)?,
+                            row.get::<_, String>(12)?,
                             ListedContainer {
-                                name: row.get(11)?,
+                                name: row.get(13)?,
                                 info,
                                 deleted,
                             },

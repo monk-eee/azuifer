@@ -7,11 +7,12 @@
 use super::{
     Store, Uploaded, blob_params,
     blobs::{guard_write, touch},
-    check_memory_quota, db_error, internal,
+    check_memory_quota, container_encryption, db_error, internal,
     pages::stage_extent,
     require_blob, snapshots, sqlite_int,
 };
 use crate::{
+    blob_encryption::{BlobEncryption, check_existing_write},
     blob_page::{AppendWrite, BlobKind, MAX_APPEND_BLOCKS, PageError},
     domain::{BlobKey, Entity, Error, Result},
 };
@@ -24,6 +25,7 @@ pub(crate) struct Appended {
     /// Where the block starts in the blob.
     pub(crate) offset: u64,
     pub(crate) committed: u64,
+    pub(crate) encryption: BlobEncryption,
 }
 
 impl Store {
@@ -35,7 +37,10 @@ impl Store {
     ) -> Result<Appended> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
             let old = require_blob(&tx, &key, now)?;
+            let encryption =
+                check_existing_write(&container_enc, &old.info.encryption, &write.encryption)?;
             let BlobKind::Append { committed, sealed } = old.info.kind else {
                 return Err(Error::Page(PageError::InvalidBlobType));
             };
@@ -85,6 +90,7 @@ impl Store {
                 entity,
                 offset,
                 committed,
+                encryption,
             })
         })
         .await
@@ -152,6 +158,7 @@ mod tests {
                 ContainerCreate {
                     metadata: Default::default(),
                     public_access: PublicAccess::Private,
+                    encryption: Default::default(),
                 },
             )
             .await
@@ -170,6 +177,7 @@ mod tests {
             tags: Default::default(),
             protection: Default::default(),
             create_only: false,
+            encryption: Default::default(),
         };
         store
             .create_paged(key.clone(), options, Creation::Append)
@@ -185,6 +193,7 @@ mod tests {
         let write = AppendWrite {
             condition: AppendCondition::default(),
             guard: Guard::default(),
+            encryption: Default::default(),
         };
         store.append_block(key.clone(), write, upload).await
     }
@@ -209,6 +218,7 @@ mod tests {
                 ContainerCreate {
                     metadata: Default::default(),
                     public_access: PublicAccess::Private,
+                    encryption: Default::default(),
                 },
             )
             .await
@@ -227,6 +237,7 @@ mod tests {
             tags: Default::default(),
             protection: Default::default(),
             create_only: false,
+            encryption: Default::default(),
         };
         store
             .create_paged(key("a/b/log"), options(), Creation::Append)

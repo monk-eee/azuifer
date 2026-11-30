@@ -400,6 +400,7 @@ async fn dfs_staged_extents_are_reclaimed_on_blob_overwrite_delete_expiry_and_co
             ContainerCreate {
                 metadata: Metadata::new(),
                 public_access: PublicAccess::Private,
+                encryption: Default::default(),
             },
         )
         .await
@@ -422,6 +423,7 @@ async fn dfs_staged_extents_are_reclaimed_on_blob_overwrite_delete_expiry_and_co
                 tags: Tags::new(),
                 protection: Default::default(),
                 create_only: false,
+                encryption: Default::default(),
             },
             up,
         )
@@ -492,6 +494,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
             ContainerCreate {
                 metadata: Metadata::new(),
                 public_access: PublicAccess::Private,
+                encryption: Default::default(),
             },
         )
         .await
@@ -511,6 +514,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
                 tags: Tags::new(),
                 protection: Default::default(),
                 create_only: false,
+                encryption: Default::default(),
             },
             crate::blob_page::Creation::Append,
         )
@@ -523,13 +527,19 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
             crate::blob_page::AppendWrite {
                 condition: Default::default(),
                 guard: Guard::default(),
+                encryption: Default::default(),
             },
             up,
         )
         .await
         .unwrap();
     let snap = store
-        .snapshot_blob(blob_key("a/log"), None, Guard::default())
+        .snapshot_blob(
+            blob_key("a/log"),
+            None,
+            Guard::default(),
+            Default::default(),
+        )
         .await
         .unwrap();
     let up2 = upload_bytes(&store, b"second-line\n").await;
@@ -539,6 +549,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
             crate::blob_page::AppendWrite {
                 condition: Default::default(),
                 guard: Guard::default(),
+                encryption: Default::default(),
             },
             up2,
         )

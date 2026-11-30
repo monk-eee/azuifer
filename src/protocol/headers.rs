@@ -257,6 +257,7 @@ pub(super) fn blob_write(headers: &HeaderMap, plain: bool) -> Result<BlobWrite> 
             .unwrap_or_default(),
         protection: crate::blob_immutability::Requested::parse(headers)?,
         create_only: false,
+        encryption: crate::blob_encryption::EncryptionRequest::parse(headers)?,
     })
 }
 

@@ -85,6 +85,7 @@ fn read() -> BlobRead {
         range: None,
         with_body: true,
         range_checksum: None,
+        customer_key: None,
     }
 }
 
@@ -140,6 +141,7 @@ impl Run {
                 ContainerCreate {
                     metadata: Metadata::new(),
                     public_access: PublicAccess::Private,
+                    encryption: Default::default(),
                 },
             )
             .await
@@ -182,7 +184,9 @@ impl Run {
         match self.rng.below(100) {
             0..=27 => self.put(name, &at).await,
             28..=39 => {
-                let real = store.snapshot_blob(key(name), None, Guard::default()).await;
+                let real = store
+                    .snapshot_blob(key(name), None, Guard::default(), Default::default())
+                    .await;
                 let time = real.as_ref().ok().map(|snapshot| snapshot.time);
                 same(real.map(drop), self.world.snapshot(name, time), &at);
             }

@@ -369,6 +369,7 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
             let options = ContainerCreate {
                 metadata: seed.metadata.clone(),
                 public_access: seed.public_access,
+                encryption: Default::default(),
             };
             match store.create_container(key, options).await {
                 Ok(_) => tracing::info!(

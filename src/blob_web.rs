@@ -81,6 +81,7 @@ pub(crate) async fn serve(
             range,
             with_body: parts.method == Method::GET,
             range_checksum: None,
+            customer_key: None,
         };
         if let Some(response) = read(app, &container, &name, options).await? {
             return Ok(response);
@@ -91,6 +92,7 @@ pub(crate) async fn serve(
         range: None,
         with_body,
         range_checksum: None,
+        customer_key: None,
     };
     if let Some(index) = index.filter(|_| !wants_index)
         && read(

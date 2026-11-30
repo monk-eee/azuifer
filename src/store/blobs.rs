@@ -1,10 +1,13 @@
 use super::{
     BlobRow, Content, ContentSource, Download, Mode, PathRead, Payload, Store, Uploaded, blob,
-    blob_params, check_memory_quota, container, db_error, internal, io_error, namespace,
+    blob_params, check_memory_quota, container_encryption, db_error, internal, io_error, namespace,
     new_entity, open_extent, pages, read_memory_slice, reclaim, remove_staged, require_blob,
     save_blob, snapshots, sqlite_int, write_lease,
 };
 use crate::{
+    blob_encryption::{
+        BlobEncryption, EncryptionRequest, check_existing_write, check_read, resolve_create,
+    },
     blob_page::PropertyChange,
     blob_snapshot::Removal,
     checksum::Hasher,
@@ -125,6 +128,7 @@ pub(super) fn read_row(
     options: &BlobRead,
     source: ContentSource,
 ) -> Result<Download> {
+    check_read(&row.info.encryption, options.customer_key.as_ref())?;
     row.lease.check(
         options.guard.lease,
         LeaseNeed::Optional,
@@ -203,11 +207,12 @@ impl Store {
         key: BlobKey,
         options: BlobWrite,
         upload: Uploaded,
-    ) -> Result<Entity> {
+    ) -> Result<(Entity, BlobEncryption)> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            container(&tx, &key.container)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
+            let encryption = resolve_create(&container_enc, &options.encryption)?;
             if hierarchical {
                 namespace::prepare_file(&tx, &key, now)?;
             }
@@ -239,7 +244,7 @@ impl Store {
                 data: upload.data,
                 computed_md5: Some(upload.checksums.md5),
             };
-            let entity = save_blob(&tx, mode, &key, &options, content, now)?;
+            let entity = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;
@@ -249,7 +254,7 @@ impl Store {
             for id in discard {
                 reclaim(mode, id);
             }
-            Ok(entity)
+            Ok((entity, encryption))
         })
         .await
     }
@@ -260,6 +265,9 @@ impl Store {
             if hierarchical
                 && let Some(entity) = namespace::directory(db, &key.container, key.path.as_str())?
             {
+                if options.customer_key.is_some() {
+                    return Err(Error::BlobDoesNotUseCustomerSpecifiedEncryption);
+                }
                 if options.guard.lease.is_some() {
                     return Err(Error::LeaseNotPresentBlob);
                 }
@@ -380,10 +388,14 @@ impl Store {
         key: BlobKey,
         metadata: Metadata,
         guard: Guard,
-    ) -> Result<Entity> {
+        encryption: EncryptionRequest,
+    ) -> Result<(Entity, BlobEncryption)> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
             let old = require_blob(&tx, &key, now)?;
+            let effective =
+                check_existing_write(&container_enc, &old.info.encryption, &encryption)?;
             guard_write(&guard, Some(&old), false, now)?;
             let json = serde_json::to_string(&metadata)
                 .map_err(|_| internal("could not encode metadata"))?;
@@ -404,7 +416,7 @@ impl Store {
             )
             .map_err(db_error)?;
             tx.commit().map_err(db_error)?;
-            Ok(entity)
+            Ok((entity, effective))
         })
         .await
     }

@@ -11,11 +11,7 @@ use crate::{
     store::{Appended, PageRanges, PageWritten},
     wire::Xml,
 };
-use axum::{
-    body::Body,
-    http::{HeaderValue, StatusCode},
-    response::Response,
-};
+use axum::{body::Body, http::StatusCode, response::Response};
 
 pub(super) async fn execute(
     app: &App,
@@ -27,8 +23,8 @@ pub(super) async fn execute(
     match operation {
         PageOperation::Create(key, mut options, creation) => {
             options.create_only = !ctx.credentials.allows_overwrite();
-            let entity = store.create_paged(key, options, creation).await?;
-            encrypted(entity_response(StatusCode::CREATED, entity)?)
+            let (entity, encryption) = store.create_paged(key, options, creation).await?;
+            encrypted(entity_response(StatusCode::CREATED, entity)?, &encryption)
         }
         PageOperation::PutPage(key, write, Some(options)) => {
             let upload = receive_upload(app, body, &options).await?;
@@ -114,14 +110,15 @@ pub(super) async fn copy_ranges(
     let mut response = entity_response(StatusCode::ACCEPTED, copied.entity)?;
     set(response.headers_mut(), "x-ms-copy-id", &copied.copy_id)?;
     set(response.headers_mut(), "x-ms-copy-status", "success")?;
+    crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &copied.encryption);
     Ok(Some(response))
 }
 
-fn encrypted(mut response: Response) -> Result<Response> {
-    response.headers_mut().insert(
-        "x-ms-request-server-encrypted",
-        HeaderValue::from_static("true"),
-    );
+fn encrypted(
+    mut response: Response,
+    encryption: &crate::blob_encryption::BlobEncryption,
+) -> Result<Response> {
+    crate::blob_encryption::write_response_headers(response.headers_mut(), encryption);
     Ok(response)
 }
 
@@ -136,8 +133,8 @@ fn page_written(
         &written.sequence.to_string(),
     )?;
     match checksum {
-        Some(checksum) => write_response(response, checksum),
-        None => encrypted(response),
+        Some(checksum) => write_response(response, checksum, &written.encryption),
+        None => encrypted(response, &written.encryption),
     }
 }
 
@@ -146,6 +143,7 @@ fn appended(appended: Appended, checksum: (&'static str, String)) -> Result<Resp
         entity,
         offset,
         committed,
+        encryption,
     } = appended;
     let mut response = entity_response(StatusCode::CREATED, entity)?;
     set(
@@ -158,7 +156,7 @@ fn appended(appended: Appended, checksum: (&'static str, String)) -> Result<Resp
         "x-ms-blob-committed-block-count",
         &committed.to_string(),
     )?;
-    write_response(response, checksum)
+    write_response(response, checksum, &encryption)
 }
 
 fn page_list(list: PageRanges, paged: bool) -> Result<Response> {

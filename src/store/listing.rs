@@ -56,7 +56,7 @@ fn listing_sql(uncommitted: bool, directories: bool) -> String {
     if directories {
         sql.push_str(
             " UNION ALL SELECT id, modified, etag, modified, 0, '', '', '', '', '', '', '{}', '',
-                       0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, name, 2
+                       0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, '', '', name, 2
               FROM directories WHERE account=?1 AND container=?2 AND name>?3 AND instr(name, ?4)=1",
         );
     }
@@ -64,7 +64,7 @@ fn listing_sql(uncommitted: bool, directories: bool) -> String {
         sql.push_str(
             " UNION ALL
          SELECT randomblob(16), 0, randomblob(16), 0, 0, 'application/octet-stream', '', '', '', '', '',
-                '{}', '', 0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, name, 0
+                '{}', '', 0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, '', '', name, 0
          FROM staged_blocks s
          WHERE account=?1 AND container=?2 AND name>?3 AND instr(name, ?4)=1
            AND NOT EXISTS (SELECT 1 FROM blobs b

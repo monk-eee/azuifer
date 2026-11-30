@@ -178,6 +178,18 @@ ALTER TABLE containers ADD COLUMN immutability_retention_days INTEGER NOT NULL D
 ALTER TABLE containers ADD COLUMN immutability_locked INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE containers ADD COLUMN immutability_etag TEXT NOT NULL DEFAULT '';";
 
+/// Version 9 (ADR-0064): container default encryption scope / override policy, and
+/// blob/history/staged-block encryption scope + CPK SHA-256 digest (raw keys are never stored).
+const V9: &str = "
+ALTER TABLE containers ADD COLUMN default_encryption_scope TEXT NOT NULL DEFAULT '';
+ALTER TABLE containers ADD COLUMN deny_encryption_scope_override INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE blobs ADD COLUMN encryption_scope TEXT NOT NULL DEFAULT '';
+ALTER TABLE blobs ADD COLUMN cpk_sha256 TEXT NOT NULL DEFAULT '';
+ALTER TABLE blob_history ADD COLUMN encryption_scope TEXT NOT NULL DEFAULT '';
+ALTER TABLE blob_history ADD COLUMN cpk_sha256 TEXT NOT NULL DEFAULT '';
+ALTER TABLE staged_blocks ADD COLUMN encryption_scope TEXT NOT NULL DEFAULT '';
+ALTER TABLE staged_blocks ADD COLUMN cpk_sha256 TEXT NOT NULL DEFAULT '';";
+
 /// Each migration is keyed by the `PRAGMA user_version` it leaves behind. Numbers
 /// need not be consecutive: branches that add migrations in parallel reserve their
 /// own number, and a database applies every migration above its version.
@@ -190,6 +202,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (6, V6),
     (7, V7),
     (8, V8),
+    (9, V9),
 ];
 
 /// The newest schema this build writes.
@@ -245,15 +258,27 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
-        let (days, locked, etag): (i64, i64, String) = db
+        assert_eq!(version, 9);
+        let (days, locked, etag, scope, deny): (i64, i64, String, String, i64) = db
             .query_row(
-                "SELECT immutability_retention_days, immutability_locked, immutability_etag FROM containers",
+                "SELECT immutability_retention_days, immutability_locked, immutability_etag,
+                        default_encryption_scope, deny_encryption_scope_override FROM containers",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .unwrap();
-        assert_eq!((days, locked, etag.as_str()), (0, 0, ""));
+        assert_eq!(
+            (days, locked, etag.as_str(), scope.as_str(), deny),
+            (0, 0, "", "", 0)
+        );
     }
 
     #[test]
@@ -375,7 +400,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, 99, "the version is not lowered");
-        assert_eq!(supported(), 8);
+        assert_eq!(supported(), 9);
     }
 
     #[test]
@@ -389,7 +414,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
     }
 
     #[test]
@@ -419,7 +444,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         let lifecycle: (Option<i64>, String, i64) = db
             .query_row(
                 "SELECT immutable_until, immutability_mode, legal_hold FROM blob_lifecycle",

@@ -8,6 +8,7 @@ mod azurite_compat;
 mod blob_auth;
 mod blob_batch;
 mod blob_copy;
+mod blob_encryption;
 mod blob_exec;
 mod blob_expiry;
 mod blob_external;

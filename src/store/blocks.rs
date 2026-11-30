@@ -1,12 +1,14 @@
 use super::{
     Content, ContentSource, Mode, Store, Uploaded, UploadedData, blob, blob_params,
     blobs::{check_overwrite, guard_write},
-    check_memory_quota, container, db_error, internal, io_error, namespace, open_extent,
+    check_memory_quota, container, container_encryption, db_error, internal, io_error, namespace,
+    open_extent,
     pages::block_length,
     read_memory_slice, reclaim, remove_staged, row_uint, save_blob, snapshots, sqlite_int,
     staging_file,
 };
 use crate::{
+    blob_encryption::{BlobEncryption, EncryptionRequest, resolve_create},
     blob_page::require_block,
     conditions::Guard,
     domain::{
@@ -30,6 +32,16 @@ struct BlockRange {
     offset: u64,
     length: u64,
     source: ContentSource,
+    cpk_sha256: Option<String>,
+}
+
+fn check_block_cpk(block_cpk: Option<&str>, commit_cpk: Option<&str>) -> Result<()> {
+    match (block_cpk, commit_cpk) {
+        (None, None) => Ok(()),
+        (Some(a), Some(b)) if a == b => Ok(()),
+        (Some(_), _) => Err(Error::BlobUsesCustomerSpecifiedEncryption),
+        (None, Some(_)) => Err(Error::BlobDoesNotUseCustomerSpecifiedEncryption),
+    }
 }
 
 impl Store {
@@ -40,11 +52,13 @@ impl Store {
         upload: Uploaded,
         lease: Option<LeaseId>,
         create_only: bool,
-    ) -> Result<()> {
+        encryption: EncryptionRequest,
+    ) -> Result<BlobEncryption> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            container(&tx, &key.container)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
+            let effective = resolve_create(&container_enc, &encryption)?;
             if hierarchical {
                 namespace::validate_staged_path(&tx, &key)?;
             }
@@ -76,18 +90,22 @@ impl Store {
             check_memory_quota(&tx, mode, existing.map_or(0, |(_, length)| length), upload.length.0)?;
             let id = Uuid::new_v4();
             tx.execute(
-                "INSERT INTO staged_blocks VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+                "INSERT INTO staged_blocks
+                    (account, container, name, block_id, width, id, length, bytes, encryption_scope, cpk_sha256)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                  ON CONFLICT(account,container,name,block_id) DO UPDATE SET
-                    id=excluded.id, length=excluded.length, bytes=excluded.bytes",
+                    id=excluded.id, length=excluded.length, bytes=excluded.bytes,
+                    encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256",
                 params![account, container, name, block.as_str(), block.width as u32, id,
-                        sqlite_int(upload.length.0)?, upload.data.bytes()],
+                        sqlite_int(upload.length.0)?, upload.data.bytes(),
+                        effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
             upload.data.persist(mode, id)?;
             tx.commit().map_err(db_error)?;
             if let Some((old, _)) = existing {
                 reclaim(mode, old);
             }
-            Ok(())
+            Ok(effective)
         }).await
     }
 
@@ -97,11 +115,12 @@ impl Store {
         options: BlobWrite,
         blocks: Vec<BlockSelection>,
         limit: u64,
-    ) -> Result<Entity> {
+    ) -> Result<(Entity, BlobEncryption)> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            container(&tx, &key.container)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
+            let encryption = resolve_create(&container_enc, &options.encryption)?;
             if hierarchical {
                 namespace::prepare_file(&tx, &key, now)?;
             }
@@ -114,9 +133,15 @@ impl Store {
             }
             let staged: HashMap<_, _> = staged(&tx, &key)?.into_iter().collect();
             let committed: HashMap<_, _> = if let Some(old) = &old {
-                committed(&tx, &key, old.info.entity.id, old.info.length.0)?
-                    .into_iter()
-                    .collect()
+                committed(
+                    &tx,
+                    &key,
+                    old.info.entity.id,
+                    old.info.length.0,
+                    old.info.encryption.cpk_sha256.clone(),
+                )?
+                .into_iter()
+                .collect()
             } else {
                 HashMap::new()
             };
@@ -130,6 +155,10 @@ impl Store {
                     BlockSource::Latest => staged.get(id).or_else(|| committed.get(id)),
                 }
                 .ok_or(Error::InvalidBlockList)?;
+                check_block_cpk(
+                    range.cpk_sha256.as_deref(),
+                    encryption.cpk_sha256.as_deref(),
+                )?;
                 let offset = total;
                 total = total
                     .checked_add(range.length)
@@ -162,7 +191,7 @@ impl Store {
                 snapshots::Change::Content,
                 now,
             )?;
-            let entity = save_blob(&tx, mode, &key, &options, content, now)?;
+            let entity = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             let discard = remove_staged(&tx, mode, &key)?;
@@ -192,7 +221,7 @@ impl Store {
             for id in discard {
                 reclaim(mode, id);
             }
-            Ok(entity)
+            Ok((entity, encryption))
         })
         .await
     }
@@ -234,7 +263,13 @@ impl Store {
             let committed = if kind == BlockListKind::Uncommitted {
                 None
             } else if let Some(blob) = blob {
-                Some(committed(db, &key, blob.entity.id, blob.length.0)?)
+                Some(committed(
+                    db,
+                    &key,
+                    blob.entity.id,
+                    blob.length.0,
+                    blob.encryption.cpk_sha256.clone(),
+                )?)
             } else {
                 Some(Vec::new())
             };
@@ -258,13 +293,14 @@ impl Store {
 fn staged(db: &Connection, key: &BlobKey) -> Result<Vec<(String, BlockRange)>> {
     let mut query = db
         .prepare(
-            "SELECT block_id, id, length FROM staged_blocks
+            "SELECT block_id, id, length, cpk_sha256 FROM staged_blocks
          WHERE account=?1 AND container=?2 AND name=?3 ORDER BY block_id",
         )
         .map_err(db_error)?;
     query
         .query_map(blob_params(key), |row| {
             let length = row_uint(row, 2)?;
+            let cpk: String = row.get(3)?;
             Ok((
                 row.get(0)?,
                 BlockRange {
@@ -273,6 +309,7 @@ fn staged(db: &Connection, key: &BlobKey) -> Result<Vec<(String, BlockRange)>> {
                     extent_length: length,
                     offset: 0,
                     source: ContentSource::StagedBlock,
+                    cpk_sha256: (!cpk.is_empty()).then_some(cpk),
                 },
             ))
         })
@@ -286,6 +323,7 @@ fn committed(
     key: &BlobKey,
     id: Uuid,
     extent_length: u64,
+    cpk_sha256: Option<String>,
 ) -> Result<Vec<(String, BlockRange)>> {
     let mut query = db
         .prepare(
@@ -303,6 +341,7 @@ fn committed(
                     offset: row_uint(row, 1)?,
                     length: row_uint(row, 2)?,
                     source: ContentSource::Blob,
+                    cpk_sha256: cpk_sha256.clone(),
                 },
             ))
         })

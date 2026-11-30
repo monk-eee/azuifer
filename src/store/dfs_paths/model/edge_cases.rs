@@ -37,6 +37,7 @@ async fn new_hns_store() -> (Store, Clock) {
             ContainerCreate {
                 metadata: Metadata::new(),
                 public_access: PublicAccess::Private,
+                encryption: Default::default(),
             },
         )
         .await
@@ -362,7 +363,12 @@ async fn rename_edge_cases_and_snapshot_only_delete_match_oracle() {
 
     // Snapshot + DeleteSnapshots::Refuse -> SnapshotsPresent; DeleteSnapshots::Only -> clears snaps.
     let snap = store
-        .snapshot_blob(blob_key("snapped"), None, Guard::default())
+        .snapshot_blob(
+            blob_key("snapped"),
+            None,
+            Guard::default(),
+            Default::default(),
+        )
         .await
         .unwrap();
     world.snapshot_blob("snapped", Some(snap.time)).unwrap();

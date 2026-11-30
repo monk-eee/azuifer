@@ -430,11 +430,13 @@ fn restore_current(
         "INSERT INTO blobs (account, container, name, id, etag, modified, created, length,
             content_type, content_encoding, content_language, content_disposition, cache_control,
             md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source,
-            copy_completed, blob_type, sequence_number, append_count, sealed)
+            copy_completed, blob_type, sequence_number, append_count, sealed,
+            encryption_scope, cpk_sha256)
          SELECT account, container, name, content_id, etag, modified, created, length,
             content_type, content_encoding, content_language, content_disposition, cache_control,
             md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source,
-            copy_completed, blob_type, sequence_number, append_count, sealed
+            copy_completed, blob_type, sequence_number, append_count, sealed,
+            encryption_scope, cpk_sha256
          FROM blob_history WHERE account=?1 AND container=?2 AND name=?3 AND kind=3",
         params![account, container, name],
     )

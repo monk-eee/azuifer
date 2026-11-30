@@ -53,6 +53,7 @@ pub(super) fn blob_read() -> BlobRead {
         range: None,
         with_body: true,
         range_checksum: None,
+        customer_key: None,
     }
 }
 
@@ -111,6 +112,7 @@ impl Run {
                 ContainerCreate {
                     metadata: Metadata::new(),
                     public_access: PublicAccess::Private,
+                    encryption: Default::default(),
                 },
             )
             .await
@@ -192,6 +194,7 @@ impl Run {
             tags: Tags::new(),
             protection: Default::default(),
             create_only: false,
+            encryption: Default::default(),
         };
         let real = self
             .store
@@ -480,7 +483,7 @@ impl Run {
     async fn do_snapshot(&mut self, path: &str, at: &str) {
         let real = self
             .store
-            .snapshot_blob(blob_key(path), None, Guard::default())
+            .snapshot_blob(blob_key(path), None, Guard::default(), Default::default())
             .await;
         let time = real.as_ref().ok().map(|snap| snap.time);
         let expected = self.world.snapshot_blob(path, time);

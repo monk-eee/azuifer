@@ -301,6 +301,7 @@ async fn execute(
             let created = ContainerCreate {
                 metadata,
                 public_access: PublicAccess::default(),
+                encryption: Default::default(),
             };
             let entity = store.create_container(key, created).await?;
             respond::filesystem(StatusCode::CREATED, entity, None)?
@@ -414,6 +415,7 @@ async fn execute(
                 range: None,
                 with_body: false,
                 range_checksum: None,
+                customer_key: None,
             };
             let found = store
                 .read_path_view(

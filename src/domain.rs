@@ -1,4 +1,10 @@
-use crate::{blob_tags::Tags, conditions::Guard, lease::LeaseView, stamp::Ticks};
+use crate::{
+    blob_encryption::{BlobEncryption, ContainerEncryption, CustomerKey, EncryptionRequest},
+    blob_tags::Tags,
+    conditions::Guard,
+    lease::LeaseView,
+    stamp::Ticks,
+};
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -101,6 +107,9 @@ pub(crate) enum Error {
     InvalidBatchEnvelope,
     MixedBatchOperations,
     InvalidInput,
+    EncryptionPolicyForbidden,
+    BlobUsesCustomerSpecifiedEncryption,
+    BlobDoesNotUseCustomerSpecifiedEncryption,
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -540,6 +549,8 @@ pub(crate) struct BlobWrite {
     /// When true (create-only SAS `sp=c` without `w`), overwriting an existing live
     /// blob is refused atomically with `403 AuthorizationPermissionMismatch` (ADR-0044).
     pub(crate) create_only: bool,
+    /// Requested encryption scope or customer-provided key (ADR-0064).
+    pub(crate) encryption: EncryptionRequest,
 }
 
 pub(crate) struct BlobInfo {
@@ -560,6 +571,8 @@ pub(crate) struct BlobInfo {
     pub(crate) tags: Tags,
     /// Expiry, immutability, and incremental copy state; loaded with the blob and by listings.
     pub(crate) lifecycle: crate::blob_lifecycle::Lifecycle,
+    /// Effective encryption scope and/or CPK SHA-256 digest (ADR-0064).
+    pub(crate) encryption: BlobEncryption,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -600,6 +613,7 @@ pub(crate) struct SignedIdentifier {
 pub(crate) struct ContainerCreate {
     pub(crate) metadata: Metadata,
     pub(crate) public_access: PublicAccess,
+    pub(crate) encryption: ContainerEncryption,
 }
 
 pub(crate) struct ContainerInfo {
@@ -608,6 +622,7 @@ pub(crate) struct ContainerInfo {
     pub(crate) public_access: PublicAccess,
     pub(crate) identifiers: Vec<SignedIdentifier>,
     pub(crate) lease: LeaseView,
+    pub(crate) encryption: ContainerEncryption,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -621,6 +636,7 @@ pub(crate) struct BlobRead {
     pub(crate) range: Option<ByteRange>,
     pub(crate) with_body: bool,
     pub(crate) range_checksum: Option<RangeChecksum>,
+    pub(crate) customer_key: Option<CustomerKey>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
