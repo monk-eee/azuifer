@@ -8,10 +8,10 @@ The target is the five Azure Storage REST services, using the operations and aut
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 365 | 244 | 609 |
 | DFS | 19 | 112 | 0 | 166 | 91 | 257 |
-| FileREST | 45 | 198 | 0 | 241 | 152 | 393 |
+| FileREST | 45 | 198 | 0 | 249 | 152 | 401 |
 | Queue | 17 | 72 | 0 | 54 | 52 | 106 |
 | Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **900** | **591** | **1,491** |
+| **Total** | **155** | **757** | **2** | **908** | **591** | **1,499** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,491-exchange**
+target can record, not Azuifer's advertised scope or the full **1,499-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -201,10 +201,10 @@ from the baseline.
 | F-04 | files | Bearer | `Create Directory`; `Set Directory Metadata`; `Get Directory Metadata`; `Set Directory Properties`; `Get Directory Properties`; `Rename Directory`; reject nonempty delete; `Delete Directory` after emptying | 8 | [fixture](../../tests/contracts/cassettes/files-directory-lifecycle.json) |
 | F-05 | files | Bearer | `Create File` sparse; `Put Range`; `Get File` hole and written bytes; `List Ranges`; clear range; read zeros; `Set File Properties` resize; `Get File Properties` length and attributes; reject invalid range; verify unchanged | 10 | gap List Ranges after an 8-byte write: Azure reports the whole 16-byte file as allocated, Azuifer reports the 8 bytes written [fixture](../../tests/contracts/cassettes/files-file-lifecycle.json) |
 | F-06 | files | Bearer | `Set File Metadata`; `Get File Metadata`; `Rename File`; reject a rename source given as a path instead of a URL; old path missing; collision rejected; `Delete File`; read missing | 8 | [fixture](../../tests/contracts/cassettes/files-metadata-rename-delete.json) |
-| F-07 | files | Bearer | `Create Permission`; `Get Permission`; apply key to disposable file; read stored permission key; `Get Share Stats` after known allocation; reject malformed permission | 6 | pending |
-| F-08 | files | Bearer | `Lease Share` acquire; reject missing share lease on delete; release share lease; `Lease File` acquire; reject range write without ID; write with ID; change ID; reject stale ID; release; verify data | 10 | pending |
+| F-07 | files | Bearer | `Create Permission`; `Get Permission`; reject a file create with both a permission and a permission key; create a file with the permission key; read the stored permission key; reject a malformed permission; `Get Share Stats` | 7 | gap Get Share Stats: Azure answers a Bearer request at the baseline with 409 FileOAuthManagementApiRestrictedToSrp, Azuifer serves it [fixture](../../tests/contracts/cassettes/files-permissions.json) |
+| F-08 | files | Bearer | `Lease File` acquire; read the properties of the leased file; reject a range write without the lease ID; reject a delete without the lease ID; write with the lease ID; change the lease ID; reject a release with the old ID; release; read the properties after the release; `Lease Share` acquire | 10 | gap Lease Share acquire: Azure answers a Bearer request at the baseline with 409 FileOAuthManagementApiRestrictedToSrp, Azuifer grants the lease [fixture](../../tests/contracts/cassettes/files-leases.json) |
 | F-09 | files | Bearer | `List Directories and Files` with prefix and limit; resume; verify directory/file distinction; list empty directory | 4 | [fixture](../../tests/contracts/cassettes/files-list-directories-and-files.json) |
-| F-10 | files + copy | Bearer | `Copy File`; check copy progress; read copied bytes; `Put Range From URL`; verify changed range; reject source condition; `Abort Copy File` while pending; verify aborted status; reject abort when copy completed | 9 | pending |
+| F-10 | files + copy | Bearer | `Copy File`; read the copied bytes; copy onto the existing copy; `Put Range From URL` without source authorization; Put Range From URL with source authorization; read the changed range; `Abort Copy File` of a completed copy; copy from a missing source | 8 | gap Put Range From URL without source authorization: Azure answers 401 CannotVerifyCopySource to a Bearer request, Azuifer reads a same-instance source with the request's own authorization [fixture](../../tests/contracts/cassettes/files-copy-from-url.json) |
 | F-11 | files-history | Bearer | `Snapshot Share`; overwrite primary file; read snapshot contents; list snapshots; delete with snapshot option; list soft-deleted shares; `Restore Share`; read restored file; reject wrong restore generation | 9 | pending |
 | F-12 | files-handles | Bearer | `List Handles` first page; resume; `Force Close Handles` single; close recursive; verify no matching handles remain | 5 | pending |
 | F-13 | files-nfs | Bearer | `Create Hard Link` to a regular file; `Create Symbolic Link` with synthetic link text; `Read Symbolic Link` and verify the returned text | 3 | pending |
@@ -232,6 +232,7 @@ from the baseline.
 | F-35 | files + keys | SharedKey | Get File Properties with Shared Key and intent bogus; Get File Properties with Shared Key and intent backup; Get File Properties with Shared Key and an empty intent | 3 | pending |
 | F-36 | files | Bearer | List Shares with a bearer token at 2023-11-03; Get Share Properties at 2023-11-03; Get File Service Properties at 2023-11-03; Get Share Properties at 2023-11-03 without the intent | 4 | gap Azure answers 409 FileOAuthManagementApiRestrictedToSrp for Bearer service and share management before 2024-11-04; Azuifer, which serves only the 2023-11-03 baseline, serves them [fixture](../../tests/contracts/cassettes/files-management-apis-need-srp.json) |
 | F-37 | files | Bearer | List Shares at 2024-08-04; List Shares at 2024-11-04; Get Share Properties at 2024-11-04 without the intent; Get Share Properties at 2024-11-04 with the intent | 4 | pending |
+| F-38 | files | Bearer | Create File with a trailing dot allowed; read it with the dot allowed; read it without the header; read the name without the dot; Copy File with only the destination dot allowed; Copy File with only the source dot allowed; read the copy without a dot; read the copy with the dot allowed | 8 | [fixture](../../tests/contracts/cassettes/files-trailing-dot.json) |
 
 ### Queue
 

@@ -27,6 +27,15 @@ Recording-plan rows F-33 and F-36, with fixtures `files-request-intent.json` and
 - Bearer **service and share management** (List Shares, Get Share Properties, Get File Service Properties) is `409 FileOAuthManagementApiRestrictedToSrp` ("This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead") at every version before 2024-11-04, and `200` from 2024-11-04. That agrees with Learn, which gives 2024-11-04 as the start of OAuth for the `FileService` and `FileShare` resources. The restriction is checked before the intent. At 2024-11-04 a Get Share Properties without the intent is `200`.
 - A rename source given as a bare path is `400 InvalidHeaderValue` naming `x-ms-copy-source`, so Azure parses it as a URL. Azure's Files errors end their message with `RequestId:` and `Time:` lines.
 
+### Trailing dots, leases, permissions and copies (rows F-07, F-08, F-10, F-38)
+
+- **Trailing dots work as this ADR decided.** On a Bearer Copy File, a destination named `d1.` with only `x-ms-allow-trailing-dot: true` does not find the source `dotted.` (`404 ResourceNotFound`), and a destination `d2.` with only `x-ms-source-allow-trailing-dot: true` finds it and creates `d2` without the dot. A name with a trailing dot is found only with the header. Row F-34 (Shared Key, Rename and Put Range From URL, NFS) stays pending; F-38 is the Bearer subset.
+- **A copy whose source is missing is `404 ResourceNotFound`**, not `CannotVerifyCopySource`. Azuifer now answers the same for a source on the same instance.
+- **A Bearer Put Range From URL needs `x-ms-copy-source-authorization: Bearer <token>`**: without it Azure answers `401 CannotVerifyCopySource`. Azuifer accepts the header (it answered `501 NotImplemented` before) but does not require it; that step is a recorded gap.
+- **File lease errors** are `412 LeaseIdMissing` (a write or delete without the lease ID) and `409 LeaseIdMismatchWithLeaseOperation` (a release with the wrong ID). Azuifer used `LeaseIdMissingWithFileOperation` and `LeaseIdMismatchWithFileLeaseOperation`, names that no live response used. The share-lease and mismatch-on-write codes were not recorded and are unchanged.
+- **Both `x-ms-file-permission` and `x-ms-file-permission-key`** is `400 BothPermissionAndPermissionKeyHeaderPresent`, not `InvalidHeaderValue`.
+- **Lease Share and Get Share Stats** with Bearer are `409 FileOAuthManagementApiRestrictedToSrp` at the baseline, like the other management calls. Azuifer serves them (recorded gaps).
+
 ## Decision and scope
 
 - **Intent value.** At 2022-11-02 and later any non-empty value other than `backup` (ASCII case-insensitive) is `400 InvalidHeaderValue`, whatever the credential. Learn does not say whether Azure checks the value for Shared Key and SAS, so that stays unverified (row F-35).
@@ -46,7 +55,7 @@ Azuifer serves only the `2023-11-03` baseline, where Azure itself refuses Bearer
 ## Unverified until live Azure Files recording
 
 - **Shared Key and SAS** with the intent header: whether Azure validates the value, and whether an empty value is ignored (row F-35; the target disallows Shared Key).
-- **Trailing dots** (row F-34, pending): that `x-ms-allow-trailing-dot` governs only the destination and `x-ms-source-allow-trailing-dot` only the source. Learn and the OpenAPI document say so, and Azuifer's tests prove the implementation, but no live exchange has.
+- **Trailing dots on Rename File, Rename Directory and Put Range From URL, and on NFS** (row F-34, pending; the Copy File subset is recorded as F-38).
 - **NFS shares.** Learn says trailing dots are kept on an NFS share without either header. Azuifer parses the path before it knows the share's protocol, so on an NFS share it still trims them unless `x-ms-allow-trailing-dot: true`. That is not changed here.
 - **The hard-link target in URL form** takes the destination's flag, the only trailing-dot header Learn documents for the operation.
 - **Which header governs a `x-ms-file-rename-source` or `x-ms-copy-source` that names another account's file.** Azuifer applies the source header to every source.

@@ -614,7 +614,10 @@ impl World {
         };
         let src_id = src_tree
             .find(src_path, Some(false))
-            .map_err(|_| Error::CannotVerifyCopySource)?;
+            .map_err(|error| match error {
+                Error::ResourceNotFound => error,
+                _ => Error::CannotVerifyCopySource,
+            })?;
         let src = src_tree.nodes[&src_id].clone();
         let (existing, parent) = share.live.resolve(dst_path);
         let name = dst_path.name().ok_or(Error::ResourceTypeMismatch)?;

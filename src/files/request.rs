@@ -566,7 +566,7 @@ mod tests {
         map.insert("x-ms-file-permission-key", HeaderValue::from_static("1*1"));
         assert_eq!(
             Headers(&map).smb(true, "2023-11-03").err(),
-            Some(Error::InvalidHeaderValue)
+            Some(Error::BothPermissionHeadersPresent)
         );
     }
 

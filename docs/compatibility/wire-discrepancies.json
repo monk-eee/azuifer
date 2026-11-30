@@ -1741,6 +1741,72 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-066",
+      "service": "file",
+      "operation": "Put Range From URL (Bearer source)",
+      "category": "live_vs_docs",
+      "summary": "A Bearer Put Range From URL whose source is in the same account is refused with 401 CannotVerifyCopySource unless it carries x-ms-copy-source-authorization.",
+      "expected_by_docs_or_sdk": "Learn says the source file must be public or authorized with a shared access signature, and that Microsoft Entra authorization is supported for the source from version 2020-10-02. It does not say that a request already authorized with Bearer must name the source token again.",
+      "observed_behavior": "Without the header the request was 401 CannotVerifyCopySource. With x-ms-copy-source-authorization: Bearer <token> it was 201 and returned x-ms-content-crc64. Copy File accepted the same-account source with or without the header. Azuifer reads a source on the same instance with the request's own authorization and answers 201 without the header, so the replay keeps that step as a gap that must still differ; the header itself is now accepted (it was 501 NotImplemented).",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-range-from-url",
+          "detail": "The source must be public or authorized by a shared access signature; Microsoft Entra authorization is supported for the source from 2020-10-02."
+        },
+        {
+          "kind": "live",
+          "reference": "49de9e514ee58edf8955efd3398e4971e76f88ad:tests/contracts/cassettes/files-copy-from-url.json#Put%20Range%20From%20URL%20without%20source%20authorization",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=401; CannotVerifyCopySource."
+        },
+        {
+          "kind": "live",
+          "reference": "49de9e514ee58edf8955efd3398e4971e76f88ad:tests/contracts/cassettes/files-copy-from-url.json#Put%20Range%20From%20URL%20with%20source%20authorization",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-067",
+      "service": "file",
+      "operation": "Lease File (error codes)",
+      "category": "live_vs_docs",
+      "summary": "Azure answers a file operation without the lease ID with LeaseIdMissing, and a release with the wrong ID with LeaseIdMismatchWithLeaseOperation; the Files error-code page lists other names.",
+      "expected_by_docs_or_sdk": "The Azure Files error-code page lists LeaseIdMissingWithFileOperation (412) for a file that has a lease and a request with no lease ID, and LeaseIdMismatchWithFileLeaseOperation (409) for a lease ID that does not match.",
+      "observed_behavior": "A Put Range and a Delete File without the lease ID were 412 LeaseIdMissing; a Lease File release with the old ID after a change was 409 LeaseIdMismatchWithLeaseOperation. Azuifer now answers those two codes for a file; it still answers the documented share-lease names, and the code for a wrong ID on a write, which were not recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/file-service-error-codes",
+          "detail": "Lists LeaseIdMissingWithFileOperation (412) and LeaseIdMismatchWithFileLeaseOperation (409)."
+        },
+        {
+          "kind": "live",
+          "reference": "49de9e514ee58edf8955efd3398e4971e76f88ad:tests/contracts/cassettes/files-leases.json#Put%20Range%20without%20the%20lease%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=412; LeaseIdMissing."
+        },
+        {
+          "kind": "live",
+          "reference": "49de9e514ee58edf8955efd3398e4971e76f88ad:tests/contracts/cassettes/files-leases.json#Lease%20File%20release%20with%20the%20old%20lease%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; LeaseIdMismatchWithLeaseOperation."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

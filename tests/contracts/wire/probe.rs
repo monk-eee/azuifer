@@ -115,6 +115,11 @@ impl<'a> Probe<'a> {
         self.endpoint
     }
 
+    /// The Bearer token, for a `x-ms-copy-source-authorization` header. It is never recorded.
+    pub(super) fn token(&self) -> &str {
+        self.bearer
+    }
+
     fn build(&self, call: &Call) -> Result<RequestBuilder> {
         let target = if call.account {
             call.path.clone()

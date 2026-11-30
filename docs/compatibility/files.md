@@ -1,6 +1,6 @@
 # Azure Files (FileREST) wire compatibility
 
-Azuifer serves Azure Files FileREST on its own listener (default port `10004`, `--file-port`, or an ephemeral port when `--port 0`). It targets API version `2023-11-03` with path-style (`http://127.0.0.1:10004/{account}/...`) and host-style (`http://{account}.file.localhost:10004/...`) endpoints. The [FileREST manifest](../../specs/conformance/file.json) lists 45 locally implemented operations. Six reviewed FileREST data-plane recordings exist (rows F-04, F-05, F-06, F-09, F-33 and F-36), with the known differences marked as gaps; the [393 planned exchanges](azure-recording-plan.md#filerest) include separate SMB and NFS profiles.
+Azuifer serves Azure Files FileREST on its own listener (default port `10004`, `--file-port`, or an ephemeral port when `--port 0`). It targets API version `2023-11-03` with path-style (`http://127.0.0.1:10004/{account}/...`) and host-style (`http://{account}.file.localhost:10004/...`) endpoints. The [FileREST manifest](../../specs/conformance/file.json) lists 45 locally implemented operations. Ten reviewed FileREST data-plane recordings exist (rows F-04 to F-10, F-33, F-36 and F-38), with the known differences marked as gaps; the [401 planned exchanges](azure-recording-plan.md#filerest) include separate SMB and NFS profiles.
 
 ```sh
 azuifer serve --services file --in-memory

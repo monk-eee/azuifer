@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 use uuid::Uuid;
 
 mod blob;
+mod files_more;
 mod journeys;
 mod probe;
 
@@ -77,6 +78,10 @@ pub(super) enum Case {
     Listing,
     Intent,
     ManagementApis,
+    Leases,
+    Permissions,
+    Copies,
+    TrailingDots,
     BlobSealedCopy,
     BlobTags,
     BlobSourceChecksums,
@@ -164,6 +169,12 @@ impl Case {
                     "Azure leaves the key out of a row whose field is missing; Azuifer writes null",
                 ),
             ],
+            Self::Leases => &[("Lease Share acquire", MANAGEMENT)],
+            Self::Permissions => &[("Get Share Stats", MANAGEMENT)],
+            Self::Copies => &[(
+                "Put Range From URL without source authorization",
+                "Azure answers 401 CannotVerifyCopySource to a Bearer Put Range From URL that carries no x-ms-copy-source-authorization; Azuifer reads a source on the same instance with the request's own authorization",
+            )],
             _ => &[],
         }
     }
@@ -176,6 +187,10 @@ impl Case {
             Self::Listing => "files-list-directories-and-files",
             Self::Intent => "files-request-intent",
             Self::ManagementApis => "files-management-apis-need-srp",
+            Self::Leases => "files-leases",
+            Self::Permissions => "files-permissions",
+            Self::Copies => "files-copy-from-url",
+            Self::TrailingDots => "files-trailing-dot",
             Self::BlobSealedCopy => "blob-copy-seal-blob",
             Self::BlobTags => "blob-tags-and-find",
             Self::BlobSourceChecksums => "blob-from-url-source-checksums",
@@ -574,6 +589,10 @@ pub(super) fn observe(
             Case::Listing => probe.listing()?,
             Case::Intent => probe.intent()?,
             Case::ManagementApis => probe.management()?,
+            Case::Leases => probe.leases()?,
+            Case::Permissions => probe.permissions()?,
+            Case::Copies => probe.copies()?,
+            Case::TrailingDots => probe.trailing_dots()?,
             Case::BlobSealedCopy => probe.sealed_copy()?,
             Case::BlobTags => probe.tags()?,
             Case::BlobSourceChecksums => probe.source_checksums()?,
@@ -646,6 +665,26 @@ fn replay_files_management_apis() -> Result<()> {
 }
 
 #[test]
+fn replay_files_leases() -> Result<()> {
+    reviewed(Case::Leases)?.compare(&local(Case::Leases)?)
+}
+
+#[test]
+fn replay_files_permissions() -> Result<()> {
+    reviewed(Case::Permissions)?.compare(&local(Case::Permissions)?)
+}
+
+#[test]
+fn replay_files_copies() -> Result<()> {
+    reviewed(Case::Copies)?.compare(&local(Case::Copies)?)
+}
+
+#[test]
+fn replay_files_trailing_dots() -> Result<()> {
+    reviewed(Case::TrailingDots)?.compare(&local(Case::TrailingDots)?)
+}
+
+#[test]
 fn replay_blob_sealed_copy() -> Result<()> {
     reviewed(Case::BlobSealedCopy)?.compare(&local(Case::BlobSealedCopy)?)
 }
@@ -677,6 +716,10 @@ fn dump_local_files_observations() -> Result<()> {
         Case::Listing,
         Case::Intent,
         Case::ManagementApis,
+        Case::Leases,
+        Case::Permissions,
+        Case::Copies,
+        Case::TrailingDots,
         Case::BlobSealedCopy,
         Case::BlobTags,
         Case::BlobSourceChecksums,

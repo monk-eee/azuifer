@@ -444,6 +444,6 @@ fn a_file_lease_never_expires_but_a_share_lease_does() {
     expect_error(
         server.send("file", "DELETE", "/clocked/f.txt", &[], ""),
         412,
-        "LeaseIdMissingWithFileOperation",
+        "LeaseIdMissing",
     );
 }
