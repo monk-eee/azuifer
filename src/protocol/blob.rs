@@ -427,6 +427,12 @@ impl Request<'_> {
                 .keys()
                 .any(|name| name.as_str().starts_with("x-ms-meta-")),
             copy_tags,
+            requires_sync: match header(self.headers, "x-ms-requires-sync")? {
+                None => false,
+                Some(value) if value.eq_ignore_ascii_case("true") => true,
+                Some(value) if value.eq_ignore_ascii_case("false") => false,
+                Some(_) => return Err(Error::InvalidHeader),
+            },
         })
     }
 }

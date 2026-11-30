@@ -177,17 +177,26 @@ fn blob_headers(
     if let Some(copy) = &info.copy {
         set(headers, "x-ms-copy-id", &copy.id)?;
         set(headers, "x-ms-copy-source", &copy.source)?;
-        set(headers, "x-ms-copy-status", "success")?;
+        set(headers, "x-ms-copy-status", copy.state.status.name())?;
         set(
             headers,
             "x-ms-copy-progress",
-            &format!("{0}/{0}", info.length.0),
+            &copy.state.progress(info.length.0),
         )?;
-        set(
-            headers,
-            "x-ms-copy-completion-time",
-            &http_date(copy.completed)?,
-        )?;
+        if !copy.state.is_pending() {
+            set(
+                headers,
+                "x-ms-copy-completion-time",
+                &http_date(copy.completed)?,
+            )?;
+        }
+        if !copy.state.description.is_empty() {
+            set(
+                headers,
+                "x-ms-copy-status-description",
+                &copy.state.description,
+            )?;
+        }
     }
     crate::blob_lifecycle::lifecycle_headers(headers, &info.lifecycle)?;
     Ok(())
@@ -296,6 +305,13 @@ pub(crate) fn container_response(info: ContainerInfo, metadata_only: bool) -> Re
             "x-ms-deny-encryption-scope-override",
             info.encryption.deny_override_str(),
         )?;
+        if info.immutable_versioning {
+            set(
+                headers,
+                "x-ms-immutable-storage-with-versioning-enabled",
+                "true",
+            )?;
+        }
     }
     metadata_headers(headers, info.metadata)?;
     Ok(response)
@@ -380,6 +396,9 @@ pub(crate) fn list_containers(
         );
         xml.element("HasImmutabilityPolicy", "false");
         xml.element("HasLegalHold", "false");
+        if info.immutable_versioning {
+            xml.element("ImmutableStorageWithVersioningEnabled", "true");
+        }
         xml.close("Properties");
         if metadata {
             xml.metadata(info.metadata);
@@ -511,10 +530,15 @@ pub(crate) fn blob_properties(
     lease_elements(xml, info.lease);
     if copy && let Some(copy) = &info.copy {
         xml.element("CopyId", &copy.id);
-        xml.element("CopyStatus", "success");
+        xml.element("CopyStatus", copy.state.status.name());
         xml.element("CopySource", &copy.source);
-        xml.element("CopyProgress", &format!("{0}/{0}", info.length.0));
-        xml.element("CopyCompletionTime", &http_date(copy.completed)?);
+        xml.element("CopyProgress", &copy.state.progress(info.length.0));
+        if !copy.state.is_pending() {
+            xml.element("CopyCompletionTime", &http_date(copy.completed)?);
+        }
+        if !copy.state.description.is_empty() {
+            xml.element("CopyStatusDescription", &copy.state.description);
+        }
     }
     xml.element("ServerEncrypted", "true");
     if let Some(sha) = &info.encryption.cpk_sha256 {

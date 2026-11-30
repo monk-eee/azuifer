@@ -239,6 +239,13 @@ CREATE INDEX IF NOT EXISTS dfs_deleted_paths_expiry
 CREATE INDEX IF NOT EXISTS dfs_deleted_paths_parent
     ON dfs_deleted_paths (account, container, parent_deletion_id) WHERE parent_deletion_id != '';";
 
+/// Version 11 (ADR-0068): `blobs.copy_state` (a held, aborted or failed Copy Blob; empty for a
+/// copy that completed) and the per-container version-level WORM flag that Azure sets outside
+/// the data plane.
+const V11: &str = "
+ALTER TABLE blobs ADD COLUMN copy_state TEXT NOT NULL DEFAULT '';
+ALTER TABLE containers ADD COLUMN immutable_storage_with_versioning INTEGER NOT NULL DEFAULT 0;";
+
 /// Each migration is keyed by the `PRAGMA user_version` it leaves behind. Numbers
 /// need not be consecutive: branches that add migrations in parallel reserve their
 /// own number, and a database applies every migration above its version.
@@ -253,6 +260,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, V8),
     (9, V9),
     (10, V10),
+    (11, V11),
 ];
 
 /// The newest schema this build writes.

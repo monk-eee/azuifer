@@ -318,6 +318,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "NoPendingCopyOperation",
             "There is currently no pending copy operation.",
         ),
+        Error::PendingCopy => (
+            S::CONFLICT,
+            "PendingCopyOperation",
+            "There is currently a pending copy operation.",
+        ),
         Error::CopyIdMismatch => (
             S::CONFLICT,
             "CopyIdMismatch",

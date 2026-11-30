@@ -107,6 +107,10 @@ jobs:
           serve --versioning-accounts devstoreaccount1
           python3 tests/blob_snapshots_sdk.py
           stop
+          printf '[[accounts]]\nname = "devstoreaccount1"\nkeys = ["Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="]\ncontainers = [{ name = "vault", immutable_storage_with_versioning = true }]\n' > vault.toml
+          serve --test-clock --async-copy-delay-seconds 60 --config vault.toml
+          python3 tests/blob_async_copy_sdk.py --immutable-container vault
+          stop
           serve --services queue --queue-port 10001
           python3 tests/queue_sdk.py --queue-url http://127.0.0.1:10001
           stop

@@ -5,7 +5,7 @@
 
 use super::{
     Mode, Store,
-    containers::{CONTAINER_COLUMNS, ContainerRow, container_row, erase},
+    containers::{CONTAINER_COLUMN_COUNT, CONTAINER_COLUMNS, ContainerRow, container_row, erase},
     db_error,
 };
 use crate::{
@@ -162,7 +162,8 @@ impl Store {
                          ON d.account=c.account AND d.hidden=c.name
                       WHERE d.account=?1 AND d.expires_at>?5 AND d.name || '!' || d.version>?2
                         AND instr(d.name, ?3)=1 AND (?6 OR d.name != '$logs')
-                     ORDER BY 13 LIMIT ?4"
+                     ORDER BY {} LIMIT ?4",
+                    CONTAINER_COLUMN_COUNT + 1
                 ))
                 .map_err(db_error)?;
             let rows = query
@@ -177,9 +178,9 @@ impl Store {
                     ],
                     |row| {
                         let ContainerRow { info, .. } = container_row(row, now)?;
-                        let version: Option<String> = row.get(14)?;
-                        let deleted_at: Option<i64> = row.get(15)?;
-                        let expires_at: Option<i64> = row.get(16)?;
+                        let version: Option<String> = row.get(CONTAINER_COLUMN_COUNT + 2)?;
+                        let deleted_at: Option<i64> = row.get(CONTAINER_COLUMN_COUNT + 3)?;
+                        let expires_at: Option<i64> = row.get(CONTAINER_COLUMN_COUNT + 4)?;
                         let deleted = version.zip(deleted_at).zip(expires_at).map(
                             |((version, at), expires)| DeletedContainer {
                                 version,
@@ -191,9 +192,9 @@ impl Store {
                             },
                         );
                         Ok((
-                            row.get::<_, String>(12)?,
+                            row.get::<_, String>(CONTAINER_COLUMN_COUNT)?,
                             ListedContainer {
-                                name: row.get(13)?,
+                                name: row.get(CONTAINER_COLUMN_COUNT + 1)?,
                                 info,
                                 deleted,
                             },

@@ -16,6 +16,8 @@ mod query_sql;
 mod sas_scopes;
 #[path = "blob_versions_http/tier_history.rs"]
 mod tier_history;
+#[path = "blob_versions_http/worm_versioning_and_async_copy.rs"]
+mod worm_versioning_and_async_copy;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
