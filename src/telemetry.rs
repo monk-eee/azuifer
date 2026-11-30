@@ -619,4 +619,40 @@ mod tests {
             Settings::resolve(TelemetryOptions::default(), FileSettings::default()).unwrap();
         assert!(settings.otlp.is_none() && !settings.prometheus);
     }
+
+    #[test]
+    fn a_bad_endpoint_fails_resolution_from_either_source_and_a_blank_one_is_unset() {
+        let refused = |options: TelemetryOptions, file: FileSettings| {
+            Settings::resolve(options, file)
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default()
+        };
+        let from_flag = refused(
+            TelemetryOptions {
+                otlp_endpoint: Some("https://collector:4317".into()),
+                ..TelemetryOptions::default()
+            },
+            FileSettings::default(),
+        );
+        assert!(from_flag.contains("plain http:// URL"), "{from_flag}");
+        let from_file = refused(
+            TelemetryOptions::default(),
+            FileSettings {
+                otlp_endpoint: Some("http://user:secret@collector:4317".into()),
+                ..FileSettings::default()
+            },
+        );
+        assert!(from_file.contains("without credentials"), "{from_file}");
+        assert!(!from_file.contains("secret"), "{from_file}");
+        let blank = Settings::resolve(
+            TelemetryOptions {
+                otlp_endpoint: Some("   ".into()),
+                ..TelemetryOptions::default()
+            },
+            FileSettings::default(),
+        )
+        .unwrap();
+        assert!(blank.otlp.is_none());
+    }
 }

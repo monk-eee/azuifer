@@ -1,0 +1,44 @@
+name: Release smoke
+
+# Installs a published Azuifer release through the setup action on each hosted runner and
+# checks that it starts and reports ready. It runs only when started by hand, so a pull
+# request never depends on downloading from GitHub; the deterministic checks live in
+# packaging/test_setup_action.py.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag to install, for example v0.1.0
+        required: true
+        default: v0.1.0
+
+permissions:
+  contents: read
+
+jobs:
+  setup-action:
+    name: Setup action (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: azuifer
+        uses: ./.github/actions/setup
+        with:
+          version: ${{ inputs.version }}
+          start: 'true'
+          args: --in-memory --skip-api-version-check
+      - name: Check the installed release
+        shell: bash
+        env:
+          INSTALLED_VERSION: ${{ steps.azuifer.outputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$INSTALLED_VERSION" = "${REQUESTED_VERSION#v}"
+          azuifer --version | grep -F "azuifer $INSTALLED_VERSION"
+          azuifer status --ready
+          azuifer status

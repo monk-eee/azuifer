@@ -14,6 +14,8 @@ use std::{
 
 #[path = "ops_http/accounts.rs"]
 mod accounts;
+#[path = "ops_http/admin_edges.rs"]
+mod admin_edges;
 #[path = "ops_http/admin_reset.rs"]
 mod admin_reset;
 #[path = "ops_http/compat.rs"]
