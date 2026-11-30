@@ -145,14 +145,14 @@ impl FileServiceProperties {
 }
 
 impl Store {
-    pub(crate) async fn service_properties(
+    pub(super) async fn service_properties(
         &self,
         account: AccountName,
     ) -> Result<FileServiceProperties> {
         self.run(move |db, _| load(db, &account)).await
     }
 
-    pub(crate) async fn set_service_properties(
+    pub(super) async fn set_service_properties(
         &self,
         account: AccountName,
         patch: Patch,

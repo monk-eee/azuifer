@@ -14,7 +14,7 @@ pub(crate) use model::TableName;
 mod protocol;
 mod service;
 mod store;
-pub(crate) use store::SCHEMA_VERSION;
+pub(crate) use store::{SCHEMA_VERSION, Store, TableReset};
 
 use crate::{
     auth::header,
@@ -33,7 +33,6 @@ use axum::{
 };
 use error::{Kind, Result, TableError};
 use std::{net::SocketAddr, sync::Arc, time::SystemTime};
-use store::Store;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -50,26 +49,31 @@ struct App {
 #[derive(Clone, Copy)]
 struct NoDataServiceVersion;
 
-pub(crate) async fn router(
-    config: Arc<Config>,
-    address: SocketAddr,
-    clock: Clock,
-) -> anyhow::Result<Router> {
+pub(crate) async fn open_store(config: &Config) -> anyhow::Result<Store> {
     let location = config.location.clone();
     let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref()))
         .await
         .context("Table storage initialization did not complete")??;
-    seed_tables(&store, &config).await?;
+    seed_tables(&store, config).await?;
+    Ok(store)
+}
+
+pub(crate) fn router_with_store(
+    config: Arc<Config>,
+    address: SocketAddr,
+    clock: Clock,
+    store: Store,
+) -> Router {
     let app = Arc::new(App {
         config,
         clock,
         store,
         address,
     });
-    Ok(Router::new().fallback(dispatch).with_state(app))
+    Router::new().fallback(dispatch).with_state(app)
 }
 
-async fn seed_tables(store: &Store, config: &Config) -> anyhow::Result<()> {
+pub(crate) async fn seed_tables(store: &Store, config: &Config) -> anyhow::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
             continue;

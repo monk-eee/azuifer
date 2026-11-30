@@ -44,6 +44,11 @@ impl Clock {
         self.0
             .fetch_add(millis, std::sync::atomic::Ordering::Relaxed);
     }
+
+    /// Resets any manual `--test-clock` offset back to zero (real system time).
+    pub(crate) fn reset(&self) {
+        self.0.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// `--test-clock`: read the clock with `GET /_azuifer/clock` and move it with

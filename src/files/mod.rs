@@ -14,7 +14,7 @@ mod response;
 mod sd;
 mod service;
 mod store;
-pub(crate) use store::SCHEMA_VERSION;
+pub(crate) use store::{FilesReset, SCHEMA_VERSION, Store};
 mod time;
 mod xml;
 
@@ -41,7 +41,7 @@ use model::RootSquash;
 use request::{Headers, Operation, Query, RawTarget, Target};
 use response::{correlated_error_response, error_response, set};
 use std::{net::SocketAddr, sync::Arc};
-use store::{ShareOptions, ShareRef, Store};
+use store::{ShareOptions, ShareRef};
 use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 use uuid::Uuid;
@@ -58,21 +58,24 @@ pub(super) struct App {
     permits: Arc<Semaphore>,
 }
 
-pub(crate) async fn router(
+pub(crate) async fn open_store(config: &Config, clock: Clock) -> anyhow::Result<Store> {
+    let (location, limit) = (config.location.clone(), config.memory_limit);
+    let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref(), limit, clock))
+        .await
+        .context("file storage initialization did not complete")??;
+    store.set_share_retention_days(config.share_retention_days);
+    seed_shares(&store, config).await?;
+    Ok(store)
+}
+
+pub(crate) fn router_with_store(
     config: Arc<Config>,
     address: SocketAddr,
     clock: Clock,
+    store: Store,
 ) -> anyhow::Result<Router> {
     let version = HeaderValue::from_str(config.versions.baseline(Service::File).as_str())
         .context("invalid HTTP version in the version manifest")?;
-    let (location, limit, store_clock) =
-        (config.location.clone(), config.memory_limit, clock.clone());
-    let store =
-        tokio::task::spawn_blocking(move || Store::open(location.as_deref(), limit, store_clock))
-            .await
-            .context("file storage initialization did not complete")??;
-    store.set_share_retention_days(config.share_retention_days);
-    seed_shares(&store, &config).await?;
     let app = Arc::new(App {
         config,
         store,
@@ -84,7 +87,7 @@ pub(crate) async fn router(
     Ok(Router::new().fallback(dispatch).with_state(app))
 }
 
-async fn seed_shares(store: &Store, config: &Config) -> anyhow::Result<()> {
+pub(crate) async fn seed_shares(store: &Store, config: &Config) -> anyhow::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.shares.is_empty() || !config.serves(Service::File, account) {
             continue;

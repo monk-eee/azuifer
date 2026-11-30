@@ -110,6 +110,13 @@ CREATE TABLE IF NOT EXISTS permissions (
 #[derive(Clone)]
 pub(crate) struct Store(Arc<Inner>);
 
+/// Counts of rows cleared when resetting the FileREST store (ADR-0063).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct FilesReset {
+    pub(crate) shares: u64,
+    pub(crate) nodes: u64,
+}
+
 struct Inner {
     db: Mutex<Connection>,
     env: Env,
@@ -222,6 +229,53 @@ impl Store {
         })
         .await
         .map_err(|_| internal("metadata operation did not complete"))?
+    }
+
+    /// Clears all shares, directories, files, links, ranges, snapshots, soft-deleted shares,
+    /// SDDL permissions, and service properties while preserving startup `retention_days`.
+    /// Disk extents are reclaimed through `Readers::reclaim` after commit (ADR-0063).
+    pub(crate) async fn reset(&self) -> anyhow::Result<FilesReset> {
+        self.run(|db, env| {
+            let mut extents = Vec::new();
+            if matches!(env.mode, Mode::Disk { .. }) {
+                let mut query = db
+                    .prepare("SELECT DISTINCT extent FROM ranges")
+                    .map_err(db_error)?;
+                let rows = query
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(db_error)?;
+                for row in rows {
+                    extents.push(row.map_err(db_error)?);
+                }
+            }
+            let tx = db.transaction().map_err(db_error)?;
+            let shares: i64 = tx
+                .query_row("SELECT COUNT(*) FROM shares", [], |row| row.get(0))
+                .map_err(db_error)?;
+            let nodes: i64 = tx
+                .query_row("SELECT COUNT(*) FROM nodes", [], |row| row.get(0))
+                .map_err(db_error)?;
+            for sql in [
+                "DELETE FROM ranges",
+                "DELETE FROM links",
+                "DELETE FROM nodes",
+                "DELETE FROM shares",
+                "DELETE FROM extents",
+                "DELETE FROM permissions",
+                "DELETE FROM deleted_shares",
+                "DELETE FROM service_properties",
+            ] {
+                tx.execute(sql, []).map_err(db_error)?;
+            }
+            tx.commit().map_err(db_error)?;
+            content::discard(env, &extents);
+            Ok(FilesReset {
+                shares: u64::try_from(shares).unwrap_or(0),
+                nodes: u64::try_from(nodes).unwrap_or(0),
+            })
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("file reset failed"))
     }
 }
 
