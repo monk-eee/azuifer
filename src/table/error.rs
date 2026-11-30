@@ -12,6 +12,8 @@ pub(super) enum Kind {
     /// A bearer token that is disabled, malformed, expired, or otherwise not accepted.
     InvalidBearer,
     AuthorizationFailure,
+    AuthorizationServiceMismatch,
+    AuthorizationProtocolMismatch,
     AuthorizationSourceIPMismatch,
     InvalidHeaderValue,
     InvalidQueryParameterValue,
@@ -49,6 +51,8 @@ impl Kind {
         match self {
             Self::AuthenticationFailed
             | Self::AuthorizationFailure
+            | Self::AuthorizationServiceMismatch
+            | Self::AuthorizationProtocolMismatch
             | Self::AuthorizationSourceIPMismatch
             | Self::CorsPreflightFailure => S::FORBIDDEN,
             Self::InvalidBearer => S::UNAUTHORIZED,
@@ -71,6 +75,8 @@ impl Kind {
             Self::AuthenticationFailed => "AuthenticationFailed",
             Self::InvalidBearer => "InvalidAuthenticationInfo",
             Self::AuthorizationFailure => "AuthorizationFailure",
+            Self::AuthorizationServiceMismatch => "AuthorizationServiceMismatch",
+            Self::AuthorizationProtocolMismatch => "AuthorizationProtocolMismatch",
             Self::AuthorizationSourceIPMismatch => "AuthorizationSourceIPMismatch",
             Self::InvalidHeaderValue => "InvalidHeaderValue",
             Self::InvalidQueryParameterValue => "InvalidQueryParameterValue",
@@ -115,6 +121,12 @@ impl Kind {
             }
             Self::AuthorizationFailure => {
                 "This request is not authorized to perform this operation."
+            }
+            Self::AuthorizationServiceMismatch => {
+                "This request is not authorized to perform this operation using this service."
+            }
+            Self::AuthorizationProtocolMismatch => {
+                "This request is not authorized to perform this operation using this protocol."
             }
             Self::AuthorizationSourceIPMismatch => {
                 "This request is not authorized to perform this operation using this source IP address."
@@ -247,9 +259,12 @@ impl From<Error> for TableError {
     fn from(error: Error) -> Self {
         Self::new(match error {
             Error::AuthenticationFailed => Kind::AuthenticationFailed,
+            Error::ServiceMismatch => Kind::AuthorizationServiceMismatch,
+            Error::ProtocolMismatch => Kind::AuthorizationProtocolMismatch,
             Error::SourceIpMismatch => Kind::AuthorizationSourceIPMismatch,
             Error::InvalidHeader | Error::InvalidVersion => Kind::InvalidHeaderValue,
             Error::InvalidQuery => Kind::InvalidQueryParameterValue,
+            Error::InvalidXml => Kind::InvalidXmlDocument,
             Error::InvalidName => Kind::InvalidResourceName,
             Error::Unsupported => Kind::NotImplemented,
             Error::TooLarge => Kind::RequestBodyTooLarge,

@@ -42,6 +42,35 @@ fn tier(headers: &Headers<'_>) -> Result<Option<String>> {
         .transpose()
 }
 
+pub(super) async fn get_user_delegation_key(ctx: &Context<'_>, body: Body) -> Result<Response> {
+    let principal = ctx.principal.as_ref().ok_or(Error::AuthenticationFailed)?;
+    let bytes = read_small(ctx, body).await?;
+    let version = ctx
+        .app
+        .config
+        .versions
+        .baseline(crate::config::Service::File)
+        .as_str();
+    crate::delegation::respond_for_service(
+        &ctx.app.config.delegation,
+        &crate::delegation::IssueRequest {
+            service: crate::delegation::SignedService::File,
+            account: &ctx.target.account,
+            principal,
+            body: &bytes,
+            now: ctx.app.clock.now(),
+            version,
+            request_id: ctx.request_id,
+        },
+    )
+    .map_err(|error| match error {
+        crate::domain::Error::InvalidXml => Error::InvalidXmlDocument,
+        crate::domain::Error::InvalidInput => Error::InvalidInput,
+        crate::domain::Error::AuthenticationFailed => Error::AuthenticationFailed,
+        _ => Error::Internal,
+    })
+}
+
 pub(super) async fn list_shares(ctx: &Context<'_>) -> Result<Response> {
     let includes = ctx.query.includes();
     let marker = ctx.query.get("marker").filter(|marker| !marker.is_empty());

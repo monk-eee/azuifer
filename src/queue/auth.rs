@@ -2,22 +2,28 @@ use super::{
     App,
     error::{QueueError, Result},
     model::QueueName,
-    protocol::Request,
+    protocol::{Operation, Request},
     time,
 };
 use crate::{
     auth::{self, Query, header},
     config::Service,
+    delegation::{self, DelegatedCheck, SignedService},
     domain::AccountName,
-    oauth,
+    oauth::{self, Principal},
     sas::Sas,
 };
 use axum::http::{HeaderMap, Method, request::Parts};
 use std::{net::IpAddr, time::SystemTime};
 
-/// Authenticates a request with Shared Key, Shared Key Lite, an account SAS, or
-/// a service SAS; anonymous requests are always rejected for Queue.
-pub(super) async fn authorize(app: &App, parts: &Parts, request: &Request) -> Result<()> {
+/// Authenticates a request with Shared Key, Shared Key Lite, an account SAS, a
+/// service SAS, a user-delegation SAS, or OAuth Bearer; anonymous requests are
+/// always rejected for Queue.
+pub(super) async fn authorize(
+    app: &App,
+    parts: &Parts,
+    request: &Request,
+) -> Result<Option<Principal>> {
     let keys = app
         .config
         .accounts
@@ -25,13 +31,47 @@ pub(super) async fn authorize(app: &App, parts: &Parts, request: &Request) -> Re
         .ok_or(QueueError::AuthenticationFailed)?;
     let authorization = header(&parts.headers, "authorization")?;
     let now = app.clock.now();
+    if matches!(request.operation, Operation::GetUserDelegationKey) {
+        if request.query.contains_key("sig") {
+            return Err(QueueError::AuthenticationFailed);
+        }
+        let Some(value) = authorization else {
+            return Err(QueueError::AuthenticationFailed);
+        };
+        let scheme = value.split_once(' ').map_or(value, |(scheme, _)| scheme);
+        if !scheme.eq_ignore_ascii_case("bearer") {
+            return Err(QueueError::AuthenticationFailed);
+        }
+        let principal = authenticate_bearer(app, parts, request, value, now)?;
+        return if principal.permits_delegation(Service::Queue) {
+            Ok(Some(principal))
+        } else {
+            Err(QueueError::PermissionMismatch)
+        };
+    }
     match (authorization, request.query.contains_key("sig")) {
-        (Some(_), true) => Err(QueueError::InvalidAuthenticationInfo),
+        (Some(value), true) => {
+            if !request.query.contains_key("sduoid") || !delegation::is_delegated(&request.query) {
+                return Err(QueueError::InvalidAuthenticationInfo);
+            }
+            let principal = authenticate_bearer(app, parts, request, value, now)
+                .map_err(|_| QueueError::AuthenticationFailed)?;
+            authorize_sas(
+                app,
+                keys,
+                request,
+                Some(&principal),
+                now,
+                crate::sas::peer_ip(parts),
+            )
+            .await?;
+            Ok(Some(principal))
+        }
         (None, false) => Err(QueueError::AuthenticationFailed),
         (Some(value), false) => match value.split_once(' ').map_or(value, |(scheme, _)| scheme) {
             "SharedKey" => {
                 if request.secondary {
-                    Ok(auth::verify_secondary(
+                    auth::verify_secondary(
                         &request.account,
                         keys,
                         &parts.method,
@@ -39,9 +79,9 @@ pub(super) async fn authorize(app: &App, parts: &Parts, request: &Request) -> Re
                         &request.query,
                         &parts.headers,
                         now,
-                    )?)
+                    )?;
                 } else {
-                    Ok(auth::verify(
+                    auth::verify(
                         &request.account,
                         keys,
                         &parts.method,
@@ -49,30 +89,41 @@ pub(super) async fn authorize(app: &App, parts: &Parts, request: &Request) -> Re
                         &request.query,
                         &parts.headers,
                         now,
-                    )?)
+                    )?;
                 }
+                Ok(None)
             }
-            "SharedKeyLite" => verify_lite(request, keys, parts, now),
+            "SharedKeyLite" => {
+                verify_lite(request, keys, parts, now)?;
+                Ok(None)
+            }
             scheme if scheme.eq_ignore_ascii_case("bearer") => {
-                authorize_bearer(app, parts, request, value, now)
+                let principal = authenticate_bearer(app, parts, request, value, now)?;
+                if principal.permits(Service::Queue, oauth::is_write(&parts.method)) {
+                    Ok(Some(principal))
+                } else {
+                    Err(QueueError::PermissionMismatch)
+                }
             }
             _ => Err(QueueError::InvalidAuthenticationInfo),
         },
-        (None, true) => authorize_sas(app, keys, request, now, crate::sas::peer_ip(parts)).await,
+        (None, true) => {
+            authorize_sas(app, keys, request, None, now, crate::sas::peer_ip(parts)).await?;
+            Ok(None)
+        }
     }
 }
 
-/// Validates an OAuth bearer token; Reader roles may only read.
-fn authorize_bearer(
+/// Validates an OAuth bearer token and returns the authenticated principal.
+fn authenticate_bearer(
     app: &App,
     parts: &Parts,
     request: &Request,
     authorization: &str,
     now: SystemTime,
-) -> Result<()> {
+) -> Result<Principal> {
     let token = oauth::bearer(authorization).ok_or(QueueError::InvalidBearer)?;
-    let principal = app
-        .config
+    app.config
         .oauth
         .authenticate(
             token,
@@ -82,12 +133,7 @@ fn authorize_bearer(
                 now,
             },
         )
-        .map_err(|_| QueueError::InvalidBearer)?;
-    if principal.permits(Service::Queue, oauth::is_write(&parts.method)) {
-        Ok(())
-    } else {
-        Err(QueueError::PermissionMismatch)
-    }
+        .map_err(|_| QueueError::InvalidBearer)
 }
 
 fn verify_lite(request: &Request, keys: &[Vec<u8>], parts: &Parts, now: SystemTime) -> Result<()> {
@@ -159,14 +205,50 @@ async fn authorize_sas(
     app: &App,
     keys: &[Vec<u8>],
     request: &Request,
+    principal: Option<&Principal>,
     now: SystemTime,
     client_ip: Option<IpAddr>,
 ) -> Result<()> {
+    let query = &request.query;
+    if delegation::is_delegated(query) {
+        let sas = Sas::from_query(query)?.ok_or(QueueError::AuthenticationFailed)?;
+        if !sas.field("sks").is_empty() && sas.field("sks") != SignedService::Queue.code() {
+            return Err(QueueError::ServiceMismatch);
+        }
+        let grant = request
+            .operation
+            .grant()
+            .ok_or(QueueError::PermissionMismatch)?;
+        let queue = request
+            .operation
+            .queue()
+            .ok_or(QueueError::PermissionMismatch)?;
+        let canonical = format!("/queue/{}/{}", request.account.as_str(), queue.as_str());
+        delegation::verify_delegated_sas(
+            &app.config.delegation,
+            &sas,
+            &DelegatedCheck {
+                account: &request.account,
+                service: SignedService::Queue,
+                canonical: &canonical,
+                principal,
+                now,
+                https: app.config.tls.is_some(),
+                client_ip,
+            },
+        )?;
+        return match grant.service {
+            Some(letter) if sas.allows(&letter.to_string()) => Ok(()),
+            _ => Err(QueueError::PermissionMismatch),
+        };
+    }
+    if principal.is_some() || query.contains_key("sduoid") || query.contains_key("skdutid") {
+        return Err(QueueError::AuthenticationFailed);
+    }
     let grant = request
         .operation
         .grant()
         .ok_or(QueueError::PermissionMismatch)?;
-    let query = &request.query;
     if query.contains_key("ss") || query.contains_key("srt") {
         let sas = Sas::from_query(query)?.ok_or(QueueError::AuthenticationFailed)?;
         sas.verify(keys, &account_string(&request.account, &sas))?;

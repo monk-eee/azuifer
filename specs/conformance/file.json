@@ -10,6 +10,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Copies complete synchronously, so every valid request returns 409 NoPendingCopyOperation after the destination and lease checks."
@@ -22,6 +23,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Same-instance sources, including a same-share snapshot; the copy completes synchronously with x-ms-copy-status success and shares the source's extents. The host-style name {account}.file.* of a configured account is treated as local. Blob and external sources return NotImplemented. A file in another account configured on this instance needs a read SAS of that account (ADR-0037): the destination's Shared Key, a SAS signed with another key, no SAS, a source account with file disabled, or an unconfigured account is 403 CannotVerifyCopySource. A share snapshot from a different account or different share of the same account is 400 SnapshotAcrossSharesNotSupported, and a same-share snapshot mixing signed (SAS) and unsigned (SharedKey/Bearer) access between source and destination is 400 FileSnapshotSourceSignedAccessNotSupported (ADR-0046; unverified until F-29 and F-30 are recorded). A SAS on the source URL must allow reading that file (signature, expiry, resource, stored policy, read permission) or the copy is 403 CannotVerifyCopySource; a source URL without a SAS is read with the request's own credentials. The status for a bad source SAS is unverified (ADR-0032). NFS: NFS shares: x-ms-file-mode-copy-mode and x-ms-file-owner-copy-mode (source by default, an unverified default); a symbolic link as source or destination is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). On SMB shares, the source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other. On NFS shares, trailing dots are preserved on the NFS source or destination without either header (ADR-0057; unverified until F-34 is recorded)."
@@ -34,6 +36,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Case-insensitive, case-preserving names with Azure's name, depth and length rules. File attributes, timestamps (now, preserve or ISO), permission, permission key and metadata are stored and returned with x-ms-file-id and x-ms-file-parent-id. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: On an NFS share: x-ms-mode (default 0755), x-ms-owner and x-ms-group (default 0); the response carries them and x-ms-file-file-type: Directory instead of the SMB attribute and permission headers. SMB-only request headers are ignored there. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -46,6 +49,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Requires x-ms-type: file and x-ms-content-length (up to 4 TiB); replaces an existing file as Azure does, honoring its lease and read-only attribute. Content type, encoding, language, disposition, cache control, content MD5, metadata and SMB properties are stored. Content is sparse and allocates no bytes. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: NFS shares: x-ms-mode (default 0644), x-ms-owner, x-ms-group, and x-ms-file-file-type which must be Regular. Replacing a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified); replacing a hard-linked name rewrites the shared inode. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -100,6 +104,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Returns DirectoryNotEmpty (409) for a non-empty directory; the share root cannot be deleted."
@@ -112,6 +117,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Requires the lease ID when leased and refuses read-only files with ReadOnlyAttribute. Extents are reclaimed once no file or snapshot references them. NFS: NFS shares: returns x-ms-link-count, the count after the delete; the last name frees the content, and deleting the first of several names keeps the inode under another. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -135,6 +141,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Requires x-ms-handle-id and reports zero handles closed and zero failed. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -147,6 +154,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Returns the directory's metadata and SMB headers. NFS: NFS shares: POSIX headers instead of SMB attributes. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -159,6 +167,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Works on the share root and on share snapshots. A file at the path returns ResourceTypeMismatch. NFS: NFS shares: POSIX headers instead of SMB attributes. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -171,6 +180,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Full and ranged reads (x-ms-range or Range), x-ms-range-get-content-md5 for ranges up to 4 MiB, holes read as zeros, SAS response-header overrides, share snapshots. A range starting at or after the end returns InvalidRange. Standard If-Match, If-None-Match, If-Modified-Since and If-Unmodified-Since are evaluated although Azure does not document them for Files. NFS: NFS shares: POSIX headers and x-ms-link-count. A symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -183,6 +193,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Returns the file's metadata. NFS: NFS shares: POSIX headers and x-ms-link-count. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -195,6 +206,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "HEAD with the file's size, HTTP properties, SMB properties, lease state, copy properties and metadata. NFS: NFS shares: POSIX headers, x-ms-file-file-type (Regular or SymLink; Azure's pages disagree on the casing) and x-ms-link-count. Works on a symbolic link. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -266,6 +278,14 @@
       "notes": "ShareUsageBytes is the allocated (written) bytes of the live share, so sparse files and cleared ranges do not count. Snapshots are not included."
     },
     {
+      "name": "Get User Delegation Key",
+      "state": "known-difference",
+      "authorization": [
+        "Bearer"
+      ],
+      "notes": "POST /{account}?restype=service&comp=userdelegationkey (ADR-0066; live verification pending in F-40). Requires Bearer authorization (--oauth basic or --oauth jwks with Storage File Delegator, Contributor, Storage Account Contributor, or a File data role) at x-ms-version 2022-11-02 or later; does not require x-ms-file-request-intent and is not blocked by FileOAuthManagementApiRestrictedToSrp. Shared Key and SAS return 403 AuthenticationFailed. Issues a random in-memory 32-byte signing key (max 7-day window, optional DelegatedUserTid) with SignedService=f. Keys do not survive restarts."
+    },
+    {
       "name": "Lease File",
       "state": "known-difference",
       "authorization": [
@@ -273,6 +293,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Acquire (infinite only), change, release and break (immediate) with the Available, Leased and Broken states; renew is rejected. Writes, deletes, copies onto the file and renames require the lease ID, and a broken lease clears on the next unleased write. Files in share snapshots cannot be leased. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). File leases do not exist on NFS shares. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -296,6 +317,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Single-level listing of files and directories sorted by upper-cased name, with prefix, marker, maxresults and include=Timestamps,ETag,Attributes,PermissionKey. File/Directory Name, Prefix, and DirectoryPath values containing XML 1.0 illegal characters (U+FFFE, U+FFFF, or disallowed control characters) are percent-encoded with Encoded=\"true\" on the affected element only (ADR-0046; exact Azure encoding set and pre-2021-12-02 behavior unverified until F-31 is recorded). NFS: NFS shares list only FileId, Name and a file's Content-Length (symbolic links as files, hard links under every name with the inode's id); include is ignored. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -308,6 +330,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Always returns an empty Entries list for existing directories and files because there is no SMB session to hold handles. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -320,6 +343,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Allocated ranges with adjacent ranges merged, an optional x-ms-range window, and prevsharesnapshot diffs reporting Range and ClearRange. Diffs return PreviousSnapshotNotFound, PreviousSnapshotCannotBeNewer and FileGenerationMismatch. A rewrite with identical bytes still counts as changed. NFS: NFS shares: a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). Known difference (row F-05): Azure reported the whole 16-byte file as allocated after an 8-byte write, where Azuifer reports the bytes written."
@@ -351,6 +375,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "x-ms-write update (1 byte to 4 MiB) writes a new immutable extent made durable before the metadata commits; clear deallocates the range without writing zeros. Content-MD5 and x-ms-content-crc64 are verified. A range beyond the file length returns InvalidRange. Share quota is enforced on allocated bytes and in-memory mode fails with 507 at the memory limit. NFS: NFS shares: a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -363,6 +388,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Same-instance sources: the destination's account, or another configured account with a read SAS of that account (ADR-0037), which is what AzCopy's file-to-file copy needs. x-ms-source-content-crc64 is compared with the bytes read before the range is published (400 Crc64Mismatch, nothing written); x-ms-source-if-match-crc64 and x-ms-source-if-none-match-crc64 answer 412 ConditionNotMet when unmet; the response carries x-ms-content-crc64. Azure defines no source MD5 or x-ms-source-if-* header for Files, so none is checked. The 412 code is unverified until F-28 is recorded. Like Copy File, a SAS on the source URL must allow reading that file or Azuifer returns 403 CannotVerifyCopySource (ADR-0032), a share snapshot from another account or different share returns 400 SnapshotAcrossSharesNotSupported, and a same-share snapshot with mismatched SAS/non-SAS auth returns 400 FileSnapshotSourceSignedAccessNotSupported (ADR-0046). Source-SAS errors, snapshot-copy rules, and newer copy diagnostics are pending live recording (F-24, F-25, F-30). On NFS shares a symbolic link as source or destination returns 400 XNfs4FileTypeUnsupportedException locally; NFS behavior is not recorded from Azure (ADR-0029). On SMB shares, the source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other. On NFS shares, trailing dots are preserved on the NFS source or destination without either header (ADR-0057; unverified until F-34 is recorded)."
@@ -385,6 +411,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "One row update moves the whole subtree. The source is the URL of a same-share entry, and a bare path is 400 InvalidHeaderValue naming x-ms-copy-source as Azure answers (recording-plan row F-06); other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
@@ -397,6 +424,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "The source must be a URL, not a bare path (400 InvalidHeaderValue naming x-ms-copy-source, recorded from Azure in row F-06). Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
@@ -420,6 +448,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Replaces all metadata."
@@ -432,6 +461,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Updates attributes, timestamps and permission; absent headers preserve current values. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: NFS shares: x-ms-mode, x-ms-owner and x-ms-group; an omitted one keeps its value. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -444,6 +474,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Replaces all metadata; requires the lease ID when leased."
@@ -456,6 +487,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Resizes with x-ms-content-length and updates SMB properties. HTTP properties are replaced as a set only when at least one x-ms-content-* or cache-control header is sent; otherwise they are preserved, so a pure resize keeps the content type. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: NFS shares: x-ms-mode, x-ms-owner, x-ms-group and x-ms-link-count in the response; resizing a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
@@ -518,7 +550,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 13,
-    "target_exchanges": 412,
+    "target_exchanges": 438,
     "recorded_exchanges": 101,
     "matched_exchanges": 101,
     "matched_operation_auth": {

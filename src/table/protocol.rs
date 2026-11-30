@@ -75,6 +75,7 @@ pub(super) enum Operation {
     GetServiceProperties,
     SetServiceProperties(BTreeMap<String, String>),
     GetServiceStats,
+    GetUserDelegationKey(Vec<u8>),
     QueryTables(TableQuery),
     GetTable(TableName),
     CreateTable(TableName),
@@ -103,6 +104,7 @@ impl Operation {
                 check(Access::ServiceRead, None, None)
             }
             Self::SetServiceProperties(_) => check(Access::ServiceWrite, None, None),
+            Self::GetUserDelegationKey(_) => check(Access::UserDelegationKey, None, None),
             Self::QueryTables(_) | Self::GetTable(_) => check(Access::ListTables, None, None),
             Self::CreateTable(_) => check(Access::CreateTable, None, None),
             Self::DeleteTable(_) => check(Access::DeleteTable, None, None),
@@ -436,6 +438,11 @@ pub(super) fn build(
                 check(query, headers, &["restype", "comp"], &[], allow_sas, relax)?;
                 Operation::SetServiceProperties(service::parse_properties(body)?)
             }
+            (&Method::POST, Some("service"), Some("userdelegationkey")) => {
+                check(query, headers, &["restype", "comp"], &[], allow_sas, relax)?;
+                Operation::GetUserDelegationKey(body.to_vec())
+            }
+            (_, Some("service"), Some("userdelegationkey")) => return Err(not_allowed()),
             (&Method::GET | &Method::PUT, _, _) => {
                 return Err(TableError::new(Kind::InvalidQueryParameterValue));
             }

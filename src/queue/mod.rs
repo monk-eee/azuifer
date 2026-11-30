@@ -193,12 +193,12 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
             .await?;
         return cors::preflight(&properties.cors, preflight);
     }
-    auth::authorize(app, parts, &request)
+    let principal = auth::authorize(app, parts, &request)
         .instrument(telemetry::authenticate_span())
         .await?;
     let relax = crate::compat::Relax::new(&app.config.compat, "queue", request_id);
     protocol::check(&request, &parts.headers, &relax)?;
-    telemetry::storage(execute(app, request, body), None).await
+    telemetry::storage(execute(app, request, body, principal, request_id), None).await
 }
 
 fn check_version(app: &App, parts: &Parts) -> Result<()> {
@@ -244,7 +244,13 @@ fn set(response: &mut Response, name: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-async fn execute(app: &App, request: protocol::Request, body: Body) -> Result<Response> {
+async fn execute(
+    app: &App,
+    request: protocol::Request,
+    body: Body,
+    principal: Option<crate::oauth::Principal>,
+    request_id: &str,
+) -> Result<Response> {
     if request.secondary && !request.operation.is_read_only() {
         return Err(QueueError::InsufficientAccountPermissions);
     }
@@ -272,6 +278,25 @@ async fn execute(app: &App, request: protocol::Request, body: Body) -> Result<Re
                 ));
             }
             xml::stats(app.clock.now_millis())
+        }
+        Operation::GetUserDelegationKey => {
+            let Some(principal) = principal else {
+                return Err(QueueError::AuthenticationFailed);
+            };
+            let bytes = read_body(app, body, SMALL_BODY_LIMIT).await?;
+            let version = app.config.versions.baseline(Service::Queue).as_str();
+            Ok(crate::delegation::respond_for_service(
+                &app.config.delegation,
+                &crate::delegation::IssueRequest {
+                    service: crate::delegation::SignedService::Queue,
+                    account: &account,
+                    principal: &principal,
+                    body: &bytes,
+                    now: app.clock.now(),
+                    version,
+                    request_id,
+                },
+            )?)
         }
         Operation::ListQueues(options) => {
             let limit = options.page.limit;

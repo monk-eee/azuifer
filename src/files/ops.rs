@@ -34,7 +34,7 @@ mod shares;
 
 use content::{copy_file, list_ranges, put_range, put_range_from_url};
 use links::{create_hard_link, create_symbolic_link, read_symbolic_link};
-use shares::{create_share, list_shares, set_share_properties};
+use shares::{create_share, get_user_delegation_key, list_shares, set_share_properties};
 
 pub(super) struct Context<'a> {
     pub(super) app: &'a Arc<App>,
@@ -49,6 +49,8 @@ pub(super) struct Context<'a> {
     pub(super) overrides: Overrides,
     /// Whether the destination request itself was authorized with a SAS token.
     pub(super) is_sas: bool,
+    pub(super) principal: Option<crate::oauth::Principal>,
+    pub(super) request_id: &'a str,
     pub(super) client_ip: Option<IpAddr>,
 }
 
@@ -159,6 +161,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
     use Operation as O;
     match ctx.operation {
         O::ListShares => list_shares(&ctx).await,
+        O::GetUserDelegationKey => get_user_delegation_key(&ctx, body).await,
         O::CreateShare => create_share(&ctx).await,
         O::GetShareProperties | O::GetShareMetadata => {
             let share = ctx.app.store.share(ctx.share()?).await?;

@@ -195,62 +195,98 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
         .or_else(|| query.get("sv"))
         .unwrap_or(app.config.versions.baseline(Service::File).as_str())
         .to_owned();
-    let (operation, overrides, is_sas, bearer) = async {
+    let (operation, overrides, is_sas, bearer, principal) = async {
         let keys = app
             .config
             .accounts
             .get(&raw.account)
             .ok_or(Error::AuthenticationFailed)?;
         let credentials = auth::credentials(&parts.headers, &query)?;
-        let is_sas = matches!(credentials, Credentials::Sas);
+        let is_sas = matches!(credentials, Credentials::Sas { .. });
         check_version(app, &headers, is_sas)?;
         let operation = request::route(&parts.method, &raw, &query, &headers)?;
         tracing::info!(operation = operation.name(), "file operation");
-        let signed = Signed {
+        let base_signed = Signed {
             account: &raw.account,
             keys,
+            delegation: &app.config.delegation,
             method: &parts.method,
             raw_path: parts.uri.path(),
             query: &query,
             headers: &parts.headers,
             now: app.clock.now(),
+            https: app.config.tls.is_some(),
+            principal: None,
             share: raw.share.as_ref().map(name::ShareName::as_str),
             path: &raw.decoded,
             client_ip,
         };
         let bearer = matches!(credentials, Credentials::Bearer(_));
-        let overrides = match &credentials {
-            Credentials::Sas => {
+        if operation == Operation::GetUserDelegationKey {
+            let Credentials::Bearer(token) = &credentials else {
+                return Err(Error::AuthenticationFailed);
+            };
+            if !feature_enabled(Feature::RequestIntent, &version) {
+                return Err(Error::AuthenticationFailed);
+            }
+            let principal = auth::authenticate_bearer(&app.config.oauth, token, &base_signed)?;
+            if !principal.permits_delegation(Service::File) {
+                return Err(Error::AuthorizationPermissionMismatch);
+            }
+            return Ok::<_, Error>((
+                operation,
+                auth::Overrides::default(),
+                false,
+                true,
+                Some(principal),
+            ));
+        }
+        let (overrides, principal) = match &credentials {
+            Credentials::Sas { bearer: sas_bearer } => {
+                let bound = match sas_bearer {
+                    Some(token) => Some(
+                        auth::authenticate_bearer(&app.config.oauth, token, &base_signed)
+                            .map_err(|_| Error::AuthenticationFailed)?,
+                    ),
+                    None => None,
+                };
+                let signed = Signed {
+                    principal: bound.as_ref(),
+                    ..base_signed
+                };
                 let policy = stored_policy(app, &raw, &query).await?;
                 let grant = auth::verify_sas(&signed, policy.as_ref())?;
                 grant.authorize(&operation.needs())?;
-                grant.overrides
+                (grant.overrides, bound)
             }
             Credentials::Bearer(token) => {
                 // OAuth is accepted from 2022-11-02; before that Azure rejects the token.
                 if !feature_enabled(Feature::RequestIntent, &version) {
                     return Err(Error::AuthenticationFailed);
                 }
-                auth::verify_bearer(&app.config.oauth, token, &signed)?;
+                let principal = auth::verify_bearer(&app.config.oauth, token, &base_signed)?;
                 if operation.is_share_management()
                     && !feature_enabled(Feature::BearerShareManagement, &version)
                 {
                     return Err(Error::OAuthManagementRestricted);
                 }
-                auth::Overrides::default()
+                (auth::Overrides::default(), Some(principal))
             }
             header => {
-                auth::verify_header(header, &signed)?;
-                auth::Overrides::default()
+                auth::verify_header(header, &base_signed)?;
+                (auth::Overrides::default(), None)
             }
         };
-        Ok::<_, Error>((operation, overrides, is_sas, bearer))
+        Ok::<_, Error>((operation, overrides, is_sas, bearer, principal))
     }
     .instrument(telemetry::authenticate_span())
     .await?;
-    // A token on share or service management takes no intent: Azure answers 200 without it and
-    // with a bogus one (live, F-37). Shared Key and SAS were not recorded, so they keep the check.
-    if !(bearer && operation.is_share_management()) {
+    // A token on share or service management (and Get User Delegation Key) takes no intent:
+    // Azure answers 200 without it and with a bogus one (live, F-37). Shared Key and SAS were
+    // not recorded, so they keep the check.
+    if !(bearer
+        && (operation.is_share_management() || operation == Operation::GetUserDelegationKey))
+    {
         headers.check_request_intent(&version, bearer)?;
     }
     let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
@@ -266,6 +302,8 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
         headers,
         overrides,
         is_sas,
+        principal,
+        request_id,
         client_ip,
     };
     let copy = match operation {

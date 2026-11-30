@@ -35,6 +35,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "DELETE with If-Match (* for unconditional) returns 204. A request without If-Match returns 400 InvalidInput; a missing entity returns 404 ResourceNotFound and a stale ETag 412."
@@ -58,6 +59,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "POST /$batch with multipart/mixed: one change set of at most 100 writes on one table and partition, applied atomically, or one lone query. The 2023-11-03 Bearer recording verifies two committed inserts, rollback of the first write when the second ETag is stale, mixed-partition rejection, and that MIME-wrapper-only Content-ID headers are not echoed on changesets (WD-032). A 202 failure has one part with actual status and an 'N:' message prefix naming the zero-based failed operation. Embedded HTTP Content-ID headers are echoed on committed responses and failures (including parse-time sub-request failures), and payloads above 4 MiB return 413 RequestBodyTooLarge (ADR-0049; live verification pending in T-15). Differences: eager structural validation can change error precedence; multiple change sets are rejected."
@@ -95,6 +97,14 @@
       "notes": "Answered only on the read-only -secondary endpoint ('<account>-secondary' host or path form) with Status live and the current time as LastSyncTime; requests on the primary endpoint return 403 InsufficientAccountPermissions (ADR-0052; live verification pending in T-09 and T-17). There is no geo-replication; the secondary form accepts GET reads and OPTIONS CORS preflights."
     },
     {
+      "name": "Get User Delegation Key",
+      "state": "known-difference",
+      "authorization": [
+        "Bearer"
+      ],
+      "notes": "POST /{account}?restype=service&comp=userdelegationkey (ADR-0066; live verification pending in T-18). Requires Bearer authorization (--oauth basic or --oauth jwks with Storage Table Delegator, Contributor, Storage Account Contributor, or a Table data role); Shared Key and SAS return 403 AuthenticationFailed. Returns XML without DataServiceVersion containing a random in-memory 32-byte signing key (max 7-day window, optional DelegatedUserTid) with SignedService=t. Keys do not survive restarts."
+    },
+    {
       "name": "Insert Entity",
       "state": "compatible",
       "authorization": [
@@ -102,6 +112,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "POST /{table} with nometadata, minimalmetadata and fullmetadata JSON; Prefer return-content (201) or return-no-content (204) with ETag, Location and DataServiceId headers. Enforces key characters and 1024-character keys, 252 user properties, 64 KiB strings and binary values, a 1 MiB entity, and the 400 codes PropertiesNeedValue, InvalidInput, PropertyNameInvalid, PropertyNameTooLong, PropertyValueTooLarge, TooManyProperties, EntityTooLarge, DuplicatePropertiesSpecified and InvalidValueType. Null values are not stored. A client-sent Timestamp is ignored. Existing entities return 409 EntityAlreadyExists."
@@ -114,6 +125,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "MERGE or PATCH without If-Match creates the entity or merges into it and returns 204. T-03 verifies Bearer insert and merge with retained properties on read-back. SAS tokens need both add and update permissions; the recording does not cover SAS."
@@ -126,6 +138,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "PUT without If-Match creates or replaces the entity and returns 204. T-03 verifies Bearer insert and replacement with removed properties on read-back. SAS tokens need both add and update permissions; the recording does not cover SAS."
@@ -138,6 +151,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "MERGE and PATCH (and POST with X-HTTP-Method) with If-Match merge the supplied properties into the stored entity and return 204. Null properties never remove stored ones. Missing entities return 404 and stale ETags 412."
@@ -158,6 +172,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "GET /{table}() and GET /{table}(PartitionKey='p',RowKey='r') with $filter (eq ne gt ge lt le and or not, parentheses, at most 15 comparisons, string/Int32/Int64/Double/Boolean/DateTime/Guid/Binary literals), $select (absent properties are null), $top (maximum 1000) and NextPartitionKey/NextRowKey continuation. Bearer recordings verify nometadata typed results, projections, escaping, continuation, 400 InvalidInput for an incomplete filter and 501 NotImplemented for startswith. Keys, continuation tokens, $filter string comparisons, and service SAS spk/srk/epk/erk bounds use UTF-16 code-unit order (ADR-0049; live verification pending in T-16). Differences: comparisons require identical Edm types, a missing property matches only ne, and there is no 5 second query timeout or partition-boundary short page. Other unsupported query operators return 501 or 400. A service SAS with spk/epk limits results to its range."
@@ -202,6 +217,7 @@
         "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
+        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "PUT /{table}(PartitionKey,RowKey) with If-Match (* or an ETag) replaces all properties and returns 204 with the new ETag. A missing entity returns 404 ResourceNotFound and a stale ETag 412 UpdateConditionNotSatisfied; If-None-Match is rejected with 400 InvalidInput. Weak, strong and percent-encoded forms of the Timestamp ETag all match."
@@ -209,7 +225,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 14,
-    "target_exchanges": 126,
+    "target_exchanges": 136,
     "recorded_exchanges": 59,
     "matched_exchanges": 59,
     "matched_operation_auth": {

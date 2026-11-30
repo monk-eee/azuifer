@@ -215,19 +215,31 @@ pub(crate) fn credentials_for_endpoint(
 }
 
 /// Validates an OAuth bearer token. Reader roles may not change data; Get User
-/// Delegation Key is a read-class operation for them, as it is in Azure.
+/// Delegation Key checks [`Principal::permits_delegation`] (delegator, account
+/// contributor, or Blob data roles, ADR-0066).
 fn verify_bearer(request: &Presented<'_>, authorization: &str) -> Result<Credentials> {
     let token = oauth::bearer(authorization).ok_or(Error::InvalidAuthenticationInfo)?;
     let delegation_key = request.query.get("comp").map(String::as_str) == Some("userdelegationkey");
+    let oauth_req = oauth::Request {
+        account: request.target.account().as_str(),
+        host: header(request.headers, "host")?,
+        now: request.now,
+    };
+    if delegation_key {
+        let principal = request
+            .oauth
+            .authenticate(token, &oauth_req)
+            .map_err(|_| Error::InvalidAuthenticationInfo)?;
+        if !principal.permits_delegation(Service::Blob) {
+            return Err(Error::PermissionMismatch);
+        }
+        return Ok(Credentials::Bearer(principal));
+    }
     authenticate_bearer(
         request.oauth,
         token,
-        &oauth::Request {
-            account: request.target.account().as_str(),
-            host: header(request.headers, "host")?,
-            now: request.now,
-        },
-        oauth::is_write(request.method) && !delegation_key,
+        &oauth_req,
+        oauth::is_write(request.method),
     )
 }
 

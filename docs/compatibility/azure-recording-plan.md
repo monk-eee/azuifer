@@ -8,10 +8,10 @@ The target is the five Azure Storage REST services, using the operations and aut
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 375 | 244 | 619 |
 | DFS | 19 | 112 | 0 | 166 | 91 | 257 |
-| FileREST | 45 | 198 | 0 | 260 | 152 | 412 |
-| Queue | 17 | 72 | 0 | 54 | 52 | 106 |
-| Table | 19 | 72 | 1 | 74 | 52 | 126 |
-| **Total** | **155** | **757** | **2** | **929** | **591** | **1,520** |
+| FileREST | 46 | 223 | 0 | 270 | 168 | 438 |
+| Queue | 18 | 79 | 0 | 63 | 52 | 115 |
+| Table | 20 | 81 | 1 | 84 | 52 | 136 |
+| **Total** | **158** | **798** | **2** | **958** | **607** | **1,565** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,520-exchange**
+target can record, not Azuifer's advertised scope or the full **1,565-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -235,6 +235,7 @@ from the baseline.
 | F-37 | files | Bearer | List Shares at 2024-08-04; List Shares at 2024-11-04; Get Share Properties at 2024-11-04 without the intent; Get Share Properties at 2024-11-04 with the intent; Get Share Properties at 2024-11-04 with intent `bogus` | 5 | [fixture](../../tests/contracts/cassettes/files-management-versions.json) |
 | F-38 | files | Bearer | Create File with a trailing dot allowed; read it with the dot allowed; read it without the header; read the name without the dot; Copy File with only the destination dot allowed; Copy File with only the source dot allowed; read the copy without a dot; read the copy with the dot allowed | 8 | [fixture](../../tests/contracts/cassettes/files-trailing-dot.json) |
 | F-39 | files | Bearer | Create File of a mebibyte; Put Range of 8 bytes at 0; Put Range of 8 bytes at 512; Put Range of 8 bytes at 10000; List Ranges reports whole sectors and joins touching ones; List Ranges in a window; Clear Range over part of two sectors and all of two more; List Ranges after the partial clear; Clear Range of exactly the bytes written; List Ranges after that clear | 10 | [fixture](../../tests/contracts/cassettes/files-range-allocation.json) |
+| F-40 | files | Mixed | `Get User Delegation Key@Bearer` with a bounded window at 2025-07-05 without x-ms-file-request-intent; `Create Directory@UserDelegationSAS` with share-scoped sr=s; `Create File@UserDelegationSAS`; `Put Range@UserDelegationSAS`; `List Directories and Files@UserDelegationSAS`; `Get File@UserDelegationSAS` with file-scoped sr=f and rsct override; `Copy File@UserDelegationSAS` using a file-scoped source User Delegation SAS; `Delete File@UserDelegationSAS`; `Delete Directory@UserDelegationSAS`; reject share properties with sr=s and a Blob sks=b token replay | 10 | pending |
 
 ### Queue
 
@@ -251,6 +252,7 @@ from the baseline.
 | Q-09 | queue | Bearer | Reject Put Message with 65537 UTF-8 bytes of message text and verify the size limit in the error | 1 | [fixture](../../tests/contracts/cassettes/queue-put-message-size-limit.json) |
 | Q-10 | queue + config-read | Mixed | `Get Queue Service Properties@Bearer` with CORS off; `Get Queue ACL@Bearer` on a fresh queue; `Preflight Queue Request@Anonymous` without a matching rule; reject missing request method; reject missing origin | 5 | [fixture](../../tests/contracts/cassettes/queue-read-only-settings.json) |
 | Q-11 | queue + geo | Bearer | Peek Messages through the secondary endpoint; try Get Messages on the secondary endpoint and record the refusal status and error code; try Put Message on the secondary endpoint; try Get Queue Service Stats on the primary endpoint; Update Message with visibilitytimeout past finite ExpirationTime and record status and x-ms-time-next-visible | 5 | [fixture](../../tests/contracts/cassettes/queue-geo-secondary-ops.json) |
+| Q-12 | queue | Mixed | `Get User Delegation Key@Bearer` with a bounded window at 2025-07-05; `Put Message@UserDelegationSAS` with add scope; `Peek Messages@UserDelegationSAS` with read scope; `Get Queue Metadata@UserDelegationSAS`; `Get Messages@UserDelegationSAS` with process scope; `Update Message@UserDelegationSAS` with update scope; `Delete Message@UserDelegationSAS` with process scope; reject a Blob sks=b token replayed against Queue; reject user-bound sduoid without matching Bearer | 9 | pending |
 
 ### Table
 
@@ -273,6 +275,7 @@ from the baseline.
 | T-15 | table | Bearer | Submit a `$batch` changeset exceeding 4 MiB and record status and error code; submit a `$batch` changeset with an embedded HTTP `Content-ID` on a malformed sub-request and record whether `Content-ID` is echoed in the 202 error part | 2 | [fixture](../../tests/contracts/cassettes/table-batch-limits.json) |
 | T-16 | table + keys | Mixed | Query Entities over U+D7FF, U+1F600, and U+E000 keys to confirm UTF-16 sort order; page with `$top=1` continuation headers; query with `$filter` PartitionKey range U+1F600 through U+E000; query with `$filter` on an Edm.String property; query with a Service SAS spanning spk=U+1F600 through epk=U+E000 | 5 | pending |
 | T-17 | table + geo | Bearer | Try Get Table Service Stats on the primary endpoint and record the refusal status and error code; send an OPTIONS CORS preflight to the secondary endpoint | 2 | [fixture](../../tests/contracts/cassettes/table-geo-secondary-ops.json) |
+| T-18 | table | Mixed | `Get User Delegation Key@Bearer` with a bounded window at 2025-07-05; `Insert Entity@UserDelegationSAS` within signed key range; `Query Entities@UserDelegationSAS` within range; `Merge Entity@UserDelegationSAS`; `Update Entity@UserDelegationSAS`; `Insert Or Merge Entity@UserDelegationSAS`; `Insert Or Replace Entity@UserDelegationSAS`; `Entity Group Transactions@UserDelegationSAS`; `Delete Entity@UserDelegationSAS`; reject an out-of-range key and a Queue sks=q token replay | 10 | pending |
 
 ## Collection sequence
 

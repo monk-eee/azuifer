@@ -27,6 +27,7 @@ pub(super) struct Context<'a> {
     pub(super) urls: Urls,
     pub(super) credential: &'a Credential,
     pub(super) request_id: &'a str,
+    pub(super) version: &'a str,
     pub(super) now: SystemTime,
     pub(super) secondary: bool,
 }
@@ -221,6 +222,24 @@ pub(super) async fn execute(ctx: &Context<'_>, request: Request) -> Result<Respo
                 return Err(TableError::new(Kind::InvalidQueryParameterValue));
             }
             Ok(service::stats_response(ctx.now))
+        }
+        Operation::GetUserDelegationKey(body) => {
+            let principal = ctx
+                .credential
+                .principal()
+                .ok_or_else(|| TableError::new(Kind::AuthenticationFailed))?;
+            Ok(crate::delegation::respond_for_service(
+                &ctx.app.config.delegation,
+                &crate::delegation::IssueRequest {
+                    service: crate::delegation::SignedService::Table,
+                    account: ctx.account,
+                    principal,
+                    body: &body,
+                    now: ctx.now,
+                    version: ctx.version,
+                    request_id: ctx.request_id,
+                },
+            )?)
         }
         Operation::QueryTables(query) => {
             let page = store

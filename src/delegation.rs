@@ -23,6 +23,7 @@ use percent_encoding::percent_decode_str;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use std::{
     collections::HashSet,
+    net::IpAddr,
     sync::{Mutex, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -31,9 +32,30 @@ const MAX_VALIDITY: Duration = Duration::from_secs(7 * 24 * 3600);
 const MAX_KEYS: usize = 1024;
 const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
+/// Which storage service issued a user delegation key (`<SignedService>` / `sks`, ADR-0066).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SignedService {
+    Blob,
+    Queue,
+    Table,
+    File,
+}
+
+impl SignedService {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Blob => "b",
+            Self::Queue => "q",
+            Self::Table => "t",
+            Self::File => "f",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Issued {
     account: String,
+    service: SignedService,
     pub(crate) oid: String,
     pub(crate) tid: String,
     pub(crate) delegated_user_tid: Option<String>,
@@ -46,9 +68,29 @@ pub(crate) struct Issued {
 pub(crate) struct Keys(Mutex<Vec<Issued>>);
 
 impl Keys {
+    #[cfg(test)]
     pub(crate) fn issue(
         &self,
         account: &AccountName,
+        principal: &Principal,
+        window: (SystemTime, SystemTime),
+        delegated_user_tid: Option<String>,
+        now: SystemTime,
+    ) -> Result<Issued> {
+        self.issue_for(
+            account,
+            SignedService::Blob,
+            principal,
+            window,
+            delegated_user_tid,
+            now,
+        )
+    }
+
+    pub(crate) fn issue_for(
+        &self,
+        account: &AccountName,
+        service: SignedService,
         principal: &Principal,
         window: (SystemTime, SystemTime),
         delegated_user_tid: Option<String>,
@@ -60,6 +102,7 @@ impl Keys {
             .map_err(|_| Error::Internal)?;
         let issued = Issued {
             account: account.as_str().to_owned(),
+            service,
             oid: principal.oid.clone().unwrap_or_else(|| ZERO_GUID.into()),
             tid: principal.tid.clone().unwrap_or_else(|| ZERO_GUID.into()),
             delegated_user_tid,
@@ -76,11 +119,21 @@ impl Keys {
         Ok(issued)
     }
 
-    /// The signing key a SAS names with `skoid`, `sktid`, `skt`, `ske`, and optional
-    /// `skdutid`, together with its lifetime.
+    /// The Blob/DFS signing key a SAS names with `skoid`, `sktid`, `skt`, `ske`, and
+    /// optional `skdutid`, together with its lifetime.
     pub(crate) fn find(
         &self,
         account: &AccountName,
+        sas: &Sas,
+    ) -> Result<(Vec<u8>, (SystemTime, SystemTime))> {
+        self.find_for(account, SignedService::Blob, sas)
+    }
+
+    /// Finds an issued user delegation key scoped strictly to `(account, service)`.
+    pub(crate) fn find_for(
+        &self,
+        account: &AccountName,
+        service: SignedService,
         sas: &Sas,
     ) -> Result<(Vec<u8>, (SystemTime, SystemTime))> {
         let time = |name| sas::parse_time(sas.field(name));
@@ -92,6 +145,7 @@ impl Keys {
             .iter()
             .find(|key| {
                 key.account == account.as_str()
+                    && key.service == service
                     && key.oid == sas.field("skoid")
                     && key.tid == sas.field("sktid")
                     && key
@@ -106,7 +160,18 @@ impl Keys {
     }
 }
 
-/// Parses the `KeyInfo` body, issues a key for the bearer caller, and writes the
+/// Inputs for issuing a user delegation key via `Get User Delegation Key` (ADR-0066).
+pub(crate) struct IssueRequest<'a> {
+    pub(crate) service: SignedService,
+    pub(crate) account: &'a AccountName,
+    pub(crate) principal: &'a Principal,
+    pub(crate) body: &'a [u8],
+    pub(crate) now: SystemTime,
+    pub(crate) version: &'a str,
+    pub(crate) request_id: &'a str,
+}
+
+/// Parses the `KeyInfo` body, issues a Blob/DFS key for the bearer caller, and writes the
 /// `UserDelegationKey` document.
 pub(crate) fn respond(
     keys: &Keys,
@@ -117,14 +182,31 @@ pub(crate) fn respond(
     version: &str,
     request_id: &str,
 ) -> Result<Response> {
-    let root = parse_key_info(body)?;
-    let (window, delegated_user_tid) = match parse_key_request(&root, now) {
+    respond_for_service(
+        keys,
+        &IssueRequest {
+            service: SignedService::Blob,
+            account,
+            principal,
+            body,
+            now,
+            version,
+            request_id,
+        },
+    )
+}
+
+/// Parses `<KeyInfo>`, issues a key scoped to `req.service` (`b`, `q`, `t`, or `f`), and
+/// renders the Azure `<UserDelegationKey>` XML response (ADR-0066).
+pub(crate) fn respond_for_service(keys: &Keys, req: &IssueRequest<'_>) -> Result<Response> {
+    let root = parse_key_info(req.body)?;
+    let (window, delegated_user_tid) = match parse_key_request(&root, req.now) {
         Ok(parsed) => parsed,
         Err(WindowError::NodeValue(field, value)) if xml_safe(value) => {
             let message = correlated_error_message(
                 "The value for one of the XML nodes is not in the correct format.",
-                request_id,
-                now,
+                req.request_id,
+                req.now,
             );
             return Ok(xml_error_with_details(
                 StatusCode::BAD_REQUEST,
@@ -136,14 +218,21 @@ pub(crate) fn respond(
         Err(WindowError::NodeValue(..)) => return Err(Error::InvalidXml),
         Err(WindowError::TooLong) => return Err(Error::InvalidInput),
     };
-    let key = keys.issue(account, principal, window, delegated_user_tid, now)?;
+    let key = keys.issue_for(
+        req.account,
+        req.service,
+        req.principal,
+        window,
+        delegated_user_tid,
+        req.now,
+    )?;
     let mut xml = Xml::root("UserDelegationKey", &[]);
     xml.element("SignedOid", &key.oid);
     xml.element("SignedTid", &key.tid);
     xml.element("SignedStart", &sas::format_time(key.start));
     xml.element("SignedExpiry", &sas::format_time(key.expiry));
-    xml.element("SignedService", "b");
-    xml.element("SignedVersion", version);
+    xml.element("SignedService", req.service.code());
+    xml.element("SignedVersion", req.version);
     if let Some(tid) = &key.delegated_user_tid {
         xml.element("SignedDelegatedUserTid", tid);
     }
@@ -437,269 +526,186 @@ pub(crate) fn string_to_sign(
     fields.join("\n")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::auth::Query;
-
-    fn at(text: &str) -> SystemTime {
-        sas::parse_time(text).unwrap()
-    }
-
-    fn sas_with(version: &str) -> Sas {
-        let mut query: Query = [
-            ("sp", "racwd"),
-            ("st", "2023-05-24T01:13:55Z"),
-            ("se", "2023-05-24T09:13:55Z"),
-            ("skoid", "oid"),
-            ("sktid", "tid"),
-            ("skt", "2023-05-24T01:13:55Z"),
-            ("ske", "2023-05-25T01:13:55Z"),
-            ("sks", "b"),
-            ("skv", "2022-11-02"),
-            ("saoid", "ao"),
-            ("suoid", "uo"),
-            ("scid", "cid"),
-            ("sip", "198.51.100.10-198.51.100.20"),
-            ("spr", "https"),
-            ("sr", "b"),
-            ("ses", "scope"),
-            ("rscc", "cc"),
-            ("rscd", "cd"),
-            ("rsce", "ce"),
-            ("rscl", "cl"),
-            ("rsct", "ct"),
-            ("sig", "x"),
-        ]
-        .iter()
-        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-        .collect();
-        query.insert("sv".into(), version.into());
-        Sas::from_query(&query).unwrap().unwrap()
-    }
-
-    #[test]
-    fn the_string_to_sign_follows_the_documented_layout_for_each_signed_version() {
-        let head = "racwd\n2023-05-24T01:13:55Z\n2023-05-24T09:13:55Z\n/blob/acct/c/b\noid\ntid\n2023-05-24T01:13:55Z\n2023-05-25T01:13:55Z\nb\n2022-11-02\nao\nuo\ncid";
-        let tail = "198.51.100.10-198.51.100.20\nhttps";
-        let sign = |version| string_to_sign(&sas_with(version), "/blob/acct/c/b", "SNAP", "", "");
-        assert_eq!(
-            sign("2023-11-03"),
-            format!("{head}\n{tail}\n2023-11-03\nb\nSNAP\nscope\ncc\ncd\nce\ncl\nct")
-        );
-        assert_eq!(
-            sign("2020-12-06"),
-            format!("{head}\n{tail}\n2020-12-06\nb\nSNAP\nscope\ncc\ncd\nce\ncl\nct")
-        );
-        assert_eq!(
-            sign("2020-02-10"),
-            format!("{head}\n{tail}\n2020-02-10\nb\nSNAP\ncc\ncd\nce\ncl\nct")
-        );
-        assert_eq!(
-            sign("2018-11-09"),
-            format!("{head}\n{tail}\n2018-11-09\nb\ncc\ncd\nce\ncl\nct")
-        );
-        // 2025-07-05 adds the delegated user tenant and object id before the IP range.
-        assert_eq!(
-            sign("2025-07-05"),
-            format!("{head}\n\n\n{tail}\n2025-07-05\nb\nSNAP\nscope\ncc\ncd\nce\ncl\nct")
-        );
-        // 2026-04-06 adds the (empty) canonicalized request headers and query parameters.
-        assert_eq!(
-            sign("2026-10-06"),
-            format!("{head}\n\n\n{tail}\n2026-10-06\nb\nSNAP\nscope\n\n\ncc\ncd\nce\ncl\nct")
-        );
-    }
-
-    #[test]
-    fn key_info_defaults_the_start_and_bounds_the_lifetime() {
-        let now = at("2029-01-01T10:00:00.750Z");
-        let parse = |text: &str| parse_key_info(text.as_bytes()).unwrap();
-        let default = parse("<KeyInfo><Expiry>2029-01-02T00:00:00Z</Expiry></KeyInfo>");
-        let (start, expiry) = parse_window(&default, now).unwrap();
-        assert_eq!(sas::format_time(start), "2029-01-01T10:00:00Z");
-        assert_eq!(sas::format_time(expiry), "2029-01-02T00:00:00Z");
-        let explicit = parse(
-            "<KeyInfo><Start>2029-01-01T09:00:00Z</Start><Expiry>2029-01-08T09:00:00Z</Expiry></KeyInfo>",
-        );
-        assert!(
-            parse_window(&explicit, now).is_ok(),
-            "exactly seven days is allowed"
-        );
-        let long = parse(
-            "<KeyInfo><Start>2029-01-01T09:00:00Z</Start><Expiry>2029-01-08T09:00:01Z</Expiry></KeyInfo>",
-        );
-        assert_eq!(parse_window(&long, now).err(), Some(WindowError::TooLong));
-        let backwards = parse(
-            "<KeyInfo><Start>2029-01-01T11:00:00Z</Start><Expiry>2029-01-01T10:30:00Z</Expiry></KeyInfo>",
-        );
-        assert_eq!(
-            parse_window(&backwards, now).err(),
-            Some(WindowError::NodeValue(
-                WindowField::Start,
-                "2029-01-01T11:00:00Z"
-            ))
-        );
-        let expired = parse(
-            "<KeyInfo><Start>2028-01-01T00:00:00Z</Start><Expiry>2028-01-02T00:00:00Z</Expiry></KeyInfo>",
-        );
-        assert_eq!(
-            parse_window(&expired, now).err(),
-            Some(WindowError::NodeValue(
-                WindowField::Expiry,
-                "2028-01-02T00:00:00Z"
-            ))
-        );
-        let missing_expiry = parse("<KeyInfo><Start>2029-01-01T10:00:00Z</Start></KeyInfo>");
-        assert_eq!(
-            parse_window(&missing_expiry, now).err(),
-            Some(WindowError::NodeValue(WindowField::Expiry, ""))
-        );
-        let invalid_expiry = parse("<KeyInfo><Expiry>tomorrow</Expiry></KeyInfo>");
-        assert_eq!(
-            parse_window(&invalid_expiry, now).err(),
-            Some(WindowError::NodeValue(WindowField::Expiry, "tomorrow"))
-        );
-        assert_eq!(
-            parse_key_info(b"<Other><Expiry>2029-01-02T00:00:00Z</Expiry></Other>").err(),
-            Some(Error::InvalidXml)
-        );
-    }
-
-    #[test]
-    fn an_issued_key_is_found_only_by_its_exact_identity_and_expired_keys_are_dropped() {
-        let keys = Keys::default();
-        let account = AccountName::parse("acct").unwrap();
-        let principal = Principal::default();
-        let (start, expiry) = (at("2029-01-01T00:00:00Z"), at("2029-01-02T00:00:00Z"));
-        let issued = keys
-            .issue(&account, &principal, (start, expiry), None, start)
-            .unwrap();
-        assert_eq!(
-            (issued.oid.as_str(), issued.tid.as_str()),
-            (ZERO_GUID, ZERO_GUID)
-        );
-        let named = |skoid: &str, skt: &str| {
-            let query: Query = [
-                ("skoid", skoid),
-                ("sktid", ZERO_GUID),
-                ("skt", skt),
-                ("ske", "2029-01-02T00:00:00Z"),
-                ("sig", "x"),
-            ]
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect();
-            Sas::from_query(&query).unwrap().unwrap()
-        };
-        let found = keys.find(&account, &named(ZERO_GUID, "2029-01-01T00:00:00Z"));
-        assert_eq!(found, Ok((issued.value.to_vec(), (start, expiry))));
-        assert!(
-            keys.find(&account, &named("other", "2029-01-01T00:00:00Z"))
-                .is_err()
-        );
-        assert!(
-            keys.find(&account, &named(ZERO_GUID, "2029-01-01T00:00:01Z"))
-                .is_err()
-        );
-        let other = AccountName::parse("other").unwrap();
-        assert!(
-            keys.find(&other, &named(ZERO_GUID, "2029-01-01T00:00:00Z"))
-                .is_err()
-        );
-        let second = keys
-            .issue(&account, &principal, (start, expiry), None, start)
-            .unwrap();
-        assert_ne!(issued.value, second.value, "every key is random");
-        keys.issue(&account, &principal, (expiry, expiry), None, expiry)
-            .unwrap();
-        assert!(
-            keys.find(&account, &named(ZERO_GUID, "2029-01-01T00:00:00Z"))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn delegated_user_tid_and_srh_srq_canonicalization_follow_sdk_rules() {
-        let now = at("2029-01-01T10:00:00Z");
-        let root = parse_key_info(
-            b"<KeyInfo><Expiry>2029-01-02T00:00:00Z</Expiry><DelegatedUserTid>tenant-2</DelegatedUserTid></KeyInfo>",
-        )
-        .unwrap();
-        let (_, tid) = parse_key_request(&root, now).unwrap();
-        assert_eq!(tid.as_deref(), Some("tenant-2"));
-
-        let empty_tid = parse_key_info(
-            b"<KeyInfo><Expiry>2029-01-02T00:00:00Z</Expiry><DelegatedUserTid>  </DelegatedUserTid></KeyInfo>",
-        )
-        .unwrap();
-        assert_eq!(
-            parse_key_request(&empty_tid, now).err(),
-            Some(WindowError::NodeValue(WindowField::DelegatedUserTid, ""))
-        );
-
-        let keys = Keys::default();
-        let account = AccountName::parse("acct").unwrap();
-        let (start, expiry) = (at("2029-01-01T00:00:00Z"), at("2029-01-02T00:00:00Z"));
-        let issued = keys
-            .issue(
-                &account,
-                &Principal::default(),
-                (start, expiry),
-                Some("TENANT-2".into()),
-                start,
-            )
-            .unwrap();
-        let make_sas = |skdutid: Option<&str>| {
-            let mut query: Query = [
-                ("skoid", ZERO_GUID),
-                ("sktid", ZERO_GUID),
-                ("skt", "2029-01-01T00:00:00Z"),
-                ("ske", "2029-01-02T00:00:00Z"),
-                ("sig", "x"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect();
-            if let Some(tid) = skdutid {
-                query.insert("skdutid".into(), tid.into());
-            }
-            Sas::from_query(&query).unwrap().unwrap()
-        };
-        assert_eq!(
-            keys.find(&account, &make_sas(Some("tenant-2"))),
-            Ok((issued.value.to_vec(), (start, expiry)))
-        );
-        assert!(keys.find(&account, &make_sas(None)).is_err());
-        assert!(keys.find(&account, &make_sas(Some("other"))).is_err());
-
-        // srh/srq canonicalization: exact order, repeated header joined with ',', %2C key preserved.
-        let raw = "sv=2026-04-06&srh=foo,bar&srq=day%2Cid,op&day%2Cid=mon123&op=read&sig=x";
-        let query: Query = [
-            ("sv", "2026-04-06"),
-            ("srh", "foo,bar"),
-            ("srq", "day,id,op"),
-            ("day,id", "mon123"),
-            ("op", "read"),
-            ("sig", "x"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-        let sas = Sas::from_query(&query).unwrap().unwrap();
-        let mut headers = HeaderMap::new();
-        headers.append("foo", "123".parse().unwrap());
-        headers.append("bar", "456".parse().unwrap());
-        headers.append("foo", "789".parse().unwrap());
-        let bound = canonicalize_request_bindings(&sas, &query, Some(raw), &headers).unwrap();
-        assert_eq!(bound.headers, "foo:123,789\nbar:456\n");
-        assert_eq!(bound.query, "\nday,id:mon123\nop:read");
-        assert_eq!(bound.signed_query_names, ["day,id", "op"]);
-
-        // Duplicate or empty keys in srh/srq are refused.
-        assert!(parse_key_list("").is_err());
-        assert!(parse_key_list("foo,").is_err());
-        assert!(parse_key_list("foo,FOO").is_err());
-        assert!(parse_key_list("bad%0Akey").is_err());
-    }
+/// True when a SAS query carries user-delegation key parameters (`skoid`, `sktid`, or `sks`).
+pub(crate) fn is_delegated(query: &Query) -> bool {
+    query.contains_key("skoid") || query.contains_key("sktid") || query.contains_key("sks")
 }
+
+/// Validates user-bound user-delegation SAS claims (`sduoid`, `skdutid`, `sv >= 2025-07-05`).
+pub(crate) fn verify_delegated_user(
+    sas: &Sas,
+    version: &str,
+    principal: Option<&Principal>,
+) -> Result<()> {
+    let has_sduoid = sas.has("sduoid");
+    let has_skdutid = sas.has("skdutid");
+    if !has_sduoid && !has_skdutid {
+        return if principal.is_some() {
+            Err(Error::AuthenticationFailed)
+        } else {
+            Ok(())
+        };
+    }
+    if version < "2025-07-05" || !has_sduoid {
+        return Err(Error::AuthenticationFailed);
+    }
+    let principal = principal.ok_or(Error::AuthenticationFailed)?;
+    let expected_oid = sas.field("sduoid");
+    if !principal
+        .oid
+        .as_deref()
+        .is_some_and(|oid| oid.eq_ignore_ascii_case(expected_oid))
+    {
+        return Err(Error::AuthenticationFailed);
+    }
+    let expected_tid = if has_skdutid {
+        sas.field("skdutid")
+    } else {
+        sas.field("sktid")
+    };
+    if !principal
+        .tid
+        .as_deref()
+        .is_some_and(|tid| tid.eq_ignore_ascii_case(expected_tid))
+    {
+        return Err(Error::AuthenticationFailed);
+    }
+    Ok(())
+}
+
+/// User-delegation SAS string-to-sign for Queue Storage (Learn `2025-07-05`, 15 fields).
+pub(crate) fn queue_string_to_sign(sas: &Sas, canonical: &str) -> String {
+    [
+        sas.field("sp"),
+        sas.field("st"),
+        sas.field("se"),
+        canonical,
+        sas.field("skoid"),
+        sas.field("sktid"),
+        sas.field("skt"),
+        sas.field("ske"),
+        sas.field("sks"),
+        sas.field("skv"),
+        sas.field("skdutid"),
+        sas.field("sduoid"),
+        sas.field("sip"),
+        sas.field("spr"),
+        sas.field("sv"),
+    ]
+    .join("\n")
+}
+
+/// User-delegation SAS string-to-sign for Table Storage (Learn `2025-07-05`, 19 fields).
+pub(crate) fn table_string_to_sign(sas: &Sas, canonical: &str) -> String {
+    [
+        sas.field("sp"),
+        sas.field("st"),
+        sas.field("se"),
+        canonical,
+        sas.field("skoid"),
+        sas.field("sktid"),
+        sas.field("skt"),
+        sas.field("ske"),
+        sas.field("sks"),
+        sas.field("skv"),
+        sas.field("skdutid"),
+        sas.field("sduoid"),
+        sas.field("sip"),
+        sas.field("spr"),
+        sas.field("sv"),
+        sas.field("spk"),
+        sas.field("srk"),
+        sas.field("epk"),
+        sas.field("erk"),
+    ]
+    .join("\n")
+}
+
+/// User-delegation SAS string-to-sign for Azure Files (Learn `2025-07-05`, 20 fields).
+/// Note: `sr` (`s` or `f`) is required in the query string and omitted from the string-to-sign.
+pub(crate) fn file_string_to_sign(sas: &Sas, canonical: &str) -> String {
+    [
+        sas.field("sp"),
+        sas.field("st"),
+        sas.field("se"),
+        canonical,
+        sas.field("skoid"),
+        sas.field("sktid"),
+        sas.field("skt"),
+        sas.field("ske"),
+        sas.field("sks"),
+        sas.field("skv"),
+        sas.field("skdutid"),
+        sas.field("sduoid"),
+        sas.field("sip"),
+        sas.field("spr"),
+        sas.field("sv"),
+        sas.field("rscc"),
+        sas.field("rscd"),
+        sas.field("rsce"),
+        sas.field("rscl"),
+        sas.field("rsct"),
+    ]
+    .join("\n")
+}
+
+/// Verification inputs shared by Queue, Table, and FileREST user-delegation SAS checks.
+pub(crate) struct DelegatedCheck<'a> {
+    pub(crate) account: &'a AccountName,
+    pub(crate) service: SignedService,
+    pub(crate) canonical: &'a str,
+    pub(crate) principal: Option<&'a Principal>,
+    pub(crate) now: SystemTime,
+    pub(crate) https: bool,
+    pub(crate) client_ip: Option<IpAddr>,
+}
+
+/// Verifies a Queue, Table, or FileREST user-delegation SAS against an issued key:
+/// rejects stored policies (`si`) and account-SAS fields (`ss`/`srt`), enforces `sks`
+/// service match (`ServiceMismatch`), key lookup scoped to `(account, service)`,
+/// optional user-bound `sduoid`/`skdutid` claims, HMAC-SHA256 signature, SAS and key
+/// validity windows, `spr`, and `sip` (ADR-0066).
+pub(crate) fn verify_delegated_sas(
+    keys: &Keys,
+    sas: &Sas,
+    check: &DelegatedCheck<'_>,
+) -> Result<()> {
+    if sas.has("si") || sas.has("ss") || sas.has("srt") {
+        return Err(Error::AuthenticationFailed);
+    }
+    let version = sas.field("sv");
+    if version.is_empty() {
+        return Err(Error::AuthenticationFailed);
+    }
+    let sks = sas.field("sks");
+    if sks.is_empty() {
+        return Err(Error::AuthenticationFailed);
+    }
+    if sks != check.service.code() {
+        return Err(Error::ServiceMismatch);
+    }
+    if sas.field("skv") < "2018-11-09" {
+        return Err(Error::AuthenticationFailed);
+    }
+    verify_delegated_user(sas, version, check.principal)?;
+    let (key, (key_start, key_expiry)) = keys.find_for(check.account, check.service, sas)?;
+    let message = match check.service {
+        SignedService::Queue => queue_string_to_sign(sas, check.canonical),
+        SignedService::Table => table_string_to_sign(sas, check.canonical),
+        SignedService::File => file_string_to_sign(sas, check.canonical),
+        SignedService::Blob => return Err(Error::Internal),
+    };
+    sas.verify(&[key], &message)?;
+    sas.check_window(check.now)?;
+    sas::check_window(Some(key_start), Some(key_expiry), check.now)?;
+    match sas.field("spr") {
+        "https" if !check.https => return Err(Error::ProtocolMismatch),
+        "" | "https" | "https,http" | "http,https" => (),
+        _ => return Err(Error::AuthenticationFailed),
+    }
+    sas.check_ip(check.client_ip)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

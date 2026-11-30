@@ -130,7 +130,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
         Ok(_) if parts.method == axum::http::Method::OPTIONS => {
             Ok(cors::preflight(&app, &parts, &request_id, now).await)
         }
-        Ok(_) => handle(&app, &parts, body, &request_id, now).await,
+        Ok(version) => handle(&app, &parts, body, &request_id, version, now).await,
         Err(error) => Err(error.clone()),
     };
     let mut response =
@@ -193,6 +193,7 @@ async fn handle(
     parts: &Parts,
     body: Body,
     request_id: &str,
+    version: &str,
     now: SystemTime,
 ) -> Result<Response> {
     let headers = &parts.headers;
@@ -207,11 +208,14 @@ async fn handle(
     let presented = auth::Presented {
         account: &account,
         keys,
+        oauth: &app.config.oauth,
+        delegation: &app.config.delegation,
         method: &parts.method,
         raw_path: parts.uri.path(),
         query: &query,
         headers,
         table: target.table(),
+        batch: matches!(target, protocol::Target::Batch),
         now,
         https: app.config.tls.is_some(),
         client_ip: crate::sas::peer_ip(parts),
@@ -266,6 +270,7 @@ async fn handle(
         },
         credential: &credential,
         request_id,
+        version,
         now,
         secondary,
     };
@@ -276,9 +281,11 @@ async fn handle(
             | protocol::Operation::GetTable(_)
             | protocol::Operation::QueryTables(_)
     );
-    let service_xml_read = matches!(
+    let service_xml = matches!(
         &request.operation,
-        protocol::Operation::GetServiceProperties | protocol::Operation::GetAcl(_)
+        protocol::Operation::GetServiceProperties
+            | protocol::Operation::GetUserDelegationKey(_)
+            | protocol::Operation::GetAcl(_)
     );
     let entity = matches!(
         &request.operation,
@@ -305,7 +312,7 @@ async fn handle(
     } else {
         result?
     };
-    if catalog || service_xml_read || entity {
+    if catalog || service_xml || entity {
         response.extensions_mut().insert(NoDataServiceVersion);
     }
     Ok(response)

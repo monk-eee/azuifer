@@ -20,6 +20,8 @@ use std::{
 };
 
 mod contracts;
+#[path = "tls_auth_http/delegation_sas.rs"]
+mod delegation_sas;
 #[path = "tls_auth_http/file_intent.rs"]
 mod file_intent;
 
