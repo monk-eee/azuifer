@@ -316,7 +316,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, supported());
         let (days, locked, etag, scope, deny): (i64, i64, String, String, i64) = db
             .query_row(
                 "SELECT immutability_retention_days, immutability_locked, immutability_etag,
@@ -475,7 +475,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, 99, "the version is not lowered");
-        assert_eq!(supported(), 10);
+        assert!(supported() >= 11);
     }
 
     #[test]
@@ -489,7 +489,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, supported());
     }
 
     #[test]
@@ -519,7 +519,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, supported());
         let lifecycle: (Option<i64>, String, i64) = db
             .query_row(
                 "SELECT immutable_until, immutability_mode, legal_hold FROM blob_lifecycle",
@@ -549,5 +549,197 @@ mod tests {
             )
             .unwrap();
         assert_eq!(updated, (Some(12000), "unlocked".into(), 1));
+    }
+
+    const COPY_STATE_VERSION: i64 = 11;
+
+    fn has_table(db: &Connection, table: &str) -> bool {
+        db.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+            [table],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+            > 0
+    }
+
+    fn has_column(db: &Connection, table: &str, column: &str) -> bool {
+        db.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name=?2",
+            [table, column],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+            > 0
+    }
+
+    /// Writes a data directory as the schema before ADR-0068 left it: every migration below
+    /// this one applied, with rows in the tables earlier decisions own. Whatever migrations
+    /// sit below it on the branch (the Data Lake soft-delete one included) are the real ones.
+    fn write_previous_directory(root: &std::path::Path) {
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        let db = Connection::open(root.join("metadata.sqlite3")).unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        db.execute_batch(BASE).unwrap();
+        for (version, sql) in MIGRATIONS
+            .iter()
+            .filter(|(version, _)| *version < COPY_STATE_VERSION)
+        {
+            db.execute_batch(sql).unwrap();
+            db.pragma_update(None, "user_version", version).unwrap();
+        }
+        db.execute_batch(
+            "INSERT INTO containers (account, name, id, modified) VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
+             INSERT INTO blobs (account, container, name, id, modified, length, content_type, md5,
+                                metadata, bytes, copy_id, copy_source, copy_completed)
+             VALUES ('acct', 'box', 'a', x'00000000000000000000000000000002', 7, 3, 'text/plain', '', '{\"k\":\"v\"}', x'616263',
+                     'copy-1', 'http://127.0.0.1:10000/acct/box/src', 7);
+             INSERT INTO blobs (account, container, name, id, modified, length, content_type, md5, metadata)
+             VALUES ('acct', 'box', 'plain', x'00000000000000000000000000000005', 7, 0, '', '', '{}');
+             INSERT INTO directories (account, container, name, id, modified, etag)
+             VALUES ('acct', 'box', 'dir', x'00000000000000000000000000000003', 7, x'00000000000000000000000000000003');",
+        )
+        .unwrap();
+        if has_table(&db, "dfs_deleted_paths") {
+            db.execute_batch(
+                "INSERT INTO dfs_deleted_paths (account, container, name, deletion_id, is_directory,
+                    etag, modified, created, length, deleted_at, expires_at)
+                 VALUES ('acct', 'box', 'gone', 'd-1', 0, x'00000000000000000000000000000004', 7, 7, 3, 8, 99999999999);",
+            )
+            .unwrap();
+        }
+    }
+
+    async fn upgrade_and_check(root: &std::path::Path) {
+        use crate::{
+            clock::Clock,
+            domain::{AccountName, BlobKey, BlobPath, BlobRead, ContainerKey, ContainerName},
+            store::{PathRead, Store},
+        };
+        let container = ContainerKey {
+            account: AccountName::parse("acct").unwrap(),
+            name: ContainerName::parse("box").unwrap(),
+        };
+        let read = |name: &str| BlobKey {
+            container: container.clone(),
+            path: BlobPath::parse(name.to_owned()).unwrap(),
+        };
+        let options = || BlobRead {
+            guard: Default::default(),
+            range: None,
+            with_body: false,
+            range_checksum: None,
+            customer_key: None,
+        };
+        let store = Store::open(Some(root), 0, Clock::new(), Default::default()).unwrap();
+        let PathRead::File(copied) = store.read_path(read("a"), options()).await.unwrap() else {
+            panic!("a file");
+        };
+        let copy = copied
+            .info
+            .copy
+            .expect("the finished copy is still reported");
+        assert_eq!(copy.id, "copy-1");
+        assert!(!copy.state.is_pending());
+        assert_eq!(copy.state.progress(copied.info.length.0), "3/3");
+        assert_eq!(copy.completed, 7);
+        assert_eq!(copied.info.length.0, 3);
+        assert_eq!(copied.info.headers.content_type, "text/plain");
+        assert_eq!(copied.info.metadata.get("k").map(String::as_str), Some("v"));
+        let PathRead::File(plain) = store.read_path(read("plain"), options()).await.unwrap() else {
+            panic!("a file");
+        };
+        assert!(plain.info.copy.is_none());
+        assert!(
+            !store
+                .container(container, None)
+                .await
+                .unwrap()
+                .immutable_versioning
+        );
+        drop(store);
+
+        let db = Connection::open(root.join("metadata.sqlite3")).unwrap();
+        let version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, supported());
+        for (table, column) in [
+            ("blobs", "copy_state"),
+            ("containers", "immutable_storage_with_versioning"),
+        ] {
+            assert!(has_column(&db, table, column), "{table}.{column}");
+        }
+        let (state, flag): (String, i64) = db
+            .query_row(
+                "SELECT (SELECT copy_state FROM blobs WHERE name='a'),
+                        (SELECT immutable_storage_with_versioning FROM containers WHERE name='box')",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((state.as_str(), flag), ("", 0));
+        let directory: (i64, i64) = db
+            .query_row(
+                "SELECT COUNT(*), SUM(modified) FROM directories WHERE name='dir'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(directory, (1, 7));
+        if has_table(&db, "dfs_deleted_paths") {
+            assert!(has_column(&db, "directories", "encryption_scope"));
+            let kept: (String, i64) = db
+                .query_row(
+                    "SELECT deletion_id, length FROM dfs_deleted_paths WHERE name='gone'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(kept, ("d-1".to_owned(), 3));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_populated_database_from_the_previous_schema_keeps_its_data_and_reopens_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        write_previous_directory(dir.path());
+        upgrade_and_check(dir.path()).await;
+        upgrade_and_check(dir.path()).await;
+    }
+
+    #[tokio::test]
+    async fn a_fresh_directory_gets_the_newest_schema_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = crate::store::Store::open(
+                Some(dir.path()),
+                0,
+                crate::clock::Clock::new(),
+                Default::default(),
+            )
+            .unwrap();
+            drop(store);
+        }
+        let db = Connection::open(dir.path().join("metadata.sqlite3")).unwrap();
+        let version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, supported());
+        db.execute_batch(
+            "INSERT INTO containers (account, name, id, modified) VALUES ('acct', 'box', x'01', 5);
+             INSERT INTO blobs (account, container, name, id, modified, length, content_type, md5, metadata)
+             VALUES ('acct', 'box', 'a', x'02', 7, 0, '', '', '{}');",
+        )
+        .unwrap();
+        let (state, flag): (String, i64) = db
+            .query_row(
+                "SELECT (SELECT copy_state FROM blobs), (SELECT immutable_storage_with_versioning FROM containers)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((state.as_str(), flag), ("", 0));
     }
 }
