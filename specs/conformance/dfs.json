@@ -249,12 +249,60 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 0,
+    "cassettes": 15,
     "target_exchanges": 257,
-    "recorded_exchanges": 0,
-    "matched_exchanges": 0,
-    "matched_operation_auth": {},
+    "recorded_exchanges": 132,
+    "matched_exchanges": 117,
+    "matched_operation_auth": {
+      "Create File System": {
+        "Bearer": "D-01"
+      },
+      "Set File System Properties": {
+        "Bearer": "D-01"
+      },
+      "Get File System Properties": {
+        "Bearer": "D-01"
+      },
+      "List File Systems": {
+        "Bearer": "D-01"
+      },
+      "Delete File System": {
+        "Bearer": "D-01"
+      },
+      "Create Path": {
+        "Bearer": "D-02"
+      },
+      "Append Data": {
+        "Bearer": "D-02"
+      },
+      "Read File": {
+        "Bearer": "D-02",
+        "UserDelegationSAS": "D-09"
+      },
+      "Flush Data": {
+        "Bearer": "D-02"
+      },
+      "List Paths": {
+        "Bearer": "D-03",
+        "UserDelegationSAS": "D-09"
+      },
+      "Rename Path": {
+        "Bearer": "D-03"
+      },
+      "Set Access Control Recursive": {
+        "Bearer": "D-06"
+      },
+      "Lease Path": {
+        "Bearer": "D-07"
+      },
+      "Set Path Properties": {
+        "Bearer": "D-10"
+      },
+      "Get Path Properties": {
+        "Bearer": "D-10"
+      }
+    },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 1
+    "wire_discrepancies": 7
   }
 }

@@ -887,23 +887,47 @@
       "id": "WD-041",
       "service": "dfs",
       "operation": "Append Data (Path - Update action=append, flush=true)",
-      "category": "sdk_vs_docs",
-      "summary": "Learn lists 200 OK for an append whose data was flushed; the Python Data Lake SDK accepts only 202 for action=append.",
-      "expected_by_docs_or_sdk": "The Path - Update status table lists 200 OK with the text that the data was flushed, and 202 Accepted for data that was uploaded but not flushed.",
-      "observed_behavior": "The generated append_data raises on any status other than 202, and its own live tests call it with flush=True, so Azure appears to answer 202 for an append that flushes. Azuifer answers 202 with the new ETag (ADR-0050). Learn's 200 text may describe action=flush. Recording-plan row D-18 will record the live status and headers.",
+      "category": "live_vs_docs",
+      "summary": "Learn lists 200 OK for a flushing append and rejects close=true on append; live Azure returns 202 with ETag and Last-Modified and accepts close=true with flush=true.",
+      "expected_by_docs_or_sdk": "The Path - Update status table lists 200 OK when data was flushed and says close is valid only for action=flush; the Python Data Lake SDK accepts only 202 for action=append.",
+      "observed_behavior": "Live Azure returns 202 Accepted with ETag, Last-Modified, and x-ms-request-server-encrypted=true on action=append&flush=true, accepts close=true alongside flush=true (202), and rejects x-ms-content-type on append with 400 InvalidInput. Azuifer now matches all three.",
       "evidence": [
         {
           "kind": "docs",
           "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/update",
-          "detail": "The status table lists 200 OK when data was flushed and 202 Accepted when it was uploaded but not flushed."
+          "detail": "The status table lists 200 OK when data was flushed and limits close to action=flush."
         },
         {
           "kind": "sdk",
           "reference": "https://github.com/Azure/azure-sdk-for-python/blob/ad0ec934c880bbe3afc2d3ebf21ccf65666c1c39/sdk/storage/azure-storage-file-datalake/azure/storage/filedatalake/_generated/operations/_operations.py",
           "detail": "append_data (line 3757) raises unless response.status_code is 202 (line 3895)."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-append-flush.json#append_flush_zero",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=202, etag=matches, last_modified=matches, server_encrypted=matches."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-append-flush.json#append_flush_close_true",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=202; close=true is accepted on action=append&flush=true."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-append-flush.json#reject_content_type_on_append",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400, error_header=invalid_input when x-ms-content-type is sent with flush=true."
         }
       ],
-      "status": "awaiting_live_recording"
+      "status": "observed"
     },
     {
       "id": "WD-042",
@@ -1025,6 +1049,282 @@
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
           "detail": "status=200; one range covering the whole file."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-046",
+      "service": "dfs",
+      "operation": "Append Data",
+      "category": "live_vs_docs",
+      "summary": "Appending data to an existing HNS directory returns 404 PathNotFound rather than 409 ResourceTypeMismatch.",
+      "expected_by_docs_or_sdk": "Learn lists 409 ResourceTypeMismatch for path operations targeting the wrong resource type.",
+      "observed_behavior": "PATCH ?action=append on an existing HNS directory returns 404 PathNotFound with a correlated JSON error body. Azuifer now matches this response.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "Path - Update documents PathNotFound for missing paths and does not state that an existing directory answers 404 PathNotFound."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-append-existence.json#reject_append_directory",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=404, error_header=path_not_found on an existing directory."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-047",
+      "service": "dfs",
+      "operation": "Read File",
+      "category": "live_vs_docs",
+      "summary": "DFS Read File supports x-ms-range-get-content-crc64, enforces the 4 MiB range-checksum cap before clamping to EOF, and sends x-ms-error-code: ConditionNotMet on 304.",
+      "expected_by_docs_or_sdk": "Learn documents only x-ms-range-get-content-md5 on Path - Read and omits x-ms-range-get-content-crc64, BothCrc64AndMd5RangeHeaderPresent, pre-clamp range cap enforcement, and the 304 error header.",
+      "observed_behavior": "Live Azure returns 206 with x-ms-content-crc64 when x-ms-range-get-content-crc64: true is sent, rejects both checksum headers with 400 BothCrc64AndMd5RangeHeaderPresent, rejects bytes=0-4194304 with MD5 on a 16-byte file (400 InvalidHeaderValue), and returns 304 with x-ms-error-code: ConditionNotMet on If-Modified-Since. Azuifer matches all four.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/read",
+          "detail": "Request-header table documents x-ms-range-get-content-md5 only and does not list x-ms-range-get-content-crc64 or 304 x-ms-error-code."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-read-range-checksums.json#read_range_crc64",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=206; x-ms-content-crc64 matches the returned 4-byte slice."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-read-range-checksums.json#reject_both_checksums",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400, error_header=both_crc64_and_md5_range_header_present."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-read-range-checksums.json#reject_md5_over4_mi_b",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400, error_header=invalid_header_value on a 16-byte file."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-read-range-checksums.json#read_if_modified_since",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=304, error_header=condition_not_met, empty body."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-048",
+      "service": "dfs",
+      "operation": "Create Path (expiry headers)",
+      "category": "undocumented_live",
+      "summary": "Create Path returns 400 ExpiryNotSupportedForDirectory on directories, 400 InvalidHeaderValue for RelativeToCreation or malformed values, and 400 MissingRequiredHeader when either expiry header is omitted.",
+      "expected_by_docs_or_sdk": "Path - Create lists RelativeToNow, Absolute, and NeverExpire for files only but names no error codes for directories, RelativeToCreation, or malformed header combinations.",
+      "observed_behavior": "Azure rejects directory creation with expiry headers using 400 ExpiryNotSupportedForDirectory without creating the directory, rejects RelativeToCreation, past Absolute, non-numeric relative, NeverExpire with time, and unknown options with 400 InvalidHeaderValue, and rejects missing option/time pairs with 400 MissingRequiredHeader. Azuifer matches all of these.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/create",
+          "detail": "Documents x-ms-expiry-option and x-ms-expiry-time without specifying rejection error codes."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-create-path-expiry-errors.json#reject_directory_expiry",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400, error_header=expiry_not_supported_for_directory; subsequent HEAD returns 404 PathNotFound."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-create-path-expiry-errors.json#reject_relative_to_creation",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400, error_header=invalid_header_value."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-create-path-expiry-errors.json#reject_option_without_time",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400, error_header=missing_required_header."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-049",
+      "service": "dfs",
+      "operation": "Flush Data / Append Data",
+      "category": "undocumented_live",
+      "summary": "Flushing a DFS file without x-ms-content-type resets Content-Type to application/octet-stream.",
+      "expected_by_docs_or_sdk": "Path - Update documents x-ms-content-type as optional on action=flush without stating that omitting it overwrites a Content-Type set during Create Path.",
+      "observed_behavior": "A file created with x-ms-content-type: text/plain reads back as text/plain before flush, and resets to application/octet-stream after action=flush or action=append&flush=true omits x-ms-content-type (matching Blob Put Block List). Azuifer now matches this.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "x-ms-content-type is listed as optional on flush without documenting reset-to-default semantics."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-path-append-flush.json#read_before_flush",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200, media=text_plain before flush."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-path-append-flush.json#read_flushed",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200, media=octet_stream after flush without x-ms-content-type."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-050",
+      "service": "dfs",
+      "operation": "List File Systems / List Paths / Set Access Control Recursive",
+      "category": "live_vs_docs",
+      "summary": "List File Systems emits lowercase unquoted etag; List Paths omits top-level ETag/Last-Modified and emits expiryTime:\"0\" when unset; Set Access Control Recursive omits Content-Type.",
+      "expected_by_docs_or_sdk": "Learn shows camelCase eTag in List File Systems examples and does not state that List Paths emits \"0\" for unset expiryTime or that Set Access Control Recursive omits Content-Type.",
+      "observed_behavior": "Live Azure emits lowercase unquoted \"etag\" in both List File Systems and List Paths, omits ETag and Last-Modified headers on List Paths, emits \"expiryTime\":\"0\" for entries without expiry, uses application/json;charset=utf-8 (no space) on JSON responses, and omits Content-Type while returning x-ms-namespace-enabled: true on Set Access Control Recursive. Azuifer matches all of these.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/filesystem/list",
+          "detail": "Example JSON uses camelCase eTag rather than lowercase etag."
+        },
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/list",
+          "detail": "Path schema does not specify the unset expiryTime representation."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-filesystem-lifecycle.json#list_filesystems_first",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200, media=json_utf8, body.etag=unquoted_match."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-list-rename.json#list_non_recursive",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200, etag=missing, last_modified=missing, expiry_zero=true."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-acl-recursive.json#set_acl_recursive_first",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200, media=missing, namespace_enabled=matches."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-051",
+      "service": "dfs",
+      "operation": "Container-level WORM on HNS",
+      "category": "undocumented_live",
+      "summary": "Under an active container time-based retention policy on HNS, DFS path mutations return 409 PathImmutableDueToPolicy, Delete File System returns 409 FilesystemImmutabilityPolicyLocked, Set Path Expiry returns 409 BlobImmutableDueToPolicy, and Set Access Control succeeds with 200.",
+      "expected_by_docs_or_sdk": "Learn documents container-level WORM restrictions on HNS accounts but does not list the DFS JSON error codes or clarify Set Access Control and Set Path Expiry behavior.",
+      "observed_behavior": "All mutating DFS path operations (append with or without flush, flush, recreate, setProperties, rename file/parent/onto-held, delete file/parent recursive) return 409 PathImmutableDueToPolicy, Delete File System returns 409 FilesystemImmutabilityPolicyLocked even for an unlocked policy, PUT ?comp=expiry on Blob returns 409 BlobImmutableDueToPolicy, and Set Access Control returns 200 OK. Recorded in gap cassette D-19 because container-level WORM policies are not yet implemented locally.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies",
+          "detail": "Documents container-level WORM on HNS without naming DFS error codes or Set Access Control / Set Path Expiry outcomes."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-worm-immutability.json#worm_append_no_flush",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409, error_header=path_immutable_due_to_policy."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-worm-immutability.json#worm_delete_filesystem",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409, error_header=filesystem_immutability_policy_locked."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-worm-immutability.json#worm_set_access_control",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; Set Access Control is permitted on an immutable HNS file."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-worm-immutability.json#worm_set_path_expiry",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409, error_header=blob_immutable_due_to_policy."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-052",
+      "service": "blob",
+      "operation": "Put Blob (on HNS directory)",
+      "category": "undocumented_live",
+      "summary": "Put Blob targeting an existing HNS directory returns 409 OperationNotAllowedInCurrentState.",
+      "expected_by_docs_or_sdk": "Put Blob does not specify the error code when a Blob write collides with an existing HNS directory.",
+      "observed_behavior": "Live Azure returns 409 OperationNotAllowedInCurrentState in correlated XML (while Delete Blob on a populated HNS directory returns 409 DirectoryIsNotEmpty). Azuifer now matches both.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob",
+          "detail": "Put Blob does not document the HNS directory collision error code."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-blob-interop.json#reject_blob_put_on_directory",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409, error_header=operation_not_allowed_in_current_state."
+        },
+        {
+          "kind": "live",
+          "reference": "31b14ae2af28280852040fe42ae1397d3657212d:tests/contracts/cassettes/dfs-blob-interop.json#reject_blob_delete_directory",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409, error_header=directory_is_not_empty."
         }
       ],
       "status": "observed"
