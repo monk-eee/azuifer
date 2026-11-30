@@ -384,7 +384,7 @@ fn bad_or_incomplete_headers_fail_and_create_nothing(location: Option<&Path>) {
         Case {
             label: "a mode without a date",
             headers: vec![("x-ms-immutability-policy-mode", "Locked")],
-            code: "MissingRequiredHeader",
+            code: "ImmutableStorageWithVersioningHeaderConflict",
         },
         Case {
             label: "an unknown mode",
@@ -461,7 +461,8 @@ fn operations_that_define_no_such_headers_still_refuse_them() {
     let id = STANDARD.encode("block-0001");
     let hold = ("x-ms-legal-hold", "true");
 
-    let refused = server.send(
+    // Live Azure B-50 proved Put Blob From URL applies creation-time x-ms-legal-hold (201 + held).
+    let from_url = server.send(
         Method::PUT,
         &blob("from-url"),
         &[
@@ -471,8 +472,14 @@ fn operations_that_define_no_such_headers_still_refuse_them() {
         ],
         b"",
     );
-    assert_eq!(status_of(refused), 501, "Put Blob From URL");
-    assert_eq!(status_of(server.get(&blob("from-url"))), 404);
+    assert_eq!(
+        status_of(from_url),
+        201,
+        "Put Blob From URL applies legal hold"
+    );
+    let head_resp = head(&server, &blob("from-url"));
+    assert_eq!(header(&head_resp, "x-ms-legal-hold"), "true");
+    clear_hold(&server, "from-url");
 
     let block = server.send(
         Method::PUT,

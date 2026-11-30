@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "secondary_get_blob",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true
+      }
+    },
+    {
+      "step": "secondary_put_blob_refused",
+      "status": 403,
+      "request_id": true,
+      "error_code": "InsufficientAccountPermissions"
+    },
+    {
+      "step": "primary_service_stats_refused",
+      "status": 400,
+      "request_id": true,
+      "error_code": "InvalidQueryParameterValue",
+      "checks": {
+        "param_comp": true,
+        "value_stats": true
+      }
+    }
+  ]
+}

@@ -1234,8 +1234,8 @@ fn service_statistics_exist_only_on_the_secondary_endpoint() {
             &[],
             b"",
         ),
-        403,
-        "InsufficientAccountPermissions",
+        400,
+        "InvalidQueryParameterValue",
     );
     let host = format!("testaccount-secondary.blob.localhost:{port}");
 

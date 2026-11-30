@@ -1458,8 +1458,8 @@ fn service_properties_stats_and_cors() {
     // Get Queue Service Stats is only available on the -secondary endpoint.
     error(
         server.call(Method::GET, "?restype=service&comp=stats", &[], ""),
-        403,
-        "InsufficientAccountPermissions",
+        400,
+        "InvalidQueryParameterValue",
     );
     let secondary_stats = server
         .send_at(
@@ -1740,8 +1740,8 @@ fn secondary_endpoint_is_read_only_for_host_and_path_style_and_stats_require_sec
     // Primary refuses Get Queue Service Stats.
     error(
         server.call(Method::GET, "?restype=service&comp=stats", &[], ""),
-        403,
-        "InsufficientAccountPermissions",
+        400,
+        "InvalidQueryParameterValue",
     );
 
     let host_call = |method: Method, path: &str, body: &str, scheme: Scheme| {
@@ -1923,9 +1923,9 @@ fn update_message_caps_visibility_timeout_at_finite_expiry() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        next_visible, expires,
-        "Update Message must cap x-ms-time-next-visible at ExpirationTime"
+    assert!(
+        next_visible > expires,
+        "Update Message sets x-ms-time-next-visible = now + visibilitytimeout without capping at ExpirationTime (live Azure Q-11)"
     );
     let rotated = updated.headers()["x-ms-popreceipt"]
         .to_str()
@@ -1960,14 +1960,14 @@ fn update_message_caps_visibility_timeout_at_finite_expiry() {
         now,
     );
     assert_eq!(updated_again.status(), 204);
-    assert_eq!(
+    assert!(
         httpdate::parse_http_date(
             updated_again.headers()["x-ms-time-next-visible"]
                 .to_str()
                 .unwrap()
         )
-        .unwrap(),
-        expires
+        .unwrap()
+            > expires
     );
     let rotated2 = updated_again.headers()["x-ms-popreceipt"]
         .to_str()

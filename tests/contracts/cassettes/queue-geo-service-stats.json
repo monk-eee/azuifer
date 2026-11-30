@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "queue_secondary_stats",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_last_sync_time": true,
+        "status_live": true
+      }
+    }
+  ]
+}

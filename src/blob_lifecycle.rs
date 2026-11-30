@@ -53,6 +53,12 @@ pub(crate) enum LifecycleError {
     ImmutableDueToPolicy,
     ImmutableDueToLegalHold,
     InsufficientAccountPermissions,
+    StatsOnPrimary,
+    ImmutabilityHeaderConflict,
+    BlobOperationNotSupported,
+    PermanentDeleteIsOff,
+    PermanentDeleteNotSupportedOnRootBlob,
+    BlobSnapshotNotSoftDeleted,
     IncrementalCopyBlobMismatch,
     IncrementalCopyOfEarlierSnapshot,
     IncrementalCopySourceMustBeSnapshot,
@@ -85,7 +91,37 @@ impl LifecycleError {
             Self::InsufficientAccountPermissions => (
                 S::FORBIDDEN,
                 "InsufficientAccountPermissions",
-                "The account being accessed does not have sufficient permissions to execute this operation.",
+                "Write operations are not allowed.",
+            ),
+            Self::StatsOnPrimary => (
+                S::BAD_REQUEST,
+                "InvalidQueryParameterValue",
+                "Value for one of the query parameters specified in the request URI is invalid.",
+            ),
+            Self::ImmutabilityHeaderConflict => (
+                S::BAD_REQUEST,
+                "ImmutableStorageWithVersioningHeaderConflict",
+                "The immutable storage with versioning headers in the request conflict with each other.",
+            ),
+            Self::BlobOperationNotSupported => (
+                S::CONFLICT,
+                "BlobOperationNotSupported",
+                "Blob operation is not supported.",
+            ),
+            Self::PermanentDeleteIsOff => (
+                S::CONFLICT,
+                "PermanentDeleteIsOff",
+                "Permanent delete is off on the storage account.",
+            ),
+            Self::PermanentDeleteNotSupportedOnRootBlob => (
+                S::CONFLICT,
+                "PermanentDeleteNotSupportedOnRootBlob",
+                "Permanent delete is not support on root blob.",
+            ),
+            Self::BlobSnapshotNotSoftDeleted => (
+                S::CONFLICT,
+                "BlobSnapshotNotSoftDeleted",
+                "This operation is not permitted because one or more snapshots are not soft deleted.",
             ),
             Self::IncrementalCopyBlobMismatch => (
                 S::CONFLICT,

@@ -5,6 +5,7 @@ mod catalog;
 mod delegation;
 mod dfs_live;
 mod flat_blob;
+mod history_live;
 mod live;
 mod mutations;
 mod query;

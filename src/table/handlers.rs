@@ -218,7 +218,7 @@ pub(super) async fn execute(ctx: &Context<'_>, request: Request) -> Result<Respo
         }
         Operation::GetServiceStats => {
             if !ctx.secondary {
-                return Err(TableError::new(Kind::InsufficientAccountPermissions));
+                return Err(TableError::new(Kind::InvalidQueryParameterValue));
             }
             Ok(service::stats_response(ctx.now))
         }

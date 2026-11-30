@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "put_blob_with_worm",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "head_created_blob",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "legal_hold_true": true,
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "put_blob_until_only",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "put_blob_mode_only_refused",
+      "status": 400,
+      "request_id": true,
+      "error_code": "ImmutableStorageWithVersioningHeaderConflict"
+    },
+    {
+      "step": "put_blob_past_until_refused",
+      "status": 400,
+      "request_id": true,
+      "error_code": "InvalidHeaderValue",
+      "checks": {
+        "absent_after_failure": true
+      }
+    },
+    {
+      "step": "put_block_list_with_worm",
+      "status": 201,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "copy_blob_with_worm",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "head_copy_dest_protected",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "legal_hold_true": true,
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "head_copy_source_unprotected",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "no_hold": true,
+        "no_policy": true
+      }
+    },
+    {
+      "step": "put_blob_from_url_with_legal_hold",
+      "status": 201,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "hold_applied": true
+      }
+    },
+    {
+      "step": "append_block_with_legal_hold",
+      "status": 201,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "hold_applied": false
+      }
+    },
+    {
+      "step": "put_page_with_legal_hold",
+      "status": 201,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "hold_applied": false
+      }
+    },
+    {
+      "step": "delete_c1_blocked_by_hold",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobImmutableDueToLegalHold"
+    },
+    {
+      "step": "clear_c1_hold",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "delete_c1_policy",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "delete_c1_succeeds",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    }
+  ]
+}

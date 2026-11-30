@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "list_plain_omits_deleted_with_versions",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_blob": false
+      }
+    },
+    {
+      "step": "list_include_deletedwithversions",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_properties": true,
+        "has_versions_only": true,
+        "name_matches": true
+      }
+    },
+    {
+      "step": "list_deletedwithversions_with_delimiter",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_prefix_dir": true,
+        "no_flat_blob": true
+      }
+    },
+    {
+      "step": "list_versions_and_deletedwithversions",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "blob_count": 3,
+        "has_v1": true,
+        "has_v2": true,
+        "has_versions_only": true
+      }
+    },
+    {
+      "step": "list_after_all_versions_deleted",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_blob": true
+      }
+    },
+    {
+      "step": "list_non_versioned_soft_deleted",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_blob": false,
+        "has_versions_only": false
+      }
+    }
+  ]
+}

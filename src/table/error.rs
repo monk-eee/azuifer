@@ -13,7 +13,6 @@ pub(super) enum Kind {
     InvalidBearer,
     AuthorizationFailure,
     AuthorizationSourceIPMismatch,
-    InsufficientAccountPermissions,
     InvalidHeaderValue,
     InvalidQueryParameterValue,
     InvalidInput,
@@ -51,7 +50,6 @@ impl Kind {
             Self::AuthenticationFailed
             | Self::AuthorizationFailure
             | Self::AuthorizationSourceIPMismatch
-            | Self::InsufficientAccountPermissions
             | Self::CorsPreflightFailure => S::FORBIDDEN,
             Self::InvalidBearer => S::UNAUTHORIZED,
             Self::TableNotFound | Self::ResourceNotFound => S::NOT_FOUND,
@@ -74,7 +72,6 @@ impl Kind {
             Self::InvalidBearer => "InvalidAuthenticationInfo",
             Self::AuthorizationFailure => "AuthorizationFailure",
             Self::AuthorizationSourceIPMismatch => "AuthorizationSourceIPMismatch",
-            Self::InsufficientAccountPermissions => "InsufficientAccountPermissions",
             Self::InvalidHeaderValue => "InvalidHeaderValue",
             Self::InvalidQueryParameterValue => "InvalidQueryParameterValue",
             Self::InvalidInput => "InvalidInput",
@@ -121,9 +118,6 @@ impl Kind {
             }
             Self::AuthorizationSourceIPMismatch => {
                 "This request is not authorized to perform this operation using this source IP address."
-            }
-            Self::InsufficientAccountPermissions => {
-                "The account being accessed does not have sufficient permissions to execute this operation."
             }
             Self::InvalidHeaderValue => {
                 "The value for one of the HTTP headers is not in the correct format."

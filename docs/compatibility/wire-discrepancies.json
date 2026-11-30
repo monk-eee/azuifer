@@ -1328,6 +1328,271 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-053",
+      "service": "blob",
+      "operation": "Get Blob Service Stats",
+      "category": "live_vs_docs",
+      "summary": "Primary-endpoint Get Blob Service Stats returns 400 InvalidQueryParameterValue for comp=stats, and secondary writes return 403 InsufficientAccountPermissions.",
+      "expected_by_docs_or_sdk": "Learn notes Get Blob Service Stats is valid only on the secondary location without specifying the primary error code.",
+      "observed_behavior": "On live RA-GRS Azure at 2023-11-03, primary GET /?restype=service&comp=stats returned 400 InvalidQueryParameterValue naming comp=stats, and secondary PUT returned 403 InsufficientAccountPermissions. Azuifer matches both.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-blob-service-stats",
+          "detail": "Get Blob Service Stats is supported only on the secondary read-access geo-redundant endpoint."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-geo-secondary-ops.json#primary_service_stats_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidQueryParameterValue for comp=stats on the primary Blob endpoint."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-geo-secondary-ops.json#secondary_put_blob_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403; InsufficientAccountPermissions for Put Blob on the secondary endpoint."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-054",
+      "service": "queue",
+      "operation": "Get Queue Service Stats",
+      "category": "live_vs_docs",
+      "summary": "Primary-endpoint Get Queue Service Stats returns 400 InvalidQueryParameterValue, and secondary Get Messages and Put Message return 403 InsufficientAccountPermissions.",
+      "expected_by_docs_or_sdk": "Learn states Get Queue Service Stats is only valid on the secondary endpoint and secondary endpoints are read-only, without stating the primary comp=stats error code.",
+      "observed_behavior": "On live RA-GRS Azure at 2023-11-03, primary GET /?restype=service&comp=stats returned 400 InvalidQueryParameterValue, while secondary Get Messages (visibility-mutating) and Put Message returned 403 InsufficientAccountPermissions. Azuifer matches all three.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-queue-service-stats",
+          "detail": "Get Queue Service Stats applies only to the secondary geo-replicated Queue endpoint."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/queue-geo-secondary-ops.json#primary_queue_stats_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidQueryParameterValue for comp=stats on the primary Queue endpoint."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/queue-geo-secondary-ops.json#secondary_get_messages_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403; InsufficientAccountPermissions for Get Messages on the secondary Queue endpoint."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-055",
+      "service": "table",
+      "operation": "Get Table Service Stats",
+      "category": "live_vs_docs",
+      "summary": "Primary-endpoint Get Table Service Stats returns 400 InvalidQueryParameterValue for comp=stats.",
+      "expected_by_docs_or_sdk": "Learn states Get Table Service Stats is only supported on the secondary endpoint without specifying the primary-endpoint error code.",
+      "observed_behavior": "On live RA-GRS Azure at 2023-11-03, primary GET /?restype=service&comp=stats returned 400 InvalidQueryParameterValue. Azuifer now returns 400 InvalidQueryParameterValue on the primary Table endpoint.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-table-service-stats",
+          "detail": "Get Table Service Stats is only supported on the secondary read-access geo-redundant endpoint."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/table-geo-secondary-ops.json#primary_table_stats_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidQueryParameterValue for comp=stats on the primary Table endpoint."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-056",
+      "service": "queue",
+      "operation": "Update Message",
+      "category": "live_vs_docs",
+      "summary": "Update Message with a visibilitytimeout past a finite ExpirationTime returns 204 and sets x-ms-time-next-visible to now + visibilitytimeout without clamping to ExpirationTime.",
+      "expected_by_docs_or_sdk": "Learn states visibilitytimeout is relative to the request time and caps at 7 days, without clarifying whether x-ms-time-next-visible is clamped to a shorter message ExpirationTime.",
+      "observed_behavior": "On live Azure at 2023-11-03, updating a message with messagettl=10 and visibilitytimeout=30 returned 204 with x-ms-time-next-visible roughly 30 seconds ahead (past ExpirationTime). Azuifer no longer clamps TimeNextVisible to ExpirationTime.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/update-message",
+          "detail": "Update Message updates visibilitytimeout relative to the current time."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/queue-geo-secondary-ops.json#update_message_past_finite_expiry",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=204; x-ms-time-next-visible exceeds original ExpirationTime by the requested visibilitytimeout."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-057",
+      "service": "blob",
+      "operation": "Delete Blob (deletetype=permanent)",
+      "category": "undocumented_live",
+      "summary": "DELETE ?deletetype=permanent returns three undocumented 409 error codes: PermanentDeleteIsOff, PermanentDeleteNotSupportedOnRootBlob, and BlobSnapshotNotSoftDeleted (including on repeat version purge).",
+      "expected_by_docs_or_sdk": "Learn documents deletetype=permanent on soft-deleted snapshots and versions when AllowPermanentDelete is enabled, without enumerating the exact 409 error codes for disabled, root-blob, live-target, or already-purged calls.",
+      "observed_behavior": "Live Azure returned 409 PermanentDeleteIsOff when disabled, 409 PermanentDeleteNotSupportedOnRootBlob with no snapshot/version selector, and 409 BlobSnapshotNotSoftDeleted both for a live snapshot and for repeating permanent delete on an already-purged version. Azuifer matches all four cases.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/delete-blob",
+          "detail": "Documents deletetype=permanent for soft-deleted snapshots and versions."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-permanent-delete.json#perm_delete_while_disabled",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; PermanentDeleteIsOff when AllowPermanentDelete is false."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-permanent-delete.json#perm_delete_without_selector",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; PermanentDeleteNotSupportedOnRootBlob when targeting the root blob."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-permanent-delete.json#perm_delete_repeat_version",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "user-delegation-sas",
+          "detail": "status=409; BlobSnapshotNotSoftDeleted on repeat permanent delete of an already-purged version."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-058",
+      "service": "blob",
+      "operation": "User Delegation SAS (srh / srq)",
+      "category": "live_vs_docs",
+      "summary": "User Delegation SAS srq (sv >= 2026-04-06) canonicalizes signed query parameters with a colon separator (key:value) on live Azure, whereas Learn prose writes key=value.",
+      "expected_by_docs_or_sdk": "Microsoft Learn's User Delegation SAS string-to-sign example writes srq lines as key=value, whereas the official Azure SDKs (Python, .NET, Java, JS) format srq lines as key:value.",
+      "observed_behavior": "On live Azure at 2026-04-06, signing srh and srq with key:value succeeded with 200 OK, whereas signing srq with key=value failed with 403 AuthenticationFailed and a tampered signed header also failed with 403 AuthenticationFailed. Azuifer matches live Azure and the SDKs.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-user-delegation-sas",
+          "detail": "String-to-sign prose shows key=value for srq entries in 2026-04-06+."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-sas-scopes-and-delegation.json#srh_srq_colon_succeeds",
+          "source": "azure",
+          "api_version": "2026-04-06",
+          "auth_mode": "user-delegation-sas",
+          "detail": "status=200 with colon-formatted srh/srq; tampered header and equals-formatted srq return 403 AuthenticationFailed."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-059",
+      "service": "blob",
+      "operation": "Put Blob / Put Blob From URL / Append Block / Put Page (creation-time WORM headers)",
+      "category": "live_vs_docs",
+      "summary": "Put Blob with mode without until-date returns 400 ImmutableStorageWithVersioningHeaderConflict; Put Blob From URL applies x-ms-legal-hold; Append Block and Put Page return 201 and silently ignore x-ms-legal-hold.",
+      "expected_by_docs_or_sdk": "Learn documents immutability policy and legal hold headers on Put Blob, Put Block List, Copy Blob, and Put Blob From URL, and does not document them on Append Block or Put Page.",
+      "observed_behavior": "Live Azure at 2023-11-03 returned 400 ImmutableStorageWithVersioningHeaderConflict for mode without until-date on Put Blob and applied x-ms-legal-hold on Put Blob From URL (both matched by Azuifer). On Append Block and Put Page, Azure returned 201 and ignored x-ms-legal-hold: true, whereas Azuifer returns 501 NotImplemented (recorded as an open gap on B-50).",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-blob",
+          "detail": "Documents x-ms-immutability-policy-until-date, x-ms-immutability-policy-mode, and x-ms-legal-hold on creation operations."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-creation-immutability.json#put_blob_mode_only_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; ImmutableStorageWithVersioningHeaderConflict when mode is set without until-date."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-creation-immutability.json#append_block_with_legal_hold",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=201; Azure ignores x-ms-legal-hold: true on Append Block (and Put Page) without applying a legal hold."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-060",
+      "service": "blob",
+      "operation": "Set Blob Tier",
+      "category": "undocumented_live",
+      "summary": "Rehydrating an archived blob snapshot with Set Blob Tier returns 409 BlobOperationNotSupported.",
+      "expected_by_docs_or_sdk": "Learn documents Set Blob Tier on snapshots and versions and rehydration priority, without specifying that changing an archived snapshot out of Archive returns 409 BlobOperationNotSupported.",
+      "observed_behavior": "On live Azure at 2023-11-03, archiving a snapshot succeeded with 200 OK, and attempting to rehydrate that archived snapshot to Hot returned 409 BlobOperationNotSupported. Azuifer matches this refusal.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/set-blob-tier",
+          "detail": "Documents Set Blob Tier with snapshot and versionid query parameters."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-history-tiers.json#rehydrate_archived_snapshot_refused",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; BlobOperationNotSupported when rehydrating an archived snapshot to Hot."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-061",
+      "service": "blob",
+      "operation": "List Blobs (include=deletedwithversions)",
+      "category": "undocumented_live",
+      "summary": "After permanently deleting every retained version of a deleted root blob, Azure still returns a <HasVersionsOnly>true</HasVersionsOnly> entry asynchronously in include=deletedwithversions.",
+      "expected_by_docs_or_sdk": "Learn states include=deletedwithversions returns root blobs that have been deleted and have one or more remaining versions.",
+      "observed_behavior": "On live Azure at 2023-11-03, immediately after deleting the last retained version with 202 Accepted, List Blobs with include=deletedwithversions still listed the root blob with <HasVersionsOnly>true</HasVersionsOnly>. Azuifer removes the tombstone synchronously, so B-55 step 5 is tracked as an open gap.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-blobs",
+          "detail": "include=deletedwithversions returns root blobs that were deleted and have versions remaining."
+        },
+        {
+          "kind": "live",
+          "reference": "66a01eed007224a3db08ad17174fbb98e88086df:tests/contracts/cassettes/blob-list-deletedwithversions.json#list_after_all_versions_deleted",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; root blob still listed with HasVersionsOnly=true immediately after deleting the last version."
+        }
+      ],
+      "status": "open_gap"
     }
   ],
   "observations": [

@@ -219,6 +219,9 @@ impl Store {
         self.run(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             let account = dest.account.as_str();
+            if live(&tx, &dest)? {
+                return Err(Error::ContainerExists);
+            }
             let hidden: Option<String> = tx
                 .query_row(
                     "SELECT hidden FROM deleted_containers
@@ -229,9 +232,6 @@ impl Store {
                 .optional()
                 .map_err(db_error)?;
             let hidden = hidden.ok_or(Error::ContainerMissing)?;
-            if live(&tx, &dest)? {
-                return Err(Error::ContainerExists);
-            }
             rename(&tx, account, &hidden, dest.name.as_str())?;
             tx.execute(
                 "DELETE FROM deleted_containers WHERE account=?1 AND hidden=?2",

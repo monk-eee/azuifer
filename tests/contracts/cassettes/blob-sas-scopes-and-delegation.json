@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "sr_bs_read_worm_copy_and_base_refusal",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "base_blob_403": true,
+        "copy_source_202": true,
+        "snap_bytes_match": true,
+        "worm_set_200": true
+      }
+    },
+    {
+      "step": "sr_bv_read_tags_and_delete_x_vs_d",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "delete_sp_d_403": true,
+        "delete_sp_x_202": true,
+        "get_tags_ok": true,
+        "set_tags_204": true,
+        "version_bytes_match": true
+      }
+    },
+    {
+      "step": "get_udk_with_delegated_user_tid",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "echoes_signed_delegated_user_tid": true
+      }
+    },
+    {
+      "step": "user_bound_sduoid_with_matching_bearer",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true,
+        "without_bearer_403": true
+      }
+    },
+    {
+      "step": "srh_srq_colon_succeeds",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match": true
+      }
+    },
+    {
+      "step": "srh_tampered_header_refused",
+      "status": 403,
+      "request_id": true,
+      "error_code": "AuthenticationFailed"
+    },
+    {
+      "step": "sr_bs_disallowed_put_blob",
+      "status": 400,
+      "request_id": true,
+      "error_code": "InvalidQueryParameterValue"
+    },
+    {
+      "step": "sr_bs_head_on_2023_11_03",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "content_length_6": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "put_v1",
+      "status": 201,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_version_id": true
+      }
+    },
+    {
+      "step": "overwrite_v2",
+      "status": 201,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "new_version_id": true
+      }
+    },
+    {
+      "step": "list_versions",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_current_marker": true,
+        "has_v1": true,
+        "has_v2": true
+      }
+    },
+    {
+      "step": "read_v1",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match_v1": true
+      }
+    },
+    {
+      "step": "delete_base",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "read_retained_v1",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match_v1": true
+      }
+    },
+    {
+      "step": "restore_by_copy",
+      "status": 202,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "copy_success": true
+      }
+    },
+    {
+      "step": "read_restored_base",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "bytes_match_v1": true
+      }
+    }
+  ]
+}

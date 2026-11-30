@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "set_immutability_policy_unlocked",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "reject_delete_while_policy_active",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobImmutableDueToPolicy"
+    },
+    {
+      "step": "delete_immutability_policy",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "set_legal_hold_on",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "legal_hold_true": true
+      }
+    },
+    {
+      "step": "reject_delete_while_held",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobImmutableDueToLegalHold"
+    },
+    {
+      "step": "unset_legal_hold",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "legal_hold_false": true
+      }
+    },
+    {
+      "step": "delete_disposable_blob",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    }
+  ]
+}

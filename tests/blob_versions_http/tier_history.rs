@@ -133,12 +133,12 @@ fn set_blob_tier_on_snapshots_and_versions_persists_and_surfaces_in_head_get_and
     );
 
     // 5. Archiving a snapshot or non-current version succeeds (200), blocks GET (409 BlobArchived),
-    //    allows HEAD, and refuses in-place rehydration to an online tier (409 BlobArchived).
+    //    allows HEAD, and refuses in-place rehydration to an online tier (409 BlobOperationNotSupported, live Azure B-53).
     assert_eq!(set_tier(&server, &snap_path, "Archive", &[]).status(), 200);
     assert_eq!(set_tier(&server, &snap_path, "Archive", &[]).status(), 200);
     let rehydrate_snap = set_tier(&server, &snap_path, "Hot", &[]);
     assert_eq!(rehydrate_snap.status(), 409);
-    assert_eq!(error_code(rehydrate_snap), "BlobArchived");
+    assert_eq!(error_code(rehydrate_snap), "BlobOperationNotSupported");
     let get_archived_snap = server.send(
         Method::GET,
         &format!("{}?snapshot={}", blob("hist.txt"), encode(&snap)),
@@ -159,7 +159,7 @@ fn set_blob_tier_on_snapshots_and_versions_persists_and_surfaces_in_head_get_and
     assert_eq!(set_tier(&server, &v1_tier, "Archive", &[]).status(), 200);
     let rehydrate_v1 = set_tier(&server, &v1_tier, "Cool", &[]);
     assert_eq!(rehydrate_v1.status(), 409);
-    assert_eq!(error_code(rehydrate_v1), "BlobArchived");
+    assert_eq!(error_code(rehydrate_v1), "BlobOperationNotSupported");
 
     // 6. Restart persistence: archived snapshot, archived v1, and Cool v2 all survive restart.
     drop(server);

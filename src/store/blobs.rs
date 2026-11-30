@@ -458,7 +458,9 @@ impl Store {
             guard.conditions.check_tags(Some(&old.info.tags))?;
             let was_archived = matches!(old.info.tier, Some((AccessTier::Archive, _)));
             if history.is_some() && was_archived && tier != AccessTier::Archive {
-                return Err(Error::BlobArchived);
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::BlobOperationNotSupported,
+                ));
             }
             let [account, container, name] = blob_params(&key);
             let changed = sqlite_int(super::seconds(now)?)?;

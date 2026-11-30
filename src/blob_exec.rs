@@ -125,7 +125,7 @@ pub(crate) async fn execute(
             // Azure serves replication statistics only from the read-only secondary endpoint.
             if !ctx.secondary {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::InsufficientAccountPermissions,
+                    crate::blob_lifecycle::LifecycleError::StatsOnPrimary,
                 ));
             }
             let mut xml = Xml::root("StorageServiceStats", &[]);

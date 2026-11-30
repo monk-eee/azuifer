@@ -208,10 +208,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 10,
+    "cassettes": 13,
     "target_exchanges": 126,
-    "recorded_exchanges": 48,
-    "matched_exchanges": 48,
+    "recorded_exchanges": 53,
+    "matched_exchanges": 53,
     "matched_operation_auth": {
       "Create Table": {
         "Bearer": "T-01"
@@ -246,6 +246,9 @@
       "Entity Group Transactions": {
         "Bearer": "T-05"
       },
+      "Get Table Service Stats": {
+        "Bearer": "T-09"
+      },
       "Get Table Service Properties": {
         "Bearer": "T-14"
       },
@@ -259,6 +262,6 @@
     "matched_unsupported_boundaries": {
       "Atom payloads": "T-10"
     },
-    "wire_discrepancies": 10
+    "wire_discrepancies": 11
   }
 }

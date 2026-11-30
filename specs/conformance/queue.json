@@ -195,10 +195,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 7,
+    "cassettes": 9,
     "target_exchanges": 106,
-    "recorded_exchanges": 35,
-    "matched_exchanges": 35,
+    "recorded_exchanges": 41,
+    "matched_exchanges": 41,
     "matched_operation_auth": {
       "Create Queue": {
         "Bearer": "Q-01"
@@ -233,6 +233,9 @@
       "Clear Messages": {
         "Bearer": "Q-04"
       },
+      "Get Queue Service Stats": {
+        "Bearer": "Q-07"
+      },
       "Get Queue Service Properties": {
         "Bearer": "Q-10"
       },
@@ -244,6 +247,6 @@
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 4
+    "wire_discrepancies": 6
   }
 }

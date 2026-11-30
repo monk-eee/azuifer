@@ -315,7 +315,7 @@ def tags_and_stats(ctx):
         expiry=datetime.now(timezone.utc) + timedelta(hours=1),
     )
     primary = requests.get(f"{ctx.account_url}/?restype=service&comp=stats&{sas}")
-    require(primary.status_code == 403 and "InsufficientAccountPermissions" in primary.text, f"primary {primary.status_code}")
+    require(primary.status_code == 400 and "InvalidQueryParameterValue" in primary.text, f"primary {primary.status_code}")
     port = ctx.blob_url.rsplit(":", 1)[1]
     secondary = requests.get(f"http://{ctx.account}-secondary.blob.localhost:{port}/?restype=service&comp=stats&{sas}")
     require(secondary.status_code == 200 and "<Status>live</Status>" in secondary.text, f"secondary {secondary.status_code} {secondary.text}")

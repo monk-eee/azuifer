@@ -530,25 +530,38 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             let mut released = purge_expired(&tx, mode, now)?;
             if !allows_permanent_delete(&tx, &key.container.account)? {
-                return Err(Error::PermanentDeleteNotAllowed);
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::PermanentDeleteIsOff,
+                ));
             }
             let (kind, state) = match selector {
-                None => return Err(Error::PermanentDeleteNotAllowed),
+                None => {
+                    return Err(Error::Ext(
+                        crate::blob_lifecycle::LifecycleError::PermanentDeleteNotSupportedOnRootBlob,
+                    ));
+                }
                 Some(Selector::Snapshot(time)) => (Kind::Snapshot, time),
                 Some(Selector::Version(version)) => {
                     if blob(&tx, &key, now)?
                         .is_some_and(|row| row.info.entity.version == Some(version))
                     {
-                        return Err(Error::PermanentDeleteNotAllowed);
+                        return Err(Error::Ext(
+                            crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                        ));
                     }
                     (Kind::Version, version)
                 }
             };
+            container(&tx, &key.container)?;
             let Some(kept) = find(&tx, &key, kind, state, now)? else {
-                return Err(missing(&tx, &key));
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                ));
             };
             if kept.tombstone.is_none() {
-                return Err(Error::PermanentDeleteNotAllowed);
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                ));
             }
             kept.row.info.lifecycle.protection.check_delete(now)?;
             guard.conditions.check(Some(kept.row.info.entity), false)?;

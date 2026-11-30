@@ -210,7 +210,11 @@ async fn execute(app: &App, request: protocol::Request, body: Body) -> Result<Re
         }
         Operation::GetServiceStats => {
             if !secondary {
-                return Err(QueueError::InsufficientAccountPermissions);
+                return Err(QueueError::InvalidQuery(
+                    "comp",
+                    "stats".into(),
+                    "Value for one of the query parameters specified in the request URI is invalid.",
+                ));
             }
             xml::stats(app.clock.now_millis())
         }

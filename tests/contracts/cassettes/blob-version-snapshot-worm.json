@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "api_version": "2023-11-03",
+  "responses": [
+    {
+      "step": "set_policy_on_v1",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "set_hold_on_v1",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "legal_hold_true": true
+      }
+    },
+    {
+      "step": "overwrite_to_retire_v1",
+      "status": 201,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "new_version": true
+      }
+    },
+    {
+      "step": "head_current_unprotected",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "no_hold": true,
+        "no_policy": true
+      }
+    },
+    {
+      "step": "head_retired_v1_protected",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "legal_hold_true": true,
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "list_versions_with_worm",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "has_legal_hold_true": true,
+        "has_policy_mode": true
+      }
+    },
+    {
+      "step": "delete_v1_blocked_by_hold",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobImmutableDueToLegalHold"
+    },
+    {
+      "step": "clear_hold_on_v1",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "delete_v1_blocked_by_policy",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobImmutableDueToPolicy"
+    },
+    {
+      "step": "delete_policy_on_v1",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "delete_unprotected_v1",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "set_policy_on_snapshot",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "head_snapshot_policy",
+      "status": 200,
+      "request_id": true,
+      "error_code": null,
+      "checks": {
+        "mode_unlocked": true
+      }
+    },
+    {
+      "step": "delete_with_snapshots_blocked",
+      "status": 409,
+      "request_id": true,
+      "error_code": "BlobImmutableDueToPolicy"
+    },
+    {
+      "step": "delete_snapshot_policy",
+      "status": 200,
+      "request_id": true,
+      "error_code": null
+    },
+    {
+      "step": "delete_with_snapshots_succeeds",
+      "status": 202,
+      "request_id": true,
+      "error_code": null
+    }
+  ]
+}
