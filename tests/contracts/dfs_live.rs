@@ -2,6 +2,7 @@ use super::{
     ACCOUNT, VERSION,
     cassette::{ErrorCode, Header, Source, error_message, flat_xml, header, header_text, media},
     finish_cleanup, read_bounded, request, require_status, sas_query, send, with_local_hns,
+    with_local_hns_admin,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -369,7 +370,53 @@ pub(super) fn observe_worm(
     ))
 }
 
+pub(super) fn local_worm() -> Result<Cassette> {
+    with_local_hns_admin(|client, blob, dfs, admin, bearer| {
+        let exchanges = expiry_and_worm::worm_immutability(
+            client,
+            blob,
+            dfs,
+            bearer,
+            |container| {
+                let url = admin.join(&format!(
+                    "_admin/containers/{ACCOUNT}/{container}/immutability-policy"
+                ))?;
+                let response = send(
+                    client
+                        .put(url)
+                        .header("content-type", "application/json")
+                        .body(r#"{"retention_days":1,"locked":false}"#),
+                    "D-19 create local container immutability policy",
+                )?;
+                require_status(&response, 200, "create local container immutability policy")?;
+                let etag = header_text(response.headers(), "etag")
+                    .context("missing ETag from local container immutability policy")?
+                    .to_owned();
+                Ok(etag)
+            },
+            |container, etag| {
+                let url = admin.join(&format!(
+                    "_admin/containers/{ACCOUNT}/{container}/immutability-policy"
+                ))?;
+                let response = send(
+                    client.delete(url).header("if-match", etag),
+                    "D-19 delete local container immutability policy",
+                )?;
+                require_status(&response, 200, "delete local container immutability policy")
+            },
+        )?;
+        Ok(Cassette::new(
+            Source::Synthetic,
+            Case::WormImmutability,
+            exchanges,
+        ))
+    })
+}
+
 pub(super) fn local(case: Case) -> Result<Cassette> {
+    if case == Case::WormImmutability {
+        return local_worm();
+    }
     with_local_hns(|client, blob, dfs, bearer| {
         observe(client, ACCOUNT, blob, dfs, bearer, Source::Synthetic, case)
     })
@@ -474,11 +521,6 @@ fn replay_hns_blob_set_expiry() -> Result<()> {
 }
 
 #[test]
-fn verify_recorded_dfs_worm_gap_cassette() -> Result<()> {
-    let cassette = reviewed(Case::WormImmutability)?;
-    ensure!(
-        cassette.exchanges.len() == 15,
-        "D-19 must contain 15 recorded exchanges"
-    );
-    Ok(())
+fn replay_dfs_worm_immutability() -> Result<()> {
+    replay(Case::WormImmutability)
 }

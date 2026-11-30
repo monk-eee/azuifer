@@ -139,32 +139,46 @@ fn check_live_hns_blob_set_expiry() -> Result<()> {
 }
 
 #[test]
-#[ignore = "live Azure HNS access: captures container-level WORM behavior (gap cassette D-19)"]
+#[ignore = "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account"]
 fn check_live_dfs_worm_immutability() -> Result<()> {
-    let capture = match std::env::var_os(CAPTURE) {
-        Some(flag) if flag == "1" => true,
+    match std::env::var_os(CAPTURE) {
+        Some(flag) if flag == "1" => {
+            let azure = with_azure_hns(|target, client, _, blob, dfs, bearer| {
+                dfs_live::observe_worm(
+                    client,
+                    blob,
+                    dfs,
+                    bearer,
+                    |container| target.create_unlocked_immutability_policy(container),
+                    |container, etag| target.delete_unlocked_immutability_policy(container, etag),
+                )
+            })?;
+            azure.validate()?;
+            return save_azure(Record::Dfs(&azure));
+        }
         Some(_) => {
             return Err(anyhow!(
                 "unset {CAPTURE} for checks or set it to 1 to capture"
             ));
         }
-        None => false,
-    };
-    let azure = with_azure_hns(|target, client, _, blob, dfs, bearer| {
-        dfs_live::observe_worm(
-            client,
-            blob,
-            dfs,
-            bearer,
-            |container| target.create_unlocked_immutability_policy(container),
-            |container, etag| target.delete_unlocked_immutability_policy(container, etag),
-        )
-    })?;
-    azure.validate()?;
-    if capture {
-        return save_azure(Record::Dfs(&azure));
+        None => (),
     }
-    dfs_live::reviewed(dfs_live::Case::WormImmutability)?.compare(&azure)?;
-    println!("Azure matched the reviewed D-19 WORM gap cassette");
+    let baseline = dfs_live::reviewed(dfs_live::Case::WormImmutability)?;
+    check_drift(
+        &baseline,
+        with_azure_hns(|target, client, _, blob, dfs, bearer| {
+            dfs_live::observe_worm(
+                client,
+                blob,
+                dfs,
+                bearer,
+                |container| target.create_unlocked_immutability_policy(container),
+                |container, etag| target.delete_unlocked_immutability_policy(container, etag),
+            )
+        }),
+        dfs_live::local_worm(),
+        dfs_live::Cassette::compare,
+    )?;
+    println!("Azure and Azuifer each matched the reviewed D-19 WORM cassette");
     Ok(())
 }

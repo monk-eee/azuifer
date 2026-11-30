@@ -180,6 +180,9 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     if let Some(faults) = faults {
         admin_router = admin_router.merge(faults::router(faults));
     }
+    if let Some((store, _)) = &namespace {
+        admin_router = admin_router.merge(admin::immutability_router(store.clone()));
+    }
     tracing::info!(admin = %admin_address, "listening");
     println!("admin_url=http://{admin_address}");
     services.push((admin, admin_router, None));
@@ -296,31 +299,35 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
     } else if parts.method == Method::OPTIONS {
         preflight(&app, &parts).await
     } else {
-        let response =
-            match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
-                Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
-                    Ok(mut response) => {
-                        if parts.method == Method::GET
-                            && response.headers().contains_key("x-ms-blob-type")
-                        {
-                            let body = std::mem::replace(response.body_mut(), Body::empty());
-                            *response.body_mut() =
-                                Body::from_stream(body.into_data_stream().map(move |item| {
-                                    let _permit = &permit;
-                                    item
-                                }));
-                        }
-                        response
+        let response = match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
+            .await
+        {
+            Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
+                Ok(mut response) => {
+                    if parts.method == Method::GET
+                        && response.headers().contains_key("x-ms-blob-type")
+                    {
+                        let body = std::mem::replace(response.body_mut(), Body::empty());
+                        *response.body_mut() =
+                            Body::from_stream(body.into_data_stream().map(move |item| {
+                                let _permit = &permit;
+                                item
+                            }));
                     }
-                    Err(error) => respond::request_error_response(
-                        error,
-                        &parts.headers,
-                        &request_id,
-                        app.clock.now(),
-                    ),
-                },
-                _ => error_response(Error::Busy),
-            };
+                    response
+                }
+                Err(
+                    error @ Error::Ext(crate::blob_lifecycle::LifecycleError::ImmutableDueToPolicy),
+                ) => respond::correlated_error_response(error, &request_id, app.clock.now()),
+                Err(error) => respond::request_error_response(
+                    error,
+                    &parts.headers,
+                    &request_id,
+                    app.clock.now(),
+                ),
+            },
+            _ => error_response(Error::Busy),
+        };
         decorate = true;
         response
     };

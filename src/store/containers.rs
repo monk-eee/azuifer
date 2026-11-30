@@ -284,10 +284,43 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             let row = require_container(&tx, &key, now)?;
             lease_guard(&row, &guard, LeaseNeed::Required, now)?;
+            if super::immutability::has_container_policy(&tx, &key)? {
+                return Err(Error::Ext(
+                    crate::blob_lifecycle::LifecycleError::ImmutableDueToPolicy,
+                ));
+            }
             super::immutability::check_container(&tx, &key, now)?;
             if let Some(retention) = snapshots::retention(&tx, &key.account)? {
                 super::deleted_containers::retire(&tx, &key, retention, now)?;
                 return tx.commit().map_err(db_error);
+            }
+            let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
+            tx.commit().map_err(db_error)?;
+            erased.finish(mode);
+            Ok(())
+        })
+        .await
+    }
+
+    /// DFS Delete File System: enforces container-level immutability with Azure's DFS
+    /// `FilesystemImmutabilityPolicyLocked` error code before falling back to shared checks (ADR-0060).
+    pub(crate) async fn delete_filesystem(
+        &self,
+        key: ContainerKey,
+        guard: Guard,
+    ) -> super::dfs_paths::PathResult<()> {
+        self.run_path(move |db, mode, now| {
+            let tx = db.transaction().map_err(db_error)?;
+            let row = require_container(&tx, &key, now)?;
+            lease_guard(&row, &guard, LeaseNeed::Required, now)?;
+            if super::immutability::has_container_policy(&tx, &key)? {
+                return Err(super::dfs_paths::PathError::FilesystemImmutabilityPolicyLocked);
+            }
+            super::immutability::check_container(&tx, &key, now)?;
+            if let Some(retention) = snapshots::retention(&tx, &key.account)? {
+                super::deleted_containers::retire(&tx, &key, retention, now)?;
+                tx.commit().map_err(db_error)?;
+                return Ok(());
             }
             let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;

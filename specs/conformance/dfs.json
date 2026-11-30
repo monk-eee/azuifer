@@ -63,7 +63,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes the shared container immediately. No retention or recreation delay."
+      "notes": "Deletes the shared container immediately. No retention or recreation delay. Refuses deletion with 409 FilesystemImmutabilityPolicyLocked when a container-level immutability policy is active (ADR-0060; verified live in D-19)."
     },
     {
       "name": "List Paths",
@@ -193,7 +193,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Sets owner, group, permissions, or ACL on a path. Shared Key and account SAS bypass ACL checks as Azure does; bearer tokens are checked against owner, group, and ACL with the token's oid, and carry no group membership."
+      "notes": "Sets owner, group, permissions, or ACL on a path while preserving the path's ETag and Last-Modified (verified live in D-19; ADR-0060). Permitted under active container-level immutability policies. Shared Key and account SAS bypass ACL checks as Azure does; bearer tokens are checked against owner, group, and ACL with the token's oid, and carry no group membership."
     },
     {
       "name": "Set Access Control Recursive",
@@ -252,7 +252,7 @@
     "cassettes": 15,
     "target_exchanges": 257,
     "recorded_exchanges": 132,
-    "matched_exchanges": 117,
+    "matched_exchanges": 132,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01"

@@ -75,6 +75,16 @@ fn path_error(error: PathError) -> Described {
             "InvalidSourceOrDestinationResourceType",
             "The source and destination resource type must be identical.",
         ),
+        PathError::ImmutableDueToPolicy => (
+            S::CONFLICT,
+            "PathImmutableDueToPolicy",
+            "This operation is not permitted as the path is immutable due to one or more policy.",
+        ),
+        PathError::FilesystemImmutabilityPolicyLocked => (
+            S::CONFLICT,
+            "FilesystemImmutabilityPolicyLocked",
+            "This operation is not permitted as the filesystem has an immutability policy.",
+        ),
     }
 }
 

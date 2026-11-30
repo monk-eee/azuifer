@@ -313,7 +313,7 @@ async fn execute(
             respond::filesystem_properties(store.container(key, None).await?)?
         }
         Operation::DeleteFilesystem(key, guard) => {
-            store.delete_container(key, guard).await?;
+            store.delete_filesystem(key, guard).await?;
             empty(StatusCode::ACCEPTED)
         }
         Operation::ListPaths(list) => {
