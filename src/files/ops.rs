@@ -6,7 +6,8 @@ use super::{
     error::{Error, Result},
     lease::{self, Kind, Outcome},
     model::{AccessPolicy, Protocol},
-    request::{Headers, Operation, Query, Target, file_length},
+    request::{Headers, Operation, Query, RawTarget, Target, file_length},
+    resolve_target,
     response::{
         self, EntryDetail, ListEntriesView, decode_marker, empty, etag_headers,
         http_property_headers, node_headers, property_headers, set, share_headers,
@@ -76,31 +77,32 @@ impl Context<'_> {
     }
 
     /// The path named by `x-ms-file-target-file`: a path from the share root, or the URL of
-    /// a file of this share. Parsed as a URL path is, so percent-encoding applies.
-    fn share_path(&self, value: &str) -> Result<super::name::EntryPath> {
+    /// a file of this share. Parsed as a URL path is, so percent-encoding applies, and NFS
+    /// shares always preserve trailing dots regardless of `x-ms-allow-trailing-dot`.
+    async fn share_path(&self, value: &str) -> Result<super::name::EntryPath> {
         if value.len() > 2048 || value.is_empty() {
             return Err(Error::InvalidHeaderValue);
         }
+        let header_keep = self.headers.flag("x-ms-allow-trailing-dot")?;
         if value.starts_with("http://") || value.starts_with("https://") {
-            let keep = self.headers.flag("x-ms-allow-trailing-dot")?;
-            let (source, _) = local_source(self, value, keep)?;
-            if source.account != self.target.account || source.share != self.target.share {
+            let (raw, query) = local_source_raw(self, value)?;
+            if raw.account != self.target.account || raw.share != self.target.share {
                 return Err(Error::InvalidHeaderValue);
             }
+            let source = resolve_header_target(self.app, raw, &query, header_keep).await?;
             return Ok(source.path);
         }
         let share = self.target.share.as_ref().ok_or(Error::InvalidUri)?;
-        Target::parse(
-            &format!(
-                "/{}/{}/{}",
-                self.target.account.as_str(),
-                share.as_str(),
-                value.trim_start_matches('/')
-            ),
-            self.headers.flag("x-ms-allow-trailing-dot")?,
-        )
-        .map(|target| target.path)
-        .map_err(|_| Error::InvalidHeaderValue)
+        let raw = RawTarget::parse(&format!(
+            "/{}/{}/{}",
+            self.target.account.as_str(),
+            share.as_str(),
+            value.trim_start_matches('/')
+        ))
+        .map_err(|_| Error::InvalidHeaderValue)?;
+        resolve_header_target(self.app, raw, &Query::default(), header_keep)
+            .await
+            .map(|target| target.path)
     }
 
     fn share(&self) -> Result<ShareRef> {
@@ -553,10 +555,9 @@ async fn list_entries(ctx: &Context<'_>) -> Result<Response> {
     Ok(response::list_entries(&view, &listing))
 }
 
-/// Splits a same-instance URL (or absolute path) into its path and query. `keep_trailing_dots`
-/// is the header that names this URL's role: `x-ms-source-allow-trailing-dot` for a copy or
-/// rename source, never the destination's `x-ms-allow-trailing-dot`.
-fn local_source(ctx: &Context<'_>, url: &str, keep_trailing_dots: bool) -> Result<(Target, Query)> {
+/// Splits a same-instance URL (or absolute path) into its raw target and query before
+/// share-protocol-aware trailing-dot resolution.
+fn local_source_raw(ctx: &Context<'_>, url: &str) -> Result<(RawTarget, Query)> {
     let path_and_query = if let Some(rest) = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
@@ -592,9 +593,26 @@ fn local_source(ctx: &Context<'_>, url: &str, keep_trailing_dots: bool) -> Resul
     // the separator after the share name). Neither share names nor path components may
     // contain `/`, so `%2F`/`%2f` in the source path is always a segment separator.
     let normalized = path.replace("%2F", "/").replace("%2f", "/");
-    let source =
-        Target::parse(&normalized, keep_trailing_dots).map_err(|_| Error::InvalidHeaderValue)?;
+    let source = RawTarget::parse(&normalized).map_err(|_| Error::InvalidHeaderValue)?;
     Ok((source, Query::parse(Some(query))?))
+}
+
+/// Resolves a path coming from a request header (`x-ms-copy-source`, `x-ms-file-rename-source`,
+/// or `x-ms-file-target-file`), translating entry-path syntax errors to `InvalidHeaderValue`.
+async fn resolve_header_target(
+    app: &App,
+    raw: RawTarget,
+    query: &Query,
+    allow_trailing_dot: bool,
+) -> Result<Target> {
+    resolve_target(app, raw, query, allow_trailing_dot)
+        .await
+        .map_err(|error| match error {
+            Error::InvalidResourceName
+            | Error::InvalidFileOrDirectoryPathName
+            | Error::InvalidUri => Error::InvalidHeaderValue,
+            other => other,
+        })
 }
 
 async fn rename(ctx: &Context<'_>) -> Result<Response> {
@@ -605,7 +623,10 @@ async fn rename(ctx: &Context<'_>) -> Result<Response> {
         return Err(Error::InvalidRenameSource);
     }
     let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?;
-    let (source, query) = local_source(ctx, url, keep)?;
+    let (raw, query) = local_source_raw(ctx, url)?;
+    let source = raw
+        .into_target(keep)
+        .map_err(|_| Error::InvalidHeaderValue)?;
     if query.get("sharesnapshot").is_some() {
         return Err(Error::InvalidQueryParameterValue);
     }

@@ -341,6 +341,34 @@ impl Store {
             .await
     }
 
+    /// The protocol of a share (or its snapshot, falling back to the live share so
+    /// trailing-dot parsing stays NFS-aware even for a missing snapshot), or `None` when
+    /// the share does not exist.
+    pub(crate) async fn share_protocol(&self, target: ShareRef) -> Result<Option<Protocol>> {
+        self.run(move |db, _| {
+            let find = |snapshot: i64| -> Result<Option<String>> {
+                db.query_row(
+                    "SELECT protocol FROM shares WHERE account=?1 AND name=?2 AND snapshot=?3",
+                    params![target.account.as_str(), target.share.as_str(), snapshot],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(db_error)
+            };
+            let protocol = match target.snapshot {
+                Some(snapshot) => match find(snapshot)? {
+                    Some(protocol) => Some(protocol),
+                    None => find(0)?,
+                },
+                None => find(0)?,
+            };
+            protocol
+                .map(|raw| Protocol::parse(&raw).map_err(|_| internal("invalid share protocol")))
+                .transpose()
+        })
+        .await
+    }
+
     /// Allocated bytes in the share, the usage `Get Share Stats` reports.
     pub(crate) async fn share_usage(&self, target: ShareRef) -> Result<u64> {
         self.run(move |db, _| {

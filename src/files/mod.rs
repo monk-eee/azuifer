@@ -35,7 +35,8 @@ use axum::{
 };
 use error::{Error, Result};
 use futures_util::StreamExt as _;
-use request::{Headers, Operation, Query, Target};
+use model::Protocol;
+use request::{Headers, Operation, Query, RawTarget, Target};
 use response::{correlated_error_response, error_response, set};
 use std::{net::SocketAddr, sync::Arc};
 use store::{ShareRef, Store};
@@ -134,7 +135,8 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     let query = Query::parse(parts.uri.query())?;
     let headers = Headers(&parts.headers);
     let (path, host) = address::resolve("file", parts);
-    let target = Target::parse(&path, headers.flag("x-ms-allow-trailing-dot")?)?;
+    let allow_trailing_dot = headers.flag("x-ms-allow-trailing-dot")?;
+    let raw = RawTarget::parse(&path)?;
     let client_ip = crate::sas::peer_ip(parts);
     let version = headers
         .get("x-ms-version")?
@@ -145,29 +147,29 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
         let keys = app
             .config
             .accounts
-            .get(&target.account)
+            .get(&raw.account)
             .ok_or(Error::AuthenticationFailed)?;
         let credentials = auth::credentials(&parts.headers, &query)?;
         let is_sas = matches!(credentials, Credentials::Sas);
         check_version(app, &headers, is_sas)?;
-        let operation = request::route(&parts.method, &target, &query, &headers)?;
+        let operation = request::route(&parts.method, &raw, &query, &headers)?;
         tracing::info!(operation = operation.name(), "file operation");
         let signed = Signed {
-            account: &target.account,
+            account: &raw.account,
             keys,
             method: &parts.method,
             raw_path: parts.uri.path(),
             query: &query,
             headers: &parts.headers,
             now: app.clock.now(),
-            share: target.share.as_ref().map(name::ShareName::as_str),
-            path: &target.decoded,
+            share: raw.share.as_ref().map(name::ShareName::as_str),
+            path: &raw.decoded,
             client_ip,
         };
         let bearer = matches!(credentials, Credentials::Bearer(_));
         let overrides = match &credentials {
             Credentials::Sas => {
-                let policy = stored_policy(app, &target, &query).await?;
+                let policy = stored_policy(app, &raw, &query).await?;
                 let grant = auth::verify_sas(&signed, policy.as_ref())?;
                 grant.authorize(&operation.needs())?;
                 grant.overrides
@@ -201,6 +203,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     }
     let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
     operation.check(&query, &parts.headers, is_sas, &relax)?;
+    let target = resolve_target(app, raw, &query, allow_trailing_dot).await?;
     let context = ops::Context {
         app,
         version,
@@ -230,10 +233,38 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     Ok(response)
 }
 
+/// Resolves a `RawTarget`'s entry path according to the addressed share's protocol: NFS
+/// shares always preserve trailing dots (ignoring `x-ms-allow-trailing-dot` /
+/// `x-ms-source-allow-trailing-dot`), whereas SMB shares trim trailing dots unless the
+/// caller's header allowed them.
+async fn resolve_target(
+    app: &App,
+    raw: RawTarget,
+    query: &Query,
+    allow_trailing_dot: bool,
+) -> Result<Target> {
+    let keep = if allow_trailing_dot || !raw.has_trailing_dot() {
+        allow_trailing_dot
+    } else if let Some(share) = raw.share.clone() {
+        let share_ref = ShareRef {
+            account: raw.account.clone(),
+            share,
+            snapshot: query.snapshot("sharesnapshot").ok().flatten(),
+        };
+        matches!(
+            app.store.share_protocol(share_ref).await?,
+            Some(Protocol::Nfs)
+        )
+    } else {
+        false
+    };
+    raw.into_target(keep)
+}
+
 /// A service SAS may name a stored access policy of its share with `si`.
 async fn stored_policy(
     app: &App,
-    target: &Target,
+    target: &RawTarget,
     query: &Query,
 ) -> Result<Option<model::AccessPolicy>> {
     let (Some(id), Some(share)) = (query.get("si"), target.share.clone()) else {

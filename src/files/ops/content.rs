@@ -1,6 +1,6 @@
 //! File content operations: Put Range, Put Range From URL, List Ranges, and Copy File.
 
-use super::{Context, local_source, with_etag};
+use super::{Context, local_source_raw, resolve_header_target, with_etag};
 use crate::{
     checksum::{Checksum, Checksums as Digests},
     files::{
@@ -8,7 +8,7 @@ use crate::{
         error::{Error, Result},
         model::{Metadata, NodeInfo, TimeSpec},
         name::ShareName,
-        request::{ByteRange, Operation, Query, Target},
+        request::{ByteRange, Operation, Query, RawTarget, Target},
         response::{self, empty, etag_headers, set},
         store::{CopyRequest, CopySource, ReadOptions, ReadRange, ShareRef},
         stored_policy, time,
@@ -167,7 +167,7 @@ async fn write_range(
 /// A SAS on a same-account source URL must itself allow reading that file, whatever the
 /// request is signed with; a source URL without one is read with the request's own
 /// credentials, as Learn describes for a source in the same account (ADR-0032).
-async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) -> Result<()> {
+async fn verify_source_sas(ctx: &Context<'_>, source: &RawTarget, query: &Query) -> Result<()> {
     if query.get("sig").is_none() {
         return Ok(());
     }
@@ -207,7 +207,7 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &Target, query: &Query) ->
 /// of its own in `x-ms-copy-source-authorization`: Azure refuses it with `401
 /// CannotVerifyCopySource` otherwise, where Copy File reads a same-account source with the
 /// request's token (live, F-10).
-fn verify_source_token(ctx: &Context<'_>, source: &Target) -> Result<()> {
+fn verify_source_token(ctx: &Context<'_>, source: &RawTarget) -> Result<()> {
     let bearer_request = ctx
         .headers
         .get("authorization")?
@@ -260,19 +260,19 @@ async fn authorized_source(
     needs_source_token: bool,
 ) -> Result<(Target, ShareRef)> {
     let keep = ctx.headers.flag("x-ms-source-allow-trailing-dot")?;
-    let (source, query) = local_source(ctx, url, keep)?;
+    let (raw, query) = local_source_raw(ctx, url)?;
     let source_has_sas = query.get("sig").is_some();
-    let foreign = source.account != ctx.target.account;
+    let foreign = raw.account != ctx.target.account;
     if foreign && !source_has_sas {
         return Err(Error::CopySourceNotAuthorized);
     }
-    verify_source_sas(ctx, &source, &query).await?;
+    verify_source_sas(ctx, &raw, &query).await?;
     if needs_source_token && !source_has_sas {
-        verify_source_token(ctx, &source)?;
+        verify_source_token(ctx, &raw)?;
     }
     let snapshot = query.snapshot("sharesnapshot")?;
     if snapshot.is_some() {
-        let same_share = !foreign && source.share == ctx.target.share;
+        let same_share = !foreign && raw.share == ctx.target.share;
         if !same_share {
             return Err(Error::SnapshotAcrossSharesNotSupported);
         }
@@ -281,10 +281,11 @@ async fn authorized_source(
         }
     }
     let from = ShareRef {
-        account: source.account.clone(),
-        share: source.share.clone().ok_or(Error::InvalidHeaderValue)?,
+        account: raw.account.clone(),
+        share: raw.share.clone().ok_or(Error::InvalidHeaderValue)?,
         snapshot,
     };
+    let source = resolve_header_target(ctx.app, raw, &query, keep).await?;
     Ok((source, from))
 }
 
