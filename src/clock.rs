@@ -79,7 +79,17 @@ impl Clock {
     /// Resets any manual `--test-clock` offset back to zero (real system time, or the initial
     /// instant for a fixed test clock).
     pub(crate) fn reset(&self) {
-        self.0.offset.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.set_offset(0);
+    }
+
+    pub(crate) fn offset(&self) -> i64 {
+        self.0.offset.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_offset(&self, millis: i64) {
+        self.0
+            .offset
+            .store(millis, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

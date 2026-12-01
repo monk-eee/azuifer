@@ -116,6 +116,30 @@ pub(super) struct TablePage {
 }
 
 impl Store {
+    pub(crate) fn capture_checkpoint(
+        &self,
+        image: &mut crate::checkpoints::image::Image,
+    ) -> anyhow::Result<()> {
+        let db = self
+            .0
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
+        image.capture(crate::checkpoints::image::Engine::Table, &db.conn, None)
+    }
+
+    pub(crate) fn restore_checkpoint(
+        &self,
+        image: &crate::checkpoints::image::Image,
+    ) -> anyhow::Result<()> {
+        let mut db = self
+            .0
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
+        image.restore(crate::checkpoints::image::Engine::Table, &mut db.conn, None)
+    }
+
     /// Opens the Table store in `<location>/table`, or in memory when `location` is `None`.
     pub(super) fn open(location: Option<&Path>) -> anyhow::Result<Self> {
         let (conn, lock) = if let Some(root) = location {

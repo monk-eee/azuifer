@@ -70,7 +70,7 @@ fn refusal(path: &Path, what: &str) -> io::Error {
     io::Error::other(format!("storage path {} {what}", path.display()))
 }
 
-fn is_link(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;

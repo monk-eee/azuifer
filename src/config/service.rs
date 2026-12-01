@@ -1,5 +1,22 @@
+use crate::domain::AccountName;
 use anyhow::{Context as _, Result, ensure};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// Data Lake runs on the hierarchical namespace, so an account cannot be limited to it
+/// without having one.
+pub(super) fn check_service_limits(
+    limits: &HashMap<AccountName, BTreeSet<Service>>,
+    hns: &HashSet<AccountName>,
+) -> Result<()> {
+    for (account, services) in limits {
+        ensure!(
+            !services.contains(&Service::Dfs) || hns.contains(account),
+            "account `{}` lists the dfs service but has no hierarchical namespace; set hns = true",
+            account.as_str()
+        );
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Service {
@@ -38,7 +55,7 @@ impl Service {
     }
 
     /// A non-empty set of known service names, each named once.
-    pub(super) fn parse_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<BTreeSet<Self>> {
+    pub(crate) fn parse_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<BTreeSet<Self>> {
         let mut services = BTreeSet::new();
         for name in names {
             let service = Self::ALL

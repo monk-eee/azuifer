@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **Declarative data fixtures** ([ADR-0071](docs/adr.d/0071-declarative-fixture-seeding.md)): `azuifer.toml` can seed blobs and files from disk or inline content, populate new queues, and insert typed table entities without overwriting runtime changes on restart.
+- **[Named local checkpoints](docs/admin-checkpoints.md)**: opt in with `--admin-checkpoints` to save and repeatedly restore all running stores, the test-clock offset and fault rules together. Disk checkpoints survive a restart; in-memory checkpoints do not.
 
 ### Fixed
 

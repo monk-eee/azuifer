@@ -37,6 +37,27 @@ impl Readers {
         }
         remove(path);
     }
+
+    /// Restore can make an immutable ID live again before an old download releases it.
+    pub(crate) fn retain(&self, path: &Path) {
+        let mut held = self.lock();
+        if let Some(reading) = held.get_mut(path) {
+            reading.doomed = false;
+            if reading.readers == 0 {
+                held.remove(path);
+            }
+        }
+    }
+
+    fn finish_reclaim(&self, paths: &[Arc<Path>]) {
+        let mut held = self.lock();
+        for path in paths {
+            if held.get(path).is_some_and(|r| r.doomed && r.readers == 0) {
+                remove(path);
+                held.remove(path);
+            }
+        }
+    }
 }
 
 struct Pins {
@@ -75,13 +96,15 @@ impl Drop for Pins {
                 if reading.readers == 0 {
                     if reading.doomed {
                         doomed.push(path.clone());
+                    } else {
+                        held.remove(path);
                     }
-                    held.remove(path);
                 }
             }
         }
         if !doomed.is_empty() {
-            let cleanup = move || doomed.iter().for_each(|path| remove(path));
+            let readers = self.readers.clone();
+            let cleanup = move || readers.finish_reclaim(&doomed);
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn_blocking(cleanup);
             } else {
@@ -316,5 +339,20 @@ mod tests {
         }
         assert!(stream.next().await.is_none());
         assert!(open_extents(&paths).is_empty());
+    }
+
+    #[test]
+    fn restored_extent_survives_the_last_reader_of_its_old_incarnation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path: Arc<Path> = dir.path().join("immutable").into();
+        std::fs::write(&path, b"saved").unwrap();
+        let readers = Arc::new(Readers::default());
+        let pins = Pins::new(&readers, vec![path.clone()]);
+        readers.reclaim(&path);
+        readers.retain(&path);
+        drop(pins);
+        assert_eq!(std::fs::read(&path).unwrap(), b"saved");
+        readers.reclaim(&path);
+        assert!(!path.exists());
     }
 }

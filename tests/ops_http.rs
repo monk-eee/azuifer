@@ -20,6 +20,8 @@ mod admin_edges;
 mod admin_reset;
 #[path = "ops_http/boundary.rs"]
 mod boundary;
+#[path = "ops_http/checkpoints.rs"]
+mod checkpoints;
 #[path = "ops_http/compat.rs"]
 mod compat;
 #[path = "ops_http/cors.rs"]

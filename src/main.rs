@@ -20,6 +20,7 @@ mod blob_sas;
 mod blob_snapshot;
 mod blob_tags;
 mod blob_web;
+mod checkpoints;
 mod checksum;
 mod clock;
 mod commands;

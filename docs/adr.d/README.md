@@ -79,6 +79,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0069: Bolero fuzzing, scoped mutation testing, and deterministic boundary hardening](0069-bolero-fuzzing-and-scoped-mutation-testing.md) | Accepted |
 | [ADR-0070: Read-only request inspector at `GET /_admin/requests`](0070-admin-request-inspector.md) | Accepted |
 | [ADR-0071: Seed local fixture data without overwriting runtime state](0071-declarative-fixture-seeding.md) | Accepted |
+| [ADR-0072: Named local state checkpoints on the admin listener](0072-admin-state-checkpoints.md) | Accepted |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

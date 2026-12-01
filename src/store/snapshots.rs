@@ -596,18 +596,23 @@ pub(crate) struct Snapshot {
     pub(crate) encryption: crate::blob_encryption::BlobEncryption,
 }
 
+pub(super) fn set_versioned_accounts<'a>(
+    db: &mut Connection,
+    accounts: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    tx.execute("DELETE FROM versioned_accounts", [])?;
+    for account in accounts {
+        tx.execute("INSERT INTO versioned_accounts VALUES (?1)", [account])?;
+    }
+    tx.commit()
+}
+
 impl Store {
     /// Records which accounts keep versions (`--versioning-accounts`).
     pub(crate) async fn enable_versioning(&self, accounts: Vec<String>) -> Result<()> {
         self.run(move |db, _, _| {
-            let tx = db.transaction().map_err(db_error)?;
-            tx.execute("DELETE FROM versioned_accounts", [])
-                .map_err(db_error)?;
-            for account in accounts {
-                tx.execute("INSERT INTO versioned_accounts VALUES (?1)", [account])
-                    .map_err(db_error)?;
-            }
-            tx.commit().map_err(db_error)
+            set_versioned_accounts(db, accounts.iter().map(String::as_str)).map_err(db_error)
         })
         .await
     }

@@ -579,18 +579,23 @@ pub(crate) fn reset(config: &Config, yes: bool) -> Result<()> {
         println!("Storage is in memory. Nothing persists, so there is nothing to reset.");
         return Ok(());
     };
+    let checkpoint_dir = crate::checkpoints::owned_directory(location)?;
     let present: Vec<PathBuf> = STATE_ENTRIES
         .iter()
         .map(|name| location.join(name))
         .filter(|path| path.symlink_metadata().is_ok())
+        .chain(checkpoint_dir.iter().cloned())
         .collect();
     if present.is_empty() {
         println!("No emulator state under {}.", location.display());
         return Ok(());
     }
     let mut locks = Vec::new();
-    for (name, _) in LOCK_FILES {
-        let path = location.join(name);
+    for path in LOCK_FILES
+        .iter()
+        .map(|(name, _)| location.join(name))
+        .chain(checkpoint_dir.iter().map(|p| p.join("catalog.lock")))
+    {
         if path.symlink_metadata().is_err() {
             continue;
         }
@@ -636,7 +641,7 @@ fn remove_tree(path: &Path, kept: &[PathBuf]) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(removing(error)),
     };
-    if metadata.is_dir() {
+    if metadata.is_dir() && !crate::store::guard::is_link(&metadata) {
         for entry in fs::read_dir(path).map_err(removing)? {
             remove_tree(&entry.map_err(removing)?.path(), kept)?;
         }

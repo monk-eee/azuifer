@@ -62,6 +62,12 @@ struct StateData {
     rules: Vec<Rule>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct SavedRules {
+    next_id: u64,
+    rules: Vec<RuleView>,
+}
+
 #[derive(Clone, Debug)]
 struct Rule {
     id: u64,
@@ -123,7 +129,7 @@ struct RuleView {
     message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_secs: Option<u64>,
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     delay_ms: u64,
 }
 
@@ -202,6 +208,46 @@ impl FaultSpec {
 }
 
 impl Faults {
+    pub(crate) fn snapshot(&self) -> SavedRules {
+        let state = self.lock();
+        SavedRules {
+            next_id: state.next_id,
+            rules: state.rules.iter().map(Rule::view).collect(),
+        }
+    }
+
+    pub(crate) fn restore(&self, saved: &SavedRules) -> anyhow::Result<()> {
+        anyhow::ensure!(saved.rules.len() <= MAX_RULES, "too many saved fault rules");
+        let mut rules = Vec::new();
+        let mut previous = 0;
+        for r in &saved.rules {
+            let mut rule = validate_rule(NewRule {
+                service: r.service.clone(),
+                method: r.method.clone(),
+                path_prefix: r.path_prefix.clone(),
+                remaining: r.remaining,
+                status: r.status,
+                error_code: r.error_code.clone(),
+                message: r.message.clone(),
+                retry_after_secs: r.retry_after_secs,
+                delay_ms: Some(r.delay_ms),
+            })
+            .map_err(anyhow::Error::msg)?;
+            rule.id = r.id.parse()?;
+            anyhow::ensure!(
+                rule.id > previous && rule.id <= saved.next_id,
+                "invalid saved fault rule ID"
+            );
+            previous = rule.id;
+            rules.push(rule);
+        }
+        *self.lock() = StateData {
+            next_id: saved.next_id,
+            rules,
+        };
+        Ok(())
+    }
+
     pub(crate) fn new(clock: Clock, version: HeaderValue, stop: CancellationToken) -> Self {
         Self {
             inner: Arc::new(Inner {

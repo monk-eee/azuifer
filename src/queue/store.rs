@@ -17,6 +17,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+mod checkpoint;
 mod messages;
 #[cfg(test)]
 mod model;

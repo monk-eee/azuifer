@@ -55,6 +55,10 @@ pub(crate) struct Status {
     /// Whether opt-in live state reset (`POST /_admin/reset`) is enabled (ADR-0063).
     #[serde(default)]
     pub(crate) admin_reset: bool,
+    #[serde(default)]
+    pub(crate) admin_checkpoints: bool,
+    #[serde(default)]
+    pub(crate) max_checkpoints: usize,
     /// How many recent requests `GET /_admin/requests` keeps; 0 when it is off (ADR-0070).
     #[serde(default)]
     pub(crate) request_log_size: usize,
@@ -105,6 +109,8 @@ impl Admin {
                 otlp: telemetry.otlp_enabled(),
                 fault_injection: config.fault_injection,
                 admin_reset: config.admin_reset,
+                admin_checkpoints: config.admin_checkpoints,
+                max_checkpoints: config.max_checkpoints,
                 request_log_size: config.request_log_size,
                 compatibility: Some(config.compat.report()),
                 accounts: account_statuses(config),

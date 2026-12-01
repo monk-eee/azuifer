@@ -6,6 +6,12 @@ use serde::Serialize;
 use std::{collections::HashSet, sync::PoisonError};
 use uuid::Uuid;
 
+pub(crate) const EXTENT_IDS: &str =
+    "SELECT id FROM blobs WHERE blob_type=0 UNION SELECT id FROM staged_blocks
+     UNION SELECT extent FROM blob_ranges UNION SELECT content_id FROM blob_history WHERE blob_type=0
+     UNION SELECT extent FROM history_ranges UNION SELECT extent FROM dfs_staged
+     UNION SELECT content_id FROM dfs_deleted_paths WHERE content_id IS NOT NULL AND blob_type=0";
+
 /// Counts of rows cleared when resetting the shared Blob/DFS namespace.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct NamespaceReset {
@@ -25,22 +31,12 @@ impl Store {
         self.run(|db, mode, _now| {
             let mut extents = HashSet::<Uuid>::new();
             if matches!(mode, Mode::Disk { .. }) {
-                for sql in [
-                    "SELECT id FROM blobs WHERE blob_type = 0",
-                    "SELECT id FROM staged_blocks",
-                    "SELECT DISTINCT extent FROM blob_ranges",
-                    "SELECT DISTINCT content_id FROM blob_history WHERE blob_type = 0",
-                    "SELECT DISTINCT extent FROM history_ranges",
-                    "SELECT DISTINCT extent FROM dfs_staged",
-                    "SELECT DISTINCT content_id FROM dfs_deleted_paths WHERE content_id IS NOT NULL",
-                ] {
-                    let mut query = db.prepare(sql).map_err(db_error)?;
-                    let rows = query
-                        .query_map([], |row| row.get::<_, Uuid>(0))
-                        .map_err(db_error)?;
-                    for row in rows {
-                        extents.insert(row.map_err(db_error)?);
-                    }
+                let mut query = db.prepare(EXTENT_IDS).map_err(db_error)?;
+                let rows = query
+                    .query_map([], |row| row.get::<_, Uuid>(0))
+                    .map_err(db_error)?;
+                for row in rows {
+                    extents.insert(row.map_err(db_error)?);
                 }
             }
 

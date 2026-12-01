@@ -12,7 +12,11 @@ const DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 const VERSION: &str = "2023-11-03";
 
-fn sign_blob_put(path: &str, body_len: usize, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn sign_blob_put(
+    path: &str,
+    body_len: usize,
+    extra: &[(&str, &str)],
+) -> Vec<(String, String)> {
     let date = httpdate::fmt_http_date(std::time::SystemTime::now());
     let mut headers: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::from([
