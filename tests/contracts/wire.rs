@@ -102,6 +102,7 @@ pub(super) enum Case {
     BlobPublicAccess,
     BlobEncryption,
     FilesSharedKeyIntent,
+    FilesShareAcl,
 }
 
 /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -152,6 +153,7 @@ impl Case {
             Self::BlobPublicAccess => "blob-public-access",
             Self::BlobEncryption => "blob-encryption-scopes-cpk",
             Self::FilesSharedKeyIntent => "files-shared-key-intent",
+            Self::FilesShareAcl => "files-share-acl-policy-sas",
         }
     }
 }
@@ -545,7 +547,7 @@ pub(super) fn observe(
 ) -> Result<Cassette> {
     probe::with_share(client, endpoint, bearer, source, case.store(), |share| {
         let mut probe = probe::Probe::new(client, endpoint, bearer, share);
-        if case == Case::FilesSharedKeyIntent {
+        if matches!(case, Case::FilesSharedKeyIntent | Case::FilesShareAcl) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
         match case {
@@ -568,6 +570,7 @@ pub(super) fn observe(
             Case::BlobPublicAccess => probe.public_access()?,
             Case::BlobEncryption => probe.encryption()?,
             Case::FilesSharedKeyIntent => probe.shared_key_intent()?,
+            Case::FilesShareAcl => probe.share_acl()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -696,6 +699,11 @@ fn replay_files_shared_key_intent() -> Result<()> {
 }
 
 #[test]
+fn replay_files_share_acl() -> Result<()> {
+    reviewed(Case::FilesShareAcl)?.compare(&local(Case::FilesShareAcl)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -725,6 +733,7 @@ fn dump_local_files_observations() -> Result<()> {
         Case::BlobPublicAccess,
         Case::BlobEncryption,
         Case::FilesSharedKeyIntent,
+        Case::FilesShareAcl,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

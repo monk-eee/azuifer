@@ -128,3 +128,9 @@ fn check_live_blob_encryption() -> Result<()> {
 fn check_live_files_shared_key_intent() -> Result<()> {
     live_wire(wire::Case::FilesSharedKeyIntent)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_share_acl() -> Result<()> {
+    live_wire(wire::Case::FilesShareAcl)
+}

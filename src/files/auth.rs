@@ -255,7 +255,7 @@ pub(super) fn verify_sas(request: &Signed<'_>, policy: Option<&AccessPolicy>) ->
     }
     let mut effective = original.clone();
     if original.contains_key("si") {
-        let policy = policy.ok_or(Error::AuthenticationFailed)?;
+        let policy = policy.ok_or(Error::SasIdentifierNotFound)?;
         for (name, value) in [
             ("st", &policy.start),
             ("se", &policy.expiry),

@@ -200,7 +200,7 @@ from the baseline.
 | ID | Profile | Auth | Ordered exchanges | Count | Evidence |
 | --- | --- | --- | --- | ---: | --- |
 | F-01 | files | Bearer | `Create Share`; duplicate create; `Set Share Metadata`; `Get Share Metadata`; `Set Share Properties`; `Get Share Properties`; `List Shares` filtered page; continue; `Delete Share`; get missing | 10 | pending |
-| F-02 | files + keys | SharedKey | `Set Share ACL`; `Get Share ACL`; update with stale guard; verify unchanged; issue access-policy SAS and read only its test file | 5 | pending |
+| F-02 | files + keys | SharedKey | `Set Share ACL`; `Get Share ACL`; read a file with an access-policy SAS; deny a write with the read-only policy SAS; delete the policy; deny the read with the revoked policy SAS | 6 | [fixture](../../tests/contracts/cassettes/files-share-acl-policy-sas.json) |
 | F-03 | files + config | SharedKey | `Get File Service Properties`; `Set File Service Properties`; verify updated properties; restore settings | 4 | pending |
 | F-04 | files | Bearer | `Create Directory`; `Set Directory Metadata`; `Get Directory Metadata`; `Set Directory Properties`; `Get Directory Properties`; `Rename Directory`; reject nonempty delete; `Delete Directory` after emptying | 8 | [fixture](../../tests/contracts/cassettes/files-directory-lifecycle.json) |
 | F-05 | files | Bearer | `Create File` sparse; `Put Range`; `Get File` hole and written bytes; `List Ranges`; clear range; read zeros; `Set File Properties` resize; `Get File Properties` length and attributes; reject invalid range; verify unchanged | 10 | [fixture](../../tests/contracts/cassettes/files-file-lifecycle.json) |
