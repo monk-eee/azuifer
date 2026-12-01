@@ -16,7 +16,7 @@ use crate::{
         AccessTier, BlobKey, BlobRead, BlobWrite, ContentHeaders, Entity, Error, Metadata,
         RangeChecksum, Result,
     },
-    lease::{LeaseAction, LeaseId, LeaseNeed, LeaseOwner},
+    lease::{LeaseAction, LeaseNeed, LeaseOwner},
     store::{Deletion, LeaseResult},
 };
 use rusqlite::params;
@@ -24,6 +24,14 @@ use std::io::Read as _;
 
 /// The largest range for which Azure computes a checksum on the fly.
 const MAX_RANGE_CHECKSUM: u64 = 4 * 1024 * 1024;
+
+/// A destination with a Copy Blob in progress refuses every change and snapshot (ADR-0068).
+pub(super) fn check_copy_idle(row: &BlobRow) -> Result<()> {
+    match &row.info.copy {
+        Some(copy) if copy.state.is_pending() => Err(Error::PendingCopy),
+        _ => Ok(()),
+    }
+}
 
 /// Enforces create-only SAS (`sp=c` without `w`): creating a new blob is allowed,
 /// overwriting an existing live blob is `403 AuthorizationPermissionMismatch` (ADR-0044).
@@ -45,6 +53,7 @@ pub(super) fn guard_write(
 ) -> Result<()> {
     match old {
         Some(row) => {
+            check_copy_idle(row)?;
             row.lease
                 .check(guard.lease, LeaseNeed::Required, LeaseOwner::Blob, now)?;
             row.info.lifecycle.check_write(now)?;
@@ -394,6 +403,7 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let old = require_blob(&tx, &key, now)?;
+            check_copy_idle(&old)?;
             let effective =
                 check_existing_write(&container_enc, &old.info.encryption, &encryption)?;
             guard_write(&guard, Some(&old), false, now)?;
@@ -464,6 +474,7 @@ impl Store {
                     other => other,
                 },
             )?;
+            check_copy_idle(&old)?;
             old.lease
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             guard.conditions.check(Some(old.info.entity), false)?;
@@ -517,6 +528,7 @@ impl Store {
         self.run(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             let row = require_blob(&tx, &key, now)?;
+            check_copy_idle(&row)?;
             conditions.check(Some(row.info.entity), false)?;
             conditions.check_tags(Some(&row.info.tags))?;
             let outcome = row.lease.apply(action, now)?;
@@ -527,25 +539,6 @@ impl Store {
                 id: outcome.id,
                 break_seconds: outcome.break_seconds,
             })
-        })
-        .await
-    }
-
-    /// Abort Copy Blob. Copies complete synchronously, so none is ever pending.
-    pub(crate) async fn abort_copy(
-        &self,
-        key: BlobKey,
-        copy_id: String,
-        lease: Option<LeaseId>,
-    ) -> Result<()> {
-        self.run(move |db, _, now| {
-            let row = require_blob(db, &key, now)?;
-            row.lease
-                .check(lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
-            match row.info.copy {
-                Some(copy) if copy.id != copy_id => Err(Error::CopyIdMismatch),
-                _ => Err(Error::NoPendingCopy),
-            }
         })
         .await
     }

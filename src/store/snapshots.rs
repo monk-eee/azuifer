@@ -86,7 +86,7 @@ struct Retained {
 const HISTORY_BLOB: &str = "content_id, modified, etag, created, length, content_type, \
     content_encoding, content_language, content_disposition, cache_control, md5, metadata, \
     access_tier, access_tier_changed, NULL, 0, 0, 0, copy_id, copy_source, copy_completed, \
-    blob_type, sequence_number, append_count, sealed, encryption_scope, cpk_sha256";
+    blob_type, sequence_number, append_count, sealed, encryption_scope, cpk_sha256, ''";
 
 fn retained(row: &Row<'_>, now: i64) -> rusqlite::Result<Retained> {
     let mut blob = blob_row(row, now)?;
@@ -626,6 +626,7 @@ impl Store {
             let released = purge_expired(&tx, mode, now)?;
             let container_enc = super::container_encryption(&tx, &key.container)?;
             let row = require_blob(&tx, &key, now)?;
+            super::blobs::check_copy_idle(&row)?;
             let effective = crate::blob_encryption::check_existing_write(
                 &container_enc,
                 &row.info.encryption,

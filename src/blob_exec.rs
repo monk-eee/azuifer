@@ -331,6 +331,10 @@ pub(crate) async fn execute(
         }
         Operation::CopyBlob(key, mut options, request) => {
             options.create_only = !ctx.credentials.allows_overwrite();
+            let hold = app
+                .config
+                .async_copy_delay
+                .filter(|_| !request.requires_sync);
             let choices = (request.replace_metadata, request.copy_tags);
             let (source, display) = if is_external(app, ctx, &request) {
                 require_append_to_seal(request.seal)?;
@@ -351,10 +355,18 @@ pub(crate) async fn execute(
                 .as_ref()
                 .map(|copy| copy.id.clone())
                 .unwrap_or_default();
-            let (entity, encryption) = store.put_blob(key, write, source.upload).await?;
+            let (entity, encryption) = match hold {
+                Some(delay) => {
+                    store
+                        .put_blob_pending(key, write, source.upload, delay)
+                        .await?
+                }
+                None => store.put_blob(key, write, source.upload).await?,
+            };
             let mut response = entity_response(StatusCode::ACCEPTED, entity)?;
             set(response.headers_mut(), "x-ms-copy-id", &id)?;
-            set(response.headers_mut(), "x-ms-copy-status", "success")?;
+            let status = if hold.is_some() { "pending" } else { "success" };
+            set(response.headers_mut(), "x-ms-copy-status", status)?;
             crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &encryption);
             Ok(response)
         }
@@ -522,6 +534,7 @@ fn copy_write(
     options.copy = Some(CopyRecord {
         id: Uuid::new_v4().to_string(),
         source: display,
+        state: Default::default(),
     });
     options
 }

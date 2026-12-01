@@ -65,6 +65,7 @@ impl Store {
             match blob(&tx, &key, now)? {
                 Some(row) => {
                     check_overwrite(create_only, Some(&row))?;
+                    super::blobs::check_copy_idle(&row)?;
                     require_block(row.info.kind)?;
                     row.lease
                         .check(lease, LeaseNeed::Required, LeaseOwner::Blob, now)?;

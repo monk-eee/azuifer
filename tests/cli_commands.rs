@@ -7,6 +7,8 @@ use std::{
 
 #[path = "cli_commands/accounts.rs"]
 mod accounts;
+#[path = "cli_commands/async_copy.rs"]
+mod async_copy;
 #[path = "cli_commands/azurite_compat.rs"]
 mod azurite_compat;
 #[path = "cli_commands/compat.rs"]

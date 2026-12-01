@@ -15,29 +15,29 @@ mod listing;
 mod namespace;
 mod page_history;
 mod pages;
+mod pending_copy;
 mod probe;
 mod readers;
 mod recovery;
 mod reset;
+mod rows;
 mod schema;
 mod service;
 mod snapshots;
 mod tags;
 
-use crate::blob_tags::Tags;
 use crate::checksum::{Checksum, Checksums, Hasher};
 use crate::clock::Clock;
-use crate::domain::{
-    BlobInfo, BlobKey, ContainerKey, ContentHeaders, ContentLength, CopyInfo, Entity, Error, Result,
-};
+use crate::domain::{BlobInfo, BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
 use crate::extent_readers::Readers;
-use crate::lease::{LeaseId, LeaseKind, StoredLease};
+use crate::lease::{LeaseId, StoredLease};
 use crate::runtime_metrics::{self, Failure};
 use crate::stamp::Ticks;
 use anyhow::Context as _;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use guard::{require_database, require_directory, require_file_if_present, sync_directory};
 use readers::reclaim;
+use rows::{blob_row, lease_row};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     collections::HashSet,
@@ -77,6 +77,7 @@ struct Inner {
     mode: Mode,
     clock: Clock,
     hns_accounts: HashSet<crate::domain::AccountName>,
+    pending_copies: pending_copy::Registry,
 }
 
 enum Mode {
@@ -209,11 +210,14 @@ impl Store {
         }
         snapshots::purge_at_open(&db, &mode, clock.now_millis())
             .context("could not purge expired deleted content")?;
+        pending_copy::fail_interrupted(&db, clock.now_millis())
+            .map_err(|error| anyhow::anyhow!("could not close interrupted copies: {error:?}"))?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             mode,
             clock,
             hns_accounts,
+            pending_copies: Default::default(),
         });
         runtime_metrics::register(
             Arc::downgrade(&inner) as std::sync::Weak<dyn runtime_metrics::Probe>
@@ -238,6 +242,7 @@ impl Store {
                 .map_err(|_| internal("poisoned metadata lock"))?;
             let now = inner.clock.now_millis();
             expiry::sweep(&mut db, &inner.mode, now)?;
+            pending_copy::complete_due(&mut db, &inner.mode, &inner.pending_copies, now)?;
             action(&mut db, &inner.mode, now)
         })
         .await
@@ -439,10 +444,10 @@ const BLOB_COLUMNS: &str = "id, modified, COALESCE(etag, id), created, length, c
     content_encoding, content_language, content_disposition, cache_control, md5, metadata, \
     access_tier, access_tier_changed, lease_id, lease_state, lease_duration, lease_expiry, \
     copy_id, copy_source, copy_completed, blob_type, sequence_number, append_count, sealed, \
-    encryption_scope, cpk_sha256";
+    encryption_scope, cpk_sha256, copy_state";
 
 /// The number of `BLOB_COLUMNS`; a query that selects more starts them at this index.
-const BLOB_COLUMN_COUNT: usize = 27;
+const BLOB_COLUMN_COUNT: usize = 28;
 
 /// A blob row with its stored lease, for operations that must check or change it.
 struct BlobRow {
@@ -513,16 +518,23 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
     let [account, container, name] = blob_params(key);
     let md5 = options.md5.or(computed_md5);
     let tier = options.tier.map_or("", |tier| tier.name());
-    let (copy_id, copy_source, copy_completed) = options.copy.as_ref().map_or_else(
-        || (String::new(), String::new(), 0),
-        |copy| (copy.id.clone(), copy.source.clone(), entity.modified),
+    let (copy_id, copy_source, copy_completed, copy_state) = options.copy.as_ref().map_or_else(
+        || (String::new(), String::new(), 0, String::new()),
+        |copy| {
+            (
+                copy.id.clone(),
+                copy.source.clone(),
+                entity.modified,
+                copy.state.encode(),
+            )
+        },
     );
     db.execute(
         "INSERT INTO blobs (account, container, name, id, etag, modified, created, length, \
             content_type, content_encoding, content_language, content_disposition, cache_control, \
             md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source, \
-            copy_completed, encryption_scope, cpk_sha256)
-         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+            copy_completed, encryption_scope, cpk_sha256, copy_state)
+         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
          ON CONFLICT(account,container,name) DO UPDATE SET
            id=excluded.id, etag=excluded.etag, modified=excluded.modified, created=excluded.created,
            length=excluded.length, content_type=excluded.content_type,
@@ -531,7 +543,7 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
            md5=excluded.md5, metadata=excluded.metadata, bytes=excluded.bytes,
            access_tier=excluded.access_tier, access_tier_changed=excluded.access_tier_changed,
            copy_id=excluded.copy_id, copy_source=excluded.copy_source,
-           copy_completed=excluded.copy_completed,
+           copy_completed=excluded.copy_completed, copy_state=excluded.copy_state,
            encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256,
            blob_type=0, sequence_number=0, append_count=0, sealed=0",
         params![
@@ -560,6 +572,7 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
             sqlite_int(copy_completed)?,
             encryption.stored_scope(),
             encryption.stored_cpk(),
+            copy_state,
         ],
     )
     .map_err(db_error)?;
@@ -649,84 +662,6 @@ fn metadata_column(row: &Row<'_>, column: usize) -> rusqlite::Result<crate::doma
             rusqlite::types::Type::Text,
             Box::new(error),
         )
-    })
-}
-
-/// Reads the four lease columns starting at `first`.
-fn lease_row(row: &Row<'_>, first: usize) -> rusqlite::Result<StoredLease> {
-    let id: Option<String> = row.get(first)?;
-    let id = id
-        .map(|text| LeaseId::parse(&text))
-        .transpose()
-        .map_err(|_| {
-            rusqlite::Error::InvalidColumnType(
-                first,
-                "lease_id".into(),
-                rusqlite::types::Type::Text,
-            )
-        })?;
-    Ok(StoredLease {
-        id,
-        kind: LeaseKind::from_code(row.get(first + 1)?),
-        duration: row.get(first + 2)?,
-        deadline: row.get(first + 3)?,
-    })
-}
-
-fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
-    let md5: String = row.get(10)?;
-    let entity = entity_row(row)?;
-    let created = row_uint(row, 3)?;
-    let tier: String = row.get(12)?;
-    let copy_id: String = row.get(18)?;
-    let lease = lease_row(row, 14)?;
-    Ok(BlobRow {
-        info: BlobInfo {
-            entity,
-            created: if created == 0 {
-                entity.modified
-            } else {
-                created
-            },
-            length: ContentLength(row_uint(row, 4)?),
-            headers: ContentHeaders {
-                content_type: row.get(5)?,
-                encoding: row.get(6)?,
-                language: row.get(7)?,
-                disposition: row.get(8)?,
-                cache_control: row.get(9)?,
-            },
-            md5: (!md5.is_empty()).then_some(md5),
-            metadata: metadata_column(row, 11)?,
-            tier: crate::domain::AccessTier::parse(&tier)
-                .ok()
-                .map(|tier| Ok::<_, rusqlite::Error>((tier, row_uint(row, 13)?)))
-                .transpose()?,
-            lease: lease.view(now),
-            copy: if copy_id.is_empty() {
-                None
-            } else {
-                Some(CopyInfo {
-                    id: copy_id,
-                    source: row.get(19)?,
-                    completed: row_uint(row, 20)?,
-                })
-            },
-            uncommitted: false,
-            kind: crate::blob_page::BlobKind::from_stored(
-                row.get(21)?,
-                row.get(22)?,
-                row.get(23)?,
-                row.get(24)?,
-            ),
-            tags: Tags::new(),
-            lifecycle: Default::default(),
-            encryption: crate::blob_encryption::BlobEncryption::from_stored(
-                row.get(25)?,
-                row.get(26)?,
-            ),
-        },
-        lease,
     })
 }
 

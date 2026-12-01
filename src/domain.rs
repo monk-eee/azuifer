@@ -92,6 +92,8 @@ pub(crate) enum Error {
     LeaseBreakingNoChange,
     LeaseBrokenNoRenew,
     NoPendingCopy,
+    /// The destination blob has a Copy Blob in progress (ADR-0068).
+    PendingCopy,
     CopyIdMismatch,
     CopySourceDenied,
     CopySourceMissing,
@@ -518,11 +520,12 @@ impl AccessTier {
     }
 }
 
-/// How a blob came to exist by copy. Copies complete synchronously.
+/// How a blob came to exist by copy. A copy completes at once unless `state` holds it.
 #[derive(Clone, Debug)]
 pub(crate) struct CopyRecord {
     pub(crate) id: String,
     pub(crate) source: String,
+    pub(crate) state: crate::copy_state::CopyState,
 }
 
 #[derive(Clone, Debug)]
@@ -530,6 +533,7 @@ pub(crate) struct CopyInfo {
     pub(crate) id: String,
     pub(crate) source: String,
     pub(crate) completed: u64,
+    pub(crate) state: crate::copy_state::CopyState,
 }
 
 #[derive(Clone)]
@@ -623,6 +627,8 @@ pub(crate) struct ContainerInfo {
     pub(crate) identifiers: Vec<SignedIdentifier>,
     pub(crate) lease: LeaseView,
     pub(crate) encryption: ContainerEncryption,
+    /// Version-level WORM support, which Azure sets when it creates the container (ADR-0068).
+    pub(crate) immutable_versioning: bool,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

@@ -13,7 +13,10 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use uuid::Uuid;
 
-pub(super) const CONTAINER_COLUMNS: &str = "id, modified, COALESCE(etag, id), metadata, public_access, acl, lease_id, lease_state, lease_duration, lease_expiry, default_encryption_scope, deny_encryption_scope_override";
+pub(super) const CONTAINER_COLUMNS: &str = "id, modified, COALESCE(etag, id), metadata, public_access, acl, lease_id, lease_state, lease_duration, lease_expiry, default_encryption_scope, deny_encryption_scope_override, immutable_storage_with_versioning";
+
+/// The number of `CONTAINER_COLUMNS`; a query that selects more starts them at this index.
+pub(super) const CONTAINER_COLUMN_COUNT: usize = 13;
 
 pub(crate) struct LeaseResult {
     pub(crate) entity: Entity,
@@ -43,6 +46,7 @@ pub(super) fn container_row(row: &Row<'_>, now: i64) -> rusqlite::Result<Contain
             identifiers,
             lease: lease.view(now),
             encryption,
+            immutable_versioning: row.get::<_, i64>(12)? != 0,
         },
         lease,
     })
@@ -160,6 +164,26 @@ pub(super) fn erase(
 }
 
 impl Store {
+    /// Marks a container as supporting version-level WORM. Azure sets this through Azure
+    /// Resource Manager when it creates the container, so no Blob request can; startup
+    /// seeding calls this right after it creates one (ADR-0068).
+    pub(crate) async fn enable_immutable_versioning(&self, key: ContainerKey) -> Result<()> {
+        self.run(move |db, _, _| {
+            let changed = db
+                .execute(
+                    "UPDATE containers SET immutable_storage_with_versioning=1
+                     WHERE account=?1 AND name=?2",
+                    params![key.account.as_str(), key.name.as_str()],
+                )
+                .map_err(db_error)?;
+            if changed == 0 {
+                return Err(Error::ContainerMissing);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) async fn create_container(
         &self,
         key: ContainerKey,
@@ -389,7 +413,12 @@ impl Store {
                         page.limit + 1,
                         include_system
                     ],
-                    |row| Ok((row.get(12)?, container_row(row, now)?.info)),
+                    |row| {
+                        Ok((
+                            row.get(CONTAINER_COLUMN_COUNT)?,
+                            container_row(row, now)?.info,
+                        ))
+                    },
                 )
                 .map_err(db_error)?
                 .collect::<rusqlite::Result<Vec<_>>>()

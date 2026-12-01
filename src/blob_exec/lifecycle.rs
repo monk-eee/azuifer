@@ -73,6 +73,7 @@ pub(super) async fn execute(
             options.copy = Some(CopyRecord {
                 id: Uuid::new_v4().to_string(),
                 source: resolved.display.clone(),
+                state: Default::default(),
             });
             let copied = store
                 .incremental_copy(resolved.key.clone(), snapshot, key, options)
@@ -140,6 +141,9 @@ pub(super) fn list_containers(
                 "RemainingRetentionDays",
                 &deleted.remaining_days.to_string(),
             );
+        }
+        if info.immutable_versioning {
+            xml.element("ImmutableStorageWithVersioningEnabled", "true");
         }
         xml.close("Properties");
         if metadata && deleted.is_none() {

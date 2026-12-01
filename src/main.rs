@@ -27,6 +27,7 @@ mod compat;
 mod conditions;
 mod config;
 mod conformance;
+mod copy_state;
 mod cors;
 mod delegation;
 mod dfs;

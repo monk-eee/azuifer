@@ -40,6 +40,9 @@ pub(crate) struct ContainerSpec {
     public_access: Option<String>,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
+    /// Version-level WORM support, which Azure sets when it creates the container (ADR-0068).
+    #[serde(default)]
+    immutable_storage_with_versioning: bool,
 }
 
 /// Raw TOML `queues` entry: either a plain name string or a detailed table.
@@ -90,6 +93,7 @@ pub(crate) struct ContainerSeed {
     pub(crate) name: ContainerName,
     pub(crate) public_access: PublicAccess,
     pub(crate) metadata: Metadata,
+    pub(crate) immutable_versioning: bool,
 }
 
 /// Validated queue seed entry.
@@ -196,9 +200,14 @@ fn parse_containers(account: &str, entries: Vec<ContainerEntry>) -> Result<Vec<C
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
-        let (raw_name, raw_access, raw_meta) = match entry {
-            ContainerEntry::Name(name) => (name, None, BTreeMap::new()),
-            ContainerEntry::Detailed(spec) => (spec.name, spec.public_access, spec.metadata),
+        let (raw_name, raw_access, raw_meta, immutable_versioning) = match entry {
+            ContainerEntry::Name(name) => (name, None, BTreeMap::new(), false),
+            ContainerEntry::Detailed(spec) => (
+                spec.name,
+                spec.public_access,
+                spec.metadata,
+                spec.immutable_storage_with_versioning,
+            ),
         };
         let name = ContainerName::parse(&raw_name).map_err(|_| {
             anyhow::anyhow!("invalid container name `{raw_name}` in account `{account}`")
@@ -220,6 +229,7 @@ fn parse_containers(account: &str, entries: Vec<ContainerEntry>) -> Result<Vec<C
             name,
             public_access,
             metadata,
+            immutable_versioning,
         });
     }
     Ok(out)
@@ -371,12 +381,20 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
                 public_access: seed.public_access,
                 encryption: Default::default(),
             };
-            match store.create_container(key, options).await {
-                Ok(_) => tracing::info!(
-                    account = account.as_str(),
-                    container = seed.name.as_str(),
-                    "seeded container"
-                ),
+            match store.create_container(key.clone(), options).await {
+                Ok(_) => {
+                    if seed.immutable_versioning {
+                        store
+                            .enable_immutable_versioning(key)
+                            .await
+                            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                    }
+                    tracing::info!(
+                        account = account.as_str(),
+                        container = seed.name.as_str(),
+                        "seeded container"
+                    );
+                }
                 Err(Error::ContainerExists) => tracing::debug!(
                     account = account.as_str(),
                     container = seed.name.as_str(),

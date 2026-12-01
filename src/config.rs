@@ -11,6 +11,9 @@ use std::{
     time::Duration,
 };
 
+mod service;
+pub(crate) use service::Service;
+
 const DEV_ACCOUNT: &str = "devstoreaccount1";
 // Public emulator interoperability fixture, never permitted on a non-loopback bind.
 const PUBLIC_DEV_KEY: &str =
@@ -96,6 +99,10 @@ pub(crate) struct Options {
     /// `...From URL` operations may read from other servers. Off by default.
     #[arg(long, env = "AZUIFER_ALLOW_EXTERNAL_COPY_SOURCES", global = true)]
     allow_external_copy_sources: Option<String>,
+    /// Seconds a Copy Blob (without `x-ms-requires-sync: true`) of a block blob stays pending
+    /// on the shared clock before it completes (ADR-0068); 0, the default, completes at once.
+    #[arg(long, env = "AZUIFER_ASYNC_COPY_DELAY_SECONDS", global = true)]
+    async_copy_delay_seconds: Option<u64>,
     /// Explicitly permit the well-known public `devstoreaccount1` Shared Key on non-loopback
     /// binds (intended for isolated Aspire/Testcontainers containers; ADR-0061).
     #[arg(long, env = "AZUIFER_ALLOW_DEV_KEY_ON_BIND", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -110,60 +117,6 @@ pub(crate) struct Options {
     pub(crate) tls: crate::tls::TlsOptions,
     #[command(flatten)]
     pub(crate) oauth: crate::oauth::OAuthOptions,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Service {
-    Blob,
-    Queue,
-    Table,
-    Dfs,
-    File,
-}
-
-impl Service {
-    pub(crate) const ALL: [Self; 5] = [Self::Blob, Self::Queue, Self::Table, Self::Dfs, Self::File];
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Blob => "blob",
-            Self::Queue => "queue",
-            Self::Table => "table",
-            Self::Dfs => "dfs",
-            Self::File => "file",
-        }
-    }
-
-    fn default_port(self) -> u16 {
-        match self {
-            Self::Blob => 10000,
-            Self::Queue => 10001,
-            Self::Table => 10002,
-            Self::Dfs => 10003,
-            Self::File => 10004,
-        }
-    }
-
-    fn parse_list(value: &str) -> Result<BTreeSet<Self>> {
-        Self::parse_names(value.split(',').map(str::trim))
-    }
-
-    /// A non-empty set of known service names, each named once.
-    fn parse_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<BTreeSet<Self>> {
-        let mut services = BTreeSet::new();
-        for name in names {
-            let service = Self::ALL
-                .into_iter()
-                .find(|service| service.name() == name)
-                .with_context(|| format!("unknown service `{name}`"))?;
-            ensure!(services.insert(service), "duplicate service `{name}`");
-        }
-        ensure!(
-            !services.is_empty(),
-            "services must name at least one service"
-        );
-        Ok(services)
-    }
 }
 
 #[derive(Default, Deserialize)]
@@ -194,6 +147,7 @@ struct FileConfig {
     file_port: Option<u16>,
     share_retention_days: Option<u32>,
     allow_external_copy_sources: Option<String>,
+    async_copy_delay_seconds: Option<u64>,
     allow_dev_key_on_bind: Option<bool>,
     otlp_endpoint: Option<String>,
     otlp_protocol: Option<telemetry::OtlpProtocol>,
@@ -283,6 +237,8 @@ pub(crate) struct Config {
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
     pub(crate) external_copy_sources: crate::blob_external::Allowlist,
+    /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
+    pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
     pub(crate) dev_key_on_non_loopback: bool,
     pub(crate) tls: Option<crate::tls::Settings>,
@@ -542,6 +498,14 @@ impl Config {
                 .unwrap_or_default(),
         )
         .context("invalid allow-external-copy-sources")?;
+        let async_copy_delay_seconds = options
+            .async_copy_delay_seconds
+            .or(file.async_copy_delay_seconds)
+            .unwrap_or(0);
+        ensure!(
+            async_copy_delay_seconds <= 14 * 24 * 3600,
+            "async-copy-delay-seconds must be between 0 and 1209600 (14 days)"
+        );
         let share_retention_days = options
             .share_retention_days
             .or(file.share_retention_days)
@@ -604,6 +568,8 @@ impl Config {
             versioning_accounts,
             share_retention_days,
             external_copy_sources,
+            async_copy_delay: (async_copy_delay_seconds > 0)
+                .then(|| Duration::from_secs(async_copy_delay_seconds)),
             disable_product_style_url: options.disable_product_style_url,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
             tls: crate::tls::Settings::resolve(options.tls, file.tls)?,

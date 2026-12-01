@@ -151,6 +151,8 @@ pub(crate) struct SourceRequest {
     pub(crate) replace_metadata: bool,
     /// `x-ms-copy-source-tag-option: COPY` takes the source blob's tags.
     pub(crate) copy_tags: bool,
+    /// Copy Blob: `x-ms-requires-sync: true` completes the copy before the response.
+    pub(crate) requires_sync: bool,
 }
 
 /// The parsed envelope of a Submit Batch request.
