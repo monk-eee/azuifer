@@ -192,6 +192,7 @@ mod tests {
         let other = entity(19, 0).etag().as_str().to_owned();
         let both =
             conditions(&[("if-match", tag.clone()), ("if-none-match", other.clone())]).unwrap();
+        assert!(!both.requires_absence());
         assert_eq!(both.check(Some(current), false), Ok(()));
         let clash =
             conditions(&[("if-match", tag.clone()), ("if-none-match", tag.clone())]).unwrap();
@@ -215,6 +216,60 @@ mod tests {
             Err(Error::ConditionNotMet)
         );
         assert_eq!(conditions(&[]).unwrap().check(None, false), Ok(()));
+        assert!(!conditions(&[]).unwrap().requires_absence());
+    }
+
+    #[test]
+    fn tag_conditions_require_matching_tags_only_when_supplied() {
+        let matching = Tags::from([("Status".into(), "Ready".into())]);
+        let other = Tags::from([("Status".into(), "Pending".into())]);
+        let unrestricted = conditions(&[]).unwrap();
+        assert_eq!(unrestricted.check_tags(None), Ok(()));
+        assert_eq!(unrestricted.check_tags(Some(&other)), Ok(()));
+
+        let guarded = conditions(&[("x-ms-if-tags", "\"Status\" = 'Ready'".into())]).unwrap();
+        assert_eq!(guarded.check_tags(Some(&matching)), Ok(()));
+        for tags in [None, Some(&other), Some(&Tags::new())] {
+            assert_eq!(guarded.check_tags(tags), Err(Error::ConditionNotMet));
+        }
+    }
+
+    #[test]
+    fn guard_preserves_both_etag_conditions_and_the_supplied_lease() {
+        let current = entity(17, 0);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "if-match",
+            HeaderValue::from_str(current.etag().as_str()).unwrap(),
+        );
+        let lease = "01234567-89ab-cdef-0123-456789abcdef";
+        headers.insert("x-ms-lease-id", HeaderValue::from_static(lease));
+
+        let guard = Guard::parse(&headers).unwrap();
+        assert_eq!(guard.lease, Some(LeaseId::parse(lease).unwrap()));
+        assert_eq!(guard.conditions.check(Some(current), false), Ok(()));
+        assert_eq!(
+            guard.conditions.check(Some(entity(19, 0)), false),
+            Err(Error::ConditionNotMet)
+        );
+
+        let unguarded = Guard::parse(&HeaderMap::new()).unwrap();
+        assert_eq!(unguarded.lease, None);
+        assert_eq!(unguarded.conditions.check(None, false), Ok(()));
+    }
+
+    #[test]
+    fn guard_rejects_malformed_conditions_and_lease_ids() {
+        for name in [
+            "if-match",
+            "if-modified-since",
+            "x-ms-if-tags",
+            "x-ms-lease-id",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, HeaderValue::from_static("invalid"));
+            assert_eq!(Guard::parse(&headers).err(), Some(Error::InvalidHeader));
+        }
     }
 
     #[test]

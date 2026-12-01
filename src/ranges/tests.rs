@@ -97,6 +97,15 @@ fn contiguous_pieces_of_one_extent_merge() {
 }
 
 #[test]
+fn backfilling_before_a_one_byte_extent_keeps_the_map_canonical() {
+    let mut map = Map::new(2);
+    map.write(1, 1, 7, 21).unwrap();
+    map.write(0, 1, 7, 20).unwrap();
+    assert_eq!(map.resolve(0, 2).unwrap(), [data(0, 7, 20, 2)]);
+    assert_eq!(map.mapping_count(), 1);
+}
+
+#[test]
 fn same_extent_at_a_non_contiguous_offset_does_not_merge() {
     let mut map = Map::new(8);
     map.write(0, 4, 1, 0).unwrap();
@@ -259,6 +268,50 @@ fn persisted_form_round_trips_and_is_validated() {
         },
     )];
     assert_eq!(Map::from_mappings(10, empty), Err(RangeError::Inconsistent));
+}
+
+#[test]
+fn loading_adjacent_extent_pieces_canonicalizes_only_contiguous_extent_offsets() {
+    let map = Map::from_mappings(
+        12,
+        [
+            (
+                8,
+                Mapping {
+                    extent: 7,
+                    extent_offset: 99,
+                    length: 4,
+                },
+            ),
+            (
+                4,
+                Mapping {
+                    extent: 7,
+                    extent_offset: 24,
+                    length: 4,
+                },
+            ),
+            (
+                0,
+                Mapping {
+                    extent: 7,
+                    extent_offset: 20,
+                    length: 4,
+                },
+            ),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        map.resolve(0, 12).unwrap(),
+        [data(0, 7, 20, 8), data(8, 7, 99, 4)]
+    );
+    assert_eq!(map.mapping_count(), 2);
+    let stored: Vec<_> = map
+        .mappings()
+        .map(|(offset, mapping)| (offset, mapping.clone()))
+        .collect();
+    assert_eq!(Map::from_mappings(12, stored).unwrap(), map);
 }
 
 #[test]
