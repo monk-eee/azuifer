@@ -119,6 +119,7 @@ jobs:
           python3 tests/files_nfs_sdk.py --binary "$binary"
           python3 tests/dfs_sdk.py --skip-az --binary "$binary"
           python3 tests/addressing_sdk.py --binary "$binary"
+          python3 tests/request_log_sdk.py --binary "$binary"
           python3 tests/tls_auth_sdk.py --binary "$binary"
           python3 tests/v020_sdk.py --binary "$binary"
       - name: Show the server log on failure

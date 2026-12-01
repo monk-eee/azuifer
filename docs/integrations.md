@@ -28,6 +28,8 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 
 Fault injection (`/_admin/faults`) is not reachable in a container: `--fault-injection` requires a loopback bind, and a container must bind `0.0.0.0`. Use the native binary when a test needs injected faults.
 
+The request inspector is reachable: start the container with `--request-log-size 1000` (or `AZUIFER_REQUEST_LOG_SIZE=1000`) and read `http://127.0.0.1:10005/_admin/requests` to see the last requests your client made, with their status, `x-ms-error-code` and client request ID ([ADR-0070](adr.d/0070-admin-request-inspector.md)). Filter with `?service=blob&status=4xx&limit=20`. The buffer is in memory, holds paths and client IDs but never bodies or credentials, and is off by default. The admin port has no authentication, so publish it on `127.0.0.1` only.
+
 ## Replacing Azurite
 
 Azuifer's image has `ENTRYPOINT ["/azuifer"]`, so a tool that starts an Azurite container with `azurite --blobHost 0.0.0.0 ...` as its command runs `azuifer azurite --blobHost 0.0.0.0 ...` instead ([ADR-0061](adr.d/0061-azurite-drop-in-cli-and-env-compatibility.md)). The command accepts Azurite's flags, including `--blobHost`, `--queueHost`, `--tableHost`, the three ports, `--location`, `--inMemoryPersistence`, `--loose`, `--skipApiVersionCheck` and `--disableProductStyleUrl`, and reads `AZURITE_ACCOUNTS`. `azurite-blob`, `azurite-queue` and `azurite-table` start one service. It runs Blob, Queue and Table only; DFS and Files need `serve`.

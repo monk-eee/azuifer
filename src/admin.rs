@@ -55,6 +55,9 @@ pub(crate) struct Status {
     /// Whether opt-in live state reset (`POST /_admin/reset`) is enabled (ADR-0063).
     #[serde(default)]
     pub(crate) admin_reset: bool,
+    /// How many recent requests `GET /_admin/requests` keeps; 0 when it is off (ADR-0070).
+    #[serde(default)]
+    pub(crate) request_log_size: usize,
     /// The compatibility mode and the names it ignores (ADR-0038). Absent from an instance
     /// that predates the mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +105,7 @@ impl Admin {
                 otlp: telemetry.otlp_enabled(),
                 fault_injection: config.fault_injection,
                 admin_reset: config.admin_reset,
+                request_log_size: config.request_log_size,
                 compatibility: Some(config.compat.report()),
                 accounts: account_statuses(config),
             }),

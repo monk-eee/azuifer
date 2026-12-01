@@ -58,6 +58,12 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
             "opt-in POST /_admin/reset is enabled on a non-loopback admin listener; publish the admin port on 127.0.0.1 only"
         );
     }
+    if config.request_log_size > 0 && !config.admin.ip().is_loopback() {
+        tracing::warn!(
+            admin = %config.admin,
+            "the request inspector at GET /_admin/requests is enabled on a non-loopback admin listener; it shows request paths and client IDs, so publish the admin port on 127.0.0.1 only"
+        );
+    }
     config
         .oauth
         .load_keys()
@@ -197,6 +203,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
         let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
         services.push((listener, router, acceptor));
     }
+    let request_log = telemetry.request_log();
     let mut admin_router = admin::router(Admin::new(
         &config,
         bound,
@@ -211,6 +218,9 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     }
     if let Some((store, _)) = &namespace {
         admin_router = admin_router.merge(admin::immutability_router(store.clone()));
+    }
+    if let Some(log) = request_log {
+        admin_router = admin_router.merge(crate::request_log::router(log));
     }
     if config.admin_reset {
         admin_router = admin_router.merge(admin_reset::router(ResetHandles {
