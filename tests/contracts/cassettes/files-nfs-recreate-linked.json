@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_recreate_linked",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create File over one name of a hard-linked file",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-file-type": {
+          "is": "Regular"
+        },
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-group": "present",
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Properties of the recreated name",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-file-type": {
+          "is": "Regular"
+        },
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-group": "present",
+        "x-ms-link-count": {
+          "is": "2"
+        },
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Properties of the sibling name",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-file-type": {
+          "is": "Regular"
+        },
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-group": "present",
+        "x-ms-link-count": {
+          "is": "2"
+        },
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

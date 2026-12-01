@@ -286,7 +286,10 @@ pub(super) fn list_shares(
     if let Some(marker) = request.marker {
         xml.element("Marker", marker);
     }
-    xml.element("MaxResults", &request.limit.to_string());
+    // Azure echoes MaxResults only when the request set it (F-22).
+    if let Some(limit) = request.limit {
+        xml.element("MaxResults", &limit.to_string());
+    }
     xml.open("Shares");
     for share in shares {
         xml.open("Share");
@@ -353,7 +356,7 @@ pub(super) fn list_shares(
 pub(super) struct ListSharesView<'a> {
     pub(super) prefix: &'a str,
     pub(super) marker: Option<&'a str>,
-    pub(super) limit: u32,
+    pub(super) limit: Option<u32>,
     pub(super) metadata: bool,
 }
 

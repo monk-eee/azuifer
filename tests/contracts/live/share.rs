@@ -6,7 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 /// Bearer share management on the Files data plane before API version 2024-11-04, and the
 /// account disallows Shared Key. Only a synthetic `azuifer-contract-` name is accepted, on the
 /// account the opt-in tag already verified.
-pub(in crate::contracts) fn share_rm(action: &str, name: &str) -> Result<()> {
+pub(in crate::contracts) fn share_rm(action: &str, name: &str, nfs: bool) -> Result<()> {
     ensure!(
         matches!(action, "create" | "delete")
             && name.starts_with("azuifer-contract-")
@@ -30,7 +30,17 @@ pub(in crate::contracts) fn share_rm(action: &str, name: &str) -> Result<()> {
         "--name",
         name,
     ];
-    if action == "create" {
+    if action == "create" && nfs {
+        // A premium NFS share starts at 100 GiB.
+        arguments.extend([
+            "--quota",
+            "100",
+            "--enabled-protocols",
+            "NFS",
+            "--root-squash",
+            "NoRootSquash",
+        ]);
+    } else if action == "create" {
         arguments.extend(["--quota", "5"]);
     } else {
         arguments.push("--yes");

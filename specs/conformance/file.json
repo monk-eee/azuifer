@@ -549,10 +549,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 15,
+    "cassettes": 21,
     "target_exchanges": 439,
-    "recorded_exchanges": 110,
-    "matched_exchanges": 110,
+    "recorded_exchanges": 125,
+    "matched_exchanges": 123,
     "matched_operation_auth": {
       "Set Share ACL": {
         "SharedKey": "F-02"
@@ -643,6 +643,15 @@
       },
       "Restore Share": {
         "Bearer": "F-11"
+      },
+      "Create Hard Link": {
+        "Bearer": "F-13"
+      },
+      "Create Symbolic Link": {
+        "Bearer": "F-13"
+      },
+      "Read Symbolic Link": {
+        "Bearer": "F-13"
       }
     },
     "matched_unsupported_boundaries": {},

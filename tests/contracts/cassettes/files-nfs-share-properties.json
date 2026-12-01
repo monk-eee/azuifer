@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_share_properties",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get Share Properties of an NFS share",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-access-tier": {
+          "is": "Premium"
+        },
+        "x-ms-enabled-protocols": {
+          "is": "NFS"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-root-squash": {
+          "is": "NoRootSquash"
+        },
+        "x-ms-share-quota": {
+          "is": "100"
+        },
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Shares reports the NFS share",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/Quota",
+            "100"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/EnabledProtocols",
+            "NFS"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/RootSquash",
+            "NoRootSquash"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/EnableSnapshotVirtualDirectoryAccess",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/AccessTier",
+            "Premium"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/ProvisionedIops",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/ProvisionedBandwidthMiBps",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/ProvisionedIngressMBps",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/ProvisionedEgressMBps",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/NextAllowedQuotaDowngradeTime",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/PaidBurstingEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Shares/Share/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    }
+  ]
+}

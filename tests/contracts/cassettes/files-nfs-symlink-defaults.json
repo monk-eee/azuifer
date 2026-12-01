@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_symlink_defaults",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Symbolic Link without a mode",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-file-type": {
+          "is": "SymLink"
+        },
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-group": "present",
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Properties of the link",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "10"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-file-type": {
+          "is": "SymLink"
+        },
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-group": "present",
+        "x-ms-link-count": {
+          "is": "1"
+        },
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Directory Properties of the share root",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-file-type": {
+          "is": "Directory"
+        },
+        "x-ms-group": "present",
+        "x-ms-link-count": "missing",
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}
