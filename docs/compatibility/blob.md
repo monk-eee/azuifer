@@ -1,6 +1,6 @@
 # Blob wire compatibility
 
-Use the [quick start](../../README.md#run-locally) with the Blob API version `2023-11-03`. [The manifest](../../specs/conformance/blob.json) lists 55 operations, 54 implemented locally, and the scoped live evidence for them. The 57 reviewed Blob cassettes match 371 of 643 planned [exchanges](azure-recording-plan.md#blob). They cover scoped flat, HNS expiry, account configuration (CORS, `$root`/`$logs`, static website, `include=system`), versioning, soft-delete, immutability, secondary geo, permanent-delete, and SAS/delegation paths, not every profile or auth mode (such as Shared Key). No operation is rated `exact`.
+Use the [quick start](../../README.md#run-locally) with the Blob API version `2023-11-03`. [The manifest](../../specs/conformance/blob.json) lists 55 operations, 54 implemented locally, and the scoped live evidence for them. The 58 reviewed Blob cassettes match 378 of 640 planned [exchanges](azure-recording-plan.md#blob). They cover scoped flat, HNS expiry, account configuration (CORS, `$root`/`$logs`, static website, `include=system`), versioning, soft-delete, immutability, secondary geo, permanent-delete, and SAS/delegation paths, not every profile or auth mode (such as Shared Key). No operation is rated `exact`.
 
 This slice covers block, page, and append blobs, with snapshots, versions, and soft delete of all three types, blob index tags, Set Blob Expiry, immutability policies and legal holds, soft-deleted containers, incremental copy, opt-in copies from external URLs, and Submit Batch. DFS is separate work.
 

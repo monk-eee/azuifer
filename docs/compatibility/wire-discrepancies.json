@@ -2369,7 +2369,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/blob-create-only-sas.json#Put%20Blob%20with%20the%20same%20SAS%20on%20the%20existing%20blob",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/blob-create-only-sas.json#Put%20Blob%20with%20the%20same%20SAS%20on%20the%20existing%20blob",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "service_sas",
@@ -2377,7 +2377,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/blob-create-only-sas.json#Snapshot%20Blob%20with%20the%20create-only%20SAS",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/blob-create-only-sas.json#Snapshot%20Blob%20with%20the%20create-only%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "service_sas",
@@ -2385,7 +2385,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/blob-create-only-sas.json#Put%20Block%20with%20the%20create-only%20SAS%20on%20the%20existing%20blob",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/blob-create-only-sas.json#Put%20Block%20with%20the%20create-only%20SAS%20on%20the%20existing%20blob",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "service_sas",
@@ -2410,7 +2410,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/queue-user-delegation-sas.json#Put%20Message%20with%20a%20SAS%20that%20names%20the%20Blob%20service",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/queue-user-delegation-sas.json#Put%20Message%20with%20a%20SAS%20that%20names%20the%20Blob%20service",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "user_delegation_sas",
@@ -2418,7 +2418,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/files-user-delegation-sas.json#List%20Directories%20and%20Files%20with%20a%20SAS%20that%20names%20the%20Blob%20service",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/files-user-delegation-sas.json#List%20Directories%20and%20Files%20with%20a%20SAS%20that%20names%20the%20Blob%20service",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "user_delegation_sas",
@@ -2426,7 +2426,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/table-user-delegation-sas.json#Insert%20Entity%20with%20a%20SAS%20that%20names%20the%20Queue%20service",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/table-user-delegation-sas.json#Insert%20Entity%20with%20a%20SAS%20that%20names%20the%20Queue%20service",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "user_delegation_sas",
@@ -2451,7 +2451,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/files-user-delegation-sas.json#Get%20Share%20Properties%20with%20a%20share-scoped%20SAS",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/files-user-delegation-sas.json#Get%20Share%20Properties%20with%20a%20share-scoped%20SAS",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "user_delegation_sas",
@@ -2476,7 +2476,7 @@
         },
         {
           "kind": "live",
-          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/table-user-delegation-sas.json#Insert%20Entity%20outside%20the%20SAS%20partition%20range",
+          "reference": "e73f70a270b95d6b986caa44598377157d3e01e7:tests/contracts/cassettes/table-user-delegation-sas.json#Insert%20Entity%20outside%20the%20SAS%20partition%20range",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "user_delegation_sas",
