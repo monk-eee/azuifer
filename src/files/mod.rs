@@ -394,3 +394,27 @@ fn check_version(app: &App, headers: &Headers<'_>, sas: bool) -> Result<()> {
     }
     Ok(())
 }
+
+/// Test-only entry point for Bolero fuzzing of FileREST security descriptors (ADR-0069).
+#[cfg(test)]
+pub(crate) fn fuzz_security_descriptor(input: &[u8]) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let encoded = STANDARD.encode(input);
+    if let Ok(sddl) = sd::sddl_from_binary(&encoded) {
+        let re_encoded = sd::binary_from_sddl(&sddl)
+            .expect("valid binary security descriptor must convert back from SDDL");
+        assert_eq!(
+            sd::sddl_from_binary(&re_encoded).as_deref(),
+            Ok(sddl.as_str())
+        );
+    }
+    if let Ok(text) = std::str::from_utf8(input) {
+        let _ = sd::sddl_from_binary(text);
+        if let Ok(bin) = sd::binary_from_sddl(text) {
+            assert!(
+                sd::sddl_from_binary(&bin).is_ok(),
+                "valid SDDL must decode back from binary: {text:?}"
+            );
+        }
+    }
+}

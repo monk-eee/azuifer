@@ -329,6 +329,32 @@ mod tests {
     }
 
     #[test]
+    fn window_enforces_exact_millisecond_start_and_expiry_boundaries() {
+        let start = parse_time("2029-01-01T00:00:00.000Z").unwrap();
+        let expiry = parse_time("2029-01-01T00:00:05.000Z").unwrap();
+        let clock = crate::clock::Clock::fixed(start - Duration::from_millis(1));
+        assert!(
+            check_window(Some(start), Some(expiry), clock.now()).is_err(),
+            "1 ms before start must be rejected"
+        );
+        clock.advance(Duration::from_millis(1));
+        assert!(
+            check_window(Some(start), Some(expiry), clock.now()).is_ok(),
+            "exact start must be accepted"
+        );
+        clock.advance(Duration::from_millis(4_999));
+        assert!(
+            check_window(Some(start), Some(expiry), clock.now()).is_ok(),
+            "1 ms before expiry must be accepted"
+        );
+        clock.advance(Duration::from_millis(1));
+        assert!(
+            check_window(Some(start), Some(expiry), clock.now()).is_err(),
+            "exact expiry must be rejected"
+        );
+    }
+
+    #[test]
     fn hostile_times_are_refused_and_hostile_text_never_panics() {
         for bad in [
             "2023-11-03T-9223372036854775808:00Z",
