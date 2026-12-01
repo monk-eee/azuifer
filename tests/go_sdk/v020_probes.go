@@ -252,7 +252,7 @@ func runV020Probes(ctx context.Context, sfx, key string) {
 			return requireCode(err, 409, "BlobUsesCustomerSpecifiedEncryption")
 		}
 		_, err = secret.DownloadStream(ctx, &blob.DownloadStreamOptions{CPKInfo: newCPK()})
-		if err := requireCode(err, 409, "BlobUsesCustomerSpecifiedEncryption"); err != nil {
+		if err := requireCode(err, 409, "BlobCustomerSpecifiedEncryptionMismatch"); err != nil {
 			return err
 		}
 		_, err = cc.Delete(ctx, nil)

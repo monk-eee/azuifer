@@ -106,7 +106,7 @@ async function step(name, fn) {
       await blob.setMetadata({ owner: "sdk" }, { customerProvidedKey });
       assert.equal((await blob.getProperties({ customerProvidedKey })).metadata.owner, "sdk");
       await rejects(409, "BlobUsesCustomerSpecifiedEncryption", () => blob.downloadToBuffer());
-      await rejects(409, "BlobUsesCustomerSpecifiedEncryption", () => blob.downloadToBuffer(undefined, undefined, { customerProvidedKey: cpk() }));
+      await rejects(409, "BlobCustomerSpecifiedEncryptionMismatch", () => blob.downloadToBuffer(undefined, undefined, { customerProvidedKey: cpk() }));
       await container.delete();
     });
 

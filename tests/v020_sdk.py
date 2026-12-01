@@ -178,7 +178,7 @@ def cpk_blob_refuses_a_missing_or_wrong_key(ctx):
     blob.upload_blob(b"keyed bytes", cpk=key)
     expect_error(409, "BlobUsesCustomerSpecifiedEncryption", lambda: blob.download_blob().readall())
     expect_error(
-        409, "BlobUsesCustomerSpecifiedEncryption", lambda: blob.download_blob(cpk=cpk()).readall()
+        409, "BlobCustomerSpecifiedEncryptionMismatch", lambda: blob.download_blob(cpk=cpk()).readall()
     )
     expect_error(409, "BlobUsesCustomerSpecifiedEncryption", lambda: blob.set_blob_metadata({"a": "b"}))
 

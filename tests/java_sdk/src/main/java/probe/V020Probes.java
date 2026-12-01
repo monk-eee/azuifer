@@ -164,7 +164,7 @@ final class V020Probes {
                 keyed.setMetadata(Map.of("owner", "sdk"));
                 Probe.check("sdk".equals(keyed.getProperties().getMetadata().get("owner")), "CPK metadata");
                 expectBlob(409, "BlobUsesCustomerSpecifiedEncryption", () -> with.apply(null).downloadContent());
-                expectBlob(409, "BlobUsesCustomerSpecifiedEncryption", () -> with.apply(newKey()).downloadContent());
+                expectBlob(409, "BlobCustomerSpecifiedEncryptionMismatch", () -> with.apply(newKey()).downloadContent());
                 container.delete();
             });
 
