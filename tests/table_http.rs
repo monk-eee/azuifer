@@ -11,6 +11,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+#[path = "table_http/boundary.rs"]
+mod boundary;
+
 const ACCOUNT: &str = "testaccount";
 const KEY: [u8; 32] = [41; 32];
 const JSON: &str = "application/json";
