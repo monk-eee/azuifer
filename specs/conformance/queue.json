@@ -105,7 +105,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Served on the read-only -secondary endpoint (host-style {account}-secondary.queue.{domain} or path-style /{account}-secondary/); primary requests and mutating operations (including Get Messages) on -secondary return 403 InsufficientAccountPermissions (ADR-0051; live verification pending in Q-07 and Q-11). Always reports GeoReplication Status live with LastSyncTime set to the current clock time."
+      "notes": "Served on the read-only -secondary endpoint (host-style {account}-secondary.queue.{domain} or path-style /{account}-secondary/); primary-endpoint requests return 400 InvalidQueryParameterValue for comp=stats and mutating operations (including Get Messages) on -secondary return 403 InsufficientAccountPermissions (ADR-0051; both match the Azure 2023-11-03 Bearer recordings Q-07 and Q-11, WD-054). Always reports GeoReplication Status live with LastSyncTime set to the current clock time: replication lag and the bootstrap and unavailable states are not modeled, and only Bearer is recorded."
     },
     {
       "name": "Get User Delegation Key",
@@ -205,7 +205,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "PUT /{account}/{queue}/messages/{messageid}?popreceipt=&visibilitytimeout= (0-604800, required) with an optional QueueMessage body returns 204 with new x-ms-popreceipt and x-ms-time-next-visible. Empty body keeps the text. Stale issued receipts return 404 MessageNotFound. For messages with finite expiry, x-ms-time-next-visible is capped at ExpirationTime while infinite-TTL messages remain uncapped (ADR-0051; live behavior when visibilitytimeout exceeds remaining TTL is pending in Q-11). A service SAS needs the u permission."
+      "notes": "PUT /{account}/{queue}/messages/{messageid}?popreceipt=&visibilitytimeout= (0-604800, required) with an optional QueueMessage body returns 204 with new x-ms-popreceipt and x-ms-time-next-visible. Empty body keeps the text. Stale issued receipts return 404 MessageNotFound. x-ms-time-next-visible is now plus visibilitytimeout and is not clamped to a finite ExpirationTime, matching the Azure 2023-11-03 Bearer recording Q-11 (WD-056; ADR-0051). A service SAS needs the u permission."
     }
   ],
   "live_azure_evidence": {

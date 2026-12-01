@@ -62,7 +62,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "POST /$batch with multipart/mixed: one change set of at most 100 writes on one table and partition, applied atomically, or one lone query. The 2023-11-03 Bearer recording verifies two committed inserts, rollback of the first write when the second ETag is stale, mixed-partition rejection, and that MIME-wrapper-only Content-ID headers are not echoed on changesets (WD-032). A 202 failure has one part with actual status and an 'N:' message prefix naming the zero-based failed operation. Embedded HTTP Content-ID headers are echoed on committed responses and failures (including parse-time sub-request failures), and payloads above 4 MiB return 413 RequestBodyTooLarge (ADR-0049; live verification pending in T-15). Differences: eager structural validation can change error precedence; multiple change sets are rejected."
+      "notes": "POST /$batch with multipart/mixed: one change set of at most 100 writes on one table and partition, applied atomically, or one lone query. The 2023-11-03 Bearer recording verifies two committed inserts, rollback of the first write when the second ETag is stale, mixed-partition rejection, and that MIME-wrapper-only Content-ID headers are not echoed on changesets (WD-032). A 202 failure has one part with actual status and an 'N:' message prefix naming the zero-based failed operation. Embedded HTTP Content-ID headers are echoed on committed responses and failures (including parse-time sub-request failures), and payloads above 4 MiB return 413 RequestBodyTooLarge (ADR-0049; both match the Azure 2023-11-03 Bearer recording T-15). Differences: eager structural validation can change error precedence; multiple change sets are rejected."
     },
     {
       "name": "Get Table ACL",
@@ -94,7 +94,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Answered only on the read-only -secondary endpoint ('<account>-secondary' host or path form) with Status live and the current time as LastSyncTime; requests on the primary endpoint return 403 InsufficientAccountPermissions (ADR-0052; live verification pending in T-09 and T-17). There is no geo-replication; the secondary form accepts GET reads and OPTIONS CORS preflights."
+      "notes": "Answered only on the read-only -secondary endpoint ('<account>-secondary' host or path form) with Status live and the current time as LastSyncTime; requests on the primary endpoint return 400 InvalidQueryParameterValue for comp=stats (ADR-0052; both match the Azure 2023-11-03 Bearer recordings T-09 and T-17, WD-055). There is no geo-replication, so replication lag and the bootstrap and unavailable states are not modeled and only Bearer is recorded; the secondary form accepts GET reads and OPTIONS CORS preflights."
     },
     {
       "name": "Get User Delegation Key",
