@@ -213,7 +213,7 @@ async fn authorize_sas(
     if delegation::is_delegated(query) {
         let sas = Sas::from_query(query)?.ok_or(QueueError::AuthenticationFailed)?;
         if !sas.field("sks").is_empty() && sas.field("sks") != SignedService::Queue.code() {
-            return Err(QueueError::ServiceMismatch);
+            return Err(QueueError::SasKeyTargetService);
         }
         let grant = request
             .operation

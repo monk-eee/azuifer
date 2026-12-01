@@ -22,6 +22,8 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 errors! {
     AuthenticationFailed(StatusCode::FORBIDDEN, "AuthenticationFailed", "Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature."),
+    SasKeyTargetService(StatusCode::FORBIDDEN, "AuthenticationFailed", "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature."),
+    AuthorizationFailure(StatusCode::FORBIDDEN, "AuthorizationFailure", "This request is not authorized to perform this operation."),
     SasIdentifierNotFound(StatusCode::FORBIDDEN, "AuthenticationFailed", "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature."),
     InvalidAuthenticationInfo(StatusCode::UNAUTHORIZED, "InvalidAuthenticationInfo", "Server failed to authenticate the request. Please refer to the information in the www-authenticate header."),
     NoAuthenticationInformation(StatusCode::FORBIDDEN, "NoAuthenticationInformation", "Server failed to authenticate the request. The request carries no authentication information."),

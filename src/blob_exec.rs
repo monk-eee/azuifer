@@ -218,7 +218,18 @@ pub(crate) async fn execute(
             options.create_only = !ctx.credentials.allows_overwrite();
             let upload = receive_upload(app, body, &body_options).await?;
             let checksum = upload.checksums.response(body_options.checksum);
-            let (entity, encryption) = store.put_blob(key, options, upload).await?;
+            let create_only = options.create_only;
+            let (entity, encryption) =
+                store
+                    .put_blob(key, options, upload)
+                    .await
+                    .map_err(|error| match error {
+                        // Put Blob over an existing blob with a create-only SAS (live, B-51).
+                        Error::PermissionMismatch if create_only => {
+                            Error::UnauthorizedBlobOverwrite
+                        }
+                        other => other,
+                    })?;
             write_response(
                 entity_response(StatusCode::CREATED, entity)?,
                 checksum,

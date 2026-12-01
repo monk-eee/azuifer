@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_delegation",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get User Delegation Key for the Table service",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "UserDelegationKey/SignedOid",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedTid",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedStart",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedExpiry",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedService",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedVersion",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/Value",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Insert Entity within the SAS partition range",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Query Entities within the SAS partition range",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Merge Entity with an update-scope SAS",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Update Entity with an update-scope SAS",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Insert Or Replace Entity with an add and update SAS",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Entity with a delete-scope SAS",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Insert Entity outside the SAS partition range",
+      "version": "2025-07-05",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationFailure",
+        "message": "This request is not authorized to perform this operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Insert Entity with a SAS that names the Queue service",
+      "version": "2025-07-05",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

@@ -201,7 +201,7 @@ fn queue_user_delegation_sas_end_to_end_and_security_boundaries() {
                     ..Default::default()
                 },
             ),
-            "AuthorizationServiceMismatch",
+            "AuthenticationFailed",
         ),
         (
             sign_queue(
@@ -488,7 +488,7 @@ POST {turl}/{ACCOUNT}/{table} HTTP/1.1\r\nAccept: application/json;odata=nometad
                     ..Default::default()
                 },
             ),
-            "AuthorizationServiceMismatch",
+            "AuthenticationFailed",
         ),
         (
             sign_table(

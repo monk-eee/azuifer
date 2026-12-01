@@ -441,7 +441,7 @@ async fn user_delegation_sas_verifies_key_range_batch_and_rejects_cross_service(
         .await
         .unwrap_err()
         .kind(),
-        Kind::AuthorizationServiceMismatch
+        Kind::AuthenticationFailed
     );
 }
 

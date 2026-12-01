@@ -276,6 +276,18 @@ fn account_sas(sp: &str, srt: &str, expiry: &str) -> String {
     ])
 }
 
+/// Put Blob over an existing blob with a create-only SAS (live, B-51).
+fn assert_unauthorized_overwrite(resp: Response, label: &str) {
+    assert_eq!(resp.status(), 403, "{label}: expected 403");
+    assert_eq!(
+        resp.headers()
+            .get("x-ms-error-code")
+            .and_then(|v| v.to_str().ok()),
+        Some("UnauthorizedBlobOverwrite"),
+        "{label}: expected UnauthorizedBlobOverwrite"
+    );
+}
+
 fn assert_permission_mismatch(resp: Response, label: &str) {
     assert_eq!(resp.status(), 403, "{label}: expected 403");
     assert_eq!(
@@ -331,11 +343,11 @@ fn create_only_sas_creates_new_blobs_but_refuses_overwriting_existing_blobs_acro
         assert_eq!(server.put_block(&p, &c_sas, b"first").status(), 201);
         let (etag1, bytes1) = server.read_blob("block.txt");
         assert_eq!(bytes1, b"first");
-        assert_permission_mismatch(
+        assert_unauthorized_overwrite(
             server.put_block(&p, &c_sas, b"overwrite"),
             "service SAS sp=c Put Blob overwrite",
         );
-        assert_permission_mismatch(
+        assert_unauthorized_overwrite(
             server.put_block(&p, &acct_c, b"overwrite"),
             "account SAS sp=c Put Blob overwrite",
         );
@@ -574,7 +586,7 @@ fn create_only_sas_creates_new_blobs_but_refuses_overwriting_existing_blobs_acro
             b"",
         );
         assert_eq!(leased.status(), 201);
-        assert_permission_mismatch(
+        assert_unauthorized_overwrite(
             server.put_block(&p, &c_sas, b"leased"),
             "sp=c overwrite on leased blob must fail with 403, not 412",
         );
@@ -611,7 +623,7 @@ fn create_only_sas_creates_new_blobs_but_refuses_overwriting_existing_blobs_acro
                 .status(),
             201
         );
-        assert_permission_mismatch(
+        assert_unauthorized_overwrite(
             server.put_block(&policy_blob, &policy_sas, b"overwrite"),
             "stored access policy Permission=c overwrite",
         );
@@ -672,7 +684,7 @@ fn user_delegation_create_only_sas_refuses_overwrite() {
 
     let path = format!("/{ACCOUNT}/{CONTAINER}/udsas.txt");
     assert_eq!(server.put_block(&path, &udsas, b"ud-first").status(), 201);
-    assert_permission_mismatch(
+    assert_unauthorized_overwrite(
         server.put_block(&path, &udsas, b"ud-second"),
         "user delegation SAS sp=c overwrite",
     );

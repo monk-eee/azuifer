@@ -61,9 +61,12 @@ pub(super) fn error_response(
     now: SystemTime,
 ) -> Response {
     let mut response = odata_error_response(error, index, request_id, now, Metadata::Minimal);
-    response
-        .headers_mut()
-        .insert("x-ms-error-code", HeaderValue::from_static(error.code()));
+    // Azure sends no x-ms-error-code with an authorization failure on a key-range SAS (T-18).
+    if error.kind() != Kind::AuthorizationFailure {
+        response
+            .headers_mut()
+            .insert("x-ms-error-code", HeaderValue::from_static(error.code()));
+    }
     response
 }
 

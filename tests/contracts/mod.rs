@@ -346,7 +346,8 @@ fn with_local_service<T>(
     service: Service,
     observe: impl FnOnce(&Client, &Url, &str) -> Result<T>,
 ) -> Result<T> {
-    let is_file = service == Service::File;
+    // Files setup and the newer-version Queue, Table and Files journeys need the version check off.
+    let is_file = matches!(service, Service::File | Service::Queue | Service::Table);
     let service = service.name();
     let mut args = vec![
         "--in-memory",

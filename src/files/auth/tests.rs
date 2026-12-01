@@ -500,6 +500,6 @@ fn user_delegation_sas_verifies_file_share_overrides_and_rejects_cross_service()
     .unwrap();
     assert_eq!(
         verify_sas(&request_with_query(req, &wrong_service_query), None).err(),
-        Some(Error::AuthorizationServiceMismatch)
+        Some(Error::SasKeyTargetService)
     );
 }

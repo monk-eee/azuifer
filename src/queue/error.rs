@@ -11,6 +11,8 @@ pub(super) enum QueueError {
     AuthenticationFailed,
     /// A SAS that names a stored access policy the queue does not hold.
     SasIdentifierNotFound,
+    /// A delegation SAS whose `sks` names another service than the key's.
+    SasKeyTargetService,
     InvalidAuthenticationInfo,
     /// A bearer token that is disabled, malformed, expired, or otherwise not accepted.
     InvalidBearer,
@@ -53,6 +55,11 @@ impl QueueError {
                 S::FORBIDDEN,
                 "AuthenticationFailed",
                 "Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature.",
+            ),
+            Self::SasKeyTargetService => (
+                S::FORBIDDEN,
+                "AuthenticationFailed",
+                "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
             ),
             Self::SasIdentifierNotFound => (
                 S::FORBIDDEN,
@@ -214,6 +221,10 @@ impl QueueError {
                 ("HeaderName", "x-ms-version".into()),
                 ("HeaderValue", value.clone()),
             ],
+            Self::SasKeyTargetService => vec![(
+                "AuthenticationErrorDetail",
+                "Signed key is not valid because of the specified key target service.".into(),
+            )],
             Self::SasIdentifierNotFound => vec![(
                 "AuthenticationErrorDetail",
                 "SAS identifier cannot be found for specified signed identifier".into(),
