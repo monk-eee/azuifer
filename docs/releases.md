@@ -8,7 +8,7 @@ The same Linux build stage supplies the executable for the [Azure Linux image](.
 
 1. Run **Release** manually from the intended branch to build a `release-preview` bundle without creating a GitHub release or publishing an image. The [checks workflow](../.github/workflows/rust.yml) runs first.
 2. Confirm the source commit and version in [Cargo.toml](../Cargo.toml) and the lockfile. Only tag a reviewed, tested commit. Restrict who can create `v*` tags on the public repository.
-3. Push a tag matching the package version, such as `v0.1.0`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. A `0.x` or prerelease version is marked as a prerelease.
+3. Push a tag matching the package version, such as `v0.1.0`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. Only a version with a prerelease suffix, such as `0.3.0-rc.1`, is marked as a prerelease; a plain `0.x.y` version publishes as a stable release.
 
 Verify a downloaded archive from the public repo with `gh attestation verify <archive> --repo monk-eee/azuifer`. Attestations are not Windows Authenticode signatures or macOS notarization. Verify the checksum against `SHA256SUMS` before extracting.
 
