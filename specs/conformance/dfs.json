@@ -4,14 +4,14 @@
   "operations": [
     {
       "name": "List File Systems",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Lists active filesystems on HNS-enabled accounts with prefix filtering and opaque local continuation tokens."
+      "notes": "Lists active filesystems on HNS-enabled accounts with prefix filtering and opaque continuation tokens. D-01 records a filtered first page and its continuation, and Azuifer matches the lowercase unquoted etag (WD-050). The continuation token format is local."
     },
     {
       "name": "Create File System",
@@ -24,7 +24,7 @@
         "ServiceSAS",
         "UserDelegationSAS"
       ],
-      "notes": "Creates the same container visible to Blob, with x-ms-properties stored as container metadata. x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override are stored on the container and echoed (ADR-0067; unverified until D-20 is recorded)."
+      "notes": "Creates the same container visible to Blob, with x-ms-properties stored as container metadata. x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override are stored on the container and echoed (ADR-0067; unrecorded until D-20). D-01 records the create and a duplicate create answering 409 FilesystemAlreadyExists."
     },
     {
       "name": "Get File System Properties",
@@ -37,11 +37,11 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Returns the shared ETag, Last-Modified, the HNS flag, x-ms-properties, x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override (ADR-0067; unverified until D-20 is recorded). List File Systems with showDeleted lists soft-deleted paths (ADR-0067; unverified until D-21 is recorded)."
+      "notes": "Returns the shared ETag, Last-Modified, the HNS flag, x-ms-properties, x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override (ADR-0067; unrecorded until D-20). D-01 records the read with x-ms-namespace-enabled and x-ms-properties. List Paths with showDeleted lists soft-deleted paths (ADR-0067; unrecorded until D-21)."
     },
     {
       "name": "Set File System Properties",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -50,7 +50,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Stores x-ms-properties as the container's metadata with ETag and date conditions."
+      "notes": "Stores x-ms-properties as the container's metadata with ETag and date conditions. D-01 records a set followed by a read of the properties; the conditions are not recorded."
     },
     {
       "name": "Delete File System",
@@ -63,7 +63,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes the shared container immediately. No retention or recreation delay. Refuses deletion with 409 FilesystemImmutabilityPolicyLocked when a container-level immutability policy is active (ADR-0060; verified live in D-19)."
+      "notes": "Deletes the shared container immediately; D-01 records the delete and the 404 on a later read. Azure's recreation delay and retention are not modeled (D-21 pending), which keeps this a known difference. Refuses deletion with 409 FilesystemImmutabilityPolicyLocked when a container-level immutability policy is active (ADR-0060; verified live in D-19)."
     },
     {
       "name": "List Paths",
@@ -76,7 +76,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Lists files and directories recursively or one level at a time, optionally scoped to a directory, with owner, group, permissions, creationTime, and expiryTime (decimal Windows FILETIME 100 ns ticks strings; expiryTime is omitted when unset, unverified against Azure's unset representation), and opaque local continuation tokens in binary name order. upn is accepted but ignored. contentLength is a string and isDirectory is the string \"true\", present only for directories."
+      "notes": "Lists files and directories recursively or one level at a time, optionally scoped to a directory, with owner, group, permissions, creationTime, and expiryTime (decimal Windows FILETIME 100 ns ticks strings; expiryTime is \"0\" when unset, as Azure emits, WD-050), and opaque local continuation tokens in binary name order. D-03 records nonrecursive and recursive pages with continuation and D-09 a list inside a directory-scoped user-delegation SAS. Azure's slash-first listing order is not matched. upn is accepted but ignored. contentLength is a string and isDirectory is the string \"true\", present only for directories."
     },
     {
       "name": "Create Path",
@@ -89,11 +89,11 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Creates files and directories with implicit parent directories, conditions, x-ms-properties, ACL, permissions, umask, owner and group headers, and a lease at creation. If-None-Match: * on an existing path answers 409 PathAlreadyExists, which is unverified against Azure. A file takes x-ms-expiry-option RelativeToNow, Absolute or NeverExpire (ADR-0030) through the Blob lifecycle table, so Blob shows x-ms-expiry-time and both protocols drop the file at the deadline; a flush keeps it. RelativeToCreation, expiry on a directory and malformed combinations answer 400 InvalidHeaderValue, a choice Learn does not document. x-ms-encryption-scope and customer-provided key headers are enforced against the container policy and stored on files and directories, with the same errors as Blob (ADR-0067; unverified until D-20 is recorded). A file protected by a Blob legal hold or unexpired immutability policy is not overwritten: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054; unverified until D-19 is recorded)."
+      "notes": "Creates files and directories with implicit parent directories, conditions, x-ms-properties, ACL, permissions, umask, owner and group headers, and a lease at creation. D-02 records creating a directory and a file. If-None-Match: * on an existing path answers 409 PathAlreadyExists, which no cassette covers (the D-03 collision is a rename). A file takes x-ms-expiry-option RelativeToNow, Absolute or NeverExpire (ADR-0030) through the Blob lifecycle table, so Blob shows x-ms-expiry-time and both protocols drop the file at the deadline; a flush keeps it. RelativeToCreation and malformed combinations answer 400 InvalidHeaderValue, expiry on a directory 400 ExpiryNotSupportedForDirectory, and a missing header 400 MissingRequiredHeader, as recorded in D-12, D-13 and D-14 (WD-048). x-ms-encryption-scope and customer-provided key headers are enforced against the container policy and stored on files and directories, with the same errors as Blob (ADR-0067; unrecorded until D-20). ACL, permissions, umask, owner and group inheritance are unrecorded (D-05 pending). A file protected by a container-level WORM policy is not overwritten: 409 PathImmutableDueToPolicy (D-19, ADR-0060); a Blob legal hold or unexpired blob policy answers 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054, no Azure counterpart)."
     },
     {
       "name": "Rename Path",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -102,11 +102,11 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Renames files and directories in legacy and posix modes. A directory rename is one metadata transaction, so a concurrent Blob or DFS listing sees the old tree or the new tree. Source and destination conditions and leases apply; an existing destination answers 409 PathAlreadyExists, unverified against Azure. A file with a legal hold or unexpired immutability policy, or a directory holding one, is not renamed: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold, before anything moves; a protected destination file is not replaced (ADR-0054; unverified until D-19 is recorded)."
+      "notes": "Renames files and directories in legacy and posix modes. A directory rename is one metadata transaction, so a concurrent Blob or DFS listing sees the old tree or the new tree. Source and destination conditions and leases apply; D-03 records a guarded rename, the missing old path, the renamed tree, and a target collision answering 409 PathAlreadyExists with no partial move; D-07 records lease enforcement; D-14 records that a pending expiry survives the rename; D-19 records 409 PathImmutableDueToPolicy under a container-level WORM policy (ADR-0060). A file with a legal hold or unexpired blob immutability policy, or a directory holding one, is not renamed: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold, before anything moves; a protected destination file is not replaced (ADR-0054). Azure supports only container-level WORM on a hierarchical namespace, so the per-file protection has no recording. Not recorded: how posix and legacy modes differ."
     },
     {
       "name": "Append Data",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -115,11 +115,11 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path returns 404 PathNotFound (matching Azure and .NET SDK AppendDataAsync_Error), a missing filesystem returns 404 FilesystemNotFound, and an existing directory returns 409 ResourceTypeMismatch (ADR-0044; unverified by a local cassette until D-17 is recorded). flush=true (Learn: valid only on append; the SDKs' generated client sends it) stages and publishes the bytes in one transaction and answers 202 with the new ETag, so a rejected request (flush other than true or false, checksum, position gap, lease, size) changes nothing; the status and the ETag header come from the SDKs' generated Append Data, not from a recording, and data staged beyond the flush is kept, which is a local choice (ADR-0050; unverified until D-18 is recorded). x-ms-lease-action release is accepted only with flush=true. close, retainUncommittedData and the content-property headers are not accepted on an append. On a file protected by a Blob legal hold or unexpired policy, an append (flushing or not) is refused with 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold unless the account keeps versions, as for a Blob write (ADR-0054; unverified until D-19 is recorded)."
+      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path, a missing parent and an existing directory all return 404 PathNotFound and create nothing (ADR-0044; D-17, WD-046), and a missing filesystem returns 404 FilesystemNotFound (D-01). flush=true stages and publishes the bytes in one transaction and answers 202 with the new ETag and Last-Modified, so a rejected request (flush other than true or false, checksum, position gap, lease, size) changes nothing; D-18 records the 202, close=true with flush=true, a wrong Content-MD5, x-ms-lease-action acquire and release, release without flush, an invalid flush value, a flush gap, and x-ms-content-type refused on an append with 400 InvalidInput (ADR-0050; WD-041). Data staged beyond the flush is kept. x-ms-lease-action release is accepted only with flush=true. retainUncommittedData and the content-property headers are not accepted on an append. D-07 records lease enforcement. A file protected by a container-level WORM policy refuses an append, flushing or not, with 409 PathImmutableDueToPolicy (D-19, ADR-0060); a file with a Blob legal hold or unexpired blob policy answers 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold unless the account keeps versions (ADR-0054, which has no Azure counterpart). The 100 MiB request limit is not recorded."
     },
     {
       "name": "Flush Data",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -128,7 +128,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Commits staged data at a position with close and retainUncommittedData, and sets content headers. A flushed file reads identically through Blob with the same ETag. A flush rewrites the committed bytes plus the staged ranges into a new extent, except a file's first single-append flush, which links the staged extent. Refused like an append on a protected file (ADR-0054; unverified until D-19 is recorded)."
+      "notes": "Commits staged data at a position with close and retainUncommittedData, and sets content headers. D-02 records a contiguous flush, a gap rejected with 400 InvalidFlushPosition and a retained tail; D-18 records close=true on a flushing append; WD-049 records that a flush without x-ms-content-type resets Content-Type to application/octet-stream. A flushed file reads identically through Blob with the same ETag (D-08, D-18). A flush rewrites the committed bytes plus the staged ranges into a new extent, except a file's first single-append flush, which links the staged extent. Refused like an append on a protected file: 409 PathImmutableDueToPolicy under a container-level policy (D-19), and the Blob immutability codes under per-blob protection (ADR-0054, no Azure counterpart)."
     },
     {
       "name": "Read File",
@@ -141,7 +141,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Reads the same committed Blob bytes, with ETag and date conditions, lease checks, and single byte ranges. x-ms-range-get-content-md5 returns Content-MD5 of the range (400 without a range or over 4 MiB, per Learn). Learn documents no CRC64 header for Read, so x-ms-range-get-content-crc64 stays unsupported. None of this is verified against Azure. Customer-provided key headers are checked against the stored key digest and answer x-ms-server-encrypted with the scope or key digest (ADR-0067; unverified until D-20 is recorded)."
+      "notes": "Reads the same committed Blob bytes, with ETag and date conditions, lease checks, and single byte ranges. x-ms-range-get-content-md5 returns Content-MD5 of the range (400 without a range or over 4 MiB, per Learn). x-ms-range-get-content-crc64 is supported and sending both checksum headers answers 400 BothCrc64AndMd5RangeHeaderPresent, as recorded in D-11 (WD-047), together with the 4 MiB cap, 304 and 412 on date conditions; D-10 records byte ranges and 416 InvalidRange, and D-09 a read through a user-delegation SAS.  Customer-provided key headers are checked against the stored key digest and answer x-ms-server-encrypted with the scope or key digest (ADR-0067; unrecorded until D-20, which is why this stays a known difference)."
     },
     {
       "name": "Get Path Properties",
@@ -154,11 +154,11 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Supports getProperties, getStatus, and getAccessControl. Returns the resource type, ETag, content properties, x-ms-properties, x-ms-creation-time, x-ms-expiry-time (when set on a file), owner, group, permissions, ACL, and lease state. A directory's x-ms-creation-time reflects its modified timestamp and also carries x-ms-meta-hdi_isfolder: true, which Azure's DFS endpoint does not send; AzCopy needs it on path-style endpoints, where Blob calls arrive on the DFS URL (requests with restype or comp go to Blob)."
+      "notes": "Supports getProperties, getStatus, and getAccessControl. Returns the resource type, ETag, content properties, x-ms-properties, x-ms-creation-time, x-ms-expiry-time (when set on a file), owner, group, permissions, ACL, and lease state. A directory's x-ms-creation-time reflects its modified timestamp and also carries x-ms-meta-hdi_isfolder: true, which Azure's DFS endpoint does not send (D-10 records the other properties, a stale-condition rejection and the read back); AzCopy needs it on path-style endpoints, where Blob calls arrive on the DFS URL (requests with restype or comp go to Blob)."
     },
     {
       "name": "Set Path Properties",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -167,7 +167,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Update Path with setProperties replaces x-ms-properties and the content headers, with conditions and lease checks. Refused with the Blob immutability codes on a file protected by a legal hold or unexpired policy unless the account keeps versions (ADR-0054; unverified until D-19 is recorded)."
+      "notes": "Update Path with setProperties replaces x-ms-properties and the content headers, with conditions and lease checks. D-10 records a set, the read back and a stale-ETag rejection (412 ConditionNotMet); D-19 records 409 PathImmutableDueToPolicy under a container-level WORM policy. Lease checks are not recorded on this operation. A file with a legal hold or unexpired blob policy answers the Blob immutability codes unless the account keeps versions (ADR-0054, no Azure counterpart)."
     },
     {
       "name": "Get Access Control",
@@ -180,7 +180,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Returns x-ms-owner, x-ms-group, x-ms-permissions, and x-ms-acl for files and directories; upn is accepted but ignored."
+      "notes": "Returns x-ms-owner, x-ms-group, x-ms-permissions, and x-ms-acl for files and directories; upn is accepted but ignored. No reviewed cassette covers it directly (D-05 pending)."
     },
     {
       "name": "Set Access Control",
@@ -193,7 +193,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Sets owner, group, permissions, or ACL on a path while preserving the path's ETag and Last-Modified (verified live in D-19; ADR-0060). Permitted under active container-level immutability policies. Shared Key and account SAS bypass ACL checks as Azure does; bearer tokens are checked against owner, group, and ACL with the token's oid, and carry no group membership."
+      "notes": "Sets owner, group, permissions, or ACL on a path while preserving the path's ETag and Last-Modified (verified live in D-19; ADR-0060). Owner, group, mode and named-entry changes and rejected ACLs are unrecorded (D-05 pending). Permitted under active container-level immutability policies. Shared Key and account SAS bypass ACL checks as Azure does; bearer tokens are checked against owner, group, and ACL with the token's oid, and carry no group membership."
     },
     {
       "name": "Set Access Control Recursive",
@@ -206,11 +206,11 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Sets, modifies, or removes ACL entries across a subtree in bounded batches with a stable continuation token and the documented counters (directoriesSuccessful, filesSuccessful, failureCount, failedEntries). For a bearer caller subject to ACL checks, ownership is checked per entry and so is the execute right on each directory from the named one down to the entry (ADR-0031). Reporting unreachable entries and checking rights before the call's own changes have local tests but remain pending for live Azure (D-15)."
+      "notes": "D-06 records set, modify and remove across a subtree with continuation and the documented counters. Sets, modifies, or removes ACL entries across a subtree in bounded batches with a stable continuation token and the documented counters (directoriesSuccessful, filesSuccessful, failureCount, failedEntries). For a bearer caller subject to ACL checks, ownership is checked per entry and so is the execute right on each directory from the named one down to the entry (ADR-0031). Reporting unreachable entries and checking rights before the call's own changes have local tests but remain pending for live Azure (D-15)."
     },
     {
       "name": "Lease Path",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -219,7 +219,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Acquire, renew, release, break, and change over the shared Blob lease state machine."
+      "notes": "Acquire, renew, release, break, and change over the shared Blob lease state machine. D-07 records acquire (201 with a lease id), append and rename refused without the lease (412 LeaseIdMissing), append with it, release, and the rename after release. Renew, change and break are not recorded on DFS; the same state machine is recorded for Blob in B-08. Only files hold leases and a directory answers 409 ResourceTypeMismatch, which is not recorded."
     },
     {
       "name": "Set Path Expiry",
@@ -232,7 +232,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "PUT ?comp=expiry (the real ADLS Gen2 Set Path Expiry route shared with Blob; PATCH ?action=setExpiry does not exist in Azure) sets RelativeToCreation, RelativeToNow, Absolute, or NeverExpire on HNS files in the shared blob_lifecycle table (ADR-0035). Enforces POSIX execute+write ACLs for non-role bearer and user-delegation SAS callers, rejects existing HNS directories with 409 BlobOperationNotSupported (exact Azure status/code unverified until D-16), and surfaces deadlines on DFS HEAD, DFS List Paths, and Blob HEAD/List Blobs."
+      "notes": "PUT ?comp=expiry (the real ADLS Gen2 Set Path Expiry route shared with Blob; PATCH ?action=setExpiry does not exist in Azure) sets RelativeToCreation, RelativeToNow, Absolute, or NeverExpire on HNS files in the shared blob_lifecycle table (ADR-0035). Enforces POSIX execute+write ACLs for non-role bearer and user-delegation SAS callers, rejects existing HNS directories with 400 ExpiryNotSupportedForDirectory, the code Create Path returns for a directory in D-13; Set Path Expiry on a directory is itself unrecorded (D-16), and surfaces deadlines on DFS HEAD, DFS List Paths, and Blob HEAD/List Blobs."
     },
     {
       "name": "Delete Path",
@@ -245,7 +245,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes files, empty directories, and with recursive=true whole subtrees in one transaction, paged by continuation; non-empty directories without recursive answer DirectoryNotEmpty. Answers 200, which is unverified against Azure. When the account enables a delete retention policy, the path (and a directory's subtree) is kept until the retention expires on the shared clock and 200 carries x-ms-deletion-id; the filesystem recreation delay is not modeled (ADR-0067; unverified until D-21 is recorded). Staged extents of a deleted file are reclaimed at the next start. A file with a legal hold or unexpired immutability policy is not deleted, and a recursive delete is refused before its first batch when one lies below the directory: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054; unverified until D-19 is recorded)."
+      "notes": "Deletes files, empty directories, and with recursive=true whole subtrees in one transaction, paged by continuation; non-empty directories without recursive answer DirectoryNotEmpty. Answers 200; no reviewed cassette covers a successful delete or a continued recursive delete (D-04 pending), and D-19 records only the container-level WORM refusals (409 PathImmutableDueToPolicy). When the account enables a delete retention policy, the path (and a directory's subtree) is kept until the retention expires on the shared clock and 200 carries x-ms-deletion-id; the filesystem recreation delay is not modeled (ADR-0067; unrecorded until D-21). Staged extents of a deleted file are reclaimed at the next start. A file with a legal hold or unexpired immutability policy is not deleted, and a recursive delete is refused before its first batch when one lies below the directory: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054, no Azure counterpart)."
     },
     {
       "name": "Undelete Path",

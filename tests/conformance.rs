@@ -131,7 +131,7 @@ fn markdown_export_shows_the_same_verified_and_unsupported_operations() {
         "| Put Message | compatible | SharedKey, SharedKeyLite, AccountSAS, ServiceSAS, UserDelegationSAS, Bearer |"
     ));
     assert!(markdown.contains("## dfs (`2023-11-03`)"));
-    assert!(markdown.contains("| Rename Path | known-difference |"));
+    assert!(markdown.contains("| Create Path | known-difference |"));
     assert!(markdown.contains("| Query Blob Contents | known-difference |"));
     assert!(
         markdown.contains("| Rename Container | unsupported | - | Unsupported boundary (B-40) |")
