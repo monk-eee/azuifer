@@ -699,38 +699,4 @@ pub(crate) struct BlobListing {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ranges_clamp_and_reject_unsatisfiable_reads() {
-        assert_eq!(
-            ByteRange::parse("bytes=2-90")
-                .unwrap()
-                .resolve(ContentLength(5)),
-            Ok(2..5)
-        );
-        assert_eq!(
-            ByteRange::parse("bytes=5-")
-                .unwrap()
-                .resolve(ContentLength(5)),
-            Err(Error::InvalidRange(5))
-        );
-        assert!(ByteRange::parse("bytes=4-1").is_err());
-        assert!(ByteRange::parse("bytes=1-3,5-8").is_err());
-    }
-
-    #[test]
-    fn continuation_starts_after_the_last_returned_item() {
-        let page = Page::from_rows(vec![("a&b".to_owned(), ()), ("z".to_owned(), ())], 1);
-        assert_eq!(page.items, vec![("a&b".to_owned(), ())]);
-        assert_eq!(
-            PageRequest::parse(None, Some(&page.next), Some("1"))
-                .unwrap()
-                .after,
-            "a&b"
-        );
-        assert!(PageRequest::parse(None, Some("*invalid*"), None).is_err());
-        assert!(PageRequest::parse(None, None, Some("0")).is_err());
-    }
-}
+mod tests;

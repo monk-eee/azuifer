@@ -451,4 +451,45 @@ mod tests {
         let err = parse_query(Some("service=queue"), &blob_only, false, false).unwrap_err();
         assert!(err.contains("not running"), "{err}");
     }
+
+    #[tokio::test]
+    async fn a_running_service_without_its_store_answers_500_naming_the_store() {
+        let config = Config::load_without_env_accounts(crate::config::Options::default()).unwrap();
+        let handles = ResetHandles {
+            config: Arc::new(config),
+            running: all_services(),
+            namespace: None,
+            queue: None,
+            table: None,
+            files: None,
+            faults: None,
+            clock: None,
+        };
+        for (service, message) in [
+            ("blob", "shared Blob/DFS store is not initialized"),
+            ("dfs", "shared Blob/DFS store is not initialized"),
+            ("queue", "Queue store is not initialized"),
+            ("table", "Table store is not initialized"),
+            ("file", "FileREST store is not initialized"),
+        ] {
+            let response = handle_reset(
+                State(handles.clone()),
+                RawQuery(Some(format!("service={service}"))),
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "{service}"
+            );
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["error"], message, "{service}");
+        }
+        let response =
+            handle_reset(State(handles), RawQuery(Some("reseed=maybe".to_owned()))).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
 }
