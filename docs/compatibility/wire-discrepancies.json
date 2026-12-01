@@ -2501,7 +2501,7 @@
         },
         {
           "kind": "live",
-          "reference": "753546e50de5bc73316d26561efb0651451c1f47:tests/contracts/cassettes/files-copy-source-sas.json#Copy%20File%20with%20a%20write-only%20source%20SAS",
+          "reference": "51f65b604b842b5a273300f4b9bd88db65d2e7b1:tests/contracts/cassettes/files-copy-source-sas.json#Copy%20File%20with%20a%20write-only%20source%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "service_sas",
@@ -2509,7 +2509,7 @@
         },
         {
           "kind": "live",
-          "reference": "753546e50de5bc73316d26561efb0651451c1f47:tests/contracts/cassettes/files-copy-source-sas.json#Put%20Range%20From%20URL%20with%20an%20expired%20source%20SAS",
+          "reference": "51f65b604b842b5a273300f4b9bd88db65d2e7b1:tests/contracts/cassettes/files-copy-source-sas.json#Put%20Range%20From%20URL%20with%20an%20expired%20source%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "service_sas",
@@ -2534,7 +2534,7 @@
         },
         {
           "kind": "live",
-          "reference": "753546e50de5bc73316d26561efb0651451c1f47:tests/contracts/cassettes/files-range-source-checksums.json#Put%20Range%20From%20URL%20with%20a%20source%20MD5",
+          "reference": "51f65b604b842b5a273300f4b9bd88db65d2e7b1:tests/contracts/cassettes/files-range-source-checksums.json#Put%20Range%20From%20URL%20with%20a%20source%20MD5",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "service_sas",
