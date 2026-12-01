@@ -185,7 +185,7 @@ jobs:
             curl -fs http://127.0.0.1:10005/readyz && break
             sleep 1
           done
-          mvn -q -B compile exec:java
+          mvn -q -B compile org.codehaus.mojo:exec-maven-plugin:3.7.0:java
         working-directory: tests/java_sdk
       - name: Show the server log on failure
         if: failure()
