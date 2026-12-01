@@ -2295,7 +2295,7 @@
         },
         {
           "kind": "live",
-          "reference": "e12d097df042409542a3c940863c6d794c46b811:tests/contracts/cassettes/files-nfs-share-properties.json#Get%20Share%20Properties%20of%20an%20NFS%20share",
+          "reference": "0caea53ce5de09e5a8f192be58238ead1ed8a6d7:tests/contracts/cassettes/files-nfs-share-properties.json#Get%20Share%20Properties%20of%20an%20NFS%20share",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
@@ -2303,7 +2303,7 @@
         },
         {
           "kind": "live",
-          "reference": "e12d097df042409542a3c940863c6d794c46b811:tests/contracts/cassettes/files-nfs-share-properties.json#List%20Shares%20reports%20the%20NFS%20share",
+          "reference": "0caea53ce5de09e5a8f192be58238ead1ed8a6d7:tests/contracts/cassettes/files-nfs-share-properties.json#List%20Shares%20reports%20the%20NFS%20share",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
@@ -2328,7 +2328,7 @@
         },
         {
           "kind": "live",
-          "reference": "e12d097df042409542a3c940863c6d794c46b811:tests/contracts/cassettes/files-nfs-share-properties.json#List%20Shares%20reports%20the%20NFS%20share",
+          "reference": "0caea53ce5de09e5a8f192be58238ead1ed8a6d7:tests/contracts/cassettes/files-nfs-share-properties.json#List%20Shares%20reports%20the%20NFS%20share",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
