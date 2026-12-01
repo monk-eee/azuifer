@@ -106,14 +106,14 @@
     },
     {
       "name": "Find Blobs by Tags",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Account and container scope with AND-joined comparisons (=, >, >=, <, <=) over quoted tag names and @container; results are immediately consistent and cover current blobs only."
+      "notes": "Account and container scope with AND-joined comparisons (=, >, >=, <, <=) over quoted tag names and @container; results are immediately consistent and cover current blobs only. Azure's index is eventually consistent, so a client that polls sees the same result sooner here. B-28 records a page size of one, an empty result and resuming at the marker."
     },
     {
       "name": "Get Account Information",
@@ -194,7 +194,7 @@
     },
     {
       "name": "Get Blob Tags",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -203,7 +203,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Reads the tags of the current blob or a version; x-ms-if-tags and lease id are honored. Snapshots do not support tags."
+      "notes": "Reads the tags of the current blob or a version; x-ms-if-tags and lease id are honored. Snapshots do not support tags. B-28 records the read after a set; reading a version's tags is not recorded."
     },
     {
       "name": "Get Block List",
@@ -421,7 +421,7 @@
     },
     {
       "name": "Put Page",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -430,7 +430,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Update and clear of 512-byte-aligned ranges, 4 MiB per update, Content-MD5 or crc64, sequence-number conditions, and leases. An unaligned range returns InvalidHeaderValue with the rejected range. Each update stores a new extent, so partly overwritten extents stay until fully replaced."
+      "notes": "Update and clear of 512-byte-aligned ranges, 4 MiB per update, Content-MD5 or crc64, sequence-number conditions, and leases. An unaligned range returns InvalidHeaderValue with the rejected range. Each update stores a new extent, so partly overwritten extents stay until fully replaced. B-11 records an update, sparse read-back, a wrong sequence number refused and a clear; the 4 MiB limit and the alignment error come from Learn."
     },
     {
       "name": "Put Page From URL",
@@ -581,7 +581,7 @@
     },
     {
       "name": "Set Blob Tags",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -590,7 +590,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Replaces the tags of the current blob or a version; enforces ten tags, 128 and 256 character limits, permitted characters, and x-ms-if-tags. Tag errors use the codes TagsTooLarge and InvalidTag."
+      "notes": "Replaces the tags of the current blob or a version; enforces ten tags, 128 and 256 character limits, permitted characters, and x-ms-if-tags. Tag errors use the codes TagsTooLarge and InvalidTag. B-28 checks a set, a read-back and a stale x-ms-if-tags refusal that leaves the tags unchanged; the limits and error codes come from Learn, not a recording."
     },
     {
       "name": "Set Blob Tier",
@@ -665,7 +665,7 @@
     },
     {
       "name": "Undelete Blob",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -674,7 +674,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Restores a soft-deleted blob with its tags and soft-deleted snapshots and versions until the retention days elapse. Retention starts when the delete is received and is checked on each request."
+      "notes": "Restores a soft-deleted blob with its tags and soft-deleted snapshots and versions until the retention days elapse. Retention starts when the delete is received and is checked on each request. B-26 records the restore of a blob and of a soft-deleted snapshot; restoring tags and versions is not recorded."
     },
     {
       "name": "Update Sequence Number",
