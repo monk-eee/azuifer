@@ -32,6 +32,8 @@ mod faults;
 mod fixtures;
 #[path = "ops_http/request_log.rs"]
 mod request_log;
+#[path = "ops_http/reset_failures.rs"]
+mod reset_failures;
 #[path = "ops_http/reset_races.rs"]
 mod reset_races;
 #[path = "ops_http/runtime.rs"]
