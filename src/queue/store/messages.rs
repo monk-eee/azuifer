@@ -89,7 +89,7 @@ impl Store {
     }
 
     /// Replaces the pop receipt and visibility, and the text when one is given.
-    /// When the message has a finite expiry, visibility is capped at `expires` (ADR-0051).
+    /// Visibility is `now + visibility_millis` and is not clamped to `expires` (live Azure, Q-11).
     pub(in crate::queue) async fn update_message(
         &self,
         account: AccountName,

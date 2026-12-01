@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - The `azuifer doctor` checks that read the host (write-ahead log, free space, container mounts) are now separate functions with failure-path tests, and stale notes in ADR-0059 and [docs/compatibility/blob.md](docs/compatibility/blob.md) no longer call shipped behavior (`Clear Range` sectors, container immutability, snapshot and version SAS scopes) a gap.
+- The Queue and Table compatibility pages and conformance manifests now describe what Azuifer does and what the Azure `2023-11-03` recordings Q-07, Q-11, T-09, T-15 and T-17 show: `Get Queue Service Stats` and `Get Table Service Stats` on the primary endpoint return `400 InvalidQueryParameterValue` (they said `403`), and `Update Message` does not clamp `x-ms-time-next-visible` to `ExpirationTime`. No behavior changed.
 
 ## [0.1.0] - 2026-11-30
 
