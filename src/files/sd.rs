@@ -381,6 +381,127 @@ mod tests {
     }
 
     #[test]
+    fn sid_authorities_and_subauthority_limits_preserve_the_wire_value() {
+        for (text, authority) in [
+            ("S-1-4294967295-1", [0, 0, 255, 255, 255, 255]),
+            ("S-1-0x000100000000-1", [0, 1, 0, 0, 0, 0]),
+            ("S-1-0xffffffffffff-1", [255; 6]),
+        ] {
+            let mut raw = vec![1, 1];
+            raw.extend(authority);
+            raw.extend(1u32.to_le_bytes());
+            assert_eq!(read_sid(&raw, 0), Ok((text.to_owned(), 12)));
+            let mut encoded = Vec::new();
+            write_sid(text, &mut encoded).unwrap();
+            assert_eq!(encoded, raw, "{text}");
+        }
+
+        let text = format!("S-1-5{}-4294967295", "-1".repeat(14));
+        let mut raw = vec![1, 15, 0, 0, 0, 0, 0, 5];
+        raw.extend([1, 0, 0, 0].repeat(14));
+        raw.extend(u32::MAX.to_le_bytes());
+        assert_eq!(read_sid(&raw, 0), Ok((text.clone(), 68)));
+        let mut encoded = Vec::new();
+        write_sid(&text, &mut encoded).unwrap();
+        assert_eq!(encoded, raw);
+
+        raw[1] = 16;
+        raw.extend(1u32.to_le_bytes());
+        assert_eq!(read_sid(&raw, 0), Err(Error::FileInvalidPermission));
+        for invalid in [
+            format!("{text}-1"),
+            "S-1-5".to_owned(),
+            "S-1-281474976710656-1".to_owned(),
+            "S-1-5-4294967296".to_owned(),
+        ] {
+            assert_eq!(
+                write_sid(&invalid, &mut Vec::new()),
+                Err(Error::FileInvalidPermission),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn self_relative_components_can_appear_in_different_orders() {
+        let original = simple_binary();
+        let owner = &original[48..60];
+        let group = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        for owner_first in [true, false] {
+            let mut raw = original[..20].to_vec();
+            let (owner_at, group_at): (u32, u32) = if owner_first { (20, 32) } else { (32, 20) };
+            raw[4..8].copy_from_slice(&owner_at.to_le_bytes());
+            raw[8..12].copy_from_slice(&group_at.to_le_bytes());
+            raw[16..20].copy_from_slice(&44u32.to_le_bytes());
+            if owner_first {
+                raw.extend(owner);
+                raw.extend(group);
+            } else {
+                raw.extend(group);
+                raw.extend(owner);
+            }
+            raw.extend(&original[20..48]);
+            assert_eq!(
+                sddl_from_binary(&STANDARD.encode(raw)).as_deref(),
+                Ok("O:SYG:WDD:(A;;FA;;;SY)")
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_headers_are_rejected_even_when_the_payload_would_decode() {
+        for (at, byte) in [(0, 2), (3, 0), (2, 0x24), (20, 3)] {
+            let mut raw = simple_binary();
+            raw[at] = byte;
+            assert_eq!(
+                sddl_from_binary(&STANDARD.encode(raw)),
+                Err(Error::FileInvalidPermission),
+                "byte {at} = {byte}"
+            );
+        }
+        // These offsets make a syntactically valid SID overlap the descriptor header.
+        for (owner, group) in [(8u32, 257u32), (257, 4)] {
+            let mut raw = simple_binary();
+            raw.resize(269, 0);
+            raw[257..269].copy_from_slice(&simple_binary()[48..60]);
+            raw[4..8].copy_from_slice(&owner.to_le_bytes());
+            raw[8..12].copy_from_slice(&group.to_le_bytes());
+            assert_eq!(
+                sddl_from_binary(&STANDARD.encode(raw)),
+                Err(Error::FileInvalidPermission),
+                "owner {owner}, group {group}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_ace_limit_is_enforced_for_complete_binary_and_sddl_descriptors() {
+        let original = simple_binary();
+        for count in [1000u16, 1001] {
+            let sddl = format!("O:SYG:SYD:{}", "(A;;FA;;;SY)".repeat(usize::from(count)));
+            let acl_size = 8 + 20 * count;
+            let owner_at = 20 + u32::from(acl_size);
+            let mut raw = original[..20].to_vec();
+            raw[4..8].copy_from_slice(&owner_at.to_le_bytes());
+            raw[8..12].copy_from_slice(&(owner_at + 12).to_le_bytes());
+            raw.extend([2, 0]);
+            raw.extend(acl_size.to_le_bytes());
+            raw.extend(count.to_le_bytes());
+            raw.extend([0, 0]);
+            raw.extend(original[28..48].repeat(usize::from(count)));
+            raw.extend(&original[48..72]);
+            let binary = STANDARD.encode(raw);
+            if count == 1000 {
+                assert_eq!(binary_from_sddl(&sddl), Ok(binary.clone()));
+                assert_eq!(sddl_from_binary(&binary), Ok(sddl));
+            } else {
+                assert_eq!(binary_from_sddl(&sddl), Err(Error::FileInvalidPermission));
+                assert_eq!(sddl_from_binary(&binary), Err(Error::FileInvalidPermission));
+            }
+        }
+    }
+
+    #[test]
     fn descriptors_that_do_not_convert_are_refused() {
         let mut sacl = simple_binary();
         sacl[12] = 20;
@@ -410,6 +531,9 @@ mod tests {
             "O:SYG:SYD:(OA;;FA;bf967aba-0de6-11d0-a285-00aa003049e9;;SY)",
             "O:SYG:SYD:(A;;FA;;;SY",
             "O:SYG:SYD:(A;;ZZ;;;SY)",
+            "O:SYG:SYD:(A;;;;;SY)",
+            "O:SYG:SYD:(A;;FA;bf967aba-0de6-11d0-a285-00aa003049e9;;SY)",
+            "O:SYG:SYD:(A;;FA;;bf967aba-0de6-11d0-a285-00aa003049e9;SY)",
             "O:SYG:SYD:(A;;FA;;;XX)",
             "O:SYG:SYD:(AU;;FA;;;SY)",
             "O:SYG:SYS:(AU;;FA;;;SY)D:",

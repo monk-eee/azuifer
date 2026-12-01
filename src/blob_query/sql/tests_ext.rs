@@ -116,6 +116,14 @@ fn is_missing_distinguishes_absent_json_fields_from_explicit_null() {
 }
 
 #[test]
+fn structured_json_values_are_not_compared_as_serialized_text() {
+    let row = Row::Json(serde_json::json!({"object": {}, "array": []}));
+    for expr in ["object = '{}'", "'{}' = object", "array = '[]'"] {
+        assert_eq!(eval_with(expr, &row, 0), Ok(Value::Null), "{expr}");
+    }
+}
+
+#[test]
 fn sql_standard_trim_substring_and_like_escape() {
     let text = |s: &str| Value::Str(s.to_owned());
     for (expr, expected) in [
@@ -277,6 +285,14 @@ fn timestamps_and_learn_date_functions_work_and_handle_edge_cases() {
         // Timestamp comparisons across different offsets & operator `+` / `-` days.
         (
             "CAST('2018-11-09T00:00+05:30' AS TIMESTAMP) = CAST('2018-11-08T18:30:00Z' AS TIMESTAMP)",
+            Value::Bool(true),
+        ),
+        (
+            "TO_TIMESTAMP('2024-06-15T00:00Z') = '2024-06-15T01:00+01:00'",
+            Value::Bool(true),
+        ),
+        (
+            "'2024-06-14T23:59Z' < TO_TIMESTAMP('2024-06-15T00:00Z')",
             Value::Bool(true),
         ),
         (

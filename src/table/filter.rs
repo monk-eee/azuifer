@@ -526,6 +526,21 @@ mod tests {
     }
 
     #[test]
+    fn signed_exponents_and_negative_infinity_keep_following_tokens() {
+        for (filter, value) in [
+            ("D eq 1e+2", 100.0),
+            ("D eq 1E-2", 0.01),
+            ("D eq -1e+2", -100.0),
+            ("D eq -INF and true", f64::NEG_INFINITY),
+            ("-INF eq D", f64::NEG_INFINITY),
+        ] {
+            assert!(eval(filter, &[("D", Value::Double(value))]), "{filter}");
+        }
+        assert!(eval("B eq false", &[("B", Value::Boolean(false))]));
+        assert!(!eval("B eq false", &[("B", Value::Boolean(true))]));
+    }
+
+    #[test]
     fn types_are_strict_and_missing_properties_only_match_ne() {
         let row = [("I", Value::Int32(5)), ("L", Value::Int64(5))];
         assert!(!eval("I eq 5L", &row));
@@ -562,6 +577,10 @@ mod tests {
             "A eq X'ABC'",
             "A eq 12L3",
             "A eq 1.5L",
+            "A eq 1INF",
+            "A eq guid'a455c695df985678aaaa81d3367e5a34'",
+            "eq",
+            "and",
             "A eq time'x'",
             "A eq $",
             "'x'",
@@ -585,6 +604,18 @@ mod tests {
         assert!(parse(&deep).is_err());
         let nots = format!("{}A eq 1", "not ".repeat(200));
         assert!(parse(&nots).is_err());
+        for depth in [64, 65] {
+            for filter in [
+                format!("{}A eq 1{}", "(".repeat(depth), ")".repeat(depth)),
+                format!("{}A eq 1", "not ".repeat(depth)),
+            ] {
+                if depth == 64 {
+                    assert!(eval(&filter, &[("A", Value::Int32(1))]), "{filter}");
+                } else {
+                    assert_eq!(parse(&filter).unwrap_err().kind(), Kind::InvalidInput);
+                }
+            }
+        }
     }
 
     #[test]
