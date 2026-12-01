@@ -65,6 +65,47 @@ fn second_store_on_same_directory_is_refused_by_lock() {
     assert!(Store::open(Some(dir.path()), 0, Clock::new()).is_ok());
 }
 
+#[tokio::test]
+async fn fixture_quota_failure_rolls_back_the_file_as_well_as_its_extent() {
+    let store = Store::open(None, 4, Clock::new()).unwrap();
+    make_share(&store, "docs", Protocol::Smb).await;
+    let seed = |name: &'static str, bytes: &'static [u8]| {
+        let store = &store;
+        async move {
+            let file = NewFile {
+                length: bytes.len() as u64,
+                http: Default::default(),
+                smb: SmbProperties::for_create(),
+                metadata: Metadata::new(),
+                posix: Default::default(),
+            };
+            store
+                .ensure_file(
+                    share_ref("docs"),
+                    path(name),
+                    file,
+                    tests::stage(store, bytes).await,
+                )
+                .await
+        }
+    };
+    seed("one", b"abc").await.unwrap();
+    assert_eq!(seed("two", b"de").await, Err(Error::InsufficientStorage));
+    assert!(matches!(
+        store
+            .node(
+                share_ref("docs"),
+                path("two"),
+                Want::Any,
+                None,
+                Conditions::default()
+            )
+            .await,
+        Err(Error::ResourceNotFound)
+    ));
+    seed("two", b"d").await.unwrap();
+}
+
 #[test]
 fn sql_integer_and_io_error_helpers_report_internal_error() {
     assert_eq!(to_sql(u64::MAX), Err(Error::Internal));

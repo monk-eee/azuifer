@@ -78,6 +78,7 @@ pub(super) enum WriteKind {
 }
 
 /// One entity write. `Replace` and `Merge` without a condition are the upserts.
+#[derive(Clone)]
 pub(super) struct WriteOp {
     pub(super) kind: WriteKind,
     pub(super) key: EntityKey,

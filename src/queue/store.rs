@@ -64,7 +64,8 @@ pub(super) enum Created {
     Existing,
 }
 
-pub(super) struct NewMessage {
+#[derive(Clone)]
+pub(crate) struct NewMessage {
     pub(super) text: String,
     pub(super) visibility_millis: i64,
     pub(super) ttl_millis: Option<i64>,
@@ -152,6 +153,17 @@ impl Store {
         name: String,
         metadata: Metadata,
     ) -> Result<Created> {
+        self.create_queue_with_messages(account, name, metadata, Vec::new())
+            .await
+    }
+
+    pub(super) async fn create_queue_with_messages(
+        &self,
+        account: AccountName,
+        name: String,
+        metadata: Metadata,
+        messages: Vec<NewMessage>,
+    ) -> Result<Created> {
         self.run(move |tx, now| {
             let existing: Option<String> = tx
                 .query_row(
@@ -171,6 +183,9 @@ impl Store {
                 "INSERT INTO queues (account, name, metadata, acl, created) VALUES (?1, ?2, ?3, '[]', ?4)",
                 params![account.as_str(), name, encode(&metadata)?, now],
             )?;
+            for message in messages {
+                messages::insert(tx, &account, &name, message, now)?;
+            }
             Ok(Created::New)
         })
         .await

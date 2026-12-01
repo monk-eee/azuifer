@@ -6,7 +6,7 @@ fn key(byte: u8) -> String {
 
 fn accounts(toml: &str) -> Result<Accounts> {
     let file: FileConfig = toml::from_str(toml).unwrap();
-    build_accounts(file.accounts, true, false)
+    build_accounts(file.accounts, true, false, Path::new("."))
 }
 
 fn name(text: &str) -> AccountName {
@@ -129,12 +129,18 @@ fn account_precedence_merges_toml_azurite_accounts_and_azuifer_key() {
     ))
     .unwrap();
     let azurite = format!("lake:{k2}:{k3};extra:{k4}");
-    let loaded = load_accounts(file.accounts, true, false, &mut |var| match var {
-        "AZURITE_ACCOUNTS" => Ok(Some(azurite.clone())),
-        "AZUIFER_ACCOUNT_NAME" => Ok(Some("extra".into())),
-        "AZUIFER_ACCOUNT_KEY" => Ok(Some(k1.clone())),
-        _ => Ok(None),
-    })
+    let loaded = load_accounts(
+        file.accounts,
+        true,
+        false,
+        Path::new("."),
+        &mut |var| match var {
+            "AZURITE_ACCOUNTS" => Ok(Some(azurite.clone())),
+            "AZUIFER_ACCOUNT_NAME" => Ok(Some("extra".into())),
+            "AZUIFER_ACCOUNT_KEY" => Ok(Some(k1.clone())),
+            _ => Ok(None),
+        },
+    )
     .unwrap();
 
     // `lake` kept TOML `hns = true` while updating its keys from AZURITE_ACCOUNTS.
@@ -154,9 +160,9 @@ fn account_precedence_merges_toml_azurite_accounts_and_azuifer_key() {
 #[test]
 fn public_dev_key_on_non_loopback_requires_explicit_opt_in() {
     let mut no_env = |_: &str| Ok(None);
-    let refused = load_accounts(Vec::new(), false, false, &mut no_env);
+    let refused = load_accounts(Vec::new(), false, false, Path::new("."), &mut no_env);
     assert!(format!("{:#}", refused.err().expect("refused")).contains("requires loopback"));
-    let allowed = load_accounts(Vec::new(), false, true, &mut no_env).unwrap();
+    let allowed = load_accounts(Vec::new(), false, true, Path::new("."), &mut no_env).unwrap();
     assert!(allowed.uses_public_dev_key);
     assert!(allowed.keys.contains_key(&name(DEV_ACCOUNT)));
 }
@@ -197,11 +203,17 @@ public_access = "container"
 "#
     );
     let file: FileConfig = toml::from_str(&text).unwrap();
-    let loaded = load_accounts(file.accounts, true, false, &mut |var| match var {
-        "AZUIFER_ACCOUNT_NAME" => Ok(Some("seedacct".into())),
-        "AZUIFER_ACCOUNT_KEY" => Ok(Some(k2.clone())),
-        _ => Ok(None),
-    })
+    let loaded = load_accounts(
+        file.accounts,
+        true,
+        false,
+        Path::new("."),
+        &mut |var| match var {
+            "AZUIFER_ACCOUNT_NAME" => Ok(Some("seedacct".into())),
+            "AZUIFER_ACCOUNT_KEY" => Ok(Some(k2.clone())),
+            _ => Ok(None),
+        },
+    )
     .unwrap();
 
     // Key override kept the account's seeds intact.
@@ -230,7 +242,7 @@ public_access = "container"
     assert_eq!(seeds.queues[0].name.as_str(), "jobs");
     assert_eq!(seeds.queues[1].metadata["tier"], "fast");
     assert_eq!(seeds.tables.len(), 2);
-    assert_eq!(seeds.tables[0].as_str(), "Users");
+    assert_eq!(seeds.tables[0].name.as_str(), "Users");
     assert_eq!(seeds.shares.len(), 2);
     assert_eq!(seeds.shares[0].protocol, crate::files::Protocol::Smb);
     assert_eq!(seeds.shares[0].quota_gib, None);

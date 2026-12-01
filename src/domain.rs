@@ -536,7 +536,7 @@ pub(crate) struct CopyInfo {
     pub(crate) state: crate::copy_state::CopyState,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct BlobWrite {
     pub(crate) headers: ContentHeaders,
     pub(crate) metadata: Metadata,

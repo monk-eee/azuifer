@@ -322,8 +322,16 @@ fn message_count(query: &Query) -> Result<u32> {
 }
 
 fn put_options(query: &Query) -> Result<PutOptions> {
-    let visibility = seconds(query, "visibilitytimeout", 0, 0)?;
-    let ttl = match integer(query, "messagettl")? {
+    let visibility = put_visibility(integer(query, "visibilitytimeout")?.unwrap_or(0))?;
+    message_options(visibility, integer(query, "messagettl")?)
+}
+
+pub(super) fn put_visibility(seconds: i64) -> Result<i64> {
+    bounded("visibilitytimeout", seconds, 0, MAX_VISIBILITY_SECONDS)
+}
+
+pub(super) fn message_options(visibility: i64, ttl: Option<i64>) -> Result<PutOptions> {
+    let ttl = match ttl {
         None => Some(7 * 24 * 3600),
         Some(-1) => None,
         Some(ttl) if ttl < 1 => {

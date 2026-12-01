@@ -7,10 +7,12 @@ use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
+mod file;
+use file::read_file;
 mod service;
 pub(crate) use service::Service;
 
@@ -183,7 +185,7 @@ struct AccountConfig {
     #[serde(default)]
     queues: Vec<crate::seed::QueueEntry>,
     #[serde(default)]
-    tables: Vec<String>,
+    tables: Vec<crate::seed::TableEntry>,
     #[serde(default)]
     shares: Vec<crate::seed::ShareEntry>,
 }
@@ -256,19 +258,6 @@ pub(crate) struct Config {
     pub(crate) telemetry: telemetry::Settings,
 }
 
-fn read_file(path: Option<&PathBuf>) -> Result<FileConfig> {
-    let Some(path) = path else {
-        return Ok(FileConfig::default());
-    };
-    let text = std::fs::read_to_string(path).context("could not read configuration")?;
-    toml::from_str::<FileConfig>(&text).map_err(|error| {
-        anyhow::anyhow!(
-            "invalid configuration TOML at byte {}",
-            error.span().map_or(0, |span| span.start)
-        )
-    })
-}
-
 impl Config {
     /// Whether `service` answers requests for `account`. An account is limited only by an
     /// explicit `services` list, so every configured account is served by every running
@@ -295,7 +284,7 @@ impl Options {
     /// The compatibility policy these options select (command line, then environment, then
     /// the TOML file), for commands that do not load the whole configuration.
     pub(crate) fn compat_policy(&self) -> Result<crate::compat::Policy> {
-        let file = read_file(self.config.as_ref())?;
+        let file = read_file(self.config.as_deref())?;
         crate::compat::Policy::resolve(
             self.compatibility_mode.or(file.compatibility_mode),
             self.compatibility_allow
@@ -319,7 +308,7 @@ impl Config {
     where
         F: FnMut(&str) -> Result<Option<String>>,
     {
-        let file = read_file(options.config.as_ref())?;
+        let file = read_file(options.config.as_deref())?;
         let binding = options
             .bind
             .or(file.bind)
@@ -472,7 +461,17 @@ impl Config {
             services: account_services,
             seeds,
             uses_public_dev_key,
-        } = load_accounts(file.accounts, all_loopback, allow_dev_key, &mut get_env)?;
+        } = load_accounts(
+            file.accounts,
+            all_loopback,
+            allow_dev_key,
+            options
+                .config
+                .as_deref()
+                .and_then(Path::parent)
+                .unwrap_or(Path::new(".")),
+            &mut get_env,
+        )?;
         let mut hns_accounts = HashSet::new();
         if let Some(value) = options.hns_accounts.or(file.hns_accounts)
             && !value.is_empty()
@@ -498,6 +497,7 @@ impl Config {
         )?;
         versioning_accounts.extend(account_versioning);
         check_service_limits(&account_services, &hns_accounts)?;
+        seeds.check_blobs(&hns_accounts, max_blob_bytes)?;
         let external_copy_sources = crate::blob_external::Allowlist::parse(
             &options
                 .allow_external_copy_sources
@@ -639,6 +639,7 @@ fn load_accounts<F>(
     mut entries: Vec<AccountConfig>,
     loopback: bool,
     allow_dev_key_on_bind: bool,
+    root: &Path,
     get_env: &mut F,
 ) -> Result<Accounts>
 where
@@ -674,7 +675,7 @@ where
             vec![PUBLIC_DEV_KEY.into()],
         ));
     }
-    build_accounts(entries, loopback, allow_dev_key_on_bind)
+    build_accounts(entries, loopback, allow_dev_key_on_bind, root)
 }
 
 /// Data Lake runs on the hierarchical namespace, so an account cannot be limited to it
@@ -697,7 +698,9 @@ fn build_accounts(
     entries: Vec<AccountConfig>,
     loopback: bool,
     allow_dev_key_on_bind: bool,
+    root: &Path,
 ) -> Result<Accounts> {
+    let mut inputs = crate::seed::FixtureInputs::new(root);
     let mut result = Accounts {
         keys: HashMap::new(),
         hns: HashSet::new(),
@@ -752,6 +755,7 @@ fn build_accounts(
                 shares: entry.shares,
             },
             allowed_services.as_ref(),
+            &mut inputs,
         )?;
         result.seeds.push(name.clone(), account_seeds);
         if entry.hns {

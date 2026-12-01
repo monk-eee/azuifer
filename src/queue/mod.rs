@@ -11,7 +11,7 @@ mod model;
 pub(crate) use model::QueueName;
 mod protocol;
 mod store;
-pub(crate) use store::{QueueReset, SCHEMA_VERSION, Store};
+pub(crate) use store::{NewMessage, QueueReset, SCHEMA_VERSION, Store};
 mod time;
 mod xml;
 
@@ -34,13 +34,47 @@ use error::{QueueError, Result};
 use model::{MAX_MESSAGE_BYTES, Metadata};
 use protocol::Operation;
 use std::{net::SocketAddr, sync::Arc};
-use store::{Created, NewMessage, QueueListing};
+use store::{Created, QueueListing};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
 // A 64 KiB message may grow to six bytes per character once XML-escaped.
 const MESSAGE_BODY_LIMIT: usize = MAX_MESSAGE_BYTES * 6 + 1024;
 const SMALL_BODY_LIMIT: usize = 64 * 1024;
+
+impl NewMessage {
+    fn new(text: String, options: protocol::PutOptions) -> Self {
+        Self {
+            text,
+            visibility_millis: options.visibility_seconds * 1000,
+            ttl_millis: options.ttl_seconds.map(|s| s.saturating_mul(1000)),
+        }
+    }
+
+    pub(crate) fn fixture(
+        text: String,
+        ttl: Option<i64>,
+        visibility: Option<i64>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            text.len() <= MAX_MESSAGE_BYTES && text.chars().all(xml::xml_char),
+            "invalid fixture message text (must be XML-safe and at most 64 KiB)"
+        );
+        anyhow::ensure!(
+            ttl.is_none_or(|s| s <= i64::from(i32::MAX)),
+            "fixture message TTL exceeds i32 seconds"
+        );
+        let options = protocol::put_visibility(visibility.unwrap_or(0))
+            .and_then(|seconds| protocol::message_options(seconds, ttl))
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "invalid fixture message TTL or visibility: {}",
+                    error.code()
+                )
+            })?;
+        Ok(Self::new(text, options))
+    }
+}
 
 struct App {
     config: Arc<Config>,
@@ -85,10 +119,11 @@ pub(crate) async fn seed_queues(store: &Store, config: &Config) -> anyhow::Resul
         }
         for seed in &seeds.queues {
             match store
-                .create_queue(
+                .create_queue_with_messages(
                     account.clone(),
                     seed.name.as_str().to_owned(),
                     seed.metadata.clone(),
+                    seed.messages.clone(),
                 )
                 .await
             {
@@ -379,13 +414,7 @@ async fn execute(
                 .put_message(
                     account,
                     queue.as_str().to_owned(),
-                    NewMessage {
-                        text,
-                        visibility_millis: options.visibility_seconds * 1000,
-                        ttl_millis: options
-                            .ttl_seconds
-                            .map(|seconds| seconds.saturating_mul(1000)),
-                    },
+                    NewMessage::new(text, options),
                 )
                 .await?;
             xml::messages(&[message], &xml::MessageView::Put)

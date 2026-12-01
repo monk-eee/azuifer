@@ -12,6 +12,33 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use uuid::Uuid;
 
+pub(super) fn insert(
+    tx: &Transaction<'_>,
+    account: &AccountName,
+    queue: &str,
+    message: NewMessage,
+    now: i64,
+) -> Result<Message> {
+    let id = Uuid::new_v4().to_string();
+    let receipt = new_receipt();
+    let expires = message.ttl_millis.and_then(|ttl| now.checked_add(ttl));
+    let visible = now + message.visibility_millis;
+    tx.execute(
+        "INSERT INTO messages (account, queue, id, inserted, expires, visible, dequeues, receipt, body)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
+        params![account.as_str(), queue, id, now, expires, visible, receipt, message.text],
+    )?;
+    Ok(Message {
+        id,
+        inserted: now,
+        expires,
+        next_visible: visible,
+        dequeue_count: 0,
+        pop_receipt: receipt,
+        text: message.text,
+    })
+}
+
 impl Store {
     pub(in crate::queue) async fn put_message(
         &self,
@@ -22,24 +49,7 @@ impl Store {
         self.run(move |tx, now| {
             require_queue(tx, &account, &queue)?;
             purge(tx, &account, &queue, now)?;
-            let id = Uuid::new_v4().to_string();
-            let receipt = new_receipt();
-            let expires = message.ttl_millis.and_then(|ttl| now.checked_add(ttl));
-            let visible = now + message.visibility_millis;
-            tx.execute(
-                "INSERT INTO messages (account, queue, id, inserted, expires, visible, dequeues, receipt, body)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
-                params![account.as_str(), queue, id, now, expires, visible, receipt, message.text],
-            )?;
-            Ok(Message {
-                id,
-                inserted: now,
-                expires,
-                next_visible: visible,
-                dequeue_count: 0,
-                pop_receipt: receipt,
-                text: message.text,
-            })
+            insert(tx, &account, &queue, message, now)
         })
         .await
     }

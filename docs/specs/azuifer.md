@@ -46,6 +46,8 @@ Implemented surface ([ADR-0043](../adr.d/0043-per-account-toml-configuration.md)
 
 A built-in local development account should support `UseDevelopmentStorage=true` for Blob, Queue, and Table. Use explicit DFS and FileREST endpoints when a client cannot derive them.
 
+Local accounts can declare [startup resources and data fixtures](../fixture-seeding.md): block blobs, files with parent directories, initial queue messages and typed table entities. This is a local setup and reset facility, not an Azure wire operation.
+
 ### Blob
 
 - Service properties, CORS, container listing and lifecycle, metadata, ACLs/public access, and container leases.

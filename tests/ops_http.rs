@@ -26,6 +26,8 @@ mod compat;
 mod cors;
 #[path = "ops_http/faults.rs"]
 mod faults;
+#[path = "ops_http/fixtures.rs"]
+mod fixtures;
 #[path = "ops_http/request_log.rs"]
 mod request_log;
 #[path = "ops_http/reset_races.rs"]

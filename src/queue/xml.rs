@@ -51,7 +51,7 @@ impl Node {
     }
 }
 
-fn xml_char(ch: char) -> bool {
+pub(super) fn xml_char(ch: char) -> bool {
     matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
 }
 

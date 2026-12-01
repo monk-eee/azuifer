@@ -64,7 +64,7 @@ mod versions;
 mod wire;
 mod xml_tree;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
 use config::{Config, Options};
 
@@ -175,6 +175,13 @@ enum ConformanceCommand {
     },
 }
 
+async fn serve(options: Options, shutdown_on_stdin_eof: bool) -> Result<()> {
+    let config = tokio::task::spawn_blocking(move || Config::load(options))
+        .await
+        .context("configuration loading did not complete")??;
+    server::serve(config, shutdown_on_stdin_eof).await
+}
+
 async fn run_azurite(
     mode: azurite_compat::AzuriteMode,
     args: impl IntoIterator<Item = std::ffi::OsString>,
@@ -183,7 +190,7 @@ async fn run_azurite(
     sub_args.extend(args);
     let (options, shutdown_on_stdin_eof) =
         azurite_compat::parse_cli(mode, sub_args)?.into_options_for(mode)?;
-    server::serve(Config::load(options)?, shutdown_on_stdin_eof).await
+    serve(options, shutdown_on_stdin_eof).await
 }
 
 #[tokio::main]
@@ -203,7 +210,7 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Serve {
             shutdown_on_stdin_eof,
-        } => server::serve(Config::load(cli.options)?, shutdown_on_stdin_eof).await,
+        } => serve(cli.options, shutdown_on_stdin_eof).await,
         Command::Azurite { args } => run_azurite(azurite_compat::AzuriteMode::All, args).await,
         Command::AzuriteBlob { args } => run_azurite(azurite_compat::AzuriteMode::Blob, args).await,
         Command::AzuriteQueue { args } => {

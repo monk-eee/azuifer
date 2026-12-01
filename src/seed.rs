@@ -1,4 +1,4 @@
-//! Declarative startup resource seeding from `azuifer.toml` (ADR-0062).
+//! Declarative resource and fixture seeding from `azuifer.toml` (ADR-0062, ADR-0071).
 //!
 //! Each `[[accounts]]` block may declare `containers`, `queues`, `tables`, and `shares` to
 //! ensure exist before listeners accept traffic. Every resource name is validated through the
@@ -6,11 +6,15 @@
 //! Startup seeding is strictly idempotent: already-existing resources and their data are kept
 //! untouched across restarts.
 
+mod fixtures;
+pub(crate) use fixtures::{BlobSeed, FileSeed, FixtureInputs};
+use fixtures::{BlobSpec, EntitySpec, FileSpec, MessageSpec};
+
 use crate::{
     config::{Config, Service},
     domain::{
-        AccountName, ContainerCreate, ContainerKey, ContainerName, Error, Metadata, PublicAccess,
-        xml_safe,
+        AccountName, BlobKey, BlobWrite, ContainerCreate, ContainerKey, ContainerName,
+        ContentHeaders, ContentLength, Error, Metadata, PublicAccess, xml_safe,
     },
     files::{Protocol as ShareProtocol, ShareName},
     queue::QueueName,
@@ -43,6 +47,8 @@ pub(crate) struct ContainerSpec {
     /// Version-level WORM support, which Azure sets when it creates the container (ADR-0068).
     #[serde(default)]
     immutable_storage_with_versioning: bool,
+    #[serde(default)]
+    blobs: Vec<BlobSpec>,
 }
 
 /// Raw TOML `queues` entry: either a plain name string or a detailed table.
@@ -59,6 +65,23 @@ pub(crate) struct QueueSpec {
     name: String,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
+    #[serde(default)]
+    messages: Vec<MessageSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum TableEntry {
+    Name(String),
+    Detailed(TableSpec),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TableSpec {
+    name: String,
+    #[serde(default)]
+    entities: Vec<EntitySpec>,
 }
 
 /// Raw TOML `shares` entry: either a plain name string or a detailed table.
@@ -77,13 +100,15 @@ pub(crate) struct ShareSpec {
     protocol: Option<String>,
     #[serde(default)]
     metadata: BTreeMap<String, String>,
+    #[serde(default)]
+    files: Vec<FileSpec>,
 }
 
 /// Unvalidated seed lists collected from one `[[accounts]]` entry.
 pub(crate) struct RawAccountSeeds {
     pub(crate) containers: Vec<ContainerEntry>,
     pub(crate) queues: Vec<QueueEntry>,
-    pub(crate) tables: Vec<String>,
+    pub(crate) tables: Vec<TableEntry>,
     pub(crate) shares: Vec<ShareEntry>,
 }
 
@@ -94,6 +119,7 @@ pub(crate) struct ContainerSeed {
     pub(crate) public_access: PublicAccess,
     pub(crate) metadata: Metadata,
     pub(crate) immutable_versioning: bool,
+    pub(crate) blobs: Vec<BlobSeed>,
 }
 
 /// Validated queue seed entry.
@@ -101,6 +127,13 @@ pub(crate) struct ContainerSeed {
 pub(crate) struct QueueSeed {
     pub(crate) name: QueueName,
     pub(crate) metadata: BTreeMap<String, String>,
+    pub(crate) messages: Vec<crate::queue::NewMessage>,
+}
+
+#[derive(Clone)]
+pub(crate) struct TableSeed {
+    pub(crate) name: TableName,
+    pub(crate) entities: Vec<crate::table::SeedEntity>,
 }
 
 /// Validated FileREST share seed entry.
@@ -110,6 +143,7 @@ pub(crate) struct ShareSeed {
     pub(crate) quota_gib: Option<u64>,
     pub(crate) protocol: ShareProtocol,
     pub(crate) metadata: BTreeMap<String, String>,
+    pub(crate) files: Vec<FileSeed>,
 }
 
 /// All validated startup resource seeds for a single account.
@@ -117,7 +151,7 @@ pub(crate) struct ShareSeed {
 pub(crate) struct AccountSeeds {
     pub(crate) containers: Vec<ContainerSeed>,
     pub(crate) queues: Vec<QueueSeed>,
-    pub(crate) tables: Vec<TableName>,
+    pub(crate) tables: Vec<TableSeed>,
     pub(crate) shares: Vec<ShareSeed>,
 }
 
@@ -154,12 +188,13 @@ pub(crate) fn parse_account_seeds(
     account: &AccountName,
     raw: RawAccountSeeds,
     allowed_services: Option<&BTreeSet<Service>>,
+    inputs: &mut FixtureInputs<'_>,
 ) -> Result<AccountSeeds> {
     let acct = account.as_str();
-    let containers = parse_containers(acct, raw.containers)?;
-    let queues = parse_queues(acct, raw.queues)?;
-    let tables = parse_tables(acct, raw.tables)?;
-    let shares = parse_shares(acct, raw.shares)?;
+    let containers = parse_containers(acct, raw.containers, inputs)?;
+    let queues = parse_queues(acct, raw.queues, inputs)?;
+    let tables = parse_tables(acct, raw.tables, inputs)?;
+    let shares = parse_shares(acct, raw.shares, inputs)?;
 
     if let Some(services) = allowed_services {
         if !containers.is_empty() {
@@ -196,17 +231,22 @@ pub(crate) fn parse_account_seeds(
     })
 }
 
-fn parse_containers(account: &str, entries: Vec<ContainerEntry>) -> Result<Vec<ContainerSeed>> {
+fn parse_containers(
+    account: &str,
+    entries: Vec<ContainerEntry>,
+    inputs: &mut FixtureInputs<'_>,
+) -> Result<Vec<ContainerSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
-        let (raw_name, raw_access, raw_meta, immutable_versioning) = match entry {
-            ContainerEntry::Name(name) => (name, None, BTreeMap::new(), false),
+        let (raw_name, raw_access, raw_meta, immutable_versioning, blobs) = match entry {
+            ContainerEntry::Name(name) => (name, None, BTreeMap::new(), false, Vec::new()),
             ContainerEntry::Detailed(spec) => (
                 spec.name,
                 spec.public_access,
                 spec.metadata,
                 spec.immutable_storage_with_versioning,
+                spec.blobs,
             ),
         };
         let name = ContainerName::parse(&raw_name).map_err(|_| {
@@ -226,6 +266,9 @@ fn parse_containers(account: &str, entries: Vec<ContainerEntry>) -> Result<Vec<C
         };
         let metadata = validate_metadata(account, "container", name.as_str(), raw_meta)?;
         out.push(ContainerSeed {
+            blobs: inputs.blobs(account, blobs).with_context(|| {
+                format!("blob fixtures for container `{raw_name}` in account `{account}`")
+            })?,
             name,
             public_access,
             metadata,
@@ -235,13 +278,17 @@ fn parse_containers(account: &str, entries: Vec<ContainerEntry>) -> Result<Vec<C
     Ok(out)
 }
 
-fn parse_queues(account: &str, entries: Vec<QueueEntry>) -> Result<Vec<QueueSeed>> {
+fn parse_queues(
+    account: &str,
+    entries: Vec<QueueEntry>,
+    inputs: &mut FixtureInputs<'_>,
+) -> Result<Vec<QueueSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
-        let (raw_name, raw_meta) = match entry {
-            QueueEntry::Name(name) => (name, BTreeMap::new()),
-            QueueEntry::Detailed(spec) => (spec.name, spec.metadata),
+        let (raw_name, raw_meta, messages) = match entry {
+            QueueEntry::Name(name) => (name, BTreeMap::new(), Vec::new()),
+            QueueEntry::Detailed(spec) => (spec.name, spec.metadata, spec.messages),
         };
         let name = QueueName::parse_checked(&raw_name).ok_or_else(|| {
             anyhow::anyhow!("invalid queue name `{raw_name}` in account `{account}`")
@@ -251,15 +298,30 @@ fn parse_queues(account: &str, entries: Vec<QueueEntry>) -> Result<Vec<QueueSeed
             "duplicate queue `{raw_name}` in account `{account}`"
         );
         let metadata = validate_metadata(account, "queue", name.as_str(), raw_meta)?;
-        out.push(QueueSeed { name, metadata });
+        let messages = inputs.messages(messages).with_context(|| {
+            format!("message fixtures for queue `{raw_name}` in account `{account}`")
+        })?;
+        out.push(QueueSeed {
+            name,
+            metadata,
+            messages,
+        });
     }
     Ok(out)
 }
 
-fn parse_tables(account: &str, entries: Vec<String>) -> Result<Vec<TableName>> {
+fn parse_tables(
+    account: &str,
+    entries: Vec<TableEntry>,
+    inputs: &mut FixtureInputs<'_>,
+) -> Result<Vec<TableSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
-    for raw_name in entries {
+    for entry in entries {
+        let (raw_name, entities) = match entry {
+            TableEntry::Name(name) => (name, Vec::new()),
+            TableEntry::Detailed(spec) => (spec.name, spec.entities),
+        };
         let name = TableName::parse_checked(&raw_name).ok_or_else(|| {
             anyhow::anyhow!("invalid table name `{raw_name}` in account `{account}`")
         })?;
@@ -267,18 +329,31 @@ fn parse_tables(account: &str, entries: Vec<String>) -> Result<Vec<TableName>> {
             seen.insert(name.key()),
             "duplicate table `{raw_name}` in account `{account}`"
         );
-        out.push(name);
+        let entities = inputs.entities(entities).with_context(|| {
+            format!("entity fixtures for table `{raw_name}` in account `{account}`")
+        })?;
+        out.push(TableSeed { name, entities });
     }
     Ok(out)
 }
 
-fn parse_shares(account: &str, entries: Vec<ShareEntry>) -> Result<Vec<ShareSeed>> {
+fn parse_shares(
+    account: &str,
+    entries: Vec<ShareEntry>,
+    inputs: &mut FixtureInputs<'_>,
+) -> Result<Vec<ShareSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
-        let (raw_name, quota_gib, raw_protocol, raw_meta) = match entry {
-            ShareEntry::Name(name) => (name, None, None, BTreeMap::new()),
-            ShareEntry::Detailed(spec) => (spec.name, spec.quota_gib, spec.protocol, spec.metadata),
+        let (raw_name, quota_gib, raw_protocol, raw_meta, files) = match entry {
+            ShareEntry::Name(name) => (name, None, None, BTreeMap::new(), Vec::new()),
+            ShareEntry::Detailed(spec) => (
+                spec.name,
+                spec.quota_gib,
+                spec.protocol,
+                spec.metadata,
+                spec.files,
+            ),
         };
         let name = ShareName::parse(&raw_name).map_err(|_| {
             anyhow::anyhow!("invalid share name `{raw_name}` in account `{account}`")
@@ -303,6 +378,9 @@ fn parse_shares(account: &str, entries: Vec<ShareEntry>) -> Result<Vec<ShareSeed
         };
         let metadata = validate_metadata(account, "share", name.as_str(), raw_meta)?;
         out.push(ShareSeed {
+            files: inputs.files(account, protocol, files).with_context(|| {
+                format!("file fixtures for share `{raw_name}` in account `{account}`")
+            })?,
             name,
             quota_gib,
             protocol,
@@ -385,7 +463,7 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
                 Ok(_) => {
                     if seed.immutable_versioning {
                         store
-                            .enable_immutable_versioning(key)
+                            .enable_immutable_versioning(key.clone())
                             .await
                             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
                     }
@@ -410,7 +488,50 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
                     });
                 }
             }
+            for blob in &seed.blobs {
+                seed_blob(store, &key, blob).await.map_err(|error| {
+                    anyhow::anyhow!(
+                        "failed to seed blob `{}` in container `{}`: {error:?}",
+                        blob.name.as_str(),
+                        seed.name.as_str()
+                    )
+                })?;
+            }
         }
     }
+
     Ok(())
+}
+
+async fn seed_blob(
+    store: &NamespaceStore,
+    container: &ContainerKey,
+    blob: &BlobSeed,
+) -> crate::domain::Result<()> {
+    let data = &blob.data;
+    let mut upload = store
+        .begin_upload(ContentLength(data.bytes.len() as u64))
+        .await?;
+    upload.append(&data.bytes).await?;
+    store
+        .ensure_blob(
+            BlobKey {
+                container: container.clone(),
+                path: blob.name.clone(),
+            },
+            BlobWrite {
+                headers: ContentHeaders {
+                    content_type: data
+                        .content_type
+                        .clone()
+                        .unwrap_or_else(|| "application/octet-stream".into()),
+                    ..Default::default()
+                },
+                metadata: data.metadata.clone(),
+                tags: blob.tags.clone(),
+                ..Default::default()
+            },
+            upload.finish(None).await?,
+        )
+        .await
 }
