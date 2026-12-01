@@ -67,7 +67,7 @@ pub(crate) struct TelemetryOptions {
     otlp_protocol: Option<OtlpProtocol>,
     /// Serve Prometheus metrics at `/metrics` on the admin listener.
     #[arg(long, env = "AZUIFER_PROMETHEUS", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    prometheus: Option<bool>,
+    pub(crate) prometheus: Option<bool>,
     #[arg(long, env = "AZUIFER_LOG_FORMAT", global = true, value_enum)]
     log_format: Option<LogFormat>,
     /// Append logs to this file instead of writing them to standard error.

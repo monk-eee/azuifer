@@ -55,12 +55,17 @@ def write_fixtures(root, key):
     (root / "input.bin").write_bytes(PAYLOAD)
 
 
-@contextlib.contextmanager
 def server(binary, root, *options):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_"))}
     args = [binary, "serve", "--config", root / "azuifer.toml", "--port", "0", "--admin-port", "0",
             "--log-file", root / "server.log", "--tls-generate", "--test-clock", "--admin-reset",
             "--skip-api-version-check", "--shutdown-on-stdin-eof", *options]
+    return running_server(args, root, env)
+
+
+@contextlib.contextmanager
+def running_server(args, root, env):
+    """Wait for advertised listeners and stop the native process by closing stdin."""
     listeners = root / "listeners.txt"
     with listeners.open("wb") as out, subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=out, env=env, cwd=root

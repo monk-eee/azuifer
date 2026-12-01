@@ -40,6 +40,8 @@ Clients use the public development account, so `UseDevelopmentStorage=true` and 
 
 `--loose` ignores only Azuifer's list of non-semantic headers. A client that relies on Azurite silently ignoring an unimplemented encryption, copy or immutability header still gets `501 NotImplemented`.
 
+Set `AZUIFER_PROMETHEUS=true` to scrape `GET /metrics` on the admin listener in drop-in mode. It is off by default. For example, `azuifer_http_requests_total{service="queue",status="201"}` counts Queue requests that returned HTTP `201`, separately from Blob and Table requests.
+
 The tools below differ in what they override, so the swap is not the same one line for each.
 
 ## GitHub Actions: native binary

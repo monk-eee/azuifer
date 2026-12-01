@@ -85,6 +85,7 @@ jobs:
       - run: >
           python3 -m pip install azure-storage-blob azure-storage-queue
           azure-storage-file-share azure-storage-file-datalake azure-data-tables requests
+          prometheus-client
       - name: Run the Python SDK scripts
         run: |
           echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost testaccount.queue.localhost testaccount.table.localhost testaccount.file.localhost devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
@@ -120,6 +121,7 @@ jobs:
           python3 tests/dfs_sdk.py --skip-az --binary "$binary"
           python3 tests/addressing_sdk.py --binary "$binary"
           python3 tests/request_log_sdk.py --binary "$binary"
+          python3 tests/azurite_metrics.py --binary "$binary" --ports 19100 19107 19121
           python3 tests/tls_auth_sdk.py --binary "$binary"
           python3 tests/v020_sdk.py --binary "$binary"
           python3 tests/v030_seed_export_sdk.py --binary "$binary"
