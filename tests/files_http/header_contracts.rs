@@ -255,7 +255,7 @@ fn rename_directory_moves_its_source_to_its_destination_by_separate_headers() {
 }
 
 #[test]
-fn the_intent_header_accepts_only_backup_on_every_credential() {
+fn the_intent_header_is_ignored_with_shared_key() {
     let emulator = Emulator::start(None, &[]);
     for (name, value) in [("accepted", "backup"), ("also-accepted", "Backup")] {
         expect(
@@ -278,28 +278,18 @@ fn the_intent_header_accepts_only_backup_on_every_credential() {
         ),
         201,
     );
-    for value in ["bogus", "backup,backup", "restore"] {
-        expect_error(
+    // Azure ignores the header on a Shared Key request, whatever its value (live, F-35).
+    for (index, value) in ["bogus", "backup,backup", "restore"].iter().enumerate() {
+        expect(
             emulator.send(
                 "PUT",
-                &format!("/{ACCOUNT}/refused?restype=share"),
+                &format!("/{ACCOUNT}/ignored{index}?restype=share"),
                 &[(INTENT, value)],
                 b"",
             ),
-            400,
-            "InvalidHeaderValue",
+            201,
         );
     }
-    expect_error(
-        emulator.send(
-            "HEAD",
-            &format!("/{ACCOUNT}/refused?restype=share"),
-            &[],
-            b"",
-        ),
-        404,
-        "ShareNotFound",
-    );
     // Before 2022-11-02 the service does not know the header, so it is not read.
     expect(
         emulator.send(

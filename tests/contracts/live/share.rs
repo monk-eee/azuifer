@@ -1,5 +1,6 @@
 use super::{LiveTarget, az};
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 /// Creates or deletes one disposable SMB share through Azure Resource Manager. Azure refuses
 /// Bearer share management on the Files data plane before API version 2024-11-04, and the
@@ -35,4 +36,33 @@ pub(in crate::contracts) fn share_rm(action: &str, name: &str) -> Result<()> {
         arguments.push("--yes");
     }
     az(&arguments, "manage the disposable test share").map(drop)
+}
+
+/// The first account key of the opt-in account, decoded and held in memory only. The account
+/// must carry the opt-in tag, which `verified_endpoint` checks first.
+pub(in crate::contracts) fn account_key() -> Result<Vec<u8>> {
+    let target = LiveTarget::configured()?;
+    target.verified_endpoint(super::Service::File)?;
+    let raw = az(
+        &[
+            "storage",
+            "account",
+            "keys",
+            "list",
+            "--subscription",
+            &target.subscription,
+            "--resource-group",
+            &target.resource_group,
+            "--account-name",
+            &target.account,
+            "--query",
+            "[0].value",
+        ],
+        "read the disposable account key",
+    )?;
+    let text: String = serde_json::from_slice(&raw)
+        .map_err(|_| anyhow::anyhow!("Azure CLI returned an unusable account key"))?;
+    STANDARD
+        .decode(text.trim())
+        .context("the account key is not base64")
 }

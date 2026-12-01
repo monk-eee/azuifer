@@ -855,4 +855,4 @@ mod tests;
 mod dfs_checks;
 mod share;
 mod wire_checks;
-pub(super) use share::share_rm;
+pub(super) use share::{account_key, share_rm};

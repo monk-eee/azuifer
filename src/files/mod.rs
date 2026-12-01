@@ -337,10 +337,12 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     .instrument(telemetry::authenticate_span())
     .await?;
     // A token on share or service management (and Get User Delegation Key) takes no intent:
-    // Azure answers 200 without it and with a bogus one (live, F-37). Shared Key and SAS were
-    // not recorded, so they keep the check.
-    if !(bearer
-        && (operation.is_share_management() || operation == Operation::GetUserDelegationKey))
+    // Azure answers 200 without it and with a bogus one (live, F-37). Shared Key ignores the
+    // header altogether (live, F-35). SAS was not recorded, so it keeps the check.
+    let shared_key = !bearer && !is_sas;
+    if !(shared_key
+        || bearer
+            && (operation.is_share_management() || operation == Operation::GetUserDelegationKey))
     {
         headers.check_request_intent(&version, bearer)?;
     }
