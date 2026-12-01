@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Files `Abort Copy File` is `compatible` (recorded in F-10). `Lease Share`, `Delete Share` and `Set Share Metadata` are back to `known-difference`: the only matched exchanges for share management are Azure's bearer refusal `FileOAuthManagementApiRestrictedToSrp` (WD-042), so no share behaviour was verified.
 - Blob `Set Blob Tags`, `Get Blob Tags`, `Find Blobs by Tags`, `Put Page` and `Undelete Blob` are `compatible` in `specs/conformance/blob.json`, each backed by a matched live recording (B-28, B-11 and B-26), and their notes say what the recording covers. The other 39 Blob `known-difference` rows stay: each carries an ADR-recorded local choice, an unverified behaviour tracked by a pending recording row, or a documented non-modeled feature.
 
 - The ADR index records each merged decision as `Accepted`, and `scripts/audit-docs.py` now fails when an ADR's `Status` differs from its index row or when ADR numbers repeat or skip ([docs/adr.d/README.md](docs/adr.d/README.md)).
