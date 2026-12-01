@@ -1,0 +1,259 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_public_access",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Container ACL with blob-level public access",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Container ACL reports blob-level public access",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-public-access": {
+          "is": "blob"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "SignedIdentifiers",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Blob anonymously",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "8"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-type": {
+          "is": "BlockBlob"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Blobs anonymously at blob-level access",
+      "version": "2023-11-03",
+      "status": 401,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoAuthenticationInformation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoAuthenticationInformation",
+        "message": "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Container ACL with container-level public access",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Blobs anonymously at container-level access",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "public"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Creation-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Type",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Encoding",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Language",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-CRC64",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-MD5",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Cache-Control",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Disposition",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/BlobType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTier",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTierInferred",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ServerEncrypted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/OrMetadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Container ACL back to private",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob anonymously after reverting to private",
+      "version": "2023-11-03",
+      "status": 401,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoAuthenticationInformation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoAuthenticationInformation",
+        "message": "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

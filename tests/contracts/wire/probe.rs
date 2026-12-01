@@ -22,6 +22,7 @@ pub(super) struct Call {
     headers: Vec<(&'static str, String)>,
     body: Vec<u8>,
     account: bool,
+    anonymous: bool,
 }
 
 /// Which kind of test resource a journey runs inside.
@@ -41,6 +42,7 @@ impl Call {
             headers: Vec::new(),
             body: Vec::new(),
             account: false,
+            anonymous: false,
         }
     }
 
@@ -69,6 +71,12 @@ impl Call {
 
     pub(super) fn intent(mut self, intent: Option<&'static str>) -> Self {
         self.intent = intent;
+        self
+    }
+
+    /// No credential at all.
+    pub(super) fn anonymous(mut self) -> Self {
+        self.anonymous = true;
         self
     }
 
@@ -130,8 +138,10 @@ impl<'a> Probe<'a> {
             .client
             .request(call.method.clone(), self.endpoint.join(&target)?)
             .header("x-ms-version", call.version)
-            .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
-            .bearer_auth(self.bearer);
+            .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()));
+        if !call.anonymous {
+            builder = builder.bearer_auth(self.bearer);
+        }
         if let Some(intent) = call.intent {
             builder = builder.header("x-ms-file-request-intent", intent);
         }

@@ -27,6 +27,7 @@ pub(crate) enum Error {
         expiry: SystemTime,
     },
     InvalidAuthenticationInfo,
+    NoAuthenticationInformation,
     InvalidName,
     InvalidHeader,
     IncompatibleBlobTier,
@@ -111,6 +112,7 @@ pub(crate) enum Error {
     InvalidInput,
     EncryptionPolicyForbidden,
     BlobUsesCustomerSpecifiedEncryption,
+    BlobCustomerSpecifiedEncryptionMismatch,
     BlobDoesNotUseCustomerSpecifiedEncryption,
 }
 

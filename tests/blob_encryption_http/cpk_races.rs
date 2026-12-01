@@ -216,7 +216,7 @@ fn concurrent_cpk_writes_reads_and_metadata_updates_stay_consistent_across_a_res
                     ),
                     "wrong key" => assert_eq!(
                         (*status, detail.as_str()),
-                        (409, "BlobUsesCustomerSpecifiedEncryption"),
+                        (409, "BlobCustomerSpecifiedEncryptionMismatch"),
                         "writer {i}"
                     ),
                     _ => assert_eq!(*status, 400, "writer {i} {what}: {detail}"),
@@ -279,7 +279,7 @@ fn concurrent_cpk_writes_reads_and_metadata_updates_stay_consistent_across_a_res
         let (status, code, _) = read(&emulator, &path, &cpk(&attached(i + 1)));
         assert_eq!(
             (status, code.as_str()),
-            (409, "BlobUsesCustomerSpecifiedEncryption")
+            (409, "BlobCustomerSpecifiedEncryptionMismatch")
         );
         let (status, code, _) = read(&emulator, &path, &[]);
         assert_eq!(

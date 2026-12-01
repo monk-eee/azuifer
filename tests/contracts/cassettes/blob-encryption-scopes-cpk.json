@@ -1,0 +1,532 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_encryption",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Container with a default scope and overrides denied",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Container Properties reports the scope policy",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-default-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-deny-encryption-scope-override": {
+          "is": "true"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Containers reports the scope policy",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}-s"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}-s"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "testscope"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "true"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Put Blob inherits the default scope",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob reports the inherited scope",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Blob with a different scope on the deny-override container",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "RequestForbiddenByContainerEncryptionPolicy"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "RequestForbiddenByContainerEncryptionPolicy",
+        "message": "The request is forbidden by the container encryption policy.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Put Blob with CPK headers on the deny-override container",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "RequestForbiddenByContainerEncryptionPolicy"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "RequestForbiddenByContainerEncryptionPolicy",
+        "message": "The request is forbidden by the container encryption policy.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Put Blob with CPK headers and metadata",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob without CPK headers",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobUsesCustomerSpecifiedEncryption"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobUsesCustomerSpecifiedEncryption",
+        "message": "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Blob with a mismatched key",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobCustomerSpecifiedEncryptionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobCustomerSpecifiedEncryptionMismatch",
+        "message": "The given customer specified encryption does not match the encryption used to encrypt the blob.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Blob Metadata without CPK headers",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobUsesCustomerSpecifiedEncryption"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobUsesCustomerSpecifiedEncryption",
+        "message": "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Blob Metadata with the matching key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob with the matching key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-purpose": {
+          "is": "changed"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Blobs with metadata shows the key hash",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "keyed"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "keyed"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Creation-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Type",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Encoding",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Language",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-CRC64",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-MD5",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Cache-Control",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Disposition",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/BlobType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTier",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTierInferred",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ServerEncrypted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/CustomerProvidedKeySha256",
+            "S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwCJ4+lbMbSlOA="
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Metadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/OrMetadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Blob with CPK headers on a blob without CPK",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobDoesNotUseCustomerSpecifiedEncryption"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobDoesNotUseCustomerSpecifiedEncryption",
+        "message": "The blob is not encrypted with customer specified encryption, but one was provided in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Put Block with CPK headers",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block List with a mismatched key",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobCustomerSpecifiedEncryptionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobCustomerSpecifiedEncryptionMismatch",
+        "message": "The given customer specified encryption does not match the encryption used to encrypt the blob.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Put Block List with the matching key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

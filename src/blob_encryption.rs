@@ -269,7 +269,8 @@ pub(crate) fn check_read(stored: &BlobEncryption, supplied: Option<&CustomerKey>
     match (&stored.cpk_sha256, supplied) {
         (None, None) => Ok(()),
         (Some(expected), Some(key)) if key.matches(expected) => Ok(()),
-        (Some(_), _) => Err(Error::BlobUsesCustomerSpecifiedEncryption),
+        (Some(_), Some(_)) => Err(Error::BlobCustomerSpecifiedEncryptionMismatch),
+        (Some(_), None) => Err(Error::BlobUsesCustomerSpecifiedEncryption),
         (None, Some(_)) => Err(Error::BlobDoesNotUseCustomerSpecifiedEncryption),
     }
 }
@@ -289,6 +290,9 @@ pub(crate) fn check_existing_write(
     match (&stored.cpk_sha256, requested) {
         (Some(expected), EncryptionRequest::CustomerKey(key)) if key.matches(expected) => {
             Ok(stored.clone())
+        }
+        (Some(_), EncryptionRequest::CustomerKey(_)) => {
+            Err(Error::BlobCustomerSpecifiedEncryptionMismatch)
         }
         (Some(_), _) => Err(Error::BlobUsesCustomerSpecifiedEncryption),
         (None, EncryptionRequest::CustomerKey(_)) => {
@@ -549,7 +553,7 @@ mod tests {
         );
         assert_eq!(
             check_read(&cpk_blob, Some(&key_b)),
-            Err(Error::BlobUsesCustomerSpecifiedEncryption)
+            Err(Error::BlobCustomerSpecifiedEncryptionMismatch)
         );
         assert_eq!(check_read(&plain_blob, None), Ok(()));
         assert_eq!(
