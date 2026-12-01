@@ -123,6 +123,7 @@ jobs:
           python3 tests/tls_auth_sdk.py --binary "$binary"
           python3 tests/v020_sdk.py --binary "$binary"
           python3 tests/sdk_v030/run.py --binary "$binary" -- python3 tests/sdk_v030/python_probe.py
+          python3 tests/v030_ops_sdk.py --binary "$binary"
       - name: Show the server log on failure
         if: failure()
         run: tail -n 100 azuifer.log

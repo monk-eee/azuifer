@@ -35,7 +35,7 @@ def report():
         for op in benchmark.OPERATIONS
     }
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "commit_sha": COMMIT,
         "azuifer_version": "0.2.0",
         "binary_sha256": "b" * 64,
@@ -85,19 +85,21 @@ class BenchmarkTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     benchmark.validate(invalid)
 
-    def test_version_one_reports_are_refused_because_the_workload_set_changed(self):
-        old = report()
-        old["schema_version"] = 1
-        for name in ("blob.query_sql", "admin.reset_reseed"):
+    def test_previous_reports_are_not_comparable_to_checkpoint_runs(self):
+        for version in (1, 2):
+            old = report()
+            old["schema_version"] = version
             for mode in old["modes"].values():
-                mode["operations"].pop(name)
-        with self.assertRaisesRegex(ValueError, "schema_version 2"):
-            benchmark.validate(old)
-        with self.assertRaisesRegex(ValueError, "baseline: expected benchmark schema_version 2"):
-            benchmark.compare(old, report(), 10, 15, 15)
+                mode["operations"].pop("admin.checkpoint_restore")
+                if version == 1:
+                    for name in ("blob.query_sql", "admin.reset_reseed"):
+                        mode["operations"].pop(name)
+            with self.subTest(version=version):
+                with self.assertRaisesRegex(ValueError, "baseline: expected benchmark schema_version 3"):
+                    benchmark.compare(old, report(), 10, 15, 15)
 
     def test_new_workloads_are_part_of_every_report(self):
-        for name in ("blob.query_sql", "admin.reset_reseed"):
+        for name in ("blob.query_sql", "admin.reset_reseed", "admin.checkpoint_restore"):
             self.assertIn(name, benchmark.OPERATIONS)
             missing = report()
             missing["modes"]["in_memory"]["operations"].pop(name)
@@ -192,10 +194,10 @@ class BenchmarkSmokeTest(unittest.TestCase):
             self.assertGreater(data["peak_rss_kib"], 0, mode)
             self.assertLessEqual(data["peak_rss_kib"], report["parameters"]["peak_rss_limits_kib"][mode], mode)
             operations = data["operations"]
-            self.assertEqual(len(operations), 21)
+            self.assertEqual(len(operations), 22)
             self.assertEqual({name.split(".")[0] for name in operations},
                              {"admin", "blob", "dfs", "file", "queue", "table"})
-            for name in ("blob.query_sql", "admin.reset_reseed"):
+            for name in ("blob.query_sql", "admin.reset_reseed", "admin.checkpoint_restore"):
                 self.assertEqual(operations[name]["samples"], 2)
             self.assertEqual(operations["table.batch"]["samples"], 2)
             for name in ("blob.put_stream", "blob.get_stream"):

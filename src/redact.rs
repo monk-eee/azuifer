@@ -6,7 +6,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 pub(crate) const MASK: &str = "REDACTED";
 
 /// Query parameters and assignments whose values are credentials.
-const SENSITIVE_NAMES: [&str; 8] = [
+const SENSITIVE_NAMES: [&str; 9] = [
     "sig",
     "signature",
     "sas",
@@ -15,6 +15,7 @@ const SENSITIVE_NAMES: [&str; 8] = [
     "access_token",
     "accountkey",
     "key",
+    "popreceipt",
 ];
 /// Authorization schemes whose credential follows the scheme name.
 const SENSITIVE_SCHEMES: [&str; 3] = ["sharedkeylite ", "sharedkey ", "bearer "];
@@ -179,6 +180,16 @@ mod tests {
             redactor().text("design=abc&sig="),
             "design=abc&sig=REDACTED"
         );
+    }
+
+    #[test]
+    fn masks_queue_pop_receipts_without_hiding_visibility_timeouts() {
+        for name in ["popreceipt", "PopReceipt", "pop%72eceipt"] {
+            assert_eq!(
+                redactor().query(&format!("{name}=cG9w%2B%2F%3D&visibilitytimeout=30")),
+                format!("{name}=REDACTED&visibilitytimeout=30")
+            );
+        }
     }
 
     #[test]

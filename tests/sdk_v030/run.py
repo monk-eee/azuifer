@@ -23,23 +23,44 @@ CONFIG = """\
 name = "devstoreaccount1"
 keys = ["KEY"]
 hns = true
-containers = ["lake", { name = "vault", immutable_storage_with_versioning = true, blobs = [{ name = "seed.bin", file = "input.bin" }] }]
 queues = [{ name = "jobs", messages = [{ content = "fixture-job" }] }]
 tables = [{ name = "Items", entities = [{ PartitionKey = "p", RowKey = "r", Units = "5000000000", "Units@odata.type" = "Edm.Int64" }] }]
-shares = [{ name = "docs", files = [{ path = "nested/seed.bin", file = "input.bin" }] }]
+
+[[accounts.containers]]
+name = "lake"
+[[accounts.containers]]
+name = "vault"
+immutable_storage_with_versioning = true
+[[accounts.containers.blobs]]
+name = "seed.bin"
+file = "input.bin"
+content_type = "application/x-seed"
+metadata = { origin = "disk" }
+tags = { stage = "baseline" }
+
+[[accounts.shares]]
+name = "docs"
+[[accounts.shares.files]]
+path = "nested/seed.bin"
+file = "input.bin"
+content_type = "application/x-file-seed"
+metadata = { source = "fixture" }
 """
+FIXTURE_READS = {"blob": "/vault/seed.bin", "file": "/docs/nested/seed.bin",
+                 "queue": "/jobs/messages", "table": "/Items(PartitionKey='p',RowKey='r')"}
+
+
+def write_fixtures(root, key):
+    (root / "azuifer.toml").write_text(CONFIG.replace("KEY", key), encoding="utf-8")
+    (root / "input.bin").write_bytes(PAYLOAD)
 
 
 @contextlib.contextmanager
-def server(binary, root, key, file_port):
-    config = root / "azuifer.toml"
-    config.write_text(CONFIG.replace("KEY", key), encoding="utf-8")
-    (root / "input.bin").write_bytes(PAYLOAD)
+def server(binary, root, *options):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_"))}
-    args = [binary, "serve", "--config", config, "--in-memory", "--port", "0", "--admin-port", "0",
-            "--file-port", str(file_port), "--log-file", root / "server.log", "--tls-generate", "--test-clock", "--admin-reset",
-            "--async-copy-delay-seconds", "300", "--request-log-size", "512",
-            "--skip-api-version-check", "--shutdown-on-stdin-eof"]
+    args = [binary, "serve", "--config", root / "azuifer.toml", "--port", "0", "--admin-port", "0",
+            "--log-file", root / "server.log", "--tls-generate", "--test-clock", "--admin-reset",
+            "--skip-api-version-check", "--shutdown-on-stdin-eof", *options]
     listeners = root / "listeners.txt"
     with listeners.open("wb") as out, subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=out, env=env, cwd=root
@@ -69,9 +90,7 @@ def server(binary, root, key, file_port):
             raise RuntimeError(f"Azuifer exited with code {process.returncode}")
 
 
-def verify_reads(entries):
-    expected = {"blob": "/vault/seed.bin", "file": "/docs/nested/seed.bin",
-                "queue": "/jobs/messages", "table": "/Items(PartitionKey='p',RowKey='r')"}
+def verify_reads(entries, expected=FIXTURE_READS):
     for service, path in expected.items():
         reads = [e for e in entries if e["service"] == service and e["method"] == "GET"
                  and e["status"] in (200, 206) and unquote(e["path"]).endswith(path)]
@@ -89,7 +108,9 @@ def run(binary, command, file_port):
     with tempfile.TemporaryDirectory(prefix="azuifer-sdk-") as directory:
         root = Path(directory)
         key = base64.b64encode(os.urandom(32)).decode()
-        with server(binary, root, key, file_port) as urls:
+        write_fixtures(root, key)
+        with server(binary, root, "--in-memory", "--file-port", str(file_port),
+                    "--async-copy-delay-seconds", "300", "--request-log-size", "512") as urls:
             env = dict(os.environ, V030_ACCOUNT=ACCOUNT, V030_KEY=key, V030_CA=urls["tls_cert"],
                        NODE_EXTRA_CA_CERTS=urls["tls_cert"], V030_BYTES=base64.b64encode(PAYLOAD).decode())
             env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1", "localhost", ".localhost"]))

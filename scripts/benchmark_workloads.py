@@ -23,7 +23,7 @@ OPERATIONS = {
     "file": ("create", "put_range", "get_range", "list"),
     "queue": ("enqueue", "dequeue", "delete"),
     "table": ("insert", "query", "batch"),
-    "admin": ("reset_reseed",),
+    "admin": ("reset_reseed", "checkpoint_restore"),
 }
 STREAM_OPERATIONS = ("blob.put_stream", "blob.get_stream")
 ROWS = 2000
@@ -273,8 +273,16 @@ class Workloads:
         for row in expected:
             self.call("table", "DELETE", f"/Benchmark(PartitionKey='p',RowKey='{row}')", 204,
                       headers={"If-Match": "*"})
-
-
+    def admin_call(self, method, path, expected):
+        started = time.perf_counter_ns()
+        self.admin.request(method, path)
+        with self.admin.getresponse() as response:
+            body = response.read(MIB + 1)
+            status = response.status
+        elapsed = time.perf_counter_ns() - started
+        require(status == expected, f"{method} {path}: expected HTTP {expected}, got {status}")
+        require(len(body) <= MIB, f"{method} {path}: unexpected large response")
+        return body, elapsed
 
     def reset(self):
         """Fills every seeded resource, times one ``reset?reseed=true`` and checks what is left."""
@@ -286,13 +294,7 @@ class Workloads:
                   body=b'{"PartitionKey":"p","RowKey":"r","Value":"v"}')
         self.call("file", "PUT", f"/{name['share']}/data", 201,
                   headers={"x-ms-type": "file", "x-ms-content-length": "1024"})
-        started = time.perf_counter_ns()
-        self.admin.request("POST", "/_admin/reset?reseed=true")
-        with self.admin.getresponse() as response:
-            body = response.read(MIB + 1)
-            status = response.status
-        elapsed = time.perf_counter_ns() - started
-        require(status == 200, f"admin.reset_reseed: expected HTTP 200, got {status}")
+        body, elapsed = self.admin_call("POST", "/_admin/reset?reseed=true", 200)
         result = json.loads(body)
         require(result["status"] == "ok" and result["reseeded"] is True
                 and sorted(result["services"]) == sorted(SERVICES),
@@ -309,6 +311,35 @@ class Workloads:
         require(json.loads(rows)["value"] == [], "reset left a table entity")
         files = self.call("file", "GET", f"/{name['share']}?restype=directory&comp=list", 200)
         require(ET.fromstring(files).find("./Entries/File") is None, "reset left a file")
+
+    def checkpoint_restore(self, root, *, persistent):
+        blob = f"/{SEEDED['container']}/checkpoint"
+        file = f"/{SEEDED['share']}/checkpoint"
+        checkpoint = "/_admin/checkpoints/bench"
+        self.call("blob", "PUT", blob, 201, headers=BLOB_TYPE, body=SMALL_BLOB)
+        self.call("file", "PUT", file, 201, headers={"x-ms-type": "file", "x-ms-content-length": str(len(BLOCK))})
+        self.call("file", "PUT", f"{file}?comp=range", 201, body=BLOCK,
+                  headers={"x-ms-write": "update", "x-ms-range": f"bytes=0-{len(BLOCK) - 1}"})
+        live = set(root.rglob("extent-*"))
+        require(bool(live) == persistent, "extent files do not match the selected storage mode")
+        body, create_ns = self.admin_call("POST", checkpoint, 201)
+        image = json.loads(body)
+        require(image["name"] == "bench" and image["extent_count"] == len(live),
+                "checkpoint report does not match the live extent inventory")
+        saved = set(root.rglob("extent-*"))
+        self.call("blob", "PUT", blob, 201, headers=BLOB_TYPE, body=b"changed")
+        self.call("file", "DELETE", file, 202)
+        for attempt in range(2):
+            _, restore_ns = self.admin_call("POST", f"{checkpoint}/restore", 204)
+            if attempt == 0 and self.measuring:
+                self.samples["admin.checkpoint_restore"].append(create_ns + restore_ns)
+            require(self.call("blob", "GET", blob, 200) == SMALL_BLOB
+                    and self.call("file", "GET", file, 200) == BLOCK, "restore lost the saved payloads")
+            require(set(root.rglob("extent-*")) == saved, "restored extents differ from the captured set")
+        self.admin_call("DELETE", checkpoint, 204)
+        self.call("file", "DELETE", file, 202)
+        self.call("blob", "DELETE", blob, 202)
+        require(not any(root.rglob("extent-*")), "checkpoint cleanup left extent files")
 
 
 BLOB_TYPE = {"x-ms-blob-type": "BlockBlob"}

@@ -26,7 +26,7 @@ if __package__:
 else:
     import benchmark_workloads as workload
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MODES = ("persistent", "in_memory")
 PERCENTILES = (50, 95, 99)
 OPERATIONS = {f"{service}.{op}" for service, ops in workload.OPERATIONS.items() for op in ops}
@@ -143,7 +143,7 @@ def server(binary, mode, root, key, memory_limit_mib):
     )
     command = [
         str(binary), "serve", "--bind", "127.0.0.1", "--port", "0", "--admin-port", "0",
-        "--config", str(config), "--admin-reset", "--services", ",".join(workload.SERVICES),
+        "--config", str(config), "--admin-reset", "--admin-checkpoints", "--services", ",".join(workload.SERVICES),
         "--memory-limit", str(memory_limit_mib * workload.MIB), "--shutdown-on-stdin-eof",
     ]
     command += ["--location", str(root / "data")] if mode == "persistent" else ["--in-memory"]
@@ -174,7 +174,8 @@ def run_mode(binary, mode, data_root, parameters):
     # reports its high-water mark, not that of Git, --version, or another run.
     with tempfile.TemporaryDirectory(prefix="azuifer-bench-", dir=data_root) as directory:
         key = os.urandom(32)
-        with server(binary, mode, Path(directory), key, parameters["memory_limit_mib"]) as (process, ports):
+        root = Path(directory)
+        with server(binary, mode, root, key, parameters["memory_limit_mib"]) as (process, ports):
             client = workload.Workloads(ports, key, parameters["stream_bytes"])
             try:
                 client.setup()
@@ -191,9 +192,8 @@ def run_mode(binary, mode, data_root, parameters):
                     client.measuring = measuring
                     for _ in range(parameters["measured_iterations"] if measuring else parameters["warmup_iterations"]):
                         client.reset()
-                if mode == "persistent":
-                    leaked = [path.name for path in Path(directory, "data").rglob("extent-*")]
-                    workload.require(not leaked, f"resets left {len(leaked)} extent files on disk")
+                        workload.require(not any(root.rglob("extent-*")), "reset left extent files on disk")
+                        client.checkpoint_restore(root, persistent=mode == "persistent")
                 if sys.platform == "win32":
                     peak = windows_peak_kib(process.pid)
             finally:
