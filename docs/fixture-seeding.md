@@ -67,3 +67,22 @@ The bundle holds each container, committed block blob (bytes, content type, meta
 
 Not exported: snapshots, versions, soft-deleted and uncommitted data, page and append blobs, blobs encrypted with a customer-provided key, leases, ETags and timestamps, empty HNS directories and ACLs, invisible queue messages and any beyond the first 32 per queue, share snapshots, NFS file contents and the case of file metadata names. The command starts a private loopback copy of Azuifer on the data directory and stops it before returning, so it needs the directory to be free and it applies the same crash recovery as `serve`. Take a copy of the directory first if it must stay byte-for-byte unchanged.
 
+## From a new project to a shared fixture bundle
+
+The pieces fit together in one loop. Each step uses a feature described above or in the [checkpoint guide](admin-checkpoints.md).
+
+1. **Start a configuration.** `azuifer init --seed` writes an `azuifer.toml` with a loopback bind, a `location` and one starter container, queue, table and share. Add your blobs, files, messages and entities as described at the top of this page, then `azuifer config validate --config azuifer.toml`.
+2. **Run with the controls you need.** `azuifer serve --config azuifer.toml --admin-checkpoints --admin-reset` seeds the declared data before it reports ready. Both controls are opt-in and have no authentication: keep the admin listener private.
+3. **Build state through your client.** Use the SDKs or your application to create whatever the declaration can't express comfortably, such as a long sequence of writes.
+4. **Pick the way back that fits.**
+
+   | You want to return to | Use | What it restores |
+   | --- | --- | --- |
+   | The data declared in the configuration | `POST /_admin/reset?reseed=true` | Empty stores, then the configured fixtures; messages get new IDs |
+   | State a client built through the APIs | `POST /_admin/checkpoints/{name}` then `.../restore` | Everything, including leases, delivered messages and the test clock |
+   | Nothing, a clean slate | `POST /_admin/reset` | Empty stores |
+
+5. **Keep what you built.** Stop Azuifer and run `azuifer seed export --config azuifer.toml --out ./fixtures-bundle` (the data directory is the configuration's `location`; add `--location` to name another). Check the bundle in. A teammate or a CI job starts from it with `azuifer serve --config ./fixtures-bundle/azuifer.toml --location ./data`, and can checkpoint, reset and export it again. The bundle holds no `location`, so choose one when you serve it.
+
+Exporting what you served from a bundle gives the same bundle, apart from each message's remaining lifetime. The official Python SDKs check this loop in [`tests/v030_seed_export_sdk.py`](../tests/v030_seed_export_sdk.py): they fill a persistent instance, export it, boot a new instance from the bundle with checkpoints and reset enabled, and confirm byte-for-byte, metadata, tag and Table type fidelity before and after a checkpoint restore and a reseed. A checkpoint is not part of a bundle: it lives in the data directory it was taken in, and a bundle carries data, not checkpoints.
+
