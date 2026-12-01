@@ -5,11 +5,12 @@
 //! listing sees the old tree or the new tree, never a partial move.
 
 use super::{
-    Mode, Store, blob, container, db_error,
-    dfs_paths::{PathError, PathResult, located, touch_path},
+    Mode, Store, blob, container, container_encryption, db_error,
+    dfs_paths::{DeleteOutcome, PathError, PathResult, located, soft_delete, touch_path},
     immutability, namespace, remove_staged, snapshots, sqlite_int,
 };
 use crate::{
+    blob_encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     blob_snapshot::DeleteSnapshots,
     conditions::Guard,
     domain::{BlobKey, ContainerKey, Entity, Error, Metadata, Result},
@@ -39,6 +40,8 @@ pub(crate) struct Rename {
     pub(crate) destination_guard: Guard,
     /// `x-ms-properties` on the rename request replaces the moved path's properties.
     pub(crate) properties: Option<Metadata>,
+    /// Requested encryption scope or customer-provided key (ADR-0067).
+    pub(crate) encryption: EncryptionRequest,
 }
 
 /// The names below `path`: `path/` up to (excluding) `path0`, since '0' follows '/'.
@@ -91,15 +94,25 @@ fn has_active_lease(db: &Connection, key: &ContainerKey, path: &str, now: i64) -
     .map_err(db_error)
 }
 
+struct DeleteTreeOptions {
+    batch: usize,
+    recursive: bool,
+    parent_deletion_id: Option<String>,
+}
+
 impl Store {
     /// Rename Path: moves a file or directory (with its subtree) within a filesystem,
     /// replacing an existing destination file or empty directory of the same kind.
-    pub(crate) async fn rename_path(&self, request: Rename) -> PathResult<Entity> {
+    pub(crate) async fn rename_path(
+        &self,
+        request: Rename,
+    ) -> PathResult<(Entity, BlobEncryption)> {
         self.run_path(move |db, mode, now| rename(db, mode, now, request))
             .await
     }
 
     /// Delete Path: removes a file, or a directory with its subtree when `recursive`.
+    /// When `DeleteRetentionPolicy` is enabled, archives removed paths into `dfs_deleted_paths`.
     /// A subtree goes in batches of up to `batch` entries, deepest first, and the path
     /// last; a continuation marker is returned while entries remain, and the caller
     /// repeats the request with it. A non-empty directory without `recursive` is
@@ -110,21 +123,31 @@ impl Store {
         guard: Guard,
         batch: usize,
         recursive: bool,
-    ) -> PathResult<Option<String>> {
-        self.run_path(move |db, mode, now| {
-            delete_tree(db, mode, now, &key, &guard, batch, recursive)
-        })
-        .await
+        parent_deletion_id: Option<String>,
+    ) -> PathResult<DeleteOutcome> {
+        let options = DeleteTreeOptions {
+            batch,
+            recursive,
+            parent_deletion_id,
+        };
+        self.run_path(move |db, mode, now| delete_tree(db, mode, now, &key, &guard, options))
+            .await
     }
 }
 
-fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathResult<Entity> {
+fn rename(
+    db: &mut Connection,
+    mode: &Mode,
+    now: i64,
+    request: Rename,
+) -> PathResult<(Entity, BlobEncryption)> {
     let Rename {
         source,
         destination,
         source_guard,
         destination_guard,
         properties,
+        encryption,
     } = request;
     let tx = db.transaction().map_err(db_error)?;
     container(&tx, &source.container)?;
@@ -138,7 +161,7 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
             Error::ConditionNotMet => Error::SourceConditionNotMet,
             other => other,
         })?;
-    if found.kind == PathKind::File {
+    let stored_enc = if found.kind == PathKind::File {
         let row = blob(&tx, &source, now)?.ok_or(PathError::SourceNotFound)?;
         row.lease.check(
             source_guard.lease,
@@ -146,6 +169,7 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
             LeaseOwner::Blob,
             now,
         )?;
+        row.info.encryption
     } else {
         if source_guard.lease.is_some() {
             return Err(Error::LeaseNotPresentBlob.into());
@@ -153,10 +177,17 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
         if has_active_lease(&tx, container_key, from, now)? {
             return Err(Error::LeaseIdMissing.into());
         }
-    }
+        namespace::directory_encryption(&tx, container_key, from)?
+    };
+    let container_enc = container_encryption(&tx, container_key)?;
+    let effective = if encryption != EncryptionRequest::None || properties.is_some() {
+        check_existing_write(&container_enc, &stored_enc, &encryption)?
+    } else {
+        stored_enc
+    };
     if from == to {
         return if found.kind == PathKind::File {
-            Ok(found.entity)
+            Ok((found.entity, effective))
         } else {
             Err(PathError::InvalidRenameSource)
         };
@@ -268,7 +299,7 @@ fn rename(db: &mut Connection, mode: &Mode, now: i64, request: Rename) -> PathRe
     }
     tx.commit().map_err(db_error)?;
     snapshots::release(db, mode, &released);
-    Ok(entity)
+    Ok((entity, effective))
 }
 
 fn delete_tree(
@@ -277,28 +308,59 @@ fn delete_tree(
     now: i64,
     key: &BlobKey,
     guard: &Guard,
-    batch: usize,
-    recursive: bool,
-) -> PathResult<Option<String>> {
+    options: DeleteTreeOptions,
+) -> PathResult<DeleteOutcome> {
+    let DeleteTreeOptions {
+        batch,
+        recursive,
+        parent_deletion_id,
+    } = options;
     let tx = db.transaction().map_err(db_error)?;
     container(&tx, &key.container)?;
+    let retention = snapshots::retention(&tx, &key.container.account)?;
     let path = key.path.as_str();
     let found = located(&tx, &key.container, path)?.ok_or(Error::BlobMissing)?;
     let mut released: Vec<Uuid> = Vec::new();
     let mut remaining = false;
+    let deletion_id;
     if found.kind == PathKind::File {
-        if let Some(file) = blob(&tx, key, now)? {
-            immutability::check_file_container_policy(&tx, &key.container, file.info.created, now)?;
+        if parent_deletion_id.is_some() {
+            return Err(Error::InvalidQuery.into());
         }
-        snapshots::delete_current(
-            &tx,
-            mode,
-            key,
-            guard,
-            DeleteSnapshots::Include,
-            now,
-            &mut released,
-        )?;
+        if let Some(retention) = retention {
+            let ctx = soft_delete::ArchiveContext {
+                mode,
+                parent_deletion_id: "",
+                now,
+                retention,
+            };
+            deletion_id = Some(soft_delete::archive_file(
+                &tx,
+                &ctx,
+                key,
+                guard,
+                &mut released,
+            )?);
+        } else {
+            if let Some(file) = blob(&tx, key, now)? {
+                immutability::check_file_container_policy(
+                    &tx,
+                    &key.container,
+                    file.info.created,
+                    now,
+                )?;
+            }
+            snapshots::delete_current(
+                &tx,
+                mode,
+                key,
+                guard,
+                DeleteSnapshots::Include,
+                now,
+                &mut released,
+            )?;
+            deletion_id = None;
+        }
     } else {
         if guard.lease.is_some() {
             return Err(Error::LeaseNotPresentBlob.into());
@@ -339,41 +401,111 @@ fn delete_tree(
         if remaining && !recursive {
             return Err(Error::DirectoryNotEmpty.into());
         }
-        for (name, directory) in entries.into_iter().take(batch) {
-            let child = BlobKey {
-                container: key.container.clone(),
-                path: crate::domain::BlobPath::parse(name.clone())?,
+        if let Some(retention) = retention {
+            let dir_deletion_id = match parent_deletion_id {
+                Some(id) => {
+                    let taken: bool = tx
+                        .query_row(
+                            "SELECT EXISTS(
+                                SELECT 1 FROM dfs_deleted_paths
+                                WHERE account=?1 AND container=?2 AND name=?3 AND deletion_id=?4
+                            )",
+                            params![
+                                key.container.account.as_str(),
+                                key.container.name.as_str(),
+                                path,
+                                id
+                            ],
+                            |row| row.get(0),
+                        )
+                        .map_err(db_error)?;
+                    if taken {
+                        return Err(Error::InvalidQuery.into());
+                    }
+                    id
+                }
+                None => soft_delete::unique_deletion_id(&tx, &key.container, path, now)?,
             };
-            if directory {
-                tx.execute(
-                    "DELETE FROM directories WHERE account=?1 AND container=?2 AND name=?3",
-                    params![
-                        key.container.account.as_str(),
-                        key.container.name.as_str(),
-                        name
-                    ],
-                )
-                .map_err(db_error)?;
-                released.extend(remove_staged(&tx, mode, &child)?);
-            } else {
-                snapshots::delete_current(
-                    &tx,
+            let child_ctx = soft_delete::ArchiveContext {
+                mode,
+                parent_deletion_id: &dir_deletion_id,
+                now,
+                retention,
+            };
+            for (name, directory) in entries.into_iter().take(batch) {
+                let child = BlobKey {
+                    container: key.container.clone(),
+                    path: crate::domain::BlobPath::parse(name)?,
+                };
+                if directory {
+                    soft_delete::archive_directory(&tx, &child_ctx, &child, None, &mut released)?;
+                } else {
+                    soft_delete::archive_file(
+                        &tx,
+                        &child_ctx,
+                        &child,
+                        &Guard::default(),
+                        &mut released,
+                    )?;
+                }
+            }
+            if !remaining {
+                let root_ctx = soft_delete::ArchiveContext {
                     mode,
-                    &child,
-                    &Guard::default(),
-                    DeleteSnapshots::Include,
+                    parent_deletion_id: "",
                     now,
+                    retention,
+                };
+                soft_delete::archive_directory(
+                    &tx,
+                    &root_ctx,
+                    key,
+                    Some(dir_deletion_id.clone()),
                     &mut released,
                 )?;
             }
-        }
-        if !remaining {
-            released.extend(namespace::remove_empty_directory(&tx, key)?);
+            deletion_id = Some(dir_deletion_id);
+        } else {
+            for (name, directory) in entries.into_iter().take(batch) {
+                let child = BlobKey {
+                    container: key.container.clone(),
+                    path: crate::domain::BlobPath::parse(name.clone())?,
+                };
+                if directory {
+                    tx.execute(
+                        "DELETE FROM directories WHERE account=?1 AND container=?2 AND name=?3",
+                        params![
+                            key.container.account.as_str(),
+                            key.container.name.as_str(),
+                            name
+                        ],
+                    )
+                    .map_err(db_error)?;
+                    released.extend(remove_staged(&tx, mode, &child)?);
+                } else {
+                    snapshots::delete_current(
+                        &tx,
+                        mode,
+                        &child,
+                        &Guard::default(),
+                        DeleteSnapshots::Include,
+                        now,
+                        &mut released,
+                    )?;
+                }
+            }
+            if !remaining {
+                released.extend(namespace::remove_empty_directory(&tx, key)?);
+            }
+            deletion_id = None;
         }
     }
     tx.commit().map_err(db_error)?;
     snapshots::release(db, mode, &released);
-    Ok(remaining.then(|| path.to_owned()))
+    Ok(DeleteOutcome {
+        continuation: remaining.then(|| path.to_owned()),
+        deletion_id,
+    })
 }
 
 /// Entities and kinds below a directory in name order, for recursive ACL batches.

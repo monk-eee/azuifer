@@ -678,10 +678,12 @@ pub(crate) enum PathEntry {
         length: ContentLength,
         created: u64,
         expires: Option<i64>,
+        encryption_scope: Option<String>,
     },
     Directory {
         entity: Entity,
         created: u64,
+        encryption_scope: Option<String>,
     },
 }
 

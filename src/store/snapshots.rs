@@ -37,8 +37,7 @@ mod model;
 mod tests;
 
 pub(crate) use deletion::Deletion;
-use deletion::purge_expired;
-pub(super) use deletion::{delete_current, expire, purge_at_open};
+pub(super) use deletion::{delete_current, expire, purge_at_open, purge_expired};
 pub(crate) use listing::{ExtendedListing, Listed};
 
 /// The ids of extents that history rows reference; the extent files stay until released.
@@ -117,7 +116,7 @@ fn retained(row: &Row<'_>, now: i64) -> rusqlite::Result<Retained> {
     })
 }
 
-fn pin(mode: &Mode, id: Uuid) {
+pub(super) fn pin(mode: &Mode, id: Uuid) {
     if let Mode::Disk { pinned, .. } = mode {
         pinned
             .lock()
@@ -142,11 +141,15 @@ pub(super) fn is_pinned(pinned: &Pinned, id: Uuid) -> bool {
         .contains(&id)
 }
 
-/// Pins every extent a history row references, so startup recovery and later
-/// overwrites keep them (recovery itself also treats them as live).
+/// Pins every extent a history or soft-deleted DFS path row references, so startup
+/// recovery and later overwrites keep them (recovery itself also treats them as live).
 pub(super) fn load_pins(db: &Connection, mode: &Mode) -> anyhow::Result<()> {
     if let Mode::Disk { .. } = mode {
-        let mut query = db.prepare("SELECT DISTINCT content_id FROM blob_history")?;
+        let mut query = db.prepare(
+            "SELECT DISTINCT content_id FROM blob_history
+             UNION
+             SELECT DISTINCT content_id FROM dfs_deleted_paths WHERE content_id IS NOT NULL",
+        )?;
         for id in query.query_map([], |row| row.get::<_, Uuid>(0))? {
             pin(mode, id?);
         }
@@ -154,12 +157,15 @@ pub(super) fn load_pins(db: &Connection, mode: &Mode) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Frees extents after a commit dropped a reference to each: history rows keep
-/// them pinned; otherwise they go once no blob or staged block uses them either.
+/// Frees extents after a commit dropped a reference to each: history or soft-deleted
+/// DFS rows keep them pinned; otherwise they go once no blob or staged block uses them either.
 pub(super) fn release(db: &Connection, mode: &Mode, ids: &[Uuid]) {
     for id in ids {
         let used = |sql: &str| db.query_row(sql, [id], |row| row.get::<_, bool>(0));
-        match used("SELECT EXISTS(SELECT 1 FROM blob_history WHERE content_id=?1)") {
+        match used(
+            "SELECT EXISTS(SELECT 1 FROM blob_history WHERE content_id=?1
+                           UNION ALL SELECT 1 FROM dfs_deleted_paths WHERE content_id=?1)",
+        ) {
             Ok(true) => continue,
             Ok(false) => unpin(mode, *id),
             Err(_) => continue,
@@ -175,10 +181,15 @@ pub(super) fn release(db: &Connection, mode: &Mode, ids: &[Uuid]) {
     }
 }
 
-/// The extent ids a container's history rows hold, for Delete Container.
+/// The extent ids a container's history and soft-deleted DFS rows hold, for Delete Container.
 pub(super) fn history_ids(db: &Connection, account: &str, name: &str) -> Result<Vec<Uuid>> {
     let mut query = db
-        .prepare("SELECT DISTINCT content_id FROM blob_history WHERE account=?1 AND container=?2")
+        .prepare(
+            "SELECT DISTINCT content_id FROM blob_history WHERE account=?1 AND container=?2
+             UNION
+             SELECT DISTINCT content_id FROM dfs_deleted_paths
+             WHERE account=?1 AND container=?2 AND content_id IS NOT NULL",
+        )
         .map_err(db_error)?;
     query
         .query_map(params![account, name], |row| row.get(0))

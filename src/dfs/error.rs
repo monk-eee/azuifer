@@ -85,6 +85,11 @@ fn path_error(error: PathError) -> Described {
             "FilesystemImmutabilityPolicyLocked",
             "This operation is not permitted as the filesystem has an immutability policy.",
         ),
+        PathError::ParentNotFound => (
+            S::NOT_FOUND,
+            "ParentNotFound",
+            "The parent directory of the specified path does not exist.",
+        ),
     }
 }
 

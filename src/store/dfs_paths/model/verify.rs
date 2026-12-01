@@ -255,14 +255,14 @@ impl Run {
                 .unwrap_or_else(|e| panic!("Blob read_path({name}) failed ({e:?}) {at}"));
             let dfs_res = self
                 .store
-                .read_path_view(blob_key(name), blob_read())
+                .read_path_view(blob_key(name), blob_read(), true)
                 .await
                 .unwrap_or_else(|e| panic!("DFS read_path_view({name}) failed ({e:?}) {at}"));
             match (node, blob_res, dfs_res.read) {
                 (
                     Node::Dir { attrs },
-                    PathRead::Directory(b_ent, _),
-                    PathRead::Directory(d_ent, _),
+                    PathRead::Directory(b_ent, _, _),
+                    PathRead::Directory(d_ent, _, _),
                 ) => {
                     assert_eq!(
                         b_ent.etag().as_str(),
@@ -371,6 +371,7 @@ async fn create_and_stage(store: &Store, name: &str, expiry: Option<ExpiryOption
             default_owner: None,
             lease: None,
             expiry,
+            encryption: Default::default(),
         })
         .await
         .unwrap();
@@ -384,6 +385,7 @@ async fn create_and_stage(store: &Store, name: &str, expiry: Option<ExpiryOption
             lease: LeaseUse::Hold,
             limit: 1024 * 1024,
             flush: false,
+            encryption: Default::default(),
         })
         .await
         .unwrap();
@@ -564,6 +566,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
             source_guard: Guard::default(),
             destination_guard: Guard::default(),
             properties: None,
+            encryption: Default::default(),
         })
         .await
         .unwrap();

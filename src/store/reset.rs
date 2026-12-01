@@ -32,6 +32,7 @@ impl Store {
                     "SELECT DISTINCT content_id FROM blob_history WHERE blob_type = 0",
                     "SELECT DISTINCT extent FROM history_ranges",
                     "SELECT DISTINCT extent FROM dfs_staged",
+                    "SELECT DISTINCT content_id FROM dfs_deleted_paths WHERE content_id IS NOT NULL",
                 ] {
                     let mut query = db.prepare(sql).map_err(db_error)?;
                     let rows = query

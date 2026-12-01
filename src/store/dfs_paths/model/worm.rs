@@ -103,6 +103,7 @@ mod tests {
                 default_owner: None,
                 lease: None,
                 expiry: None,
+                encryption: Default::default(),
             };
             store.create_path(created).await.unwrap();
         }
@@ -112,7 +113,7 @@ mod tests {
             .unwrap();
         // Names go deepest and last first, so the held file is in the third batch of two.
         let refused = store
-            .delete_tree(blob_key("d"), Guard::default(), 2, true)
+            .delete_tree(blob_key("d"), Guard::default(), 2, true, None)
             .await;
         let hold = Error::Ext(LifecycleError::ImmutableDueToLegalHold);
         assert_eq!(refused, Err(PathError::Shared(hold)));

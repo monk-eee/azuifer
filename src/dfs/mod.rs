@@ -14,6 +14,7 @@ mod token;
 
 use crate::{
     blob_auth::{self, Authorization, Credentials},
+    blob_encryption::write_response_headers,
     blob_sas::Connection,
     clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
@@ -33,7 +34,7 @@ use axum::{
 };
 use error::{DfsError, error_response};
 use futures_util::StreamExt as _;
-use request::{DELETE_BATCH, Operation, View};
+use request::{DELETE_BATCH, DeletedListFormat, Operation, View};
 use std::sync::Arc;
 use token::Continuation;
 use tokio::sync::Semaphore;
@@ -88,14 +89,43 @@ fn is_blob_host(request: &Request) -> bool {
 
 /// Whether a path-style request uses a Blob-only query parameter. The Data Lake clients
 /// cannot derive a `blob` host from an IP endpoint, so AzCopy lists a filesystem through
-/// the Blob API on the DFS URL itself; DFS operations never use `restype` or `comp`.
+/// the Blob API on the DFS URL itself; DFS operations never use `restype` or `comp`,
+/// except the Azure Data Lake SDK soft-delete wire forms (`showonly=deleted` listing and
+/// `PUT ?comp=undelete` path restore, ADR-0067).
 fn is_blob_query(request: &Request) -> bool {
     request.uri().query().is_some_and(|query| {
         query.split('&').any(|pair| {
             let name = pair.split('=').next().unwrap_or_default();
-            name == "restype" || name == "comp"
+            name.eq_ignore_ascii_case("restype") || name.eq_ignore_ascii_case("comp")
         })
     })
+}
+
+/// Whether the request uses one of the Azure Data Lake SDK soft-delete wire forms
+/// (`GET ?restype=container&comp=list&showonly=...` or `PUT ?comp=undelete` without `restype`),
+/// which must stay on the DFS listener rather than forwarding to Blob (ADR-0067).
+fn is_dfs_soft_delete_query(request: &Request) -> bool {
+    let Some(query) = request.uri().query() else {
+        return false;
+    };
+    let mut restype = None;
+    let mut comp = None;
+    let mut has_showonly = false;
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if name.eq_ignore_ascii_case("restype") {
+            restype = Some(value);
+        } else if name.eq_ignore_ascii_case("comp") {
+            comp = Some(value);
+        } else if name.eq_ignore_ascii_case("showonly") {
+            has_showonly = true;
+        }
+    }
+    match *request.method() {
+        Method::GET => has_showonly && restype == Some("container") && comp == Some("list"),
+        Method::PUT => restype.is_none() && comp == Some("undelete"),
+        _ => false,
+    }
 }
 
 /// Rewrites a host-style `{account}.dfs.{domain}` Host header to the `blob` host.
@@ -123,7 +153,7 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     if is_blob_host(&request) {
         return crate::server::dispatch(State(app.blob.clone()), request).await;
     }
-    if is_blob_query(&request) {
+    if is_blob_query(&request) && !is_dfs_soft_delete_query(&request) {
         // The JS Data Lake SDK sends Blob calls to the `dfs` host; the Blob service
         // resolves the account from a `blob` host.
         rewrite_dfs_host(&mut request);
@@ -288,23 +318,16 @@ async fn execute(
     Ok(match operation {
         Operation::ListFilesystems(account, page) => {
             let page = store.list_containers(account, page).await?;
-            respond::list_filesystems(crate::domain::Page {
-                items: page
-                    .items
-                    .into_iter()
-                    .map(|(name, info)| (name, info.entity))
-                    .collect(),
-                next: page.next,
-            })?
+            respond::list_filesystems(page)?
         }
-        Operation::CreateFilesystem(key, metadata) => {
+        Operation::CreateFilesystem(key, metadata, encryption) => {
             let created = ContainerCreate {
                 metadata,
                 public_access: PublicAccess::default(),
-                encryption: Default::default(),
+                encryption: encryption.clone(),
             };
             let entity = store.create_container(key, created).await?;
-            respond::filesystem(StatusCode::CREATED, entity, None)?
+            respond::filesystem(StatusCode::CREATED, entity, None, &encryption)?
         }
         Operation::SetFilesystemProperties(key, metadata, guard) => {
             let entity = store.set_container_metadata(key, metadata, guard).await?;
@@ -323,19 +346,53 @@ async fn execute(
                 .await?;
             respond::list_paths(entity, page)?
         }
+        Operation::ListDeletedPaths(list) => {
+            let (_, page) = store
+                .list_deleted_paths(
+                    list.key.clone(),
+                    list.prefix.clone(),
+                    list.recursive,
+                    list.after,
+                    list.limit,
+                )
+                .await?;
+            match list.format {
+                DeletedListFormat::Json => respond::list_deleted_paths_json(page)?,
+                DeletedListFormat::Xml {
+                    marker,
+                    limit_given,
+                } => {
+                    let endpoint =
+                        crate::blob_exec::storage_endpoint(&app.blob, list.key.account.as_str());
+                    respond::list_deleted_paths_xml(
+                        respond::DeletedXmlMeta {
+                            endpoint: &endpoint,
+                            container: list.key.name.as_str(),
+                            prefix: &list.prefix,
+                            marker: marker.as_deref(),
+                            limit: limit_given.then_some(list.limit),
+                        },
+                        page,
+                    )?
+                }
+            }
+        }
         Operation::CreatePath(request) => {
             let created = store.create_path(*request).await?;
             let mut response = entity_response(StatusCode::CREATED, created.entity)?;
             let headers = response.headers_mut();
             headers.insert("content-length", HeaderValue::from_static("0"));
+            write_response_headers(headers, &created.encryption);
             if let Some(lease) = created.lease {
                 set(headers, "x-ms-lease-id", &lease.text())?;
             }
             response
         }
         Operation::RenamePath(request) => {
-            let entity = store.rename_path(*request).await?;
-            entity_response(StatusCode::CREATED, entity)?
+            let (entity, encryption) = store.rename_path(*request).await?;
+            let mut response = entity_response(StatusCode::CREATED, entity)?;
+            write_response_headers(response.headers_mut(), &encryption);
+            response
         }
         Operation::Append(request) => {
             let request::AppendRequest {
@@ -345,6 +402,7 @@ async fn execute(
                 guard,
                 lease,
                 flush,
+                encryption,
             } = *request;
             let mut upload = store.begin_upload(options.length).await?;
             receive(app, body, &mut upload).await?;
@@ -359,6 +417,7 @@ async fn execute(
                     lease,
                     limit: app.config.max_assembled_blob_bytes,
                     flush,
+                    encryption,
                 })
                 .await?;
             // Still `202`: verified against live Azure (WD-041), with both ETag and Last-Modified.
@@ -369,30 +428,28 @@ async fn execute(
             let reported = appended.lease;
             let headers = response.headers_mut();
             set(headers, name, &value)?;
-            headers.insert(
-                "x-ms-request-server-encrypted",
-                HeaderValue::from_static("true"),
-            );
+            write_response_headers(headers, &appended.encryption);
             if let Some(lease) = reported {
                 set(headers, "x-ms-lease-id", &lease.text())?;
             }
             response
         }
         Operation::Flush(request) => {
-            let (entity, length) = store.flush_path(*request).await?;
+            let (entity, length, encryption) = store.flush_path(*request).await?;
             let mut response = entity_response(StatusCode::OK, entity)?;
             let headers = response.headers_mut();
             set(headers, "content-length", "0")?;
             set(headers, "x-ms-content-length", &length.to_string())?;
-            headers.insert(
-                "x-ms-request-server-encrypted",
-                HeaderValue::from_static("true"),
-            );
+            write_response_headers(headers, &encryption);
             response
         }
-        Operation::SetProperties(key, guard, update) => {
-            let entity = store.set_path_properties(key, guard, update).await?;
-            entity_response(StatusCode::OK, entity)?
+        Operation::SetProperties(key, guard, update, encryption) => {
+            let (entity, effective) = store
+                .set_path_properties(key, guard, update, encryption)
+                .await?;
+            let mut response = entity_response(StatusCode::OK, entity)?;
+            write_response_headers(response.headers_mut(), &effective);
+            response
         }
         Operation::SetAccess(key, path, update, guard) => {
             let entity = store.set_access(key, path, update, guard, caller).await?;
@@ -403,19 +460,19 @@ async fn execute(
             recursive_response(outcome)?
         }
         Operation::ReadPath(key, options) => {
-            let view = store.read_path_view(key, options).await?;
+            let view = store.read_path_view(key, options, true).await?;
             if matches!(view.read, crate::store::PathRead::Directory(..)) {
                 return Err(Error::PathConflict.into());
             }
             respond::path_view(view, true, View::Properties)?
         }
-        Operation::PathProperties(key, Some(path), guard, view) => {
+        Operation::PathProperties(key, Some(path), guard, view, customer_key) => {
             let options = crate::domain::BlobRead {
                 guard,
                 range: None,
                 with_body: false,
                 range_checksum: None,
-                customer_key: None,
+                customer_key,
             };
             let found = store
                 .read_path_view(
@@ -424,16 +481,22 @@ async fn execute(
                         path,
                     },
                     options,
+                    view != View::AccessControl,
                 )
                 .await?;
             respond::path_view(found, false, view)?
         }
-        Operation::PathProperties(key, None, _, _) => {
+        Operation::PathProperties(key, None, _, _, _) => {
             let (entity, attributes) = store.access_of(key).await?;
             let view = crate::store::PathView {
-                read: crate::store::PathRead::Directory(entity, Metadata::new()),
+                read: crate::store::PathRead::Directory(
+                    entity,
+                    Metadata::new(),
+                    Default::default(),
+                ),
                 attributes,
                 directory_properties: Metadata::new(),
+                directory_encryption: Default::default(),
             };
             respond::path_view(view, false, View::AccessControl)?
         }
@@ -449,18 +512,24 @@ async fn execute(
             {
                 return Err(Error::InvalidQuery.into());
             }
-            let next = store
-                .delete_tree(key, guard, DELETE_BATCH, recursive)
+            let parent_deletion_id = continuation.and_then(Continuation::into_deletion_id);
+            let outcome = store
+                .delete_tree(key, guard, DELETE_BATCH, recursive, parent_deletion_id)
                 .await?;
             let mut response = empty(StatusCode::OK);
-            if let Some(path) = next {
+            if let Some(path) = outcome.continuation {
                 set(
                     response.headers_mut(),
                     "x-ms-continuation",
-                    &Continuation::after(&path).render(),
+                    &Continuation::delete(&path, outcome.deletion_id).render(),
                 )?;
+            } else if let Some(deletion_id) = outcome.deletion_id {
+                set(response.headers_mut(), "x-ms-deletion-id", &deletion_id)?;
             }
             response
+        }
+        Operation::UndeletePath(key, deletion_id) => {
+            respond::undeleted(store.undelete_path(key, deletion_id).await?)?
         }
         Operation::LeasePath(key, action, conditions) => {
             let result = store.lease_path(key, action, conditions).await?;
@@ -562,9 +631,28 @@ mod tests {
             "h",
             "/fs?resource=filesystem&recursive=true"
         )));
-        assert!(is_blob_query(&request(
-            "h",
-            "/fs?comp=list&restype=container"
-        )));
+        let list_blob = request("h", "/fs?comp=list&restype=container");
+        assert!(is_blob_query(&list_blob));
+        assert!(!is_dfs_soft_delete_query(&list_blob));
+
+        let show_deleted = request("h", "/fs?restype=container&comp=list&showonly=deleted");
+        assert!(is_blob_query(&show_deleted));
+        assert!(is_dfs_soft_delete_query(&show_deleted));
+
+        let undelete_path = axum::http::Request::builder()
+            .method(Method::PUT)
+            .uri("/fs/dir/file?comp=undelete")
+            .header("host", "h")
+            .body(Body::empty())
+            .unwrap();
+        assert!(is_dfs_soft_delete_query(&undelete_path));
+
+        let restore_container = axum::http::Request::builder()
+            .method(Method::PUT)
+            .uri("/fs?restype=container&comp=undelete")
+            .header("host", "h")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!is_dfs_soft_delete_query(&restore_container));
     }
 }

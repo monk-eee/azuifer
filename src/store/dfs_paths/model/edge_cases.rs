@@ -67,6 +67,7 @@ fn dir_request(path: &str) -> CreatePath {
         default_owner: None,
         lease: None,
         expiry: None,
+        encryption: Default::default(),
     }
 }
 
@@ -111,7 +112,7 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
     update_group.creation.group = Some(GROUP_B.to_owned());
     store.create_path(update_group).await.unwrap();
     let view = store
-        .read_path_view(blob_key("dir"), blob_read())
+        .read_path_view(blob_key("dir"), blob_read(), true)
         .await
         .unwrap();
     assert_eq!(view.attributes.group, GROUP_B);
@@ -121,7 +122,7 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
     leased_read.guard.lease = Some(fake_lease);
     assert_eq!(
         store
-            .read_path_view(blob_key("dir"), leased_read)
+            .read_path_view(blob_key("dir"), leased_read, true)
             .await
             .err(),
         Some(PathError::Shared(Error::LeaseNotPresentBlob))
@@ -130,7 +131,7 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
     ranged_read.range = Some(ByteRange::parse("bytes=0-0").unwrap());
     assert_eq!(
         store
-            .read_path_view(blob_key("dir"), ranged_read)
+            .read_path_view(blob_key("dir"), ranged_read, true)
             .await
             .err(),
         Some(PathError::Shared(Error::InvalidRange(0)))
@@ -143,7 +144,12 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
     };
     assert_eq!(
         store
-            .set_path_properties(blob_key("dir"), leased_guard, PropertyUpdate::default())
+            .set_path_properties(
+                blob_key("dir"),
+                leased_guard,
+                PropertyUpdate::default(),
+                Default::default(),
+            )
             .await
             .err(),
         Some(PathError::Shared(Error::LeaseNotPresentBlob))
@@ -156,14 +162,19 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
     };
     assert_eq!(
         store
-            .set_path_properties(blob_key("dir"), wrong_etag, PropertyUpdate::default())
+            .set_path_properties(
+                blob_key("dir"),
+                wrong_etag,
+                PropertyUpdate::default(),
+                Default::default(),
+            )
             .await
             .err(),
         Some(PathError::Shared(Error::ConditionNotMet))
     );
     let mut meta = Metadata::new();
     meta.insert("team".into(), "storage".into());
-    let updated = store
+    let (updated, _) = store
         .set_path_properties(
             blob_key("dir"),
             Guard::default(),
@@ -171,12 +182,13 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
                 properties: Some(meta.clone()),
                 ..PropertyUpdate::default()
             },
+            Default::default(),
         )
         .await
         .unwrap();
     assert_ne!(updated.etag().as_str(), created.entity.etag().as_str());
     let after = store
-        .read_path_view(blob_key("dir"), blob_read())
+        .read_path_view(blob_key("dir"), blob_read(), true)
         .await
         .unwrap();
     assert_eq!(after.directory_properties, meta);
@@ -241,6 +253,7 @@ async fn staged_append_overlaps_empty_chunks_and_invalid_flushes_match_oracle() 
                 lease: LeaseUse::Hold,
                 limit: 1024 * 1024,
                 flush: false,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -259,6 +272,7 @@ async fn staged_append_overlaps_empty_chunks_and_invalid_flushes_match_oracle() 
             guard: Guard::default(),
             lease: LeaseUse::Hold,
             limit: 1024 * 1024,
+            encryption: Default::default(),
         })
         .await
         .map(drop);
@@ -280,6 +294,7 @@ async fn staged_append_overlaps_empty_chunks_and_invalid_flushes_match_oracle() 
             guard: Guard::default(),
             lease: LeaseUse::Hold,
             limit: 1024 * 1024,
+            encryption: Default::default(),
         })
         .await
         .unwrap();
@@ -295,6 +310,7 @@ async fn staged_append_overlaps_empty_chunks_and_invalid_flushes_match_oracle() 
             guard: Guard::default(),
             lease: LeaseUse::Hold,
             limit: 1024 * 1024,
+            encryption: Default::default(),
         })
         .await
         .map(drop);
@@ -315,6 +331,7 @@ async fn staged_append_overlaps_empty_chunks_and_invalid_flushes_match_oracle() 
             lease: LeaseUse::Hold,
             limit: 1024 * 1024,
             flush: false,
+            encryption: Default::default(),
         })
         .await
         .unwrap();
@@ -329,6 +346,7 @@ async fn staged_append_overlaps_empty_chunks_and_invalid_flushes_match_oracle() 
             guard: Guard::default(),
             lease: LeaseUse::Hold,
             limit: 1024 * 1024,
+            encryption: Default::default(),
         })
         .await
         .unwrap();
@@ -418,6 +436,7 @@ async fn rename_edge_cases_and_snapshot_only_delete_match_oracle() {
                 source_guard: Guard::default(),
                 destination_guard: Guard::default(),
                 properties: None,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -435,6 +454,7 @@ async fn rename_edge_cases_and_snapshot_only_delete_match_oracle() {
                 source_guard: Guard::default(),
                 destination_guard: Guard::default(),
                 properties: None,
+                encryption: Default::default(),
             })
             .await
             .is_ok()
