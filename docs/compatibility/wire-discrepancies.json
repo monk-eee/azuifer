@@ -2352,6 +2352,138 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-085",
+      "service": "blob",
+      "operation": "Put Blob (create-only SAS)",
+      "category": "undocumented_live",
+      "summary": "Put Blob over an existing blob with a create-only SAS is 403 UnauthorizedBlobOverwrite (\"This request is not authorized to perform blob overwrites.\"); Put Block and Put Block List keep AuthorizationPermissionMismatch, and Snapshot Blob succeeds.",
+      "expected_by_docs_or_sdk": "Azuifer answered AuthorizationPermissionMismatch for every refused operation (ADR-0044).",
+      "observed_behavior": "A service SAS with sp=c created a new block blob, then Put Blob on it returned 403 UnauthorizedBlobOverwrite; Snapshot Blob returned 201, and Put Block and Put Block List returned AuthorizationPermissionMismatch. Azuifer now answers UnauthorizedBlobOverwrite for Put Blob; the other operations are unchanged, and copies and from-URL writes are unrecorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-service-sas",
+          "detail": "Documents the create permission without the overwrite error code."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/blob-create-only-sas.json#Put%20Blob%20with%20the%20same%20SAS%20on%20the%20existing%20blob",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; UnauthorizedBlobOverwrite."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/blob-create-only-sas.json#Snapshot%20Blob%20with%20the%20create-only%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/blob-create-only-sas.json#Put%20Block%20with%20the%20create-only%20SAS%20on%20the%20existing%20blob",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthorizationPermissionMismatch."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-086",
+      "service": "queue",
+      "operation": "User-delegation SAS naming another service",
+      "category": "undocumented_live",
+      "summary": "A user-delegation SAS whose sks names another service than its key is refused 403 AuthenticationFailed with AuthenticationErrorDetail \"Signed key is not valid because of the specified key target service.\" on Queue, Table and Files, not AuthorizationServiceMismatch.",
+      "expected_by_docs_or_sdk": "Azuifer answered AuthorizationServiceMismatch (ADR-0066).",
+      "observed_behavior": "Put Message, Insert Entity and List Directories and Files with a SAS signed by the service key but naming sks=b or sks=q returned 403 AuthenticationFailed; Queue and Files carried the detail element and the message \"value of Authorization header\" without \"the\"; Table sends a JSON error without a detail. Azuifer now matches on all three.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-user-delegation-sas",
+          "detail": "Describes the signed key service field without the refusal."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/queue-user-delegation-sas.json#Put%20Message%20with%20a%20SAS%20that%20names%20the%20Blob%20service",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=403; AuthenticationFailed with a key-target detail."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/files-user-delegation-sas.json#List%20Directories%20and%20Files%20with%20a%20SAS%20that%20names%20the%20Blob%20service",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=403; AuthenticationFailed with a key-target detail."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/table-user-delegation-sas.json#Insert%20Entity%20with%20a%20SAS%20that%20names%20the%20Queue%20service",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=403; AuthenticationFailed."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-087",
+      "service": "file",
+      "operation": "Get Share Properties (service SAS)",
+      "category": "undocumented_live",
+      "summary": "A service or user-delegation SAS on a share-level request is refused 403 AuthorizationFailure, not AuthorizationPermissionMismatch.",
+      "expected_by_docs_or_sdk": "Azuifer answered AuthorizationPermissionMismatch.",
+      "observed_behavior": "Get Share Properties with a share-scoped user-delegation SAS at 2025-07-05 returned 403 AuthorizationFailure (\"This request is not authorized to perform this operation.\"). Azuifer now answers that for any service SAS on a share or account level request; the key-backed service SAS case is not separately recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-service-sas",
+          "detail": "Lists the share-level SAS scope without the refusal."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/files-user-delegation-sas.json#Get%20Share%20Properties%20with%20a%20share-scoped%20SAS",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=403; AuthorizationFailure."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-088",
+      "service": "table",
+      "operation": "Insert Entity (SAS key range)",
+      "category": "undocumented_live",
+      "summary": "An entity outside a SAS partition key range is refused 403 AuthorizationFailure with no x-ms-error-code header.",
+      "expected_by_docs_or_sdk": "Azuifer sent x-ms-error-code on every Table error.",
+      "observed_behavior": "Insert Entity with a partition-limited delegation SAS for another partition returned a 403 JSON error with code AuthorizationFailure and no x-ms-error-code header. Azuifer now omits the header for AuthorizationFailure.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/table-service-error-codes",
+          "detail": "Lists AuthorizationFailure without saying which headers accompany it."
+        },
+        {
+          "kind": "live",
+          "reference": "c85d9a5d83bd5bd36a0815c31ee6b6b15d48e9c6:tests/contracts/cassettes/table-user-delegation-sas.json#Insert%20Entity%20outside%20the%20SAS%20partition%20range",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=403; no x-ms-error-code header."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
