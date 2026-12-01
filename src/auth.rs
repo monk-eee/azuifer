@@ -234,7 +234,7 @@ mod tests {
             ("x-ms-date", "Fri, 26 Jun 2015 23:39:12 GMT"),
             ("content-length", "0"),
             ("date", "ignored"),
-            ("x-ms-meta-note", "one   \"two  three\""),
+            ("x-ms-meta-note", "one   \"two\\\"  three\" \t four"),
         ] {
             headers.insert(name, HeaderValue::from_static(value));
         }
@@ -253,7 +253,7 @@ mod tests {
         let expected = concat!(
             "GET\n\n\n\n\n\n\n\n\n\n\n\n",
             "x-ms-date:Fri, 26 Jun 2015 23:39:12 GMT\n",
-            "x-ms-meta-note:one \"two  three\"\n",
+            "x-ms-meta-note:one \"two\\\"  three\" four\n",
             "x-ms-version:2023-11-03\n",
             "/testaccount/testaccount/container%2Fname\ncomp:list\nrestype:container",
         );
