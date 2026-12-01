@@ -2154,6 +2154,130 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-079",
+      "service": "dfs",
+      "operation": "Path - List (showDeleted)",
+      "category": "undocumented_live",
+      "summary": "Azure ignores showDeleted on Path - List; Azuifer lists soft-deleted paths for GET ?resource=filesystem&showDeleted=true.",
+      "expected_by_docs_or_sdk": "ADR-0067 specifies showDeleted=true listing soft-deleted paths in DFS JSON.",
+      "observed_behavior": "After a file and its directory were soft-deleted, GET ?resource=filesystem&showDeleted=true&recursive=true returned 200 with no paths on an HNS account with delete retention; Azuifer returns the deleted entries. Open: removing the form changes ADR-0067 and its tests, so the cassette records the step as a documented gap.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/list",
+          "detail": "Documents no showDeleted parameter."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#List%20deleted%20paths%20on%20the%20Data%20Lake%20endpoint",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; no paths listed."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-080",
+      "service": "dfs",
+      "operation": "Undelete Path (Data Lake host)",
+      "category": "undocumented_live",
+      "summary": "Azure refuses ?comp=undelete and ?action=undelete on the Data Lake host with 400 MissingRequiredHeader; Azuifer restores the path.",
+      "expected_by_docs_or_sdk": "ADR-0067 serves PUT ?action=undelete and PUT ?comp=undelete with x-ms-undelete-source on the Data Lake listener.",
+      "observed_behavior": "Both forms, sent to the dfs host with a valid x-ms-undelete-source, returned 400 MissingRequiredHeader; the same request on the blob host restored the path. Azuifer restores on its Data Lake listener, a stand-in for the Blob host. Open: needs an ADR-0067 amendment; recorded as documented gaps.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/undelete-blob",
+          "detail": "Documents Undelete Blob on the Blob service only."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20comp%3Dundelete%20on%20the%20Data%20Lake%20endpoint",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; MissingRequiredHeader."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20action%3Dundelete%20on%20the%20Data%20Lake%20endpoint",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; MissingRequiredHeader."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-081",
+      "service": "dfs",
+      "operation": "List Blobs (showonly=deleted on an HNS account)",
+      "category": "undocumented_live",
+      "summary": "Azure lists every soft-deleted entry, children included, with the full Blob property set and DeletionId before Deleted; Azuifer lists only the top-level deleted path with a reduced set.",
+      "expected_by_docs_or_sdk": "ADR-0067 lists top-level soft-deleted paths.",
+      "observed_behavior": "After deleting dir/a.txt and then dir, the Blob-host listing with showonly=deleted returned two entries with Expiry-Time, ResourceType, empty content headers, BlobType, AccessTier and OrMetadata; Azuifer returned one entry with fewer properties. Open: documented gap in the cassette.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-blobs",
+          "detail": "Documents the Blob listing elements for deleted blobs."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#List%20deleted%20blobs%20on%20the%20Blob%20endpoint",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; two deleted entries with the full property set."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-082",
+      "service": "dfs",
+      "operation": "Undelete Path (errors) and Blob read of an HNS file",
+      "category": "undocumented_live",
+      "summary": "Undelete Path with a deleted parent is 404 DestinationParentDirectoryNotFound, an unknown deletion ID is 404 SoftDeletedBlobNotFound, and a Blob read of an HNS file carries x-ms-resource-type: file.",
+      "expected_by_docs_or_sdk": "Azuifer answered ParentNotFound and PathNotFound, and sent no resource-type header on a Blob read of a file.",
+      "observed_behavior": "Azure answered the two 404 codes above for the SDK form of Undelete Path, and a Blob GET of a restored file returned x-ms-resource-type: file. Azuifer now matches.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/blob-service-error-codes",
+          "detail": "Lists blob error codes without the Data Lake undelete cases."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20of%20the%20file%20while%20its%20parent%20is%20deleted",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=404; DestinationParentDirectoryNotFound."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20an%20unknown%20deletion%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=404; SoftDeletedBlobNotFound."
+        },
+        {
+          "kind": "live",
+          "reference": "2e4e7d41a183aec1856480beede550f9259f6a00:tests/contracts/cassettes/dfs-path-soft-delete.json#Read%20the%20restored%20file%20through%20the%20Blob%20endpoint",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; x-ms-resource-type present."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

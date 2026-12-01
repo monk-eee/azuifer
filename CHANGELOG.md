@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Files ignore the request-intent header on Shared Key** (row F-35): a bogus intent no longer fails a Shared Key request, matching Azure.
 - **Files name a deleted access policy in the SAS error** (row F-02): a SAS that borrows a policy the share no longer stores answers `403 AuthenticationFailed` with `AuthenticationErrorDetail` and Azure's shorter message.
 - **Queues name a deleted access policy in the SAS error** (row Q-05): a SAS that borrows a policy the queue no longer stores answers `403 AuthenticationFailed` with `AuthenticationErrorDetail` and Azure's shorter message.
+- **DFS path soft delete matches Azure's errors** (row D-21): `Undelete Path` answers `DestinationParentDirectoryNotFound` for a deleted parent and `SoftDeletedBlobNotFound` for an unknown deletion ID, and a Blob read of a file on an HNS account carries `x-ms-resource-type: file`. The Data Lake-host `showDeleted` listing and undelete forms Azure does not have remain, tracked as `WD-079` to `WD-081`.
 
 ## [0.2.0] - 2026-12-01
 
