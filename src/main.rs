@@ -54,6 +54,7 @@ mod respond;
 mod runtime_metrics;
 mod sas;
 mod seed;
+mod seed_export;
 mod server;
 mod service_props;
 mod stamp;
@@ -161,6 +162,30 @@ enum Command {
         #[command(subcommand)]
         command: ConformanceCommand,
     },
+    /// Move seed data in and out of a data directory (ADR-0073).
+    Seed {
+        #[command(subcommand)]
+        command: SeedCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum SeedCommand {
+    /// Write the data under `--location` as an `azuifer.toml` seed bundle.
+    Export {
+        /// The bundle directory to create: `azuifer.toml` and `fixtures/`.
+        #[arg(long, value_name = "DIR")]
+        out: std::path::PathBuf,
+        /// Replace `azuifer.toml` and `fixtures/` in a bundle directory that is not empty.
+        #[arg(long)]
+        force: bool,
+        /// Export only this account (repeatable); the default is every configured account.
+        #[arg(long = "account", value_name = "NAME")]
+        accounts: Vec<String>,
+        /// Copy the configured account keys into the bundle instead of a placeholder.
+        #[arg(long)]
+        include_keys: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -248,6 +273,26 @@ async fn main() -> Result<()> {
             Config::load(cli.options)?;
             println!("Configuration is valid.");
             Ok(())
+        }
+        Command::Seed {
+            command:
+                SeedCommand::Export {
+                    out,
+                    force,
+                    accounts,
+                    include_keys,
+                },
+        } => {
+            seed_export::export(
+                cli.options,
+                seed_export::Args {
+                    out,
+                    force,
+                    accounts,
+                    include_keys,
+                },
+            )
+            .await
         }
         Command::Conformance {
             command: ConformanceCommand::Export { format },
