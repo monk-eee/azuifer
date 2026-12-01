@@ -280,3 +280,100 @@ fn hostile_permission_text_is_answered_without_panic() {
     let many = "user:a:rwx,".repeat(200_000) + "user:a:rwx";
     assert!(parse_entries(&many, Form::Full).is_err());
 }
+
+#[test]
+fn the_umask_clears_the_sticky_bit_only_when_it_sets_it() {
+    assert!(mode("1777").without(mode("0000")).sticky);
+    assert!(!mode("1777").without(mode("1000")).sticky);
+    assert!(!mode("0777").without(mode("0000")).sticky);
+}
+
+#[test]
+fn an_id_may_be_exactly_the_maximum_length_but_not_longer_or_unsafe() {
+    let named = |id: &str| Entry::parse(&format!("user:{id}:r--"), Form::Full);
+    assert!(named(&"a".repeat(MAX_ID)).is_ok());
+    assert!(named(&"a".repeat(MAX_ID + 1)).is_err());
+    assert!(named("a\u{7}b").is_err());
+    assert!(named("a,b").is_err());
+}
+
+#[test]
+fn a_list_may_hold_the_maximum_number_of_entries_in_each_scope() {
+    let list = |scope: &str, n: usize| {
+        (0..n)
+            .map(|i| format!("{scope}user:u{i}:r--"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    assert!(parse_entries(&list("", MAX_ENTRIES), Form::Full).is_ok());
+    assert!(parse_entries(&list("default:", MAX_ENTRIES), Form::Full).is_ok());
+    assert!(parse_entries(&list("default:", MAX_ENTRIES + 1), Form::Full).is_err());
+}
+
+fn directory_with(acl: &str) -> Attributes {
+    let mut attributes = Attributes::initial(PathKind::Directory);
+    attributes.replace_acl(&entries(acl), PathKind::Directory);
+    attributes
+}
+
+#[test]
+fn set_replaces_named_groups_as_well_as_named_users() {
+    let mut attributes = directory_with("user::rwx,group:g1:r-x,group::r--,other::---");
+    assert!(attributes.acl_text().contains("group:g1:r-x"));
+    attributes.replace_acl(
+        &entries("user::rwx,group::r--,other::---"),
+        PathKind::Directory,
+    );
+    assert_eq!(attributes.acl_text(), "user::rwx,group::r--,other::---");
+}
+
+#[test]
+fn modify_keeps_a_mask_the_request_gives_and_adds_none_without_named_entries() {
+    let mut attributes = directory_with("user::rwx,user:u1:rwx,group::r--,mask::rwx,other::---");
+    attributes.modify_acl(&entries("mask::r--"), PathKind::Directory);
+    assert!(attributes.acl_text().contains("mask::r--"));
+    let mut plain = Attributes::initial(PathKind::File);
+    plain.modify_acl(&entries("other::r--"), PathKind::File);
+    assert_eq!(plain.acl_text(), "user::rw-,group::r--,other::r--");
+}
+
+#[test]
+fn remove_drops_named_groups_and_named_users() {
+    let mut attributes =
+        directory_with("user::rwx,user:u1:r--,group:g1:r--,group::r--,mask::rwx,other::---");
+    attributes.remove_acl(&parse_entries("group:g1", Form::Removal).unwrap());
+    assert!(!attributes.acl_text().contains("g1"));
+    assert!(attributes.acl_text().contains("user:u1:r--"));
+}
+
+#[test]
+fn a_member_of_a_named_group_gets_that_groups_rights() {
+    let attributes = directory_with("user::rwx,group:g1:r--,group::---,other::---");
+    let member = Subject {
+        oid: Some("someone"),
+        groups: &["g1"],
+    };
+    assert!(attributes.permits(&member, Perms::READ));
+    assert!(!attributes.permits(&member, Perms::WRITE));
+    assert!(!attributes.permits(&subject("someone"), Perms::READ));
+}
+
+#[test]
+fn default_entries_apply_only_to_directories_and_only_when_given() {
+    let mut file = Attributes::initial(PathKind::File);
+    file.replace_acl(&entries("default:user::rwx"), PathKind::File);
+    assert!(!file.has_default());
+    let mut directory = Attributes::initial(PathKind::Directory);
+    directory.replace_acl(&entries("user::rwx"), PathKind::Directory);
+    assert!(!directory.has_default());
+    directory.replace_acl(&entries("default:user::rwx"), PathKind::Directory);
+    assert!(directory.has_default());
+}
+
+#[test]
+fn ownership_needs_the_owners_object_id() {
+    let attributes = Attributes::stored(PathKind::File, "owner-oid", "", "", false).unwrap();
+    assert!(attributes.owned_by(Some("owner-oid")));
+    assert!(!attributes.owned_by(Some("other-oid")));
+    assert!(!attributes.owned_by(None));
+}

@@ -320,6 +320,8 @@ impl StoredLease {
 }
 
 #[cfg(test)]
+mod boundaries;
+#[cfg(test)]
 mod model;
 
 #[cfg(test)]

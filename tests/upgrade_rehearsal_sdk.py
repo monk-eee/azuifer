@@ -44,12 +44,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 import uuid
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from download_retry import fetch
 from azure.core.exceptions import HttpResponseError
 from azure.data.tables import EdmType, EntityProperty, TableServiceClient
 from azure.storage.blob import (
@@ -122,8 +122,7 @@ def fetch_old_binary(cache):
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / asset
     if not archive.exists():
-        with urllib.request.urlopen(f"{RELEASE_URL}/{asset}", timeout=120) as response:
-            archive.write_bytes(response.read())
+        archive.write_bytes(fetch(f"{RELEASE_URL}/{asset}"))
     actual = hashlib.sha256(archive.read_bytes()).hexdigest()
     if actual != pinned_checksum(asset):
         archive.unlink()
