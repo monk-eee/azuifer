@@ -2104,6 +2104,31 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-077",
+      "service": "file",
+      "operation": "Get File (service SAS, deleted access policy)",
+      "category": "undocumented_live",
+      "summary": "A Files service SAS that names a stored access policy the share no longer holds is refused 403 AuthenticationFailed with AuthenticationErrorDetail \"SAS identifier cannot be found for specified signed identifier\", and the message reads \"value of Authorization header\" without \"the\".",
+      "expected_by_docs_or_sdk": "Azuifer answered the generic Files AuthenticationFailed message with no detail element.",
+      "observed_behavior": "After Set Share ACL removed the policy, a read with the policy SAS returned 403 AuthenticationFailed, the shorter message and the detail above. Azuifer now matches; other Files authentication failures keep the generic message until recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-service-sas",
+          "detail": "Describes stored access policies for a service SAS without the error for a deleted policy."
+        },
+        {
+          "kind": "live",
+          "reference": "4b2597df42c03ffd24de574aec6d75fe12a5eae5:tests/contracts/cassettes/files-share-acl-policy-sas.json#Get%20File%20with%20the%20revoked%20policy%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthenticationFailed with an AuthenticationErrorDetail element."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

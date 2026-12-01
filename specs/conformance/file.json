@@ -549,11 +549,17 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 14,
-    "target_exchanges": 438,
-    "recorded_exchanges": 104,
-    "matched_exchanges": 104,
+    "cassettes": 15,
+    "target_exchanges": 439,
+    "recorded_exchanges": 110,
+    "matched_exchanges": 110,
     "matched_operation_auth": {
+      "Set Share ACL": {
+        "SharedKey": "F-02"
+      },
+      "Get Share ACL": {
+        "SharedKey": "F-02"
+      },
       "Create Directory": {
         "Bearer": "F-04"
       },
@@ -640,6 +646,6 @@
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 12
+    "wire_discrepancies": 13
   }
 }
