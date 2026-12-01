@@ -299,6 +299,10 @@ fn setup_store(
         // The Azure share is a 100 GiB share, the minimum of a premium account.
         request = request.header("x-ms-share-quota", "100");
     }
+    if store == Store::Share && method == Method::PUT {
+        // The Azure share is created through ARM with a quota of 5 GiB.
+        request = request.header("x-ms-share-quota", "5");
+    }
     let reply = Reply::receive(request)?;
     ensure!(
         reply.status == status,
