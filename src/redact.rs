@@ -193,6 +193,21 @@ mod tests {
     }
 
     #[test]
+    fn credential_privacy_regression_masks_cpk_assignments_and_headers() {
+        for separator in ["=", ": ", ":\t"] {
+            let input = format!("x-ms-encryption-key{separator}synthetic-cpk-value");
+            assert_eq!(
+                redactor().text(&input),
+                format!("x-ms-encryption-key{separator}REDACTED")
+            );
+        }
+        assert_eq!(
+            redactor().text("x-ms-encryption-key-sha256=public-digest"),
+            "x-ms-encryption-key-sha256=public-digest"
+        );
+    }
+
+    #[test]
     fn masks_account_keys_in_every_encoding() {
         let encoded = STANDARD.encode(KEY);
         let percent = utf8_percent_encode(&encoded, NON_ALPHANUMERIC).to_string();

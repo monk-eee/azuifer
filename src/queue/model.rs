@@ -201,6 +201,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn credential_privacy_regression_hides_parsed_and_stored_receipts() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let token = STANDARD.encode(b"synthetic-pop-receipt");
+        let parsed = PopReceipt::parse(&token).unwrap();
+        let message = Message {
+            id: "message-id".into(),
+            inserted: 0,
+            expires: None,
+            next_visible: 0,
+            dequeue_count: 1,
+            pop_receipt: token.clone(),
+            text: "message body".into(),
+        };
+        assert_eq!(parsed.as_str(), token);
+        for shown in [format!("{parsed:?}"), format!("{message:?}")] {
+            assert!(!shown.contains(&token), "{shown}");
+        }
+    }
+
+    #[test]
     fn queue_names_follow_azure_rules() {
         assert!(QueueName::parse("my-queue-1").is_ok());
         assert_eq!(QueueName::parse("ab"), Err(QueueError::OutOfRangeName));
