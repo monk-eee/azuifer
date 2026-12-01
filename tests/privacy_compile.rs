@@ -2,16 +2,30 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn credentials_require_explicit_access_and_cannot_be_implicitly_serialized() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let privacy = root.join("src/privacy.rs");
     let executable = std::env::current_exe().unwrap();
-    let dependencies = executable
-        .ancestors()
-        .skip(1)
-        .map(|directory| directory.join("deps"))
-        .find(|directory| directory.is_dir())
-        .expect("the running Cargo test must have a dependency directory");
-    let privacy = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/privacy.rs");
-    let scratch = tempfile::tempdir().unwrap();
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let scratch = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+    let manifest: toml::Value = fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let dependencies = ["data_privacy", "serde_json"]
+        .into_iter()
+        .map(|name| (name.to_owned(), manifest["dependencies"][name].clone()))
+        .collect::<toml::Table>();
+    fs::write(
+        scratch.path().join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"privacy-contract\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+             [workspace]\n[dependencies]\n{}",
+            toml::to_string(&dependencies).unwrap()
+        ),
+    )
+    .unwrap();
+    fs::copy(root.join("Cargo.lock"), scratch.path().join("Cargo.lock")).unwrap();
+    fs::create_dir(scratch.path().join("src")).unwrap();
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let cases = [
         (
             "explicit_access",
@@ -33,7 +47,7 @@ fn credentials_require_explicit_access_and_cannot_be_implicitly_serialized() {
 
     // The positive control prevents missing tools or dependencies from passing the negatives.
     for (name, expression, expected_error) in cases {
-        let source = scratch.path().join(format!("{name}.rs"));
+        let source = scratch.path().join("src/main.rs");
         fs::write(
             &source,
             format!(
@@ -46,15 +60,11 @@ fn credentials_require_explicit_access_and_cannot_be_implicitly_serialized() {
             ),
         )
         .unwrap();
-        let output = Command::new(&rustc)
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .args(["--edition=2024", "--emit=metadata", "--crate-name", name])
-            .args(["--extern", "data_privacy", "--extern", "serde_json"])
-            .arg("-L")
-            .arg(format!("dependency={}", dependencies.display()))
-            .arg("-o")
-            .arg(scratch.path().join(format!("{name}.rmeta")))
-            .arg(source)
+        let output = Command::new(&cargo)
+            .current_dir(root)
+            .args(["check", "--offline", "--quiet", "--manifest-path"])
+            .arg(scratch.path().join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", scratch.path().join("target"))
             .output()
             .unwrap();
         let diagnostics = String::from_utf8_lossy(&output.stderr);
