@@ -4,7 +4,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::privacy::Credential;
-pub(crate) use crate::privacy::MASK;
 
 /// Query parameters and assignments whose values are credentials.
 const SENSITIVE_NAMES: [&str; 10] = [

@@ -94,7 +94,9 @@ runtime coupling.
   Focused additions verify fixed-time precision, signed offset restoration,
   shared/reset behavior, and meaningful pending/ready future transitions.
 - Classified credentials require explicit access for their raw contents.
-  Compile-time and runtime tests cover their formatting boundary and shared
+  The compile-time privacy test first verifies an explicit-access positive control,
+  then requires rejection of implicit string access, private storage access, and
+  implicit serialization. Runtime tests cover the formatting boundary and shared
   redaction, including encoded query names, CPK headers, signatures, pop receipts,
   and Bearer credentials. Test credentials are synthetic or public fixtures.
 - `cargo fmt --check`, strict workspace/all-target/all-feature Clippy,
