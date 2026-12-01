@@ -8,7 +8,7 @@ use std::{
 };
 
 /// The public development Shared Key. Loopback-only: Azuifer refuses it on any other bind.
-const PUBLIC_DEV_KEY: &str =
+pub(crate) const PUBLIC_DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
 #[derive(Clone, Copy, Default)]

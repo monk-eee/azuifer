@@ -80,6 +80,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0070: Read-only request inspector at `GET /_admin/requests`](0070-admin-request-inspector.md) | Accepted |
 | [ADR-0071: Seed local fixture data without overwriting runtime state](0071-declarative-fixture-seeding.md) | Accepted |
 | [ADR-0072: Named local state checkpoints on the admin listener](0072-admin-state-checkpoints.md) | Accepted |
+| [ADR-0073: Export a data directory as a seed bundle](0073-exportable-seed-bundles.md) | Accepted |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

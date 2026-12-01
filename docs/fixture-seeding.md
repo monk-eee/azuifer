@@ -50,3 +50,20 @@ Restarting rereads the configuration. Missing blobs, files and entities are inse
 Queue messages are the exception: the ordered batch is inserted **only when the queue is created**. Consumed or expired messages do not come back on restart, and duplicate message bodies are valid.
 
 `POST /_admin/reset?reseed=true` restores the configuration captured when the process started, even if a source file has since changed. Use `service=queue&reseed=true` to refill only the queues, for example. A reset without `reseed=true` leaves the selected services empty. Reset is disabled unless you opt in with `--admin-reset`; see [ADR-0063](adr.d/0063-opt-in-admin-live-reset.md) and [the fixture decision](adr.d/0071-declarative-fixture-seeding.md).
+
+## Export a data directory as fixtures
+
+`azuifer seed export` goes the other way: it writes the data of a stopped instance as a bundle you can check in ([ADR-0073](adr.d/0073-exportable-seed-bundles.md)).
+
+```sh
+azuifer seed export --config azuifer.toml --location ./data --out ./fixtures-bundle
+azuifer config validate --config ./fixtures-bundle/azuifer.toml
+azuifer serve --config ./fixtures-bundle/azuifer.toml --location ./fresh-data
+```
+
+The configuration supplies the accounts, their `hns` and `versioning` switches and, with `--include-keys`, their keys; the data directory stores none of these. Without `--include-keys` every account gets the public development key as a placeholder, which Azuifer accepts on loopback only. Use `--account <name>` (repeatable) to export some accounts, and `--force` to replace `azuifer.toml` and `fixtures/` in a bundle directory that is not empty (other files there are left alone).
+
+The bundle holds each container, committed block blob (bytes, content type, metadata, tags), queue with its visible messages (`ttl_seconds` is the time left, or `-1`), table with its entities (typed properties keep their `@odata.type`), and SMB share with its files. Each payload is a numbered file under `fixtures/`, never named after the blob or file. A payload over 4 MiB, or beyond 1,024 payload files or 16 MiB in total, is skipped and named in the command's output so the bundle always loads.
+
+Not exported: snapshots, versions, soft-deleted and uncommitted data, page and append blobs, blobs encrypted with a customer-provided key, leases, ETags and timestamps, empty HNS directories and ACLs, invisible queue messages and any beyond the first 32 per queue, share snapshots, NFS file contents and the case of file metadata names. The command starts a private loopback copy of Azuifer on the data directory and stops it before returning, so it needs the directory to be free and it applies the same crash recovery as `serve`. Take a copy of the directory first if it must stay byte-for-byte unchanged.
+

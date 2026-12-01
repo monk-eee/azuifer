@@ -7,7 +7,9 @@ use crate::{
 use anyhow::{Context as _, Result, bail, ensure};
 
 mod init;
-pub(crate) use init::{Choices as InitChoices, default_out as default_init_out, init};
+pub(crate) use init::{
+    Choices as InitChoices, PUBLIC_DEV_KEY, default_out as default_init_out, init,
+};
 use std::{
     fs::{self, OpenOptions, TryLockError},
     io::{Read as _, Write as _},
