@@ -531,6 +531,7 @@ public class Probe {
         });
 
         ParityProbes.run(host, account, key, sfx, cred, blobSvc, qsvc, tsvc, dsvc);
+        V020Probes.run(account, key, sfx);
 
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);

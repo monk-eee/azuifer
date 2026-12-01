@@ -116,6 +116,7 @@ jobs:
           python3 tests/dfs_sdk.py --skip-az --binary "$binary"
           python3 tests/addressing_sdk.py --binary "$binary"
           python3 tests/tls_auth_sdk.py --binary "$binary"
+          python3 tests/v020_sdk.py --binary "$binary"
       - name: Show the server log on failure
         if: failure()
         run: tail -n 100 azuifer.log
@@ -157,6 +158,7 @@ jobs:
             sleep 1
           done
           node probe.js
+          node v020_probe.js
         working-directory: tests/js_sdk
       - name: Show the server log on failure
         if: failure()
