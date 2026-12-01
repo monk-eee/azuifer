@@ -373,6 +373,9 @@ fn delete_retained(
     };
     kept.row.info.lifecycle.protection.check_delete(now)?;
     guard.conditions.check(Some(kept.row.info.entity), false)?;
+    if kind == Kind::Version && retention(db, &key.container.account)?.is_none() {
+        super::roots::remember(db, key, state, now)?;
+    }
     remove_states(db, mode, key, kind, Some(state), now, released)?;
     Ok(if retention(db, &key.container.account)?.is_some() {
         Deletion::Retained
@@ -576,6 +579,9 @@ impl Store {
             }
             kept.row.info.lifecycle.protection.check_delete(now)?;
             guard.conditions.check(Some(kept.row.info.entity), false)?;
+            if kind == Kind::Version {
+                super::roots::remember(&tx, &key, state, now)?;
+            }
             purge_soft_deleted_state(&tx, mode, &key, kind, state, &mut released)?;
             tx.commit().map_err(db_error)?;
             release(db, mode, &released);

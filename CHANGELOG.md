@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Deleted version roots and NFS Premium properties** ([ADR-0074](docs/adr.d/0074-close-live-azure-version-and-nfs-share-gaps.md)): List Blobs preserves a metadata-only root briefly after the final version is purged, and NFS share reads report Premium provisioning metadata in the recorded order, matching B-55 and F-22 without claiming Azure cleanup timing or exact provisioning values.
 - The request inspector and request telemetry now mask Queue `popreceipt` query values on message updates and deletes; other query fields remain visible.
 - Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.### Changed
 
@@ -24,7 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Files name a deleted access policy in the SAS error** (row F-02): a SAS that borrows a policy the share no longer stores answers `403 AuthenticationFailed` with `AuthenticationErrorDetail` and Azure's shorter message.
 - **Queues name a deleted access policy in the SAS error** (row Q-05): a SAS that borrows a policy the queue no longer stores answers `403 AuthenticationFailed` with `AuthenticationErrorDetail` and Azure's shorter message.
 - **DFS path soft delete matches Azure's errors** (row D-21): `Undelete Path` answers `DestinationParentDirectoryNotFound` for a deleted parent and `SoftDeletedBlobNotFound` for an unknown deletion ID, and a Blob read of a file on an HNS account carries `x-ms-resource-type: file`. The Data Lake-host `showDeleted` listing and undelete forms Azure does not have remain, tracked as `WD-079` to `WD-081`.
-- **File shares list MaxResults only when requested** and six NFS journeys are recorded against Azure (rows F-13, F-18, F-19, F-21, F-22, F-23); Azuifer already matched the link, parent and listing behavior. The premium tier and provisioning properties of a premium share remain a tracked gap (`WD-083`).
+- **File shares list MaxResults only when requested** and six NFS journeys are recorded against Azure (rows F-13, F-18, F-19, F-21, F-22, F-23); Azuifer already matched the link, parent and listing behavior.
 
 ## [0.2.0] - 2026-12-01
 

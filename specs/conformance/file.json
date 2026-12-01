@@ -62,7 +62,7 @@
         "SharedKeyLite",
         "Bearer"
       ],
-      "notes": "PUT ?restype=hardlink with x-ms-type: file and x-ms-file-target-file (a path from the share root or a URL of this share). The link is another name for the same inode: content, properties and file id are shared and x-ms-link-count rises. Needs an NFS share and x-ms-version 2025-05-05 or later (below that, 400 InvalidQueryParameterValue); a directory target is 400 InvalidHeaderValue and a symbolic-link target 400 XNfs4FileTypeUnsupportedException; ParentNotFound, ResourceNotFound and ResourceAlreadyExists as documented; a share snapshot is 400 InvalidQueryParameterValue. Trailing dots on both the link path and x-ms-file-target-file are preserved on NFS shares without x-ms-allow-trailing-dot (ADR-0057; unverified until F-34 is recorded). Owner only (Shared Key or a bearer token), as Azure documents. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "PUT ?restype=hardlink with x-ms-type: file and x-ms-file-target-file (a path from the share root or a URL of this share). The link is another name for the same inode: content, properties and file id are shared and x-ms-link-count rises. Needs an NFS share and x-ms-version 2025-05-05 or later (below that, 400 InvalidQueryParameterValue); a directory target is 400 InvalidHeaderValue and a symbolic-link target 400 XNfs4FileTypeUnsupportedException; ParentNotFound, ResourceNotFound and ResourceAlreadyExists as documented; a share snapshot is 400 InvalidQueryParameterValue. Trailing dots on both the link path and x-ms-file-target-file are preserved on NFS shares without x-ms-allow-trailing-dot (ADR-0057; unverified until F-34 is recorded). Owner only (Shared Key or a bearer token), as Azure documents. F-13 at 2025-07-05 with Bearer positively records x-ms-file-id on creation (WD-009); the alternative x-ms-file-file-id spelling was not captured. Other boundaries remain unrecorded (ADR-0029)."
     },
     {
       "name": "Create Permission",
@@ -84,7 +84,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Quota (1 to 102400 GiB), access tier (TransactionOptimized, Hot, Cool) and metadata are stored and returned. Provisioned IOPS and bandwidth are not modeled. NFS: x-ms-enabled-protocols SMB or NFS (NFS accepted on any account, where Azure needs a premium one), x-ms-root-squash and x-ms-enable-snapshot-virtual-directory-access on NFS shares only (stored, never enforced). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Quota (1 to 102400 GiB), standard SMB access tier (TransactionOptimized, Hot, Cool) and metadata are stored and returned. NFS: x-ms-enabled-protocols SMB or NFS, x-ms-root-squash and x-ms-enable-snapshot-virtual-directory-access on NFS shares only (stored, never enforced). NFS is accepted on any configured account and derives Premium provisioning metadata from quota; explicitly selecting a standard tier is 400 InvalidHeaderValue (local, unrecorded rejection). F-22 records the resulting NFS Premium read projection, not every Create Share boundary, provisioning numeric value or performance enforcement (ADR-0074)."
     },
     {
       "name": "Create Symbolic Link",
@@ -94,7 +94,7 @@
         "SharedKeyLite",
         "Bearer"
       ],
-      "notes": "PUT ?restype=symboliclink with x-ms-link-text kept as sent (at most 4096 bytes, never resolved), x-ms-owner, x-ms-group, metadata and timestamps; mode 0777 (unverified). Needs an NFS share and x-ms-version 2025-07-05 or later. ParentNotFound and ResourceAlreadyExists as documented. Owner only (Shared Key or a bearer token), as Azure documents. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "PUT ?restype=symboliclink with x-ms-link-text kept as sent (at most 4096 bytes, never resolved), x-ms-owner, x-ms-group, metadata and timestamps; mode 0777 (unverified). Needs an NFS share and x-ms-version 2025-07-05 or later. ParentNotFound and ResourceAlreadyExists as documented. Owner only (Shared Key or a bearer token), as Azure documents. F-13 at 2025-07-05 with Bearer positively records x-ms-file-id on creation (WD-009); the alternative x-ms-file-file-id spelling was not captured. Other boundaries remain unrecorded (ADR-0029)."
     },
     {
       "name": "Delete Directory",
@@ -264,7 +264,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Returns quota, access tier, metadata, enabled protocols and lease headers; honors sharesnapshot. Conditional headers are not evaluated. NFS: Reports x-ms-enabled-protocols, and for an NFS share x-ms-root-squash and x-ms-enable-snapshot-virtual-directory-access (not on snapshots). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Returns quota, access tier, metadata, enabled protocols and lease headers; honors sharesnapshot. Conditional headers are not evaluated. NFS: Reports Premium, x-ms-enabled-protocols, and x-ms-root-squash and x-ms-enable-snapshot-virtual-directory-access (the latter two not on snapshots). F-22 matches the 2025-07-05 Bearer recording for a 100 GiB premium NFS share. Quota-derived provisioned-v1 headers, disabled paid bursting and immediate local quota downgrades are metadata projections, not measured numeric or performance parity (ADR-0074); other read boundaries remain unrecorded."
     },
     {
       "name": "Get Share Stats",
@@ -357,7 +357,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Supports prefix, marker, maxresults, include=metadata and include=snapshots; markers are opaque local tokens. include=deleted adds soft-deleted shares, when --share-retention-days is above zero (otherwise there are none to add), with Deleted, Version, DeletedTime and RemainingRetentionDays. NFS: Adds RootSquash and EnableSnapshotVirtualDirectoryAccess for NFS shares. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Supports prefix, marker, maxresults, include=metadata and include=snapshots; markers are opaque local tokens. include=deleted adds soft-deleted shares, when --share-retention-days is above zero (otherwise there are none to add), with Deleted, Version, DeletedTime and RemainingRetentionDays. NFS: F-22 matches the 2025-07-05 Bearer recording's ordered leaves: lease fields before Quota, NFS settings, Premium, provisioning metadata, disabled paid bursting and account-key encryption defaults. Provisioning numbers and quota-downgrade time were normalized to presence in that recording, so no exact numeric or timing parity is claimed (ADR-0074). Other listing combinations remain unrecorded."
     },
     {
       "name": "Preflight File Request",
@@ -534,7 +534,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Updates quota and access tier; requires the lease ID when the share is leased. Azure's quota-downgrade and tier-transition limits are not enforced. NFS: x-ms-root-squash and x-ms-enable-snapshot-virtual-directory-access on NFS shares; on an SMB share they are 400 InvalidHeaderValue (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Updates quota and standard SMB access tier; requires the lease ID when the share is leased. Azure's quota-downgrade and tier-transition limits are not enforced. NFS: x-ms-root-squash and x-ms-enable-snapshot-virtual-directory-access on NFS shares; on an SMB share they are 400 InvalidHeaderValue (unverified). Standard-tier selection on NFS returns 400 InvalidHeaderValue without changing quota or ETag (local, unrecorded rejection); quota changes update the derived Premium provisioning metadata (ADR-0074). F-22 records reads, not these mutation boundaries."
     },
     {
       "name": "Snapshot Share",
@@ -552,7 +552,7 @@
     "cassettes": 21,
     "target_exchanges": 439,
     "recorded_exchanges": 125,
-    "matched_exchanges": 123,
+    "matched_exchanges": 125,
     "matched_operation_auth": {
       "Set Share ACL": {
         "SharedKey": "F-02"

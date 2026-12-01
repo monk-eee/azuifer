@@ -462,8 +462,7 @@ fn observe_b55(ver: &Target, nonver: &Target) -> Result<HistoryCassette> {
         },
     )?;
 
-    // Delete all remaining versions (and permanently purge them when soft-delete retains versions)
-    // so the blob disappears from include=deletedwithversions.
+    // Permanently purge all versions, then observe the deleted root independently of its data.
     ver.set_soft_delete(true, true)?;
     if ver.is_azure {
         for _ in 0..8 {
@@ -583,22 +582,10 @@ fn replay_versioning_tier_and_dwv_cassettes() -> Result<()> {
     .compare(&observe_b25(&ver)?)?;
     HistoryCassette::load_azure(include_bytes!("../cassettes/blob-history-tiers.json"))?
         .compare(&observe_b53(&ver)?)?;
-    // B-55: steps 1-4 and 6 match live Azure; step 5 documents an honest async-GC gap
-    // (Azure retains a HasVersionsOnly tombstone after all versions are permanently deleted,
-    // whereas Azuifer removes it synchronously once no versions remain).
-    let b55_azure = HistoryCassette::load_azure(include_bytes!(
+    HistoryCassette::load_azure(include_bytes!(
         "../cassettes/blob-list-deletedwithversions.json"
-    ))?;
-    let b55_local = observe_b55(&ver, &nonver)?;
-    assert_eq!(b55_azure.responses.len(), b55_local.responses.len());
-    for i in [0, 1, 2, 3, 5] {
-        assert_eq!(
-            b55_azure.responses[i], b55_local.responses[i],
-            "B-55 step {i}"
-        );
-    }
-    assert_eq!(b55_azure.responses[4].checks["has_blob"], json!(true));
-    assert_eq!(b55_local.responses[4].checks["has_blob"], json!(false));
+    ))?
+    .compare(&observe_b55(&ver, &nonver)?)?;
     Ok(())
 }
 

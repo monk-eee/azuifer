@@ -332,7 +332,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "Flat and hierarchical (delimiter with BlobPrefix) listings with prefix, marker, maxresults, and include of metadata, copy, uncommittedblobs, snapshots, versions, deleted, deletedwithversions, tags, immutabilitypolicy, and legalhold; snapshots, versions, deleted, deletedwithversions, and tags cannot be combined with uncommittedblobs. Within a name, snapshots and versions list oldest first and the current blob last, with per-entry ImmutabilityPolicyUntilDate, ImmutabilityPolicyMode, and LegalHold elements. include=deletedwithversions surfaces deleted root blobs that still have active versions with <HasVersionsOnly>true</HasVersionsOnly> as a direct child of <Blob> and properties from the newest active version (ADR-0053; live verification pending in B-55). Reports BlobType and, for page and append blobs, the sequence number and sealed state. Blob ETags in the XML are unquoted. Uncommitted blobs list with minimal properties. The permissions include answers NotImplemented. Anonymous access requires container-level public access. Markers are opaque local tokens; a nonempty request marker is echoed in the response."
+      "notes": "Flat and hierarchical (delimiter with BlobPrefix) listings with prefix, marker, maxresults, and include of metadata, copy, uncommittedblobs, snapshots, versions, deleted, deletedwithversions, tags, immutabilitypolicy, and legalhold; snapshots, versions, deleted, deletedwithversions, and tags cannot be combined with uncommittedblobs. Within a name, snapshots and versions list oldest first and the current blob last, with per-entry ImmutabilityPolicyUntilDate, ImmutabilityPolicyMode, and LegalHold elements. include=deletedwithversions surfaces deleted root blobs with HasVersionsOnly as a direct child of Blob and properties from the newest active version. After permanent removal of the final retained version, a listing-only metadata root remains for 60 local-clock seconds without retaining data (ADR-0074). All six B-55 exchanges match the 2023-11-03 Bearer recording, including immediate post-purge presence; Azure cleanup timing and post-purge property values were not recorded. Reports BlobType and, for page and append blobs, the sequence number and sealed state. Blob ETags in the XML are unquoted. Uncommitted blobs list with minimal properties. The permissions include answers NotImplemented. Anonymous access requires container-level public access. Markers are opaque local tokens; a nonempty request marker is echoed in the response."
     },
     {
       "name": "List Containers",
@@ -694,7 +694,7 @@
     "cassettes": 57,
     "target_exchanges": 643,
     "recorded_exchanges": 371,
-    "matched_exchanges": 365,
+    "matched_exchanges": 371,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"

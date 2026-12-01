@@ -2,6 +2,10 @@
 
 - **Status:** Accepted
 
+The synchronous disappearance of a deleted root after its final version is
+purged is superseded by [ADR-0074](0074-close-live-azure-version-and-nfs-share-gaps.md).
+The other listing decisions below remain in force.
+
 ## Context
 
 Two standard Azure Blob Storage listing `include=` options (introduced in REST API `2020-10-02`, used by Azure CLI, Storage Explorer, and all official Azure Blob SDKs) previously returned `501 NotImplemented`:

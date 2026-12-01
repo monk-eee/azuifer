@@ -261,6 +261,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (9, V9),
     (10, V10),
     (11, V11),
+    (12, super::snapshots::roots::SCHEMA),
 ];
 
 /// The newest schema this build writes.

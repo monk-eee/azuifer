@@ -33,6 +33,7 @@ mod deletion;
 mod listing;
 #[cfg(test)]
 mod model;
+pub(super) mod roots;
 #[cfg(test)]
 mod tests;
 
@@ -387,7 +388,10 @@ pub(super) fn begin_write(
     } else {
         None
     };
-    let Some(old) = old else { return Ok(new) };
+    let Some(old) = old else {
+        roots::clear(db, key)?;
+        return Ok(new);
+    };
     if versioned {
         let state = match old.info.entity.version {
             Some(version) => version,

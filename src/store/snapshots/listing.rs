@@ -128,7 +128,20 @@ impl Store {
                              SELECT MAX(h2.state_id) FROM blob_history h2
                               WHERE h2.account=h.account AND h2.container=h.container AND h2.name=h.name
                                 AND h2.kind=2 AND h2.deleted_at IS NULL
-                         )"
+                         )
+                      UNION ALL
+                      SELECT {HISTORY_BLOB}, h.name, 4, 9223372036854775807, 0, NULL, NULL,
+                             NULL, '', 0
+                        FROM deleted_version_roots h
+                       WHERE h.account=?1 AND h.container=?2 AND h.name>=?3
+                         AND instr(h.name, ?4)=1 AND h.expires_at>?5
+                         AND NOT EXISTS (
+                             SELECT 1 FROM blobs b
+                              WHERE b.account=h.account AND b.container=h.container AND b.name=h.name)
+                         AND NOT EXISTS (
+                             SELECT 1 FROM blob_history v
+                              WHERE v.account=h.account AND v.container=h.container AND v.name=h.name
+                                AND v.kind=2 AND v.deleted_at IS NULL)"
                 )
             } else {
                 String::new()
