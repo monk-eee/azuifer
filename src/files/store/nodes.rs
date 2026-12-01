@@ -596,6 +596,30 @@ impl Store {
         file: NewFile,
         lease_id: Option<String>,
     ) -> Result<NodeInfo> {
+        self.create_file_inner(target, path, file, lease_id, None)
+            .await
+    }
+
+    pub(in crate::files) async fn ensure_file(
+        &self,
+        target: ShareRef,
+        path: EntryPath,
+        file: NewFile,
+        data: content::Staged,
+    ) -> Result<()> {
+        self.create_file_inner(target, path, file, None, Some(data))
+            .await
+            .map(drop)
+    }
+
+    async fn create_file_inner(
+        &self,
+        target: ShareRef,
+        path: EntryPath,
+        file: NewFile,
+        lease_id: Option<String>,
+        initial: Option<content::Staged>,
+    ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let NewFile {
                 length,
@@ -613,6 +637,7 @@ impl Store {
             let mut reclaim = content::Reclaim::default();
             let mut node = match resolved.node {
                 Some(existing) if existing.directory => return Err(Error::ResourceTypeMismatch),
+                Some(existing) if initial.is_some() => return Ok(existing),
                 Some(existing) if is_symlink(&existing) => {
                     return Err(Error::XNfs4FileTypeUnsupportedException);
                 }
@@ -648,6 +673,11 @@ impl Store {
                 insert_node(&tx, share.id, &mut node)?;
             } else {
                 save_node(&tx, share.id, &node)?;
+            }
+            if let Some(data) = initial
+                && data.length != 0
+            {
+                return ranges::publish_range(tx, env, &share, node, 0, data);
             }
             finish(tx, env, reclaim)?;
             Ok(node)

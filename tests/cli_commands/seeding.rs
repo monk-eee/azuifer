@@ -20,6 +20,59 @@ fn validate(config: &str, extra: &[&str]) -> Output {
 }
 
 #[test]
+fn config_validate_checks_fixture_paths_types_and_limits_even_for_inactive_services() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = key(3);
+    let config = |entries: &str| {
+        write_cfg(
+            dir.path(),
+            "fixtures.toml",
+            &format!(
+                "[[accounts]]\nname = \"fixtureacct\"\nkeys = [\"{k}\"]\nhns = true\n{entries}\n"
+            ),
+        )
+    };
+    let file = std::fs::File::create(dir.path().join("large.bin")).unwrap();
+    file.set_len(4 * 1024 * 1024 + 1).unwrap();
+    let blob = |fields: &str| {
+        format!("containers = [{{ name = 'uploads', blobs = [{{ name = 'one', {fields} }}] }}]")
+    };
+    for (entry, why) in [
+        (blob("file = '../outside'"), "relative path"),
+        (blob("file = 'sub/../large.bin'"), "relative path"),
+        (blob("file = '/absolute'"), "relative path"),
+        (blob("file = 'aux.txt'"), "relative path"),
+        (blob("file = 'C:\\\\outside'"), "relative path"),
+        (blob("file = 'missing.bin'"), "fixture file"),
+        (blob("file = 'large.bin'"), "size limit"),
+        (blob("content = 'PRIVATE_FIXTURE', file = 'large.bin'"), "exactly one"),
+        (blob("tags = { ok = 'tag' }"), "exactly one"),
+        (blob("content = '', tags = { 'bad#tag' = 'x' }"), "tags"),
+        (blob("content = '', content_type = \"bad\\nvalue\""), "content_type"),
+        (blob("content = '', metadata = { 'bad-name' = 'x' }"), "metadata"),
+        ("containers = [{name='uploads', blobs=[{name='x/../y', content=''}]}]".into(), "hierarchical"),
+        ("shares = [{name='docs', files=[{path='A',content=''}, {path='a/b',content=''}]}]".into(), "directory"),
+        ("shares = [{name='docs', files=[{path='a',content=''}, {path='A',content=''}]}]".into(), "duplicate"),
+        ("queues = [{name='jobs', messages=[{content='x', ttl_seconds=1, visibility_timeout_seconds=1}]}]".into(), "TTL"),
+        ("queues = [{name='jobs', messages=[{content='x', visibility_timeout_seconds=604801}]}]".into(), "visibility"),
+        ("tables = [{name='Users', entities=[{PartitionKey='p'}]}]".into(), "entity"),
+        ("tables = [{name='Users', entities=[{PartitionKey='p', RowKey='r', Value=nan}]}]".into(), "entity"),
+        ("tables = [{name='Users', entities=[{PartitionKey='p', RowKey='r', Count='no', 'Count@odata.type'='Edm.Int32'}]}]".into(), "entity"),
+        ("tables = [{name='Users', entities=[{PartitionKey='p',RowKey='r'}, {PartitionKey='p',RowKey='r'}]}]".into(), "duplicate"),
+    ] {
+        let out = validate(&config(&entry), &["--services", "queue"]);
+        let err = stderr(&out);
+        assert!(!out.status.success() && err.contains(why), "{entry}: {err}");
+        assert!(!err.contains(&k) && !err.contains("PRIVATE_FIXTURE"), "{err}");
+    }
+    let out = validate(
+        &config(&blob("content = 'four'")),
+        &["--max-blob-bytes", "3"],
+    );
+    assert!(!out.status.success() && stderr(&out).contains("max-blob-bytes"));
+}
+
+#[test]
 fn config_validate_checks_seed_names_duplicates_service_limits_and_never_leaks_keys() {
     let dir = tempfile::tempdir().unwrap();
     let k = key(3);

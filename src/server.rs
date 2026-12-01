@@ -176,7 +176,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                 queue::router_with_store(config.clone(), address, clock.clone(), store)?
             }
             Service::Table => {
-                let store = table::open_store(&config).await?;
+                let store = table::open_store(&config, &clock).await?;
                 table_store = Some(store.clone());
                 table::router_with_store(config.clone(), address, clock.clone(), store)
             }
@@ -231,7 +231,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
             table: table_store,
             files: files_store,
             faults,
-            clock: config.test_clock.then(|| clock.clone()),
+            clock: clock.clone(),
         }));
     }
     tracing::info!(admin = %admin_address, "listening");

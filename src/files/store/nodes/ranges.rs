@@ -2,8 +2,8 @@
 //! allocated-range listing.
 
 use super::{
-    Store, Want, check_file_lease, check_not_read_only, check_quota, content, db_error, find,
-    is_nfs, resolve, save_node,
+    Env, ShareRow, Store, Want, check_file_lease, check_not_read_only, check_quota, content,
+    db_error, find, is_nfs, resolve, save_node,
     shares::{self, ShareRef, load_share},
     stamp_write, writable,
 };
@@ -114,48 +114,61 @@ impl Store {
             let mut node = find(&tx, &share, &path, Want::Regular)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
             check_not_read_only(&node)?;
-            if offset
-                .checked_add(data.length)
-                .is_none_or(|end| end > node.length)
-            {
-                return Err(Error::InvalidRange);
-            }
-            let old = content::load_map(&tx, share.id, node.file_id, node.length)?;
-            let mut new = old.clone();
-            let extent = content::new_extent_id();
-            new.write(offset, data.length, extent.clone(), 0)
-                .map_err(|_| Error::InvalidRange)?;
-            check_quota(&tx, &share, new.allocated_bytes(), old.allocated_bytes())?;
-            data.publish(&tx, &env.mode, &extent)?;
-            let result = (|| {
-                content::save_map(&tx, share.id, node.file_id, &old, &new)?;
-                let mut reclaim = content::Reclaim::default();
-                reclaim.add_map(&old);
-                stamp_write(&mut node, last_write, now);
-                save_node(&tx, share.id, &node)?;
-                let free = reclaim.finish(&tx, &env.mode)?;
-                content::check_memory_quota(&tx, &env.mode)?;
-                Ok(free)
-            })();
-            match result {
-                Ok(free) => {
-                    if let Err(error) = tx.commit().map_err(db_error) {
-                        content::discard(env, std::slice::from_ref(&extent));
-                        return Err(error);
-                    }
-                    content::discard(env, &free);
-                    Ok(node)
-                }
-                Err(error) => {
-                    drop(tx);
-                    content::discard(env, std::slice::from_ref(&extent));
-                    Err(error)
-                }
-            }
+            stamp_write(&mut node, last_write, now);
+            publish_range(tx, env, &share, node, offset, data)
         })
         .await
     }
+}
 
+pub(super) fn publish_range(
+    tx: rusqlite::Transaction<'_>,
+    env: &Env,
+    share: &ShareRow,
+    node: NodeInfo,
+    offset: u64,
+    data: content::Staged,
+) -> Result<NodeInfo> {
+    if offset
+        .checked_add(data.length)
+        .is_none_or(|end| end > node.length)
+    {
+        return Err(Error::InvalidRange);
+    }
+    let old = content::load_map(&tx, share.id, node.file_id, node.length)?;
+    let mut new = old.clone();
+    let extent = content::new_extent_id();
+    new.write(offset, data.length, extent.clone(), 0)
+        .map_err(|_| Error::InvalidRange)?;
+    check_quota(&tx, share, new.allocated_bytes(), old.allocated_bytes())?;
+    data.publish(&tx, &env.mode, &extent)?;
+    let result = (|| {
+        content::save_map(&tx, share.id, node.file_id, &old, &new)?;
+        let mut reclaim = content::Reclaim::default();
+        reclaim.add_map(&old);
+        save_node(&tx, share.id, &node)?;
+        let free = reclaim.finish(&tx, &env.mode)?;
+        content::check_memory_quota(&tx, &env.mode)?;
+        Ok(free)
+    })();
+    match result {
+        Ok(free) => {
+            if let Err(error) = tx.commit().map_err(db_error) {
+                content::discard(env, std::slice::from_ref(&extent));
+                return Err(error);
+            }
+            content::discard(env, &free);
+            Ok(node)
+        }
+        Err(error) => {
+            drop(tx);
+            content::discard(env, std::slice::from_ref(&extent));
+            Err(error)
+        }
+    }
+}
+
+impl Store {
     /// Clears a range (Put Range, `x-ms-write: clear`). On SMB shares, sectors completely
     /// covered by the clear are deallocated while sectors only partly covered are zero-filled
     /// and remain/become allocated (live, F-39 / WD-071). NFS stays byte-exact pending live

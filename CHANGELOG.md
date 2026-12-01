@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Declarative data fixtures** ([ADR-0071](docs/adr.d/0071-declarative-fixture-seeding.md)): `azuifer.toml` can seed blobs and files from disk or inline content, populate new queues, and insert typed table entities without overwriting runtime changes on restart.
+
 ## [0.2.0] - 2026-12-01
 
 Feature release. It adds startup seeding, live reset, a request inspector, encryption scopes and customer-provided keys on Blob and DFS, user delegation SAS on Queue, Table and Files, DFS soft delete, pending Blob copies, and a much wider verification net around them. Every service keeps the `2023-11-03` baseline and the same ports. No new live Azure recordings were taken since 0.1.0: the 678 matched exchanges are unchanged, and the features below that cite a pending recording-plan row have no Azure evidence yet.

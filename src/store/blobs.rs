@@ -217,6 +217,25 @@ impl Store {
         options: BlobWrite,
         upload: Uploaded,
     ) -> Result<(Entity, BlobEncryption)> {
+        self.write_blob(key, options, upload, false).await
+    }
+
+    pub(crate) async fn ensure_blob(
+        &self,
+        key: BlobKey,
+        options: BlobWrite,
+        upload: Uploaded,
+    ) -> Result<()> {
+        self.write_blob(key, options, upload, true).await.map(drop)
+    }
+
+    async fn write_blob(
+        &self,
+        key: BlobKey,
+        options: BlobWrite,
+        upload: Uploaded,
+        keep_existing: bool,
+    ) -> Result<(Entity, BlobEncryption)> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
@@ -226,6 +245,9 @@ impl Store {
                 namespace::prepare_file(&tx, &key, now)?;
             }
             let old = blob(&tx, &key, now)?;
+            if keep_existing && let Some(row) = &old {
+                return Ok((row.info.entity, row.info.encryption.clone()));
+            }
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;

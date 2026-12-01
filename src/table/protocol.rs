@@ -499,19 +499,7 @@ pub(super) fn build(
             (&Method::POST, None) => {
                 check(query, headers, &["$format"], &[], allow_sas, relax)?;
                 require_json(headers, format.level)?;
-                let entity = edm::parse_entity(body)?;
-                let (Some(partition), Some(row)) = (entity.partition, entity.row) else {
-                    return Err(TableError::new(Kind::PropertiesNeedValue));
-                };
-                Operation::Write(
-                    table,
-                    WriteOp {
-                        kind: WriteKind::Insert,
-                        key: EntityKey { partition, row },
-                        properties: entity.properties,
-                        condition: Precondition::None,
-                    },
-                )
+                Operation::Write(table, insert_entity(body)?)
             }
             _ => return Err(not_allowed()),
         },
@@ -627,6 +615,19 @@ pub(super) fn build(
         },
     };
     Ok(Request { operation, format })
+}
+
+pub(super) fn insert_entity(body: &[u8]) -> Result<WriteOp> {
+    let entity = edm::parse_entity(body)?;
+    let (Some(partition), Some(row)) = (entity.partition, entity.row) else {
+        return Err(TableError::new(Kind::PropertiesNeedValue));
+    };
+    Ok(WriteOp {
+        kind: WriteKind::Insert,
+        key: EntityKey { partition, row },
+        properties: entity.properties,
+        condition: Precondition::None,
+    })
 }
 
 fn write(

@@ -7,7 +7,7 @@ mod lease;
 mod model;
 pub(crate) use model::Protocol;
 mod name;
-pub(crate) use name::ShareName;
+pub(crate) use name::{EntryPath, ShareName};
 mod ops;
 mod request;
 mod response;
@@ -104,7 +104,13 @@ pub(crate) async fn seed_shares(store: &Store, config: &Config) -> anyhow::Resul
                 snapshot: None,
             };
             match store
-                .create_share(target, seed.quota_gib, None, seed.metadata.clone(), options)
+                .create_share(
+                    target.clone(),
+                    seed.quota_gib,
+                    None,
+                    seed.metadata.clone(),
+                    options,
+                )
                 .await
             {
                 Ok(_) => tracing::info!(
@@ -128,9 +134,58 @@ pub(crate) async fn seed_shares(store: &Store, config: &Config) -> anyhow::Resul
                     });
                 }
             }
+            for file in &seed.files {
+                seed_file(store, &target, file).await.map_err(|error| {
+                    anyhow::anyhow!(
+                        "failed to seed file `{}` in share `{}`: {error:?}",
+                        file.path.joined(),
+                        seed.name.as_str()
+                    )
+                })?;
+            }
         }
     }
+
     Ok(())
+}
+
+async fn seed_file(store: &Store, share: &ShareRef, file: &crate::seed::FileSeed) -> Result<()> {
+    for parent in file.path.parents() {
+        match store
+            .create_directory(
+                share.clone(),
+                parent,
+                model::SmbProperties::for_create(),
+                Default::default(),
+                Default::default(),
+            )
+            .await
+        {
+            Ok(_) | Err(Error::ResourceAlreadyExists) => (),
+            Err(error) => return Err(error),
+        }
+    }
+    let length = file.data.bytes.len() as u64;
+    let mut upload = store.begin_upload(length).await?;
+    upload.append(&file.data.bytes).await?;
+    let new = store::NewFile {
+        length,
+        http: model::HttpProperties {
+            content_type: file.data.content_type.clone(),
+            ..Default::default()
+        },
+        smb: model::SmbProperties::for_create(),
+        posix: Default::default(),
+        metadata: file.data.metadata.clone(),
+    };
+    store
+        .ensure_file(
+            share.clone(),
+            file.path.clone(),
+            new,
+            upload.finish(None).await?,
+        )
+        .await
 }
 
 async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {

@@ -35,7 +35,7 @@ pub(crate) struct ResetHandles {
     pub(crate) table: Option<table::Store>,
     pub(crate) files: Option<files::Store>,
     pub(crate) faults: Option<Faults>,
-    pub(crate) clock: Option<Clock>,
+    pub(crate) clock: Clock,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -216,13 +216,18 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
         raw.as_deref(),
         &handles.running,
         handles.faults.is_some(),
-        handles.clock.is_some(),
+        handles.config.test_clock,
     ) {
         Ok(request) => request,
         Err(message) => return json_error(StatusCode::BAD_REQUEST, message),
     };
 
     let mut cleared = ClearedCounts::default();
+
+    // Fixture message visibility and expiry are relative to the clock after a reset.
+    if request.clock && request.reseed {
+        handles.clock.reset();
+    }
 
     if request.services.contains(&Service::Blob) || request.services.contains(&Service::Dfs) {
         let Some(store) = &handles.namespace else {
@@ -295,7 +300,8 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             }
         }
         if request.reseed
-            && let Err(error) = table::seed_tables(store, &handles.config).await
+            && let Err(error) =
+                table::seed_tables(store, &handles.config, handles.clock.now()).await
         {
             tracing::error!(%error, "failed to reseed tables after reset");
             return json_error(
@@ -337,12 +343,9 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
     {
         faults.clear();
     }
-    if request.clock
-        && let Some(clock) = &handles.clock
-    {
-        clock.reset();
+    if request.clock && !request.reseed {
+        handles.clock.reset();
     }
-
     let services: Vec<&'static str> = Service::ALL
         .into_iter()
         .filter(|service| request.services.contains(service))
@@ -463,7 +466,7 @@ mod tests {
             table: None,
             files: None,
             faults: None,
-            clock: None,
+            clock: Clock::new(),
         };
         for (service, message) in [
             ("blob", "shared Blob/DFS store is not initialized"),

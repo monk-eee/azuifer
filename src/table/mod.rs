@@ -49,12 +49,12 @@ struct App {
 #[derive(Clone, Copy)]
 struct NoDataServiceVersion;
 
-pub(crate) async fn open_store(config: &Config) -> anyhow::Result<Store> {
+pub(crate) async fn open_store(config: &Config, clock: &Clock) -> anyhow::Result<Store> {
     let location = config.location.clone();
     let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref()))
         .await
         .context("Table storage initialization did not complete")??;
-    seed_tables(&store, config).await?;
+    seed_tables(&store, config, clock.now()).await?;
     Ok(store)
 }
 
@@ -73,12 +73,34 @@ pub(crate) fn router_with_store(
     Router::new().fallback(dispatch).with_state(app)
 }
 
-pub(crate) async fn seed_tables(store: &Store, config: &Config) -> anyhow::Result<()> {
+#[derive(Clone)]
+pub(crate) struct SeedEntity(store::WriteOp);
+
+impl SeedEntity {
+    pub(crate) fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
+        let op = protocol::insert_entity(bytes)
+            .map_err(|error| anyhow::anyhow!("invalid fixture entity: {}", error.code()))?;
+        model::check_entity_limits(&op.key, &op.properties)
+            .map_err(|error| anyhow::anyhow!("invalid fixture entity: {}", error.code()))?;
+        Ok(Self(op))
+    }
+
+    pub(crate) fn keys(&self) -> (&str, &str) {
+        (self.0.key.partition.as_str(), self.0.key.row.as_str())
+    }
+}
+
+pub(crate) async fn seed_tables(
+    store: &Store,
+    config: &Config,
+    now: SystemTime,
+) -> anyhow::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
             continue;
         }
-        for name in &seeds.tables {
+        for seed in &seeds.tables {
+            let name = &seed.name;
             match store.create_table(account.clone(), name.clone()).await {
                 Ok(()) => tracing::info!(
                     account = account.as_str(),
@@ -98,6 +120,24 @@ pub(crate) async fn seed_tables(store: &Store, config: &Config) -> anyhow::Resul
                             account.as_str()
                         )
                     });
+                }
+            }
+            for entity in &seed.entities {
+                if let Err(failure) = store
+                    .apply(
+                        account.clone(),
+                        name.clone(),
+                        vec![entity.0.clone()],
+                        datetime::Ticks::from_system(now),
+                    )
+                    .await
+                    && failure.error.kind() != Kind::EntityAlreadyExists
+                {
+                    anyhow::bail!(
+                        "failed to seed entity in table `{}`: {}",
+                        name.as_str(),
+                        failure.error.code()
+                    );
                 }
             }
         }

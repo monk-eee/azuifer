@@ -93,6 +93,14 @@ impl EntryPath {
     pub(crate) fn joined(&self) -> String {
         self.0.join("/")
     }
+
+    pub(crate) fn folded(&self) -> String {
+        fold(&self.joined())
+    }
+
+    pub(crate) fn parents(&self) -> impl Iterator<Item = Self> + '_ {
+        (1..self.0.len()).map(|len| Self(self.0[..len].to_vec()))
+    }
 }
 
 fn component_name(component: &str, keep_trailing_dots: bool) -> Result<String> {
