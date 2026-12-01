@@ -605,7 +605,7 @@ mod tests {
             db.execute_batch(
                 "INSERT INTO dfs_deleted_paths (account, container, name, deletion_id, is_directory,
                     etag, modified, created, length, deleted_at, expires_at)
-                 VALUES ('acct', 'box', 'gone', 'd-1', 0, x'00000000000000000000000000000004', 7, 7, 3, 8, 99999999999);",
+                 VALUES ('acct', 'box', 'gone', 'd-1', 0, x'00000000000000000000000000000004', 7, 7, 3, 8, 9000000000000000000);",
             )
             .unwrap();
         }
