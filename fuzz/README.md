@@ -23,8 +23,8 @@ This directory holds fixed-case replay fixtures. Coverage-guided fuzzing and str
 # Fast bounded pass + corpus replay on stable Rust (also part of ordinary `cargo test`)
 cargo test --locked --workspace --all-features hostile::bolero
 
-# Coverage-guided libFuzzer run against a single target (Linux with `cargo-bolero` installed)
-cargo bolero test hostile::bolero::fuzz_files_security_descriptor_binary_and_sddl --time 60s
+# Coverage-guided libFuzzer run (Linux with nightly Rust and `cargo-bolero` installed)
+cargo +nightly bolero test hostile::bolero::fuzz_files_security_descriptor_binary_and_sddl -T 60s
 ```
 
 Any minimized crash or defect found by `bolero` or `cargo-mutants` should be promoted into `fuzz/corpus/` or a named deterministic unit test rather than committing raw `__fuzz__/` working directories under `src/hostile/`.
