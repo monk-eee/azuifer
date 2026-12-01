@@ -298,6 +298,12 @@ mod tests {
     }
 
     #[test]
+    fn sas_dates_only_admit_century_leap_days_in_years_divisible_by_400() {
+        assert_eq!(secs("2000-02-29") + 86_400, secs("2000-03-01"));
+        assert_eq!(parse_time("2100-02-29"), Err(Error::AuthenticationFailed));
+    }
+
+    #[test]
     fn formats_whole_seconds_and_round_trips() {
         let time = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
         assert_eq!(format_time(time(0)), "1970-01-01T00:00:00Z");

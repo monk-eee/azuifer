@@ -28,6 +28,12 @@ fn continuation_starts_after_the_last_returned_item() {
             .after,
         "a&b"
     );
+    let last = Page::from_rows(vec![("z".to_owned(), ())], 1);
+    assert_eq!(last.items, [("z".to_owned(), ())]);
+    assert!(
+        last.next.is_empty(),
+        "a full final page has no continuation"
+    );
     assert!(PageRequest::parse(None, Some("*invalid*"), None).is_err());
     assert!(PageRequest::parse(None, None, Some("0")).is_err());
 }
