@@ -128,8 +128,17 @@ fn is_dfs_soft_delete_query(request: &Request) -> bool {
     }
 }
 
-/// Rewrites a host-style `{account}.dfs.{domain}` Host header to the `blob` host.
-fn rewrite_dfs_host(request: &mut Request) {
+/// Whether a request on a `blob` host is really a Data Lake SDK soft-delete call: the
+/// deleted-path listing, or `PUT ?comp=undelete` with `x-ms-undelete-source`, which Blob's own
+/// Undelete Blob never sends.
+fn is_sdk_soft_delete_call(request: &Request) -> bool {
+    is_dfs_soft_delete_query(request)
+        && (request.method() == Method::GET
+            || request.headers().contains_key("x-ms-undelete-source"))
+}
+
+/// Rewrites a host-style `{account}.{from}.{domain}` Host header to `{account}.{to}.{domain}`.
+fn rewrite_host(request: &mut Request, from: &str, to: &str) {
     let Some(host) = request
         .headers()
         .get("host")
@@ -137,26 +146,31 @@ fn rewrite_dfs_host(request: &mut Request) {
     else {
         return;
     };
-    if crate::address::host_account("dfs", Some(host)).is_none() {
+    if crate::address::host_account(from, Some(host)).is_none() {
         return;
     }
     let mut labels = host.splitn(3, '.');
     let (Some(account), Some(_), Some(rest)) = (labels.next(), labels.next(), labels.next()) else {
         return;
     };
-    if let Ok(value) = HeaderValue::from_str(&format!("{account}.blob.{rest}")) {
+    if let Ok(value) = HeaderValue::from_str(&format!("{account}.{to}.{rest}")) {
         request.headers_mut().insert("host", value);
     }
 }
 
 async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response {
-    if is_blob_host(&request) {
+    if is_sdk_soft_delete_call(&request) {
+        // The Data Lake SDKs send `list_deleted_paths` and `_undelete_path` to
+        // `{account}.blob.{domain}` on this port; the DFS handler resolves the account from
+        // a `dfs` host (ADR-0067).
+        rewrite_host(&mut request, "blob", "dfs");
+    } else if is_blob_host(&request) {
         return crate::server::dispatch(State(app.blob.clone()), request).await;
     }
     if is_blob_query(&request) && !is_dfs_soft_delete_query(&request) {
         // The JS Data Lake SDK sends Blob calls to the `dfs` host; the Blob service
         // resolves the account from a `blob` host.
-        rewrite_dfs_host(&mut request);
+        rewrite_host(&mut request, "dfs", "blob");
         return crate::server::dispatch(State(app.blob.clone()), request).await;
     }
     let request_id = Uuid::new_v4().to_string();
@@ -643,12 +657,12 @@ mod tests {
     fn blob_calls_on_the_dfs_host_are_moved_to_the_blob_host() {
         let mut blob = request("acct1.dfs.localhost:10003", "/fs?restype=container");
         assert!(is_blob_query(&blob));
-        rewrite_dfs_host(&mut blob);
+        rewrite_host(&mut blob, "dfs", "blob");
         assert_eq!(blob.headers()["host"], "acct1.blob.localhost:10003");
         assert!(is_blob_host(&blob));
 
         let mut path_style = request("127.0.0.1:10003", "/acct1/fs?restype=container");
-        rewrite_dfs_host(&mut path_style);
+        rewrite_host(&mut path_style, "dfs", "blob");
         assert_eq!(path_style.headers()["host"], "127.0.0.1:10003");
     }
 

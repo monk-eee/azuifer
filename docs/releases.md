@@ -48,3 +48,13 @@ Create a public Docker Hub repository in your namespace. In GitHub Actions setti
 Set `DOCKERHUB_TOKEN` as a secret in the `dockerhub` GitHub environment. Use a scoped access token with write access to the chosen repository. Do not put it in a workflow, a command-line example, or version control. Add a deployment approval to the environment if you want to review the image publish separately.
 
 With the destination configured, the tag workflow also publishes `linux/amd64` and `linux/arm64` to Docker Hub under one version tag after the GitHub release succeeds. Buildx attaches image SBOM and provenance; GitHub also attests the published image digest. The workflow does not overwrite a `latest` tag. Without a Docker Hub destination, only the GitHub release and GHCR image are published.
+
+## Upgrade rehearsal
+
+`tests/upgrade_rehearsal_sdk.py` proves that a data directory written by a released binary opens under the current build. It downloads the pinned `v0.1.0` archive for the host platform, checks it against [`packaging/fixtures/v0.1.0/SHA256SUMS`](../packaging/fixtures/v0.1.0/SHA256SUMS), and fills a `--location` directory with Blob (block, page and append blobs, a snapshot, versions, tags, a copy and an infinite lease), Data Lake (a tree with ACLs), Queue, Table and Files (a share snapshot). It then starts the current build on that directory and requires:
+
+- the same ETags, times, metadata and SHA-256 of every byte, and payloads that equal the seeded generator rather than only what v0.1.0 returned;
+- every SQLite store at the schema version a fresh directory gets, and an unchanged schema and row counts after a second restart;
+- features added since v0.1.0 working on the old data: Data Lake soft delete and `Undelete Path` of a file and a subtree, no version-level immutability flag on old containers, the held lease, and new writes beside old ones.
+
+Run it with `python tests/upgrade_rehearsal_sdk.py --binary target/debug/azuifer` after `cargo build` (the script lists the SDK packages it needs and runs on macOS, Linux and Windows). Pass `--old-binary` to rehearse another release. When a release lands that changes a store, pin its `SHA256SUMS` beside the v0.1.0 one and extend the script to start from both.

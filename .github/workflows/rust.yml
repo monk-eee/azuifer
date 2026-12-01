@@ -227,3 +227,16 @@ jobs:
       - run: python3 -m pip install azure-storage-blob azure-storage-file-share
       - name: Run the pinned AzCopy against Blob, Files and BlobFS
         run: python3 tests/azcopy_ci.py --binary ./target/debug/azuifer
+  upgrade-rehearsal:
+    name: v0.1.0 upgrade rehearsal
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo build --locked
+      - run: >
+          python3 -m pip install azure-storage-blob azure-storage-queue azure-storage-file-share
+          azure-storage-file-datalake azure-data-tables
+      - name: Open a data directory written by the released v0.1.0 binary with this build
+        run: |
+          echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost" | sudo tee -a /etc/hosts
+          python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer
