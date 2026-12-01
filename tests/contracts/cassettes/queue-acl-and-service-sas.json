@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "queue_acl_and_sas",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Queue ACL with one read policy",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue ACL",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "SignedIdentifiers/SignedIdentifier/Id",
+            "(present)"
+          ],
+          [
+            "SignedIdentifiers/SignedIdentifier/AccessPolicy/Start",
+            "2020-01-01T00:00:00.0000000Z"
+          ],
+          [
+            "SignedIdentifiers/SignedIdentifier/AccessPolicy/Expiry",
+            "(present)"
+          ],
+          [
+            "SignedIdentifiers/SignedIdentifier/AccessPolicy/Permission",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Put Message with an add-scope SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "QueueMessagesList/QueueMessage/MessageId",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/InsertionTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/ExpirationTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/PopReceipt",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/TimeNextVisible",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Peek Messages with a read-scope SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "QueueMessagesList/QueueMessage/MessageId",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/InsertionTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/ExpirationTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/DequeueCount",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/MessageText",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Messages with a read-only SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Queue ACL with no policies",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Peek Messages with the deleted policy SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {
+          "AuthenticationErrorDetail": "(present)"
+        }
+      }
+    }
+  ]
+}

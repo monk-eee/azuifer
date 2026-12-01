@@ -28,6 +28,8 @@ mod files_keys;
 mod files_more;
 mod journeys;
 mod probe;
+mod queue_keys;
+mod table_keys;
 
 use probe::{BASELINE, Store};
 
@@ -103,6 +105,8 @@ pub(super) enum Case {
     BlobEncryption,
     FilesSharedKeyIntent,
     FilesShareAcl,
+    QueueAclAndSas,
+    TableAclAndSas,
 }
 
 /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -110,6 +114,8 @@ pub(super) enum Case {
 impl Case {
     pub(super) fn service(self) -> Service {
         match self {
+            Self::QueueAclAndSas => Service::Queue,
+            Self::TableAclAndSas => Service::Table,
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
@@ -123,6 +129,8 @@ impl Case {
     fn store(self) -> Store {
         match self.service() {
             Service::Blob => Store::Container,
+            Service::Queue => Store::Queue,
+            Service::Table => Store::Table,
             _ => Store::Share,
         }
     }
@@ -154,6 +162,8 @@ impl Case {
             Self::BlobEncryption => "blob-encryption-scopes-cpk",
             Self::FilesSharedKeyIntent => "files-shared-key-intent",
             Self::FilesShareAcl => "files-share-acl-policy-sas",
+            Self::QueueAclAndSas => "queue-acl-and-service-sas",
+            Self::TableAclAndSas => "table-acl-and-service-sas",
         }
     }
 }
@@ -364,6 +374,8 @@ pub(super) enum Expect<'a> {
     Query,
     /// A body that names resources outside the test: only its status matters.
     Opaque,
+    /// A Table JSON result: only the number of entities.
+    Rows,
 }
 
 fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
@@ -382,6 +394,32 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
         },
         Expect::Query => blob::query_body(&reply.bytes)?,
         Expect::Opaque => Body::Other,
+        Expect::Rows => Body::Leaves {
+            leaves: vec![("value".to_owned(), json_rows(&reply.bytes).to_string())],
+        },
+    })
+}
+
+fn json_rows(bytes: &[u8]) -> usize {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|json| json["value"].as_array().map(Vec::len))
+        .unwrap_or_default()
+}
+
+/// A Table JSON error: its code and message, with the request ID checked like an XML error.
+fn json_error(reply: &Reply) -> Option<Body> {
+    let json: serde_json::Value = serde_json::from_slice(&reply.bytes).ok()?;
+    let error = json.get("odata.error")?;
+    let (message, correlation) = error_message(
+        error["message"]["value"].as_str()?,
+        reply.field("x-ms-request-id"),
+    );
+    Some(Body::Error {
+        code: error["code"].as_str()?.to_owned(),
+        message: message.to_owned(),
+        correlation,
+        extras: BTreeMap::new(),
     })
 }
 
@@ -390,6 +428,9 @@ fn error_body(reply: &Reply) -> Body {
         .ok()
         .and_then(|text| flat_xml(text, "Error"))
     else {
+        if let Some(body) = json_error(reply) {
+            return body;
+        }
         return if reply.bytes.is_empty() {
             Body::Empty { matches: true }
         } else {
@@ -547,7 +588,13 @@ pub(super) fn observe(
 ) -> Result<Cassette> {
     probe::with_share(client, endpoint, bearer, source, case.store(), |share| {
         let mut probe = probe::Probe::new(client, endpoint, bearer, share);
-        if matches!(case, Case::FilesSharedKeyIntent | Case::FilesShareAcl) {
+        if matches!(
+            case,
+            Case::FilesSharedKeyIntent
+                | Case::FilesShareAcl
+                | Case::QueueAclAndSas
+                | Case::TableAclAndSas
+        ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
         match case {
@@ -571,6 +618,8 @@ pub(super) fn observe(
             Case::BlobEncryption => probe.encryption()?,
             Case::FilesSharedKeyIntent => probe.shared_key_intent()?,
             Case::FilesShareAcl => probe.share_acl()?,
+            Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
+            Case::TableAclAndSas => probe.table_acl_and_sas()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -704,6 +753,16 @@ fn replay_files_share_acl() -> Result<()> {
 }
 
 #[test]
+fn replay_queue_acl_and_sas() -> Result<()> {
+    reviewed(Case::QueueAclAndSas)?.compare(&local(Case::QueueAclAndSas)?)
+}
+
+#[test]
+fn replay_table_acl_and_sas() -> Result<()> {
+    reviewed(Case::TableAclAndSas)?.compare(&local(Case::TableAclAndSas)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -734,6 +793,8 @@ fn dump_local_files_observations() -> Result<()> {
         Case::BlobEncryption,
         Case::FilesSharedKeyIntent,
         Case::FilesShareAcl,
+        Case::QueueAclAndSas,
+        Case::TableAclAndSas,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

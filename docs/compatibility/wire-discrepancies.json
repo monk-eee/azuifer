@@ -2129,6 +2129,31 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-078",
+      "service": "queue",
+      "operation": "Peek Messages (service SAS, deleted access policy)",
+      "category": "undocumented_live",
+      "summary": "A Queue service SAS that names a stored access policy the queue no longer holds is refused 403 AuthenticationFailed with AuthenticationErrorDetail \"SAS identifier cannot be found for specified signed identifier\" and the message \"value of Authorization header\" without \"the\", as Files does.",
+      "expected_by_docs_or_sdk": "Azuifer answered the generic Queue AuthenticationFailed message with no detail element.",
+      "observed_behavior": "After Set Queue ACL removed the policy, Peek Messages with the policy SAS returned the 403 above. Azuifer now matches; other Queue authentication failures keep the generic message until recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-service-sas",
+          "detail": "Describes stored access policies for a service SAS without the error for a deleted policy."
+        },
+        {
+          "kind": "live",
+          "reference": "c4af5c24b90f16b5f77448d66f101195aa546127:tests/contracts/cassettes/queue-acl-and-service-sas.json#Peek%20Messages%20with%20the%20deleted%20policy%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthenticationFailed with an AuthenticationErrorDetail element."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

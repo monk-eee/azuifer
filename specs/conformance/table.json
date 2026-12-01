@@ -224,10 +224,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 14,
+    "cassettes": 15,
     "target_exchanges": 136,
-    "recorded_exchanges": 59,
-    "matched_exchanges": 59,
+    "recorded_exchanges": 65,
+    "matched_exchanges": 65,
     "matched_operation_auth": {
       "Create Table": {
         "Bearer": "T-01"
@@ -242,7 +242,8 @@
         "Bearer": "T-02"
       },
       "Query Entities": {
-        "Bearer": "T-02"
+        "Bearer": "T-02",
+        "ServiceSAS": "T-06"
       },
       "Merge Entity": {
         "Bearer": "T-02"
@@ -262,6 +263,13 @@
       "Entity Group Transactions": {
         "Bearer": "T-05"
       },
+      "Set Table ACL": {
+        "SharedKey": "T-06"
+      },
+      "Get Table ACL": {
+        "SharedKey": "T-06",
+        "Bearer": "T-14"
+      },
       "Set Table Service Properties": {
         "Bearer": "T-08"
       },
@@ -269,9 +277,6 @@
         "Bearer": "T-09"
       },
       "Get Table Service Properties": {
-        "Bearer": "T-14"
-      },
-      "Get Table ACL": {
         "Bearer": "T-14"
       },
       "Preflight Table Request": {

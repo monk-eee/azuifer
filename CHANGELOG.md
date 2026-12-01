@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Blob matches live Azure on anonymous denial, CPK mismatch and container listings** (recording-plan rows B-35 and B-59): a denied anonymous request to an existing container answers `401 NoAuthenticationInformation`; a wrong customer-provided key answers `409 BlobCustomerSpecifiedEncryptionMismatch`; List Containers omits `MaxResults` unless requested and always reports `ImmutableStorageWithVersioningEnabled`.
 - **Files ignore the request-intent header on Shared Key** (row F-35): a bogus intent no longer fails a Shared Key request, matching Azure.
 - **Files name a deleted access policy in the SAS error** (row F-02): a SAS that borrows a policy the share no longer stores answers `403 AuthenticationFailed` with `AuthenticationErrorDetail` and Azure's shorter message.
+- **Queues name a deleted access policy in the SAS error** (row Q-05): a SAS that borrows a policy the queue no longer stores answers `403 AuthenticationFailed` with `AuthenticationErrorDetail` and Azure's shorter message.
 
 ## [0.2.0] - 2026-12-01
 
