@@ -105,7 +105,7 @@ pub(super) async fn list_shares(ctx: &Context<'_>) -> Result<Response> {
     let view = ListSharesView {
         prefix,
         marker,
-        limit,
+        limit: ctx.query.get("maxresults").map(|_| limit),
         metadata: includes.iter().any(|include| include == "metadata"),
     };
     response::list_shares(&ctx.endpoint(), &view, &shares, next, ctx.now())

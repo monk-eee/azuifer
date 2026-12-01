@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_missing_parent",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create File under a missing parent",
+      "version": "2025-07-05",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ParentNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ParentNotFound",
+        "message": "The specified parent path does not exist.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create Directory under a missing parent",
+      "version": "2025-07-05",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ParentNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ParentNotFound",
+        "message": "The specified parent path does not exist.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

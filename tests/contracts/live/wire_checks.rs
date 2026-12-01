@@ -162,3 +162,39 @@ fn check_live_dfs_path_soft_delete() -> Result<()> {
         _ => anyhow::bail!("set AZUIFER_CONTRACT_CAPTURE=1 to capture this case"),
     }
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_links() -> Result<()> {
+    live_wire(wire::Case::FilesNfsLinks)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_symlink_defaults() -> Result<()> {
+    live_wire(wire::Case::FilesNfsSymlinkDefaults)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_missing_parent() -> Result<()> {
+    live_wire(wire::Case::FilesNfsMissingParent)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_list_link() -> Result<()> {
+    live_wire(wire::Case::FilesNfsListLink)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_recreate_linked() -> Result<()> {
+    live_wire(wire::Case::FilesNfsRecreateLinked)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_share_properties() -> Result<()> {
+    live_wire(wire::Case::FilesNfsShareProperties)
+}

@@ -2278,6 +2278,64 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-083",
+      "service": "file",
+      "operation": "Get Share Properties / List Shares (premium NFS share)",
+      "category": "undocumented_live",
+      "summary": "A share of a premium FileStorage account reports access tier Premium and, in List Shares, provisioning properties and a different property order; Azuifer has no account SKU and reports TransactionOptimized.",
+      "expected_by_docs_or_sdk": "Learn documents the premium access tier and provisioned IOPS and bandwidth properties for premium shares.",
+      "observed_behavior": "A 100 GiB NFS share on a Premium_LRS FileStorage account returned x-ms-access-tier Premium, x-ms-enabled-protocols NFS, x-ms-root-squash NoRootSquash and quota 100; List Shares added provisioning properties and ordered Quota after the lease fields. Azuifer matches the protocol, root squash and quota but not the tier or the premium properties. Open: needs an account SKU model; the cassette records both steps as documented gaps.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-shares",
+          "detail": "Documents the share properties, including the premium provisioning elements."
+        },
+        {
+          "kind": "live",
+          "reference": "0caea53ce5de09e5a8f192be58238ead1ed8a6d7:tests/contracts/cassettes/files-nfs-share-properties.json#Get%20Share%20Properties%20of%20an%20NFS%20share",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200; x-ms-access-tier Premium."
+        },
+        {
+          "kind": "live",
+          "reference": "0caea53ce5de09e5a8f192be58238ead1ed8a6d7:tests/contracts/cassettes/files-nfs-share-properties.json#List%20Shares%20reports%20the%20NFS%20share",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200; premium provisioning properties present."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-084",
+      "service": "file",
+      "operation": "List Shares",
+      "category": "undocumented_live",
+      "summary": "List Shares omits MaxResults when the request did not set it.",
+      "expected_by_docs_or_sdk": "Azuifer always wrote MaxResults, as Blob List Containers did before B-59.",
+      "observed_behavior": "A List Shares with only a prefix returned no MaxResults element. Azuifer now omits it unless maxresults is sent.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-shares",
+          "detail": "Documents MaxResults as an optional request parameter."
+        },
+        {
+          "kind": "live",
+          "reference": "0caea53ce5de09e5a8f192be58238ead1ed8a6d7:tests/contracts/cassettes/files-nfs-share-properties.json#List%20Shares%20reports%20the%20NFS%20share",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200; no MaxResults leaf."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

@@ -27,6 +27,7 @@ mod blob_config;
 mod dfs_deletes;
 mod files_keys;
 mod files_more;
+mod files_nfs;
 mod journeys;
 mod probe;
 mod queue_keys;
@@ -50,11 +51,18 @@ const EXACT: &[&str] = &[
     "x-ms-blob-type",
     "x-ms-copy-status",
     "x-ms-file-attributes",
+    "x-ms-file-file-type",
+    "x-ms-link-count",
+    "x-ms-link-text",
     "x-ms-lease-duration",
     "x-ms-lease-state",
     "x-ms-lease-status",
     "x-ms-request-server-encrypted",
     "x-ms-resource-type",
+    "x-ms-share-quota",
+    "x-ms-enabled-protocols",
+    "x-ms-root-squash",
+    "x-ms-access-tier",
     "x-ms-server-encrypted",
     "x-ms-type",
     "x-ms-version",
@@ -79,6 +87,9 @@ const LEAVES: &[&str] = &[
     "TagValue",
     "Where",
     "DefaultEncryptionScope",
+    "Quota",
+    "EnabledProtocols",
+    "RootSquash",
     "DenyEncryptionScopeOverride",
     "EncryptionScope",
     "CustomerProvidedKeySha256",
@@ -110,6 +121,12 @@ pub(super) enum Case {
     QueueAclAndSas,
     TableAclAndSas,
     DfsPathSoftDelete,
+    FilesNfsLinks,
+    FilesNfsSymlinkDefaults,
+    FilesNfsMissingParent,
+    FilesNfsListLink,
+    FilesNfsRecreateLinked,
+    FilesNfsShareProperties,
 }
 
 /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -130,11 +147,24 @@ impl Case {
         }
     }
 
+    fn is_nfs(self) -> bool {
+        matches!(
+            self,
+            Self::FilesNfsLinks
+                | Self::FilesNfsSymlinkDefaults
+                | Self::FilesNfsMissingParent
+                | Self::FilesNfsListLink
+                | Self::FilesNfsRecreateLinked
+                | Self::FilesNfsShareProperties
+        )
+    }
+
     fn store(self) -> Store {
         match self.service() {
             Service::Blob => Store::Container,
             Service::Queue => Store::Queue,
             Service::Table => Store::Table,
+            _ if self.is_nfs() => Store::NfsShare,
             _ => Store::Share,
         }
     }
@@ -157,6 +187,16 @@ impl Case {
                 (
                     "Undelete Path with action=undelete on the Data Lake endpoint",
                     "Azure has no action=undelete; Azuifer restores the path (ADR-0067)",
+                ),
+            ],
+            Self::FilesNfsShareProperties => &[
+                (
+                    "Get Share Properties of an NFS share",
+                    "Azure reports the Premium tier of a premium FileStorage account; Azuifer has no account SKU and reports TransactionOptimized",
+                ),
+                (
+                    "List Shares reports the NFS share",
+                    "Azure adds the premium provisioning properties and orders Quota after the lease fields; Azuifer has no account SKU",
                 ),
             ],
             _ => &[],
@@ -188,6 +228,12 @@ impl Case {
             Self::QueueAclAndSas => "queue-acl-and-service-sas",
             Self::TableAclAndSas => "table-acl-and-service-sas",
             Self::DfsPathSoftDelete => "dfs-path-soft-delete",
+            Self::FilesNfsLinks => "files-nfs-links",
+            Self::FilesNfsSymlinkDefaults => "files-nfs-symlink-defaults",
+            Self::FilesNfsMissingParent => "files-nfs-missing-parent",
+            Self::FilesNfsListLink => "files-nfs-list-link",
+            Self::FilesNfsRecreateLinked => "files-nfs-recreate-linked",
+            Self::FilesNfsShareProperties => "files-nfs-share-properties",
         }
     }
 }
@@ -653,6 +699,12 @@ pub(super) fn observe(
             Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
             Case::TableAclAndSas => probe.table_acl_and_sas()?,
             Case::DfsPathSoftDelete => anyhow::bail!("HNS cases run through observe_hns"),
+            Case::FilesNfsLinks => probe.nfs_links()?,
+            Case::FilesNfsSymlinkDefaults => probe.nfs_symlink_defaults()?,
+            Case::FilesNfsMissingParent => probe.nfs_missing_parent()?,
+            Case::FilesNfsListLink => probe.nfs_list_link()?,
+            Case::FilesNfsRecreateLinked => probe.nfs_recreate_linked()?,
+            Case::FilesNfsShareProperties => probe.nfs_share_properties()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -818,6 +870,36 @@ fn replay_dfs_path_soft_delete() -> Result<()> {
 }
 
 #[test]
+fn replay_files_nfs_links() -> Result<()> {
+    reviewed(Case::FilesNfsLinks)?.compare(&local(Case::FilesNfsLinks)?)
+}
+
+#[test]
+fn replay_files_nfs_symlink_defaults() -> Result<()> {
+    reviewed(Case::FilesNfsSymlinkDefaults)?.compare(&local(Case::FilesNfsSymlinkDefaults)?)
+}
+
+#[test]
+fn replay_files_nfs_missing_parent() -> Result<()> {
+    reviewed(Case::FilesNfsMissingParent)?.compare(&local(Case::FilesNfsMissingParent)?)
+}
+
+#[test]
+fn replay_files_nfs_list_link() -> Result<()> {
+    reviewed(Case::FilesNfsListLink)?.compare(&local(Case::FilesNfsListLink)?)
+}
+
+#[test]
+fn replay_files_nfs_recreate_linked() -> Result<()> {
+    reviewed(Case::FilesNfsRecreateLinked)?.compare(&local(Case::FilesNfsRecreateLinked)?)
+}
+
+#[test]
+fn replay_files_nfs_share_properties() -> Result<()> {
+    reviewed(Case::FilesNfsShareProperties)?.compare(&local(Case::FilesNfsShareProperties)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -850,6 +932,12 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesShareAcl,
         Case::QueueAclAndSas,
         Case::TableAclAndSas,
+        Case::FilesNfsLinks,
+        Case::FilesNfsSymlinkDefaults,
+        Case::FilesNfsMissingParent,
+        Case::FilesNfsListLink,
+        Case::FilesNfsRecreateLinked,
+        Case::FilesNfsShareProperties,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

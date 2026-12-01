@@ -36,6 +36,7 @@ pub(super) struct Call {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Store {
     Share,
+    NfsShare,
     Container,
     Queue,
     Table,
@@ -266,7 +267,7 @@ fn setup_store(
     status: u16,
 ) -> Result<()> {
     let url = match store {
-        Store::Share => endpoint.join(&format!("{name}?restype=share"))?,
+        Store::Share | Store::NfsShare => endpoint.join(&format!("{name}?restype=share"))?,
         Store::Container => endpoint.join(&format!("{name}?restype=container"))?,
         Store::Queue => endpoint.join(name)?,
         Store::Table if method == Method::PUT => endpoint.join("Tables")?,
@@ -276,7 +277,7 @@ fn setup_store(
         .request(method.clone(), url)
         .header(
             "x-ms-version",
-            if store == Store::Share {
+            if matches!(store, Store::Share | Store::NfsShare) {
                 MANAGEMENT
             } else {
                 BASELINE
@@ -303,8 +304,13 @@ fn setup_store(
                 .body(format!("{{\"TableName\":\"{name}\"}}"));
         }
     }
-    if store == Store::Share {
+    if matches!(store, Store::Share | Store::NfsShare) {
         request = request.header("x-ms-file-request-intent", "backup");
+    }
+    if store == Store::NfsShare && method == Method::PUT {
+        request = request.header("x-ms-enabled-protocols", "NFS");
+        // The Azure share is a 100 GiB share, the minimum of a premium account.
+        request = request.header("x-ms-share-quota", "100");
     }
     let reply = Reply::receive(request)?;
     ensure!(
@@ -334,9 +340,10 @@ pub(super) fn with_share<T>(
     };
     let name = format!("{prefix}{}", &Uuid::new_v4().simple().to_string()[..20]);
     // Azure refuses Bearer share management here; a container is an ordinary data-plane call.
-    let through_arm = source == Source::Azure && store == Store::Share;
+    let through_arm = source == Source::Azure && matches!(store, Store::Share | Store::NfsShare);
+    let nfs = store == Store::NfsShare;
     if through_arm {
-        live::share_rm("create", &name)?;
+        live::share_rm("create", &name, nfs)?;
     } else {
         setup_store(
             client,
@@ -350,7 +357,7 @@ pub(super) fn with_share<T>(
     }
     let outcome = observe(&name);
     let cleanup = if through_arm {
-        live::share_rm("delete", &name)
+        live::share_rm("delete", &name, nfs)
     } else {
         setup_store(
             client,
