@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_acl_and_sas",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Table ACL with one read policy",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Table ACL",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "SignedIdentifiers/SignedIdentifier/Id",
+            "(present)"
+          ],
+          [
+            "SignedIdentifiers/SignedIdentifier/AccessPolicy/Start",
+            "2020-01-01T00:00:00.0000000Z"
+          ],
+          [
+            "SignedIdentifiers/SignedIdentifier/AccessPolicy/Expiry",
+            "(present)"
+          ],
+          [
+            "SignedIdentifiers/SignedIdentifier/AccessPolicy/Permission",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a SAS limited to partition a",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities outside the SAS partition range",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Set Table ACL with no policies",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Query Entities with the deleted policy SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

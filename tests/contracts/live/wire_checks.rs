@@ -134,3 +134,15 @@ fn check_live_files_shared_key_intent() -> Result<()> {
 fn check_live_files_share_acl() -> Result<()> {
     live_wire(wire::Case::FilesShareAcl)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_queue_acl_and_sas() -> Result<()> {
+    live_wire(wire::Case::QueueAclAndSas)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_table_acl_and_sas() -> Result<()> {
+    live_wire(wire::Case::TableAclAndSas)
+}

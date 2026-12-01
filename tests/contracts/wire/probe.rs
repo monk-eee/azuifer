@@ -27,6 +27,7 @@ pub(super) struct Call {
     account: bool,
     anonymous: bool,
     shared_key: bool,
+    table_key: bool,
 }
 
 /// Which kind of test resource a journey runs inside.
@@ -34,6 +35,8 @@ pub(super) struct Call {
 pub(super) enum Store {
     Share,
     Container,
+    Queue,
+    Table,
 }
 
 impl Call {
@@ -48,6 +51,7 @@ impl Call {
             account: false,
             anonymous: false,
             shared_key: false,
+            table_key: false,
         }
     }
 
@@ -82,6 +86,13 @@ impl Call {
     /// Signed with the account key instead of a Bearer token.
     pub(super) fn shared_key(mut self) -> Self {
         self.shared_key = true;
+        self
+    }
+
+    /// Signed for the Table service, which uses a shorter string to sign.
+    pub(super) fn table_key(mut self) -> Self {
+        self.shared_key = true;
+        self.table_key = true;
         self
     }
 
@@ -220,12 +231,13 @@ fn setup_store(
     name: &str,
     status: u16,
 ) -> Result<()> {
-    let kind = if store == Store::Share {
-        "share"
-    } else {
-        "container"
+    let url = match store {
+        Store::Share => endpoint.join(&format!("{name}?restype=share"))?,
+        Store::Container => endpoint.join(&format!("{name}?restype=container"))?,
+        Store::Queue => endpoint.join(name)?,
+        Store::Table if method == Method::PUT => endpoint.join("Tables")?,
+        Store::Table => endpoint.join(&format!("Tables('{name}')"))?,
     };
-    let url = endpoint.join(&format!("{name}?restype={kind}"))?;
     let mut request = client
         .request(method.clone(), url)
         .header(
@@ -239,6 +251,24 @@ fn setup_store(
         .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
         .bearer_auth(bearer)
         .body(Vec::new());
+    if store == Store::Table {
+        request = request
+            .header("accept", "application/json;odata=nometadata")
+            .header("dataserviceversion", "3.0");
+        if method == Method::PUT {
+            // Creating a table is a POST to the Tables collection.
+            request = client
+                .request(Method::POST, endpoint.join("Tables")?)
+                .header("x-ms-version", BASELINE)
+                .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
+                .bearer_auth(bearer)
+                .header("accept", "application/json;odata=nometadata")
+                .header("dataserviceversion", "3.0")
+                .header("prefer", "return-no-content")
+                .header("content-type", "application/json")
+                .body(format!("{{\"TableName\":\"{name}\"}}"));
+        }
+    }
     if store == Store::Share {
         request = request.header("x-ms-file-request-intent", "backup");
     }
@@ -262,22 +292,45 @@ pub(super) fn with_share<T>(
     store: Store,
     observe: impl FnOnce(&str) -> Result<T>,
 ) -> Result<T> {
-    let name = format!(
-        "azuifer-contract-{}",
-        &Uuid::new_v4().simple().to_string()[..20]
-    );
+    // Table names allow letters and digits only.
+    let prefix = if store == Store::Table {
+        "azuifercontract"
+    } else {
+        "azuifer-contract-"
+    };
+    let name = format!("{prefix}{}", &Uuid::new_v4().simple().to_string()[..20]);
     // Azure refuses Bearer share management here; a container is an ordinary data-plane call.
     let through_arm = source == Source::Azure && store == Store::Share;
     if through_arm {
         live::share_rm("create", &name)?;
     } else {
-        setup_store(client, endpoint, bearer, store, Method::PUT, &name, 201)?;
+        setup_store(
+            client,
+            endpoint,
+            bearer,
+            store,
+            Method::PUT,
+            &name,
+            if store == Store::Table { 204 } else { 201 },
+        )?;
     }
     let outcome = observe(&name);
     let cleanup = if through_arm {
         live::share_rm("delete", &name)
     } else {
-        setup_store(client, endpoint, bearer, store, Method::DELETE, &name, 202)
+        setup_store(
+            client,
+            endpoint,
+            bearer,
+            store,
+            Method::DELETE,
+            &name,
+            if matches!(store, Store::Queue | Store::Table) {
+                204
+            } else {
+                202
+            },
+        )
     };
     finish_cleanup(outcome, cleanup)
 }
@@ -299,6 +352,9 @@ pub(super) fn signing_account(url: &Url) -> String {
 /// `Authorization: SharedKey` for Blob, Queue and Files requests (the 2009-09-19 string to sign).
 fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<String> {
     let account = signing_account(url);
+    if call.table_key {
+        return table_key_header(call, url, date, key, &account);
+    }
     let mut named: Vec<(String, String)> = vec![
         ("x-ms-date".into(), date.to_owned()),
         ("x-ms-version".into(), call.version.to_owned()),
@@ -347,6 +403,41 @@ fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<S
         field("if-none-match"),
         field("if-unmodified-since"),
         field("range"),
+    );
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("invalid account key"))?;
+    mac.update(to_sign.as_bytes());
+    Ok(format!(
+        "SharedKey {account}:{}",
+        STANDARD.encode(mac.finalize().into_bytes())
+    ))
+}
+
+/// `Authorization: SharedKey` for the Table service: verb, MD5, content type, date and the
+/// resource with only `comp` of the query.
+fn table_key_header(
+    call: &Call,
+    url: &Url,
+    date: &str,
+    key: &[u8],
+    account: &str,
+) -> Result<String> {
+    let field = |name: &str| {
+        call.headers
+            .iter()
+            .find(|(header, _)| header.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default()
+    };
+    let mut resource = format!("/{account}{}", url.path());
+    if let Some((_, comp)) = url.query_pairs().find(|(name, _)| name == "comp") {
+        resource.push_str(&format!("?comp={comp}"));
+    }
+    let to_sign = format!(
+        "{}\n{}\n{}\n{date}\n{resource}",
+        call.method,
+        field("content-md5"),
+        field("content-type"),
     );
     let mut mac =
         Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("invalid account key"))?;

@@ -1,6 +1,6 @@
 # Queue wire compatibility
 
-Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 18 implemented operations at `2023-11-03`. Ten reviewed cassettes match 47 of 115 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue, message, configured CORS, and RA-GRS secondary workflows and scoped anonymous preflight failures. SAS policy writes and user delegation SAS are not recorded; no operation is rated `exact`.
+Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 18 implemented operations at `2023-11-03`. Eleven reviewed cassettes match 54 of 115 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue, message, configured CORS, and RA-GRS secondary workflows and scoped anonymous preflight failures. SAS policy writes and user delegation SAS are not recorded; no operation is rated `exact`.
 
 Start it with `azuifer serve --services queue --in-memory`. Current Azure SDKs and `az` request API versions newer than the baseline, so add `--skip-api-version-check`. Connect with a connection string such as:
 

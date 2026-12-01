@@ -209,10 +209,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 10,
+    "cassettes": 11,
     "target_exchanges": 115,
-    "recorded_exchanges": 47,
-    "matched_exchanges": 47,
+    "recorded_exchanges": 54,
+    "matched_exchanges": 54,
     "matched_operation_auth": {
       "Create Queue": {
         "Bearer": "Q-01"
@@ -230,10 +230,12 @@
         "Bearer": "Q-01"
       },
       "Put Message": {
-        "Bearer": "Q-02"
+        "Bearer": "Q-02",
+        "ServiceSAS": "Q-05"
       },
       "Peek Messages": {
-        "Bearer": "Q-02"
+        "Bearer": "Q-02",
+        "ServiceSAS": "Q-05"
       },
       "Get Messages": {
         "Bearer": "Q-02"
@@ -247,6 +249,13 @@
       "Clear Messages": {
         "Bearer": "Q-04"
       },
+      "Set Queue ACL": {
+        "SharedKey": "Q-05"
+      },
+      "Get Queue ACL": {
+        "SharedKey": "Q-05",
+        "Bearer": "Q-10"
+      },
       "Set Queue Service Properties": {
         "Bearer": "Q-06"
       },
@@ -254,9 +263,6 @@
         "Bearer": "Q-07"
       },
       "Get Queue Service Properties": {
-        "Bearer": "Q-10"
-      },
-      "Get Queue ACL": {
         "Bearer": "Q-10"
       },
       "Preflight Queue Request": {

@@ -289,7 +289,7 @@ async fn authorize_sas(
         let policy = policies
             .iter()
             .find(|policy| policy.id == *identifier)
-            .ok_or(QueueError::AuthenticationFailed)?;
+            .ok_or(QueueError::SasIdentifierNotFound)?;
         let stored = [
             ("sp", Some(policy.permission.clone())),
             ("st", policy.start.map(time::iso8601)),
