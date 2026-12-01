@@ -341,6 +341,9 @@ pub(crate) fn after_write(kind: Kind, lease: &mut Option<Lease>, now: i64) {
 }
 
 #[cfg(test)]
+mod boundaries;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
