@@ -375,7 +375,7 @@ fn stored_access_policy_supplies_missing_fields() {
     );
     assert_eq!(
         verify_sas(&request, None).err(),
-        Some(Error::AuthenticationFailed)
+        Some(Error::SasIdentifierNotFound)
     );
     let policy = AccessPolicy {
         id: "policy1".into(),

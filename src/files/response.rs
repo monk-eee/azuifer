@@ -89,6 +89,16 @@ pub(super) fn correlated_error_response(
                 ),
             ],
         ),
+        // Azure names the cause of a SAS that borrows a policy the share no longer stores (F-02).
+        Error::SasIdentifierNotFound => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[(
+                "AuthenticationErrorDetail",
+                "SAS identifier cannot be found for specified signed identifier",
+            )],
+        ),
         _ => xml_error_with_details(status, code, &message, &[]),
     }
 }

@@ -142,6 +142,11 @@ impl<'a> Probe<'a> {
         self.endpoint
     }
 
+    /// The account key for `shared_key` calls and SAS signing; never recorded.
+    pub(super) fn account_key(&self) -> Option<&[u8]> {
+        self.key.as_deref()
+    }
+
     /// The Bearer token, for a `x-ms-copy-source-authorization` header. It is never recorded.
     pub(super) fn token(&self) -> &str {
         self.bearer
@@ -279,7 +284,7 @@ pub(super) fn with_share<T>(
 
 /// The account the signature names: the first host label on Azure, the first path segment on
 /// the path-style local endpoint.
-fn signing_account(url: &Url) -> String {
+pub(super) fn signing_account(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     if host.parse::<std::net::IpAddr>().is_ok() || host == "localhost" {
         url.path_segments()
