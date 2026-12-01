@@ -57,8 +57,8 @@ pub(super) fn rename_source(headers: &HeaderMap, target: &ContainerKey) -> Resul
     })
 }
 
-/// `x-ms-undelete-source`: `/{path}?deletionid={id}` or `{path}?deletionid={id}`,
-/// percent-encoded and matching the request's target path (ADR-0067).
+/// An explicit source path must match the request target. SDKs can also send only
+/// `?deletionid={id}`; the store still looks up the deletion under the target path.
 pub(super) fn undelete_source(headers: &HeaderMap, target: &BlobKey) -> Result<String> {
     let text = header(headers, "x-ms-undelete-source")?.ok_or(Error::MissingHeader)?;
     let (raw_path, raw_query) = text.split_once('?').ok_or(Error::InvalidHeader)?;
@@ -66,7 +66,7 @@ pub(super) fn undelete_source(headers: &HeaderMap, target: &BlobKey) -> Result<S
         .decode_utf8()
         .map_err(|_| Error::InvalidHeader)?;
     let candidate = decoded.strip_prefix('/').unwrap_or(&decoded);
-    if candidate.is_empty() || candidate != target.path.as_str() {
+    if !raw_path.is_empty() && candidate != target.path.as_str() {
         return Err(Error::InvalidHeader);
     }
     let mut deletion_id: Option<String> = None;
@@ -138,7 +138,9 @@ mod tests {
             "dir/file.txt?deletionid=1&extra=2",
             "/other/file.txt?deletionid=123",
             "//dir/file.txt?deletionid=123",
-            "?deletionid=123",
+            "/?deletionid=123",
+            "?deletionid=",
+            "?deletionid=1&deletionid=2",
         ] {
             assert_eq!(
                 undelete_source(&map(bad), &key),

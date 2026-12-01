@@ -1,0 +1,144 @@
+"""Drive one official SDK probe through the same fixture, clock and reseed sequence.
+
+Usage: python run.py --binary <azuifer> -- <native probe command and arguments>
+Only the local admin controls use HTTP here. All storage calls are made by the child SDK.
+"""
+
+import argparse
+import base64
+import contextlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+ACCOUNT = "devstoreaccount1"
+PAYLOAD = b"v030 fixture\x00\xff\n"
+CONFIG = """\
+[[accounts]]
+name = "devstoreaccount1"
+keys = ["KEY"]
+hns = true
+containers = ["lake", { name = "vault", immutable_storage_with_versioning = true, blobs = [{ name = "seed.bin", file = "input.bin" }] }]
+queues = [{ name = "jobs", messages = [{ content = "fixture-job" }] }]
+tables = [{ name = "Items", entities = [{ PartitionKey = "p", RowKey = "r", Units = "5000000000", "Units@odata.type" = "Edm.Int64" }] }]
+shares = [{ name = "docs", files = [{ path = "nested/seed.bin", file = "input.bin" }] }]
+"""
+
+
+@contextlib.contextmanager
+def server(binary, root, key, file_port):
+    config = root / "azuifer.toml"
+    config.write_text(CONFIG.replace("KEY", key), encoding="utf-8")
+    (root / "input.bin").write_bytes(PAYLOAD)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_"))}
+    args = [binary, "serve", "--config", config, "--in-memory", "--port", "0", "--admin-port", "0",
+            "--file-port", str(file_port), "--log-file", root / "server.log", "--tls-generate", "--test-clock", "--admin-reset",
+            "--async-copy-delay-seconds", "300", "--request-log-size", "512",
+            "--skip-api-version-check", "--shutdown-on-stdin-eof"]
+    listeners = root / "listeners.txt"
+    with listeners.open("wb") as out, subprocess.Popen(
+        args, stdin=subprocess.PIPE, stdout=out, env=env, cwd=root
+    ) as process:
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(f"Azuifer exited at startup ({process.returncode})")
+                text = listeners.read_text(encoding="utf-8")
+                urls = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+                if "admin_url" in urls and text.endswith("\n"):
+                    break
+                time.sleep(0.05)
+            else:
+                raise TimeoutError("Azuifer did not report its listeners within 30 seconds")
+            yield urls
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+        if process.returncode:
+            raise RuntimeError(f"Azuifer exited with code {process.returncode}")
+
+
+def verify_reads(entries):
+    expected = {"blob": "/vault/seed.bin", "file": "/docs/nested/seed.bin",
+                "queue": "/jobs/messages", "table": "/Items(PartitionKey='p',RowKey='r')"}
+    for service, path in expected.items():
+        reads = [e for e in entries if e["service"] == service and e["method"] == "GET"
+                 and e["status"] in (200, 206) and unquote(e["path"]).endswith(path)]
+        if not reads:
+            raise AssertionError(f"inspector is missing the SDK's successful {service} fixture read")
+        if not any(parse_qs(e.get("query", "")).get("sig") == ["REDACTED"] for e in reads):
+            raise AssertionError(f"{service} fixture read did not record a redacted SAS")
+    for e in entries:
+        for signature in parse_qs(e.get("query", ""), keep_blank_values=True).get("sig", []):
+            if signature != "REDACTED":
+                raise AssertionError("inspector disclosed a SAS signature")
+
+
+def run(binary, command, file_port):
+    with tempfile.TemporaryDirectory(prefix="azuifer-sdk-") as directory:
+        root = Path(directory)
+        key = base64.b64encode(os.urandom(32)).decode()
+        with server(binary, root, key, file_port) as urls:
+            env = dict(os.environ, V030_ACCOUNT=ACCOUNT, V030_KEY=key, V030_CA=urls["tls_cert"],
+                       NODE_EXTRA_CA_CERTS=urls["tls_cert"], V030_BYTES=base64.b64encode(PAYLOAD).decode())
+            env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1", "localhost", ".localhost"]))
+            env["no_proxy"] = env["NO_PROXY"]
+            for name in ("blob", "queue", "table", "file"):
+                env[f"V030_{name.upper()}"] = f"{urls[name + '_url']}/{ACCOUNT}"
+            env["V030_DFS"] = f"https://{ACCOUNT}.dfs.localhost:{urlsplit(urls['dfs_url']).port}"
+            if file_port == 443:
+                env["V030_FILE"] = f"https://{ACCOUNT}.file.localhost"
+            opener = build_opener(ProxyHandler({}))
+
+            def admin(path, method="GET"):
+                with opener.open(Request(urls["admin_url"] + path, method=method), timeout=15) as result:
+                    assert result.status == 200
+                    return result.read()
+
+            def phase(name):
+                subprocess.run(command, env=dict(env, V030_PHASE=name), check=True, timeout=180)
+
+            def snapshot():
+                raw = admin("/_admin/requests?limit=512")
+                if key.encode() in raw:
+                    raise AssertionError("inspector disclosed the account key")
+                result = json.loads(raw)
+                assert result["evicted"] == 0
+                return result["requests"]
+
+            phase("initial")
+            verify_reads(snapshot())
+            admin("/_azuifer/clock/advance?seconds=301", "POST")
+            phase("completed")
+            (root / "input.bin").unlink()  # Reset must use the captured plan.
+            cleared = json.loads(admin("/_admin/reset", "POST"))["cleared"]
+            counts = [("blob_dfs", "blobs"), ("file", "nodes"), ("queue", "messages"), ("table", "entities")]
+            assert all(cleared[store][kind] > 0 for store, kind in counts)
+            reset = json.loads(admin("/_admin/reset?reseed=true", "POST"))
+            assert reset["reseeded"] and all(reset["cleared"][s][k] == 0 for s, k in counts)
+            sequence = max(e["sequence"] for e in snapshot())
+            phase("restored")
+            verify_reads([e for e in snapshot() if e["sequence"] > sequence])
+            print("PASS SDK fixture reads and redacted inspector entries before and after reseed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--file-port", type=int, default=0, help="443 for Java's host-style Files client")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if len(args.command) < 2 or args.command[0] != "--":
+        parser.error("supply the native SDK command after --")
+    run(args.binary.resolve(), args.command[1:], args.file_port)

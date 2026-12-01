@@ -258,7 +258,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Restores a soft-deleted file or directory subtree through PUT ?action=undelete or the SDK form PUT ?comp=undelete with x-ms-undelete-source, keeping content, ETag, properties, ACL and encryption state. Missing parent, expired deletion id and destination collision answer 404 ParentNotFound, 404 PathNotFound and 409 PathAlreadyExists, all unverified against Azure until D-21 is recorded (ADR-0067)."
+      "notes": "Restores a soft-deleted file or directory subtree through PUT ?action=undelete or the SDK form PUT ?comp=undelete. An ID-only x-ms-undelete-source uses the request path; an explicit path must match. Undelete preserves encryption state without echoing a CPK digest. Missing parent, expired deletion id and destination collision answer 404 ParentNotFound, 404 PathNotFound and 409 PathAlreadyExists, all unverified against Azure until D-21 is recorded (ADR-0067)."
     }
   ],
   "live_azure_evidence": {
