@@ -1,0 +1,88 @@
+name: Nightly quality
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzz_target:
+        description: 'Exact Bolero test name (blank runs all targets)'
+        type: string
+      fuzz_seconds:
+        description: 'Seconds per fuzz target (1-600)'
+        type: string
+        default: '60'
+      fuzz_sanitizer:
+        description: 'Use NONE only for a confirmed native-dependency ASan build conflict'
+        type: choice
+        options: [address, NONE]
+        default: address
+      mutation_module:
+        description: 'ADR-0069 source path (blank rotates one module per UTC day)'
+        type: string
+      mutation_shard:
+        description: 'Mutant shard N/M (use 1/100 for a small smoke run)'
+        type: string
+        default: '1/1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bolero-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo +nightly install cargo-bolero --version 0.13.5 --locked
+      - name: Run coverage-guided fuzz targets
+        timeout-minutes: 80
+        env:
+          FUZZ_TARGET: ${{ inputs.fuzz_target }}
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '60' }}
+          FUZZ_SANITIZER: ${{ inputs.fuzz_sanitizer || 'address' }}
+        run: python3 scripts/nightly_quality.py bolero
+      - name: Preserve fuzz results, corpus and crashes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bolero-fuzz
+          path: |
+            dist/quality/bolero/
+            src/hostile/__fuzz__/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  scoped-mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Measure one pure-logic module
+        timeout-minutes: 165
+        env:
+          MUTATION_MODULE: ${{ inputs.mutation_module }}
+          MUTATION_SHARD: ${{ inputs.mutation_shard || '1/1' }}
+        run: python3 scripts/nightly_quality.py mutants
+      - name: Preserve per-module outcomes and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: scoped-mutants
+          path: dist/quality/mutants/
+          if-no-files-found: warn
+          retention-days: 14
