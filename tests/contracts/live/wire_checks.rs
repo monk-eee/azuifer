@@ -198,3 +198,33 @@ fn check_live_files_nfs_recreate_linked() -> Result<()> {
 fn check_live_files_nfs_share_properties() -> Result<()> {
     live_wire(wire::Case::FilesNfsShareProperties)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_queue_delegation() -> Result<()> {
+    live_wire(wire::Case::QueueDelegation)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_table_delegation() -> Result<()> {
+    live_wire(wire::Case::TableDelegation)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_delegation() -> Result<()> {
+    live_wire(wire::Case::FilesDelegation)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_create_only_sas() -> Result<()> {
+    live_wire(wire::Case::BlobCreateOnlySas)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_table_key_order() -> Result<()> {
+    live_wire(wire::Case::TableKeyOrder)
+}

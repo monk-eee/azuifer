@@ -71,6 +71,8 @@ pub(crate) enum Error {
     Internal,
     ResourceNotFound,
     PermissionMismatch,
+    /// A create-only SAS tried to overwrite an existing blob with Put Blob.
+    UnauthorizedBlobOverwrite,
     ResourceTypeMismatch,
     ServiceMismatch,
     SourceIpMismatch,

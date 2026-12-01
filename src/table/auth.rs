@@ -443,7 +443,7 @@ fn delegated_sas(request: &Presented<'_>, principal: Option<&Principal>) -> Resu
     }
     let token = Sas::from_query(query)?.ok_or_else(failed)?;
     if !token.field("sks").is_empty() && token.field("sks") != SignedService::Table.code() {
-        return Err(TableError::new(Kind::AuthorizationServiceMismatch));
+        return Err(failed());
     }
     let signed_table = match request.table {
         Some(table) => {

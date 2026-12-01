@@ -1853,7 +1853,7 @@ fn authentication_accepts_valid_credentials_and_rejects_the_rest() {
     expect_error(
         sas_get(&share_sas, "GET", "auth?restype=share"),
         403,
-        "AuthorizationPermissionMismatch",
+        "AuthorizationFailure",
     );
     let overridden = service_sas_with_overrides(far);
     let reply = expect(sas_get(&overridden, "GET", "auth/f.txt"), 200);

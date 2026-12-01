@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "queue_delegation",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get User Delegation Key for the Queue service",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "UserDelegationKey/SignedOid",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedTid",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedStart",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedExpiry",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedService",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/SignedVersion",
+            "(present)"
+          ],
+          [
+            "UserDelegationKey/Value",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Put Message with an add-scope SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "QueueMessagesList/QueueMessage/MessageId",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/InsertionTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/ExpirationTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/PopReceipt",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/TimeNextVisible",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Peek Messages with a read-scope SAS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "QueueMessagesList/QueueMessage/MessageId",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/InsertionTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/ExpirationTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/DequeueCount",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/MessageText",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Queue Metadata with a read-scope SAS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Messages with a process-scope SAS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "QueueMessagesList/QueueMessage/MessageId",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/InsertionTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/ExpirationTime",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/PopReceipt",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/TimeNextVisible",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/DequeueCount",
+            "(present)"
+          ],
+          [
+            "QueueMessagesList/QueueMessage/MessageText",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Update Message with an update-scope SAS",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-popreceipt": "present",
+        "x-ms-request-id": "present",
+        "x-ms-time-next-visible": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Message with a process-scope SAS",
+      "version": "2025-07-05",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Message with a SAS that names the Blob service",
+      "version": "2025-07-05",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {
+          "AuthenticationErrorDetail": "(present)"
+        }
+      }
+    }
+  ]
+}

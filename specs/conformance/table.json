@@ -224,10 +224,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 15,
+    "cassettes": 17,
     "target_exchanges": 136,
-    "recorded_exchanges": 65,
-    "matched_exchanges": 65,
+    "recorded_exchanges": 78,
+    "matched_exchanges": 78,
     "matched_operation_auth": {
       "Create Table": {
         "Bearer": "T-01"
@@ -239,26 +239,32 @@
         "Bearer": "T-01"
       },
       "Insert Entity": {
-        "Bearer": "T-02"
+        "Bearer": "T-02",
+        "UserDelegationSAS": "T-18"
       },
       "Query Entities": {
         "Bearer": "T-02",
-        "ServiceSAS": "T-06"
+        "ServiceSAS": "T-06",
+        "UserDelegationSAS": "T-18"
       },
       "Merge Entity": {
-        "Bearer": "T-02"
+        "Bearer": "T-02",
+        "UserDelegationSAS": "T-18"
       },
       "Update Entity": {
-        "Bearer": "T-02"
+        "Bearer": "T-02",
+        "UserDelegationSAS": "T-18"
       },
       "Delete Entity": {
-        "Bearer": "T-02"
+        "Bearer": "T-02",
+        "UserDelegationSAS": "T-18"
       },
       "Insert Or Merge Entity": {
         "Bearer": "T-03"
       },
       "Insert Or Replace Entity": {
-        "Bearer": "T-03"
+        "Bearer": "T-03",
+        "UserDelegationSAS": "T-18"
       },
       "Entity Group Transactions": {
         "Bearer": "T-05"
@@ -281,11 +287,14 @@
       },
       "Preflight Table Request": {
         "Anonymous": "T-14"
+      },
+      "Get User Delegation Key": {
+        "Bearer": "T-18"
       }
     },
     "matched_unsupported_boundaries": {
       "Atom payloads": "T-10"
     },
-    "wire_discrepancies": 11
+    "wire_discrepancies": 12
   }
 }

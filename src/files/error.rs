@@ -22,11 +22,12 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 errors! {
     AuthenticationFailed(StatusCode::FORBIDDEN, "AuthenticationFailed", "Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature."),
+    SasKeyTargetService(StatusCode::FORBIDDEN, "AuthenticationFailed", "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature."),
+    AuthorizationFailure(StatusCode::FORBIDDEN, "AuthorizationFailure", "This request is not authorized to perform this operation."),
     SasIdentifierNotFound(StatusCode::FORBIDDEN, "AuthenticationFailed", "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature."),
     InvalidAuthenticationInfo(StatusCode::UNAUTHORIZED, "InvalidAuthenticationInfo", "Server failed to authenticate the request. Please refer to the information in the www-authenticate header."),
     NoAuthenticationInformation(StatusCode::FORBIDDEN, "NoAuthenticationInformation", "Server failed to authenticate the request. The request carries no authentication information."),
     AuthorizationPermissionMismatch(StatusCode::FORBIDDEN, "AuthorizationPermissionMismatch", "This request is not authorized to perform this operation using this permission."),
-    AuthorizationServiceMismatch(StatusCode::FORBIDDEN, "AuthorizationServiceMismatch", "This request is not authorized to perform this operation using this service."),
     AuthorizationProtocolMismatch(StatusCode::FORBIDDEN, "AuthorizationProtocolMismatch", "This request is not authorized to perform this operation using this protocol."),
     AuthorizationSourceIPMismatch(StatusCode::FORBIDDEN, "AuthorizationSourceIPMismatch", "This request is not authorized to perform this operation using this source IP address."),
     MissingRequiredHeader(StatusCode::BAD_REQUEST, "MissingRequiredHeader", "An HTTP header that's mandatory for this request is not specified."),

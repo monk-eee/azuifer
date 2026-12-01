@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_key_order",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Query Entities returns keys in UTF-16 order",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+D7FF"
+          ],
+          [
+            "PartitionKey",
+            "U+1F600"
+          ],
+          [
+            "PartitionKey",
+            "U+E000"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with top 1 pages with continuation headers",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-continuation-nextpartitionkey": "present",
+        "x-ms-continuation-nextrowkey": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+D7FF"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a PartitionKey range across the surrogate pair",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+1F600"
+          ],
+          [
+            "PartitionKey",
+            "U+E000"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter on a string property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+1F600"
+          ]
+        ]
+      }
+    }
+  ]
+}

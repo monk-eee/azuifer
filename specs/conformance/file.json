@@ -549,10 +549,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 21,
-    "target_exchanges": 439,
-    "recorded_exchanges": 125,
-    "matched_exchanges": 125,
+    "cassettes": 22,
+    "target_exchanges": 440,
+    "recorded_exchanges": 135,
+    "matched_exchanges": 135,
     "matched_operation_auth": {
       "Set Share ACL": {
         "SharedKey": "F-02"
@@ -561,7 +561,8 @@
         "SharedKey": "F-02"
       },
       "Create Directory": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "UserDelegationSAS": "F-40"
       },
       "Set Directory Metadata": {
         "Bearer": "F-04"
@@ -579,16 +580,20 @@
         "Bearer": "F-04"
       },
       "Delete Directory": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "UserDelegationSAS": "F-40"
       },
       "Create File": {
-        "Bearer": "F-05"
+        "Bearer": "F-05",
+        "UserDelegationSAS": "F-40"
       },
       "Put Range": {
-        "Bearer": "F-05"
+        "Bearer": "F-05",
+        "UserDelegationSAS": "F-40"
       },
       "Get File": {
-        "Bearer": "F-05"
+        "Bearer": "F-05",
+        "UserDelegationSAS": "F-40"
       },
       "List Ranges": {
         "Bearer": "F-05"
@@ -609,7 +614,8 @@
         "Bearer": "F-06"
       },
       "Delete File": {
-        "Bearer": "F-06"
+        "Bearer": "F-06",
+        "UserDelegationSAS": "F-40"
       },
       "Create Permission": {
         "Bearer": "F-07"
@@ -627,7 +633,8 @@
         "Bearer": "F-08"
       },
       "List Directories and Files": {
-        "Bearer": "F-09"
+        "Bearer": "F-09",
+        "UserDelegationSAS": "F-40"
       },
       "Copy File": {
         "Bearer": "F-10"
@@ -652,9 +659,12 @@
       },
       "Read Symbolic Link": {
         "Bearer": "F-13"
+      },
+      "Get User Delegation Key": {
+        "Bearer": "F-40"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 15
+    "wire_discrepancies": 16
   }
 }

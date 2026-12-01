@@ -24,11 +24,13 @@ use uuid::Uuid;
 
 mod blob;
 mod blob_config;
+mod delegated;
 mod dfs_deletes;
 mod files_keys;
 mod files_more;
 mod files_nfs;
 mod journeys;
+mod key_sas_blob;
 mod probe;
 mod queue_keys;
 mod table_keys;
@@ -127,13 +129,19 @@ pub(super) enum Case {
     FilesNfsListLink,
     FilesNfsRecreateLinked,
     FilesNfsShareProperties,
+    QueueDelegation,
+    TableDelegation,
+    FilesDelegation,
+    BlobCreateOnlySas,
+    TableKeyOrder,
 }
 
 impl Case {
     pub(super) fn service(self) -> Service {
         match self {
-            Self::QueueAclAndSas => Service::Queue,
-            Self::TableAclAndSas => Service::Table,
+            Self::QueueAclAndSas | Self::QueueDelegation => Service::Queue,
+            Self::TableAclAndSas | Self::TableDelegation | Self::TableKeyOrder => Service::Table,
+            Self::BlobCreateOnlySas => Service::Blob,
             Self::DfsPathSoftDelete => Service::Blob,
             Self::BlobSealedCopy
             | Self::BlobTags
@@ -198,6 +206,11 @@ impl Case {
             Self::FilesNfsListLink => "files-nfs-list-link",
             Self::FilesNfsRecreateLinked => "files-nfs-recreate-linked",
             Self::FilesNfsShareProperties => "files-nfs-share-properties",
+            Self::QueueDelegation => "queue-user-delegation-sas",
+            Self::TableDelegation => "table-user-delegation-sas",
+            Self::FilesDelegation => "files-user-delegation-sas",
+            Self::BlobCreateOnlySas => "blob-create-only-sas",
+            Self::TableKeyOrder => "table-key-order",
         }
     }
 }
@@ -393,6 +406,8 @@ pub(super) enum Expect<'a> {
     Opaque,
     /// The number of rows in the named JSON array (Table `value` or DFS `paths`).
     Rows(&'a str),
+    /// A Table JSON result: the first code point of each PartitionKey, in the order returned.
+    Keys,
 }
 
 fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
@@ -414,6 +429,9 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
         },
         Expect::Query => blob::query_body(&reply.bytes)?,
         Expect::Opaque => Body::Other,
+        Expect::Keys => Body::Leaves {
+            leaves: partition_keys(&reply.bytes),
+        },
         Expect::Rows(field) => Body::Leaves {
             leaves: vec![(
                 "value".to_owned(),
@@ -421,6 +439,19 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
             )],
         },
     })
+}
+
+fn partition_keys(bytes: &[u8]) -> Vec<(String, String)> {
+    let json: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
+    json["value"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row["PartitionKey"].as_str()?.chars().next())
+                .map(|first| ("PartitionKey".to_owned(), format!("U+{:04X}", first as u32)))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn json_rows(bytes: &[u8], field: &str) -> Result<usize> {
@@ -525,7 +556,9 @@ fn leaves(bytes: &[u8], exact: &[&str]) -> Result<Vec<(String, String)>> {
                 childless = false;
                 let value = value.into_inner().into_owned();
                 let name = path.last().cloned().unwrap_or_default();
-                let kept = LEAVES.contains(&name.as_str()) || exact.contains(&name.as_str());
+                // A delegation key's Value is a secret, whatever its name.
+                let kept = (LEAVES.contains(&name.as_str()) || exact.contains(&name.as_str()))
+                    && path.first().is_none_or(|root| root != "UserDelegationKey");
                 out.push((
                     path.join("/"),
                     if kept {
@@ -621,6 +654,7 @@ pub(super) fn observe(
                 | Case::FilesShareAcl
                 | Case::QueueAclAndSas
                 | Case::TableAclAndSas
+                | Case::BlobCreateOnlySas
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
@@ -654,6 +688,11 @@ pub(super) fn observe(
             Case::FilesNfsListLink => probe.nfs_list_link()?,
             Case::FilesNfsRecreateLinked => probe.nfs_recreate_linked()?,
             Case::FilesNfsShareProperties => probe.nfs_share_properties()?,
+            Case::QueueDelegation => probe.queue_delegation()?,
+            Case::TableDelegation => probe.table_delegation()?,
+            Case::FilesDelegation => probe.files_delegation()?,
+            Case::BlobCreateOnlySas => probe.create_only_sas()?,
+            Case::TableKeyOrder => probe.table_key_order()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -849,6 +888,31 @@ fn replay_files_nfs_share_properties() -> Result<()> {
 }
 
 #[test]
+fn replay_queue_delegation() -> Result<()> {
+    reviewed(Case::QueueDelegation)?.compare(&local(Case::QueueDelegation)?)
+}
+
+#[test]
+fn replay_table_delegation() -> Result<()> {
+    reviewed(Case::TableDelegation)?.compare(&local(Case::TableDelegation)?)
+}
+
+#[test]
+fn replay_files_delegation() -> Result<()> {
+    reviewed(Case::FilesDelegation)?.compare(&local(Case::FilesDelegation)?)
+}
+
+#[test]
+fn replay_blob_create_only_sas() -> Result<()> {
+    reviewed(Case::BlobCreateOnlySas)?.compare(&local(Case::BlobCreateOnlySas)?)
+}
+
+#[test]
+fn replay_table_key_order() -> Result<()> {
+    reviewed(Case::TableKeyOrder)?.compare(&local(Case::TableKeyOrder)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -887,6 +951,11 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesNfsListLink,
         Case::FilesNfsRecreateLinked,
         Case::FilesNfsShareProperties,
+        Case::QueueDelegation,
+        Case::TableDelegation,
+        Case::FilesDelegation,
+        Case::BlobCreateOnlySas,
+        Case::TableKeyOrder,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

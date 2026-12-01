@@ -213,6 +213,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "AuthorizationPermissionMismatch",
             "This request is not authorized to perform this operation using this permission.",
         ),
+        Error::UnauthorizedBlobOverwrite => (
+            S::FORBIDDEN,
+            "UnauthorizedBlobOverwrite",
+            "This request is not authorized to perform blob overwrites.",
+        ),
         Error::ResourceTypeMismatch => (
             S::FORBIDDEN,
             "AuthorizationResourceTypeMismatch",
@@ -514,6 +519,7 @@ pub(crate) fn request_error_response(
     let correlation = matches!(
         error,
         Error::PermissionMismatch
+            | Error::UnauthorizedBlobOverwrite
             | Error::NoAuthenticationInformation
             | Error::InvalidHeader
             | Error::DirectoryNotEmpty

@@ -365,7 +365,7 @@ fn verify_delegated_sas(
         .map_err(|_| Error::AuthenticationFailed)?
         .ok_or(Error::AuthenticationFailed)?;
     if !sas.field("sks").is_empty() && sas.field("sks") != SignedService::File.code() {
-        return Err(Error::AuthorizationServiceMismatch);
+        return Err(Error::SasKeyTargetService);
     }
     let resource = sas.field("sr");
     let share = request
@@ -394,7 +394,7 @@ fn verify_delegated_sas(
         },
     )
     .map_err(|error| match error {
-        crate::domain::Error::ServiceMismatch => Error::AuthorizationServiceMismatch,
+        crate::domain::Error::ServiceMismatch => Error::SasKeyTargetService,
         crate::domain::Error::ProtocolMismatch => Error::AuthorizationProtocolMismatch,
         crate::domain::Error::SourceIpMismatch => Error::AuthorizationSourceIPMismatch,
         _ => Error::AuthenticationFailed,
@@ -453,6 +453,11 @@ impl SasGrant {
         };
         if allowed {
             Ok(())
+        } else if matches!(self.kind, Kind::Service { .. })
+            && matches!(needs.level, Level::Account | Level::Share)
+        {
+            // A service SAS never covers share or account operations (live, F-40).
+            Err(Error::AuthorizationFailure)
         } else {
             Err(Error::AuthorizationPermissionMismatch)
         }

@@ -209,10 +209,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 11,
-    "target_exchanges": 115,
-    "recorded_exchanges": 54,
-    "matched_exchanges": 54,
+    "cassettes": 12,
+    "target_exchanges": 114,
+    "recorded_exchanges": 62,
+    "matched_exchanges": 62,
     "matched_operation_auth": {
       "Create Queue": {
         "Bearer": "Q-01"
@@ -221,7 +221,8 @@
         "Bearer": "Q-01"
       },
       "Get Queue Metadata": {
-        "Bearer": "Q-01"
+        "Bearer": "Q-01",
+        "UserDelegationSAS": "Q-12"
       },
       "List Queues": {
         "Bearer": "Q-01"
@@ -231,20 +232,25 @@
       },
       "Put Message": {
         "Bearer": "Q-02",
-        "ServiceSAS": "Q-05"
+        "ServiceSAS": "Q-05",
+        "UserDelegationSAS": "Q-12"
       },
       "Peek Messages": {
         "Bearer": "Q-02",
-        "ServiceSAS": "Q-05"
+        "ServiceSAS": "Q-05",
+        "UserDelegationSAS": "Q-12"
       },
       "Get Messages": {
-        "Bearer": "Q-02"
+        "Bearer": "Q-02",
+        "UserDelegationSAS": "Q-12"
       },
       "Update Message": {
-        "Bearer": "Q-02"
+        "Bearer": "Q-02",
+        "UserDelegationSAS": "Q-12"
       },
       "Delete Message": {
-        "Bearer": "Q-02"
+        "Bearer": "Q-02",
+        "UserDelegationSAS": "Q-12"
       },
       "Clear Messages": {
         "Bearer": "Q-04"
@@ -267,9 +273,12 @@
       },
       "Preflight Queue Request": {
         "Anonymous": "Q-10"
+      },
+      "Get User Delegation Key": {
+        "Bearer": "Q-12"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 7
+    "wire_discrepancies": 8
   }
 }

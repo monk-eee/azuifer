@@ -115,7 +115,7 @@ fn file_user_delegation_sas_end_to_end_and_security_boundaries() {
             share_props.status().as_u16(),
             error_code(&share_props).as_str()
         ),
-        (403, "AuthorizationPermissionMismatch")
+        (403, "AuthorizationFailure")
     );
 
     // File-scoped UDSAS with rsct/rscd overrides and Copy File source SAS.
@@ -196,7 +196,7 @@ fn file_user_delegation_sas_end_to_end_and_security_boundaries() {
                     ..Default::default()
                 },
             ),
-            "AuthorizationServiceMismatch",
+            "AuthenticationFailed",
         ),
         (
             sign_file(

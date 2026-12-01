@@ -3473,7 +3473,7 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
     denied(
         sas_request(&server, Method::PUT, BLOB, &blob_sas("c"), b"created"),
         403,
-        "AuthorizationPermissionMismatch",
+        "UnauthorizedBlobOverwrite",
     );
     assert_eq!(
         sas_request(
