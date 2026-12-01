@@ -26,7 +26,7 @@ if __package__:
 else:
     import benchmark_workloads as workload
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MODES = ("persistent", "in_memory")
 PERCENTILES = (50, 95, 99)
 OPERATIONS = {f"{service}.{op}" for service, ops in workload.OPERATIONS.items() for op in ops}
@@ -133,14 +133,21 @@ def ready_ports(process, output):
 
 @contextlib.contextmanager
 def server(binary, mode, root, key, memory_limit_mib):
+    seeded = workload.SEEDED
+    config = root / "benchmark.toml"
+    config.write_text(
+        f'[[accounts]]\nname = "{workload.ACCOUNT}"\nkeys = ["{base64.b64encode(key).decode("ascii")}"]\n'
+        f'hns = true\ncontainers = ["{seeded["container"]}"]\nqueues = ["{seeded["queue"]}"]\n'
+        f'tables = ["{seeded["table"]}"]\nshares = ["{seeded["share"]}"]\n',
+        encoding="utf-8",
+    )
     command = [
         str(binary), "serve", "--bind", "127.0.0.1", "--port", "0", "--admin-port", "0",
-        "--services", ",".join(workload.SERVICES), "--hns-accounts", workload.ACCOUNT,
+        "--config", str(config), "--admin-reset", "--services", ",".join(workload.SERVICES),
         "--memory-limit", str(memory_limit_mib * workload.MIB), "--shutdown-on-stdin-eof",
     ]
     command += ["--location", str(root / "data")] if mode == "persistent" else ["--in-memory"]
-    env = dict(server_environment(), AZUIFER_ACCOUNT_NAME=workload.ACCOUNT,
-               AZUIFER_ACCOUNT_KEY=base64.b64encode(key).decode("ascii"), TOKIO_WORKER_THREADS="2")
+    env = dict(server_environment(), TOKIO_WORKER_THREADS="2")
     output = root / "listeners.txt"
     with output.open("wb") as listeners:
         process = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
@@ -179,6 +186,14 @@ def run_mode(binary, mode, data_root, parameters):
                             getattr(client, service)()
                     for _ in range(parameters["stream_iterations"] if measuring else warmup):
                         client.stream()
+                # A reset empties every service, so it runs after the workloads that need data.
+                for measuring in (False, True):
+                    client.measuring = measuring
+                    for _ in range(parameters["measured_iterations"] if measuring else parameters["warmup_iterations"]):
+                        client.reset()
+                if mode == "persistent":
+                    leaked = [path.name for path in Path(directory, "data").rglob("extent-*")]
+                    workload.require(not leaked, f"resets left {len(leaked)} extent files on disk")
                 if sys.platform == "win32":
                     peak = windows_peak_kib(process.pid)
             finally:
