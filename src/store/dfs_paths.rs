@@ -9,9 +9,11 @@
 use super::{
     ContentSource, Mode, PathRead, Store, Uploaded, UploadedData,
     blobs::{guard_write, read_row, touch},
-    container, db_error, entity_row, io_error, namespace, require_blob, snapshots, staging_file,
+    container, container_encryption, db_error, entity_row, io_error, namespace, require_blob,
+    snapshots, staging_file,
 };
 use crate::{
+    blob_encryption::{BlobEncryption, EncryptionRequest, check_existing_write, check_read},
     blob_expiry::ExpiryOption,
     checksum::Hasher,
     conditions::Guard,
@@ -29,11 +31,13 @@ mod access;
 mod create;
 #[cfg(test)]
 mod model;
+pub(super) mod soft_delete;
 
 pub(crate) use access::{Caller, Need};
 pub(super) use access::{ancestors, check_access};
 use create::create_directory;
 pub(super) use create::create_file;
+pub(crate) use soft_delete::{DeleteOutcome, DeletedPathsPage, Undeleted, parse_deleted_cursor};
 
 /// Version 5 (ADR-0015, ADR-0020): POSIX owner, group, ACL (`x-ms-acl` text, access
 /// entries then `default:` entries; empty means the defaults for the path kind) and
@@ -101,6 +105,8 @@ pub(crate) enum PathError {
     ImmutableDueToPolicy,
     /// Container-level immutability policy blocks deleting the filesystem (ADR-0060).
     FilesystemImmutabilityPolicyLocked,
+    /// The parent directory of a soft-deleted path does not exist during `Undelete Path` (ADR-0067).
+    ParentNotFound,
 }
 
 impl From<Error> for PathError {
@@ -279,11 +285,14 @@ pub(crate) struct CreatePath {
     pub(crate) lease: Option<(LeaseDuration, Option<LeaseId>)>,
     /// The deadline of a new file, as `x-ms-expiry-option` asks (ADR-0030).
     pub(crate) expiry: Option<ExpiryOption>,
+    /// Requested encryption scope or customer-provided key (ADR-0067).
+    pub(crate) encryption: EncryptionRequest,
 }
 
 pub(crate) struct Created {
     pub(crate) entity: Entity,
     pub(crate) lease: Option<LeaseId>,
+    pub(crate) encryption: BlobEncryption,
 }
 
 /// What Read Path and Get Path Properties return.
@@ -292,6 +301,8 @@ pub(crate) struct PathView {
     pub(crate) attributes: Attributes,
     /// User-defined properties of a directory; a file's are in its download.
     pub(crate) directory_properties: Metadata,
+    /// Encryption metadata of a directory; a file's is in its download.
+    pub(crate) directory_encryption: BlobEncryption,
 }
 
 /// Changes of Update Path with `action=setProperties`; `None` keeps the stored value.
@@ -365,15 +376,22 @@ impl Store {
     }
 
     /// Read Path and Get Path Properties: the file or directory with its attributes.
+    /// `enforce_cpk` is true for reads and property/status HEADs; `action=getAccessControl`
+    /// sets it false so POSIX ACLs remain readable without CPK when no CPK header is sent.
     pub(crate) async fn read_path_view(
         &self,
         key: BlobKey,
         options: BlobRead,
+        enforce_cpk: bool,
     ) -> PathResult<PathView> {
         self.run_path(move |db, mode, now| {
             let name = key.path.as_str();
             let found = located(db, &key.container, name)?;
             if let Some(directory) = found.as_ref().filter(|l| l.kind == PathKind::Directory) {
+                let encryption = namespace::directory_encryption(db, &key.container, name)?;
+                if enforce_cpk || options.customer_key.is_some() {
+                    check_read(&encryption, options.customer_key.as_ref())?;
+                }
                 if options.guard.lease.is_some() {
                     return Err(Error::LeaseNotPresentBlob.into());
                 }
@@ -386,13 +404,24 @@ impl Store {
                 }
                 let metadata = namespace::directory_metadata(db, &key.container, name)?;
                 return Ok(PathView {
-                    read: PathRead::Directory(directory.entity, metadata.clone()),
+                    read: PathRead::Directory(
+                        directory.entity,
+                        metadata.clone(),
+                        encryption.clone(),
+                    ),
                     attributes: directory.attributes.clone(),
                     directory_properties: metadata,
+                    directory_encryption: encryption,
                 });
             }
-            let row = require_blob(db, &key, now)?;
-            let download = read_row(db, mode, now, row, &key, &options, ContentSource::Blob)?;
+            let mut row = require_blob(db, &key, now)?;
+            let original_encryption = row.info.encryption.clone();
+            if !enforce_cpk && options.customer_key.is_none() {
+                // Allow getAccessControl without CPK while preserving encryption headers.
+                row.info.encryption.cpk_sha256 = None;
+            }
+            let mut download = read_row(db, mode, now, row, &key, &options, ContentSource::Blob)?;
+            download.info.encryption = original_encryption;
             let attributes = found.map_or_else(
                 || Attributes::initial(PathKind::File),
                 |located| located.attributes,
@@ -401,6 +430,7 @@ impl Store {
                 read: PathRead::File(Box::new(download)),
                 attributes,
                 directory_properties: Metadata::new(),
+                directory_encryption: BlobEncryption::default(),
             })
         })
         .await
@@ -412,10 +442,12 @@ impl Store {
         key: BlobKey,
         guard: Guard,
         update: PropertyUpdate,
-    ) -> PathResult<Entity> {
+        encryption: EncryptionRequest,
+    ) -> PathResult<(Entity, BlobEncryption)> {
         self.run_path(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
             container(&tx, &key.container)?;
+            let container_enc = container_encryption(&tx, &key.container)?;
             let name = key.path.as_str();
             let [account, container_name] = [
                 key.container.account.as_str(),
@@ -429,9 +461,11 @@ impl Store {
                         .map_err(|_| super::internal("could not encode metadata"))
                 })
                 .transpose()?;
-            let entity = if let Some(directory) =
+            let (entity, effective) = if let Some(directory) =
                 namespace::directory(&tx, &key.container, name)?
             {
+                let stored_enc = namespace::directory_encryption(&tx, &key.container, name)?;
+                let effective = check_existing_write(&container_enc, &stored_enc, &encryption)?;
                 if guard.lease.is_some() {
                     return Err(Error::LeaseNotPresentBlob.into());
                 }
@@ -444,9 +478,11 @@ impl Store {
                     )
                     .map_err(db_error)?;
                 }
-                entity
+                (entity, effective)
             } else {
                 let old = require_blob(&tx, &key, now)?;
+                let effective =
+                    check_existing_write(&container_enc, &old.info.encryption, &encryption)?;
                 guard_write(&guard, Some(&old), false, now)?;
                 super::immutability::check_file_container_policy(
                     &tx,
@@ -486,10 +522,10 @@ impl Store {
                     ],
                 )
                 .map_err(db_error)?;
-                entity
+                (entity, effective)
             };
             tx.commit().map_err(db_error)?;
-            Ok(entity)
+            Ok((entity, effective))
         })
         .await
     }

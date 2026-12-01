@@ -74,6 +74,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0064: Blob container encryption scopes and customer-provided encryption keys (CPK)](0064-blob-encryption-scopes-and-cpk.md) | Accepted |
 | [ADR-0065: `azuifer init` configuration scaffolder](0065-azuifer-init-config-scaffolder.md) | Accepted |
 | [ADR-0066: User Delegation SAS for Queue, Table, and FileREST](0066-user-delegation-sas-queue-table-files.md) | Accepted |
+| [ADR-0067: ADLS Gen2 / DFS encryption scopes, CPK, and path soft delete (`Undelete Path`)](0067-dfs-soft-delete-and-encryption.md) | Accepted |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 

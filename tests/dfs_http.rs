@@ -29,6 +29,10 @@ use std::{
 
 #[path = "dfs_http/append_flush.rs"]
 mod append_flush;
+#[path = "dfs_http/encryption.rs"]
+mod encryption;
+#[path = "dfs_http/soft_delete.rs"]
+mod soft_delete;
 
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";

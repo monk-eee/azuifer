@@ -24,6 +24,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "dfs_cross_http/encryption_soft_delete.rs"]
+mod encryption_soft_delete;
 #[path = "dfs_cross_http/worm.rs"]
 mod worm;
 

@@ -21,7 +21,8 @@ pub(super) fn recover(db: &Connection, dir: &Path) -> anyhow::Result<()> {
                 "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1 UNION ALL SELECT 1 FROM staged_blocks WHERE id=?1 UNION ALL SELECT 1 FROM blob_ranges WHERE extent=?1
                  UNION ALL SELECT 1 FROM dfs_staged WHERE extent=?1
                  UNION ALL SELECT 1 FROM history_ranges WHERE extent=?1
-                 UNION ALL SELECT 1 FROM blob_history WHERE content_id=?1)",
+                 UNION ALL SELECT 1 FROM blob_history WHERE content_id=?1
+                 UNION ALL SELECT 1 FROM dfs_deleted_paths WHERE content_id=?1)",
                 [id],
                 |row| row.get::<_, bool>(0),
             )?

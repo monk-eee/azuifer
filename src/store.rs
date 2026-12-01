@@ -53,12 +53,14 @@ use uuid::Uuid;
 
 pub(crate) use append::Appended;
 pub(crate) use containers::LeaseResult;
+use containers::container_encryption;
 pub(crate) use copy::SourceBytes;
 pub(crate) use deleted_containers::ListedContainer;
 pub(crate) use dfs_acl::{AclMode, RecursiveAcl, RecursiveOutcome};
 pub(crate) use dfs_data::{Append, Flush, LeaseUse};
 pub(crate) use dfs_paths::{
-    AccessUpdate, Caller, CreatePath, Need, PathError, PathView, PropertyUpdate,
+    AccessUpdate, Caller, CreatePath, DeletedPathsPage, Need, PathError, PathView, PropertyUpdate,
+    Undeleted, parse_deleted_cursor,
 };
 pub(crate) use dfs_tree::Rename;
 pub(crate) use immutability::{ContainerImmutabilityPolicy, ContainerPolicyError};
@@ -140,8 +142,12 @@ pub(crate) struct Download {
 
 pub(crate) enum PathRead {
     File(Box<Download>),
-    /// A directory and its user-defined properties (Blob metadata).
-    Directory(Entity, crate::domain::Metadata),
+    /// A directory, its user-defined properties (Blob metadata), and encryption metadata.
+    Directory(
+        Entity,
+        crate::domain::Metadata,
+        crate::blob_encryption::BlobEncryption,
+    ),
 }
 
 impl Store {
@@ -415,6 +421,7 @@ fn check_memory_quota(db: &Connection, mode: &Mode, removed: u64, added: u64) ->
         let stored = db.query_row(
             "SELECT (SELECT COALESCE(SUM(length),0) FROM blobs WHERE blob_type=0) + (SELECT COALESCE(SUM(length),0) FROM staged_blocks) + (SELECT COALESCE(SUM(length),0) FROM blob_extents)
                     + (SELECT COALESCE(SUM(length),0) FROM blob_history WHERE bytes IS NOT NULL)
+                    + (SELECT COALESCE(SUM(length),0) FROM dfs_deleted_paths WHERE bytes IS NOT NULL)
                     + (SELECT COALESCE(SUM(length(bytes)),0) FROM dfs_staged_bytes)",
             [], |row| row_uint(row, 0),
         ).map_err(db_error)?;
@@ -570,26 +577,6 @@ fn container(db: &Connection, key: &ContainerKey) -> Result<Entity> {
         "SELECT id,modified,COALESCE(etag, id) FROM containers WHERE account=?1 AND name=?2",
         params![key.account.as_str(), key.name.as_str()],
         entity_row,
-    )
-    .optional()
-    .map_err(db_error)?
-    .ok_or(Error::ContainerMissing)
-}
-
-fn container_encryption(
-    db: &Connection,
-    key: &ContainerKey,
-) -> Result<crate::blob_encryption::ContainerEncryption> {
-    db.query_row(
-        "SELECT default_encryption_scope, deny_encryption_scope_override
-         FROM containers WHERE account=?1 AND name=?2",
-        params![key.account.as_str(), key.name.as_str()],
-        |row| {
-            Ok(crate::blob_encryption::ContainerEncryption::from_stored(
-                row.get(0)?,
-                row.get(1)?,
-            ))
-        },
     )
     .optional()
     .map_err(db_error)?

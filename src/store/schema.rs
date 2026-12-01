@@ -190,6 +190,55 @@ ALTER TABLE blob_history ADD COLUMN cpk_sha256 TEXT NOT NULL DEFAULT '';
 ALTER TABLE staged_blocks ADD COLUMN encryption_scope TEXT NOT NULL DEFAULT '';
 ALTER TABLE staged_blocks ADD COLUMN cpk_sha256 TEXT NOT NULL DEFAULT '';";
 
+/// Version 10 (ADR-0067): directory encryption scope / CPK digest columns and
+/// `dfs_deleted_paths` for HNS path soft delete, deleted-path listing, and `Undelete Path`.
+const V10: &str = "
+ALTER TABLE directories ADD COLUMN encryption_scope TEXT NOT NULL DEFAULT '';
+ALTER TABLE directories ADD COLUMN cpk_sha256 TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS dfs_deleted_paths (
+    account TEXT NOT NULL,
+    container TEXT NOT NULL,
+    name TEXT NOT NULL,
+    deletion_id TEXT NOT NULL,
+    is_directory INTEGER NOT NULL,
+    parent_deletion_id TEXT NOT NULL DEFAULT '',
+    content_id BLOB,
+    etag BLOB NOT NULL,
+    modified INTEGER NOT NULL,
+    created INTEGER NOT NULL,
+    length INTEGER NOT NULL,
+    content_type TEXT NOT NULL DEFAULT '',
+    content_encoding TEXT NOT NULL DEFAULT '',
+    content_language TEXT NOT NULL DEFAULT '',
+    content_disposition TEXT NOT NULL DEFAULT '',
+    cache_control TEXT NOT NULL DEFAULT '',
+    md5 TEXT NOT NULL DEFAULT '',
+    metadata TEXT NOT NULL DEFAULT '{}',
+    access_tier TEXT NOT NULL DEFAULT '',
+    access_tier_changed INTEGER NOT NULL DEFAULT 0,
+    blob_type INTEGER NOT NULL DEFAULT 0,
+    sequence_number INTEGER NOT NULL DEFAULT 0,
+    append_count INTEGER NOT NULL DEFAULT 0,
+    sealed INTEGER NOT NULL DEFAULT 0,
+    posix_owner TEXT NOT NULL DEFAULT '',
+    posix_group TEXT NOT NULL DEFAULT '',
+    posix_acl TEXT NOT NULL DEFAULT '',
+    posix_sticky INTEGER NOT NULL DEFAULT 0,
+    encryption_scope TEXT NOT NULL DEFAULT '',
+    cpk_sha256 TEXT NOT NULL DEFAULT '',
+    bytes BLOB,
+    deleted_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (account, container, name, deletion_id),
+    FOREIGN KEY (account, container) REFERENCES containers (account, name) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS dfs_deleted_paths_content
+    ON dfs_deleted_paths (content_id) WHERE content_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS dfs_deleted_paths_expiry
+    ON dfs_deleted_paths (expires_at);
+CREATE INDEX IF NOT EXISTS dfs_deleted_paths_parent
+    ON dfs_deleted_paths (account, container, parent_deletion_id) WHERE parent_deletion_id != '';";
+
 /// Each migration is keyed by the `PRAGMA user_version` it leaves behind. Numbers
 /// need not be consecutive: branches that add migrations in parallel reserve their
 /// own number, and a database applies every migration above its version.
@@ -203,6 +252,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (7, V7),
     (8, V8),
     (9, V9),
+    (10, V10),
 ];
 
 /// The newest schema this build writes.
@@ -258,7 +308,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let (days, locked, etag, scope, deny): (i64, i64, String, String, i64) = db
             .query_row(
                 "SELECT immutability_retention_days, immutability_locked, immutability_etag,
@@ -278,6 +328,23 @@ mod tests {
         assert_eq!(
             (days, locked, etag.as_str(), scope.as_str(), deny),
             (0, 0, "", "", 0)
+        );
+        db.execute_batch(
+            "INSERT INTO directories (account, container, name, id, modified, etag)
+             VALUES ('acct', 'box', 'd', x'03', 8, x'03');",
+        )
+        .unwrap();
+        let (dir_scope, dir_cpk, deleted_count): (String, String, i64) = db
+            .query_row(
+                "SELECT d.encryption_scope, d.cpk_sha256, (SELECT COUNT(*) FROM dfs_deleted_paths)
+                 FROM directories d WHERE d.name='d'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (dir_scope.as_str(), dir_cpk.as_str(), deleted_count),
+            ("", "", 0)
         );
     }
 
@@ -400,7 +467,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, 99, "the version is not lowered");
-        assert_eq!(supported(), 9);
+        assert_eq!(supported(), 10);
     }
 
     #[test]
@@ -414,7 +481,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
     }
 
     #[test]
@@ -444,7 +511,7 @@ mod tests {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         let lifecycle: (Option<i64>, String, i64) = db
             .query_row(
                 "SELECT immutable_until, immutability_mode, legal_hold FROM blob_lifecycle",

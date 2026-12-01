@@ -238,6 +238,7 @@ impl Run {
                 default_owner: None,
                 lease: None,
                 expiry: None,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -275,6 +276,7 @@ impl Run {
                 default_owner: None,
                 lease: None,
                 expiry: expiry_opt,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -308,6 +310,7 @@ impl Run {
                 lease: LeaseUse::Hold,
                 limit: 1024 * 1024,
                 flush,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -340,6 +343,7 @@ impl Run {
                 guard: Guard::default(),
                 lease: LeaseUse::Hold,
                 limit: 1024 * 1024,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -360,6 +364,7 @@ impl Run {
                 source_guard: Guard::default(),
                 destination_guard: Guard::default(),
                 properties: None,
+                encryption: Default::default(),
             })
             .await
             .map(drop);
@@ -392,14 +397,16 @@ impl Run {
     async fn do_delete_tree(&mut self, path: &str, at: &str) {
         let recursive = self.rng.below(2) == 0;
         let real: PathResult<()> = async {
+            let mut parent_id = None;
             loop {
-                let more = self
+                let outcome = self
                     .store
-                    .delete_tree(blob_key(path), Guard::default(), 2, recursive)
+                    .delete_tree(blob_key(path), Guard::default(), 2, recursive, parent_id)
                     .await?;
-                if more.is_none() {
+                if outcome.continuation.is_none() {
                     break;
                 }
+                parent_id = outcome.deletion_id;
             }
             Ok(())
         }

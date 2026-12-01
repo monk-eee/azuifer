@@ -8,26 +8,26 @@
 //! ETag, and the removal of the staged ranges. Staged rows carry the content id they
 //! were appended to, so a Blob write that replaces the file orphans them.
 
+mod assemble;
+
 use super::{
-    BlobRow, ContentSource, Mode, Store, Uploaded, UploadedData, blob_params,
+    BlobRow, Mode, Store, Uploaded, blob_params,
     blobs::touch,
-    check_memory_quota, container, db_error,
+    check_memory_quota, container, container_encryption, db_error,
     dfs_paths::{PathError, PathResult, PropertyUpdate},
-    expiry, extent, internal, io_error, namespace, open_extent, read_memory_slice, reclaim,
-    require_blob, row_uint, save_row, snapshots, sqlite_int, staging_file, write_lease,
+    expiry, internal, namespace, reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int,
+    write_lease,
 };
 use crate::{
+    blob_encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     conditions::Guard,
     domain::{BlobKey, BlobWrite, ContentLength, Entity, Error, Result},
     lease::{LeaseAction, LeaseDuration, LeaseId, LeaseNeed, LeaseOwner, StoredLease},
     ranges::{Mapping, RangeMap},
 };
+use assemble::{Assembled, assemble, link_extent};
 use rusqlite::{Connection, params};
-use std::{
-    collections::BTreeSet,
-    fs,
-    io::{Read as _, Seek as _, SeekFrom, Write},
-};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// What an Update Path data request does with the file's lease (`x-ms-lease-action`).
@@ -274,6 +274,8 @@ pub(crate) struct Append {
     pub(crate) limit: u64,
     /// Publish the staged data through the end of this append in the same transaction.
     pub(crate) flush: bool,
+    /// Requested encryption scope or customer-provided key (ADR-0067).
+    pub(crate) encryption: EncryptionRequest,
 }
 
 /// What an Append Data left behind.
@@ -282,6 +284,8 @@ pub(crate) struct AppendOutcome {
     pub(crate) lease: Option<LeaseId>,
     /// The file as published, when `flush` was set.
     pub(crate) flushed: Option<Entity>,
+    /// Effective encryption metadata of the file.
+    pub(crate) encryption: BlobEncryption,
 }
 
 pub(crate) struct Flush {
@@ -293,6 +297,8 @@ pub(crate) struct Flush {
     pub(crate) guard: Guard,
     pub(crate) lease: LeaseUse,
     pub(crate) limit: u64,
+    /// Requested encryption scope or customer-provided key (ADR-0067).
+    pub(crate) encryption: EncryptionRequest,
 }
 
 impl Store {
@@ -318,7 +324,10 @@ impl Store {
 
     /// Flush Data: publishes the staged data contiguous with the committed bytes up to
     /// `position`, or only the properties when `position` is the committed length.
-    pub(crate) async fn flush_path(&self, request: Flush) -> PathResult<(Entity, u64)> {
+    pub(crate) async fn flush_path(
+        &self,
+        request: Flush,
+    ) -> PathResult<(Entity, u64, BlobEncryption)> {
         self.run_path(move |db, mode, now| flush(db, mode, now, request))
             .await
     }
@@ -339,10 +348,13 @@ fn append(
         lease,
         limit,
         flush,
+        encryption,
     } = request;
     let length = upload.length.0;
     let tx = db.transaction().map_err(db_error)?;
     let row = data_target(&tx, &key, now)?;
+    let container_enc = container_encryption(&tx, &key.container)?;
+    let effective = check_existing_write(&container_enc, &row.info.encryption, &encryption)?;
     let plan = LeasePlan::begin(&row, &guard, lease, now)?;
     row.info.lifecycle.check_write(now)?;
     super::immutability::check_file_container_policy(&tx, &key.container, row.info.created, now)?;
@@ -407,6 +419,7 @@ fn append(
         return Ok(AppendOutcome {
             lease: published.lease,
             flushed: Some(published.entity),
+            encryption: effective,
         });
     }
     let reported = plan.finish(&tx, &key, &row.lease, now)?;
@@ -418,10 +431,16 @@ fn append(
     Ok(AppendOutcome {
         lease: reported,
         flushed: None,
+        encryption: effective,
     })
 }
 
-fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResult<(Entity, u64)> {
+fn flush(
+    db: &mut Connection,
+    mode: &Mode,
+    now: i64,
+    request: Flush,
+) -> PathResult<(Entity, u64, BlobEncryption)> {
     let Flush {
         key,
         position,
@@ -431,9 +450,12 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
         guard,
         lease,
         limit,
+        encryption,
     } = request;
     let tx = db.transaction().map_err(db_error)?;
     let old = data_target(&tx, &key, now)?;
+    let container_enc = container_encryption(&tx, &key.container)?;
+    let effective = check_existing_write(&container_enc, &old.info.encryption, &encryption)?;
     let plan = LeasePlan::begin(&old, &guard, lease, now)?;
     old.info.lifecycle.check_write(now)?;
     super::immutability::check_file_container_policy(&tx, &key.container, old.info.created, now)?;
@@ -473,7 +495,7 @@ fn flush(db: &mut Connection, mode: &Mode, now: i64, request: Flush) -> PathResu
     for id in published.released {
         reclaim(mode, id);
     }
-    Ok((published.entity, position))
+    Ok((published.entity, position, effective))
 }
 
 struct Publish<'a> {
@@ -664,114 +686,4 @@ fn publish(
         released,
         lease,
     })
-}
-
-enum Assembled {
-    /// The staged extent already holds exactly the new content.
-    Adopt(Uuid),
-    Built(UploadedData),
-}
-
-impl Assembled {
-    fn bytes(&mut self) -> Option<&[u8]> {
-        match self {
-            Self::Built(data) => data.bytes(),
-            Self::Adopt(_) => None,
-        }
-    }
-}
-
-/// Builds the new content: the committed bytes followed by the chain of staged ranges.
-fn assemble(
-    db: &Connection,
-    mode: &Mode,
-    old: &BlobRow,
-    committed: u64,
-    chain: &Rows,
-) -> Result<Assembled> {
-    if let Mode::Disk { extents, .. } = mode
-        && committed == 0
-        && let [(_, only)] = chain.as_slice()
-        && only.extent_offset == 0
-        && fs::metadata(extent(extents, only.extent)).is_ok_and(|meta| meta.len() == only.length)
-    {
-        return Ok(Assembled::Adopt(only.extent));
-    }
-    let mut data = match mode {
-        Mode::Disk { extents, .. } => UploadedData::Disk(staging_file(extents).map_err(io_error)?),
-        Mode::Memory { .. } => UploadedData::Memory(Vec::new()),
-    };
-    let sink = data.writer();
-    if committed > 0 {
-        match mode {
-            Mode::Disk { extents, .. } => {
-                let file = open_extent(extents, old.info.entity.id, committed, 0)?;
-                copy_exact(file, committed, sink)?;
-            }
-            Mode::Memory { .. } => {
-                let bytes =
-                    read_memory_slice(db, ContentSource::Blob, old.info.entity.id, 0, committed)?;
-                sink.write_all(&bytes).map_err(io_error)?;
-            }
-        }
-    }
-    for (_, mapping) in chain {
-        match mode {
-            Mode::Disk { extents, .. } => {
-                let mut file = fs::File::open(extent(extents, mapping.extent)).map_err(io_error)?;
-                file.seek(SeekFrom::Start(mapping.extent_offset))
-                    .map_err(io_error)?;
-                copy_exact(file, mapping.length, sink)?;
-            }
-            Mode::Memory { .. } => {
-                let bytes: Vec<u8> = db
-                    .query_row(
-                        "SELECT substr(bytes, ?2, ?3) FROM dfs_staged_bytes WHERE extent=?1",
-                        params![
-                            mapping.extent,
-                            sqlite_int(mapping.extent_offset + 1)?,
-                            sqlite_int(mapping.length)?
-                        ],
-                        |row| row.get(0),
-                    )
-                    .map_err(db_error)?;
-                if bytes.len() as u64 != mapping.length {
-                    return Err(internal("staged bytes are shorter than their range"));
-                }
-                sink.write_all(&bytes).map_err(io_error)?;
-            }
-        }
-    }
-    Ok(Assembled::Built(data))
-}
-
-fn copy_exact(file: fs::File, length: u64, sink: &mut dyn Write) -> Result<()> {
-    let copied = std::io::copy(&mut file.take(length), sink).map_err(io_error)?;
-    if copied != length {
-        return Err(internal("extent ended early"));
-    }
-    Ok(())
-}
-
-/// Publishes the staged extent under the file's new content id without copying it.
-/// The staged name is removed after the metadata commit, and a crash before it leaves
-/// an unreferenced extent that recovery collects.
-fn link_extent(mode: &Mode, staged: Uuid, content: Uuid) -> Result<()> {
-    let Mode::Disk { extents, .. } = mode else {
-        return Err(internal("extent adoption needs the disk backend"));
-    };
-    let target = extent(extents, content);
-    if fs::hard_link(extent(extents, staged), &target).is_err() {
-        fs::copy(extent(extents, staged), &target).map_err(io_error)?;
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&target)
-        .and_then(|file| file.sync_all())
-        .map_err(io_error)?;
-    #[cfg(unix)]
-    fs::File::open(extents)
-        .and_then(|directory| directory.sync_all())
-        .map_err(io_error)?;
-    Ok(())
 }

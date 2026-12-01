@@ -271,8 +271,8 @@ pub(crate) async fn execute(
                 PathRead::File(download) => {
                     respond::download_response(*download, ctx.credentials.overrides())
                 }
-                PathRead::Directory(entity, metadata) => {
-                    wire::blob_directory_response(StatusCode::OK, entity, metadata)
+                PathRead::Directory(entity, metadata, encryption) => {
+                    wire::blob_directory_response(StatusCode::OK, entity, metadata, &encryption)
                 }
             }
         }
@@ -291,8 +291,8 @@ pub(crate) async fn execute(
                 .await?;
             match download {
                 PathRead::File(download) => respond::blob_metadata_response(*download),
-                PathRead::Directory(entity, metadata) => {
-                    wire::blob_directory_response(StatusCode::OK, entity, metadata)
+                PathRead::Directory(entity, metadata, encryption) => {
+                    wire::blob_directory_response(StatusCode::OK, entity, metadata, &encryption)
                 }
             }
         }

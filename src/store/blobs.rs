@@ -265,9 +265,9 @@ impl Store {
             if hierarchical
                 && let Some(entity) = namespace::directory(db, &key.container, key.path.as_str())?
             {
-                if options.customer_key.is_some() {
-                    return Err(Error::BlobDoesNotUseCustomerSpecifiedEncryption);
-                }
+                let encryption =
+                    namespace::directory_encryption(db, &key.container, key.path.as_str())?;
+                check_read(&encryption, options.customer_key.as_ref())?;
                 if options.guard.lease.is_some() {
                     return Err(Error::LeaseNotPresentBlob);
                 }
@@ -277,7 +277,7 @@ impl Store {
                 }
                 let metadata =
                     namespace::directory_metadata(db, &key.container, key.path.as_str())?;
-                return Ok(PathRead::Directory(entity, metadata));
+                return Ok(PathRead::Directory(entity, metadata, encryption));
             }
             let row = require_blob(db, &key, now)?;
             read_row(db, mode, now, row, &key, &options, ContentSource::Blob)

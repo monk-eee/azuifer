@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use uuid::Uuid;
 
 /// Deletes expired soft-deleted rows, returning the extents they referenced.
-pub(super) fn purge_expired(db: &Connection, mode: &Mode, now: i64) -> Result<Vec<Uuid>> {
+pub(in crate::store) fn purge_expired(db: &Connection, mode: &Mode, now: i64) -> Result<Vec<Uuid>> {
     type Purged = (String, String, String, i64, i64, Uuid);
     let ranges = page_history::extents_where(
         db,
@@ -63,6 +63,15 @@ pub(super) fn purge_expired(db: &Connection, mode: &Mode, now: i64) -> Result<Ve
         ids.push(id);
     }
     ids.extend(page_history::free(db, mode, ranges)?);
+    let mut dfs_stmt = db
+        .prepare("DELETE FROM dfs_deleted_paths WHERE expires_at <= ?1 RETURNING content_id")
+        .map_err(db_error)?;
+    let dfs_purged: Vec<Option<Uuid>> = dfs_stmt
+        .query_map([now], |row| row.get(0))
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(db_error)?;
+    ids.extend(dfs_purged.into_iter().flatten());
     Ok(ids)
 }
 

@@ -1,8 +1,9 @@
 use super::{
-    Store, blob_params, container, db_error, dfs_paths::attributes_row, entity_row, new_entity,
-    row_uint, sqlite_int,
+    Store, blob_params, container, container_encryption, db_error, dfs_paths::attributes_row,
+    entity_row, new_entity, row_uint, sqlite_int,
 };
 use crate::{
+    blob_encryption::BlobEncryption,
     domain::{
         AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength, Entity, Error,
         Page, PageRequest, PathEntry, Result,
@@ -104,10 +105,14 @@ fn list(
             "SELECT e.id, e.modified, e.etag, e.length, e.name, e.directory,
                     e.posix_owner, e.posix_group, e.posix_acl, e.posix_sticky,
                     COALESCE(NULLIF(b.created, 0), e.modified),
-                    l.expires_at
+                    l.expires_at,
+                    CASE WHEN e.directory = 0 THEN COALESCE(b.encryption_scope, '')
+                         ELSE COALESCE(d.encryption_scope, '') END
          FROM namespace_entries e
          LEFT JOIN blobs b
            ON e.directory = 0 AND b.account = e.account AND b.container = e.container AND b.name = e.name
+         LEFT JOIN directories d
+           ON e.directory = 1 AND d.account = e.account AND d.container = e.container AND d.name = e.name
          LEFT JOIN blob_lifecycle l
            ON e.directory = 0 AND l.account = e.account AND l.container = e.container AND l.name = e.name
          WHERE e.account=?1 AND e.container=?2 AND e.name>?3 AND e.name>=?4 AND instr(e.name, ?4)=1
@@ -129,9 +134,15 @@ fn list(
                 let entity = entity_row(row)?;
                 let directory: bool = row.get(5)?;
                 let created = row_uint(row, 10)?;
+                let raw_scope: String = row.get(12)?;
+                let encryption_scope = BlobEncryption::from_stored(raw_scope, String::new()).scope;
                 let (entry, kind) = if directory {
                     (
-                        PathEntry::Directory { entity, created },
+                        PathEntry::Directory {
+                            entity,
+                            created,
+                            encryption_scope,
+                        },
                         PathKind::Directory,
                     )
                 } else {
@@ -141,6 +152,7 @@ fn list(
                             length: ContentLength(row_uint(row, 3)?),
                             created,
                             expires: row.get(11)?,
+                            encryption_scope,
                         },
                         PathKind::File,
                     )
@@ -165,6 +177,41 @@ pub(super) fn directory_metadata(
         |row| super::metadata_column(row, 0),
     )
     .map_err(db_error)
+}
+
+pub(super) fn directory_encryption(
+    db: &Connection,
+    key: &ContainerKey,
+    name: &str,
+) -> Result<BlobEncryption> {
+    db.query_row(
+        "SELECT encryption_scope, cpk_sha256 FROM directories
+         WHERE account=?1 AND container=?2 AND name=?3",
+        [key.account.as_str(), key.name.as_str(), name],
+        |row| Ok(BlobEncryption::from_stored(row.get(0)?, row.get(1)?)),
+    )
+    .map_err(db_error)
+}
+
+pub(super) fn save_directory_encryption(
+    db: &Connection,
+    key: &ContainerKey,
+    name: &str,
+    encryption: &BlobEncryption,
+) -> Result<()> {
+    db.execute(
+        "UPDATE directories SET encryption_scope=?1, cpk_sha256=?2
+         WHERE account=?3 AND container=?4 AND name=?5",
+        params![
+            encryption.stored_scope(),
+            encryption.stored_cpk(),
+            key.account.as_str(),
+            key.name.as_str(),
+            name
+        ],
+    )
+    .map_err(db_error)?;
+    Ok(())
 }
 
 pub(super) fn directory(db: &Connection, key: &ContainerKey, name: &str) -> Result<Option<Entity>> {
@@ -216,9 +263,12 @@ pub(super) fn write_directory(
     now: i64,
 ) -> Result<Entity> {
     let entity = new_entity(now)?;
+    let default_scope = container_encryption(db, key)?
+        .default_scope
+        .unwrap_or_default();
     db.prepare_cached(
-        "INSERT INTO directories (account, container, name, id, modified, etag)
-         VALUES (?1,?2,?3,?4,?5,?4)
+        "INSERT INTO directories (account, container, name, id, modified, etag, encryption_scope)
+         VALUES (?1,?2,?3,?4,?5,?4,?6)
          ON CONFLICT(account,container,name) DO UPDATE SET
            modified=excluded.modified, etag=excluded.etag
          RETURNING id, modified, etag",
@@ -231,6 +281,7 @@ pub(super) fn write_directory(
             name,
             entity.id,
             sqlite_int(entity.modified)?,
+            default_scope,
         ],
         entity_row,
     )

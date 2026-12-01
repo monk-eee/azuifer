@@ -70,9 +70,12 @@ pub(super) fn create_directory(
         creation,
         lease,
         default_owner,
+        encryption: requested_encryption,
         ..
     } = request;
     container(tx, &key.container)?;
+    let container_enc = crate::store::container_encryption(tx, &key.container)?;
+    let encryption = crate::blob_encryption::resolve_create(&container_enc, &requested_encryption)?;
     let name = key.path.as_str();
     if blob(tx, &key, now)?.is_some() {
         return Err(Error::PathConflict.into());
@@ -100,6 +103,7 @@ pub(super) fn create_directory(
         )?,
     };
     let entity = namespace::write_directory(tx, &key.container, name, now)?;
+    namespace::save_directory_encryption(tx, &key.container, name, &encryption)?;
     save_attributes(tx, &key.container, name, PathKind::Directory, &attributes)?;
     let metadata = serde_json::to_string(&properties)
         .map_err(|_| crate::store::internal("could not encode metadata"))?;
@@ -116,6 +120,7 @@ pub(super) fn create_directory(
     Ok(Created {
         entity,
         lease: None,
+        encryption,
     })
 }
 
@@ -159,6 +164,7 @@ pub(in crate::store) fn create_file(
         lease,
         default_owner,
         expiry,
+        encryption: requested_encryption,
         ..
     } = request;
     // A new file has no creation time to measure from, so only `now` matters here.
@@ -167,6 +173,8 @@ pub(in crate::store) fn create_file(
         .transpose()?
         .flatten();
     container(tx, &key.container)?;
+    let container_enc = crate::store::container_encryption(tx, &key.container)?;
+    let encryption = crate::blob_encryption::resolve_create(&container_enc, &requested_encryption)?;
     let name = key.path.as_str();
     if namespace::directory(tx, &key.container, name)?.is_some() {
         return Err(Error::PathConflict.into());
@@ -205,7 +213,7 @@ pub(in crate::store) fn create_file(
         tags: Tags::new(),
         protection: Default::default(),
         create_only: false,
-        encryption: Default::default(),
+        encryption: requested_encryption,
     };
     let content = Content {
         length: ContentLength(0),
@@ -225,11 +233,6 @@ pub(in crate::store) fn create_file(
         mode,
         old.as_ref().map_or(0, |row| pages::block_length(&row.info)),
         0,
-    )?;
-    let container_enc = crate::store::container_encryption(tx, &key.container)?;
-    let encryption = crate::blob_encryption::resolve_create(
-        &container_enc,
-        &crate::blob_encryption::EncryptionRequest::None,
     )?;
     let entity = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
     let entity = snapshots::finish_write(
@@ -258,6 +261,7 @@ pub(in crate::store) fn create_file(
         Created {
             entity,
             lease: lease_id,
+            encryption,
         },
         discard,
     ))

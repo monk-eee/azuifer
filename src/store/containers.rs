@@ -63,6 +63,26 @@ pub(super) fn require_container(
     .ok_or(Error::ContainerMissing)
 }
 
+pub(super) fn container_encryption(
+    db: &Connection,
+    key: &ContainerKey,
+) -> Result<crate::blob_encryption::ContainerEncryption> {
+    db.query_row(
+        "SELECT default_encryption_scope, deny_encryption_scope_override
+         FROM containers WHERE account=?1 AND name=?2",
+        params![key.account.as_str(), key.name.as_str()],
+        |row| {
+            Ok(crate::blob_encryption::ContainerEncryption::from_stored(
+                row.get(0)?,
+                row.get(1)?,
+            ))
+        },
+    )
+    .optional()
+    .map_err(db_error)?
+    .ok_or(Error::ContainerMissing)
+}
+
 fn touch(db: &Connection, key: &ContainerKey, now: i64) -> Result<Entity> {
     let entity = new_entity(now)?;
     db.execute(
