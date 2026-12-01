@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The request inspector and request telemetry now mask Queue `popreceipt` query values on message updates and deletes; other query fields remain visible.
 - Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.### Changed
 
 ### Changed
