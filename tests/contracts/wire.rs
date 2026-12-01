@@ -189,16 +189,6 @@ impl Case {
                     "Azure has no action=undelete; Azuifer restores the path (ADR-0067)",
                 ),
             ],
-            Self::FilesNfsShareProperties => &[
-                (
-                    "Get Share Properties of an NFS share",
-                    "Azure reports the Premium tier of a premium FileStorage account; Azuifer has no account SKU and reports TransactionOptimized",
-                ),
-                (
-                    "List Shares reports the NFS share",
-                    "Azure adds the premium provisioning properties and orders Quota after the lease fields; Azuifer has no account SKU",
-                ),
-            ],
             _ => &[],
         }
     }
@@ -440,6 +430,7 @@ pub(super) enum Expect<'a> {
     Empty,
     Bytes(&'a [u8]),
     Leaves,
+    LeavesWith(&'a [&'a str]),
     /// An Avro-framed Query Blob Contents result.
     Query,
     /// A body that names resources outside the test: only its status matters.
@@ -460,7 +451,10 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
             matches: reply.bytes == expected,
         },
         Expect::Leaves => Body::Leaves {
-            leaves: leaves(&reply.bytes).context("unreadable XML listing")?,
+            leaves: leaves(&reply.bytes, &[]).context("unreadable XML listing")?,
+        },
+        Expect::LeavesWith(exact) => Body::Leaves {
+            leaves: leaves(&reply.bytes, exact).context("unreadable XML listing")?,
         },
         Expect::Query => blob::query_body(&reply.bytes)?,
         Expect::Opaque => Body::Other,
@@ -553,7 +547,7 @@ fn anonymize(text: &str) -> String {
 }
 
 /// The text leaves of an XML listing as `path -> text`, keeping only allow-listed values.
-fn leaves(bytes: &[u8]) -> Result<Vec<(String, String)>> {
+fn leaves(bytes: &[u8], exact: &[&str]) -> Result<Vec<(String, String)>> {
     let text = std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}');
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -576,7 +570,7 @@ fn leaves(bytes: &[u8]) -> Result<Vec<(String, String)>> {
                 childless = false;
                 let value = value.into_inner().into_owned();
                 let name = path.last().cloned().unwrap_or_default();
-                let kept = LEAVES.contains(&name.as_str());
+                let kept = LEAVES.contains(&name.as_str()) || exact.contains(&name.as_str());
                 out.push((
                     path.join("/"),
                     if kept {

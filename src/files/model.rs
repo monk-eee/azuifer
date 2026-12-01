@@ -427,6 +427,29 @@ pub(crate) struct ShareInfo {
     pub(crate) snapshot_virtual_directory_access: bool,
 }
 
+pub(super) struct PremiumProvisioning {
+    pub(super) iops: u64,
+    pub(super) bandwidth: u64,
+    pub(super) ingress: u64,
+    pub(super) egress: u64,
+}
+
+impl ShareInfo {
+    /// NFS uses the bounded provisioned-v1 metadata projection from ADR-0074.
+    pub(super) fn premium_provisioning(&self) -> Option<PremiumProvisioning> {
+        (self.protocol == Protocol::Nfs).then(|| {
+            let ingress = 40 + self.quota.div_ceil(25);
+            let egress = 60 + self.quota.saturating_mul(3).div_ceil(50);
+            PremiumProvisioning {
+                iops: self.quota.saturating_add(3000).min(102_400),
+                bandwidth: ingress + egress,
+                ingress,
+                egress,
+            }
+        })
+    }
+}
+
 /// A soft-deleted share as listed: its restore version and how long it stays restorable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DeletedShare {

@@ -334,7 +334,7 @@ fn list_blobs_include_deletedwithversions_surfaces_has_versions_only_with_delimi
     }
     assert_eq!(names, ["dir/nested.txt", "gone.txt", "live.txt"]);
 
-    // 6. Recreating gone.txt clears HasVersionsOnly; deleting the last version of dir/nested.txt hides it.
+    // 6. Recreation clears HasVersionsOnly; a final version purge leaves a listing-only root.
     assert_eq!(restarted.put("gone.txt", &[], b"reborn").status(), 201);
     assert_eq!(
         restarted
@@ -359,11 +359,17 @@ fn list_blobs_include_deletedwithversions_surfaces_has_versions_only_with_delimi
     assert_eq!(
         blobs_of(&after),
         [
+            ("dir/nested.txt".into(), None, None),
             ("gone.txt".into(), None, None),
             ("live.txt".into(), None, None)
         ]
     );
-    assert!(!after.contains("<HasVersionsOnly>"), "{after}");
+    assert_eq!(
+        after
+            .matches("<HasVersionsOnly>true</HasVersionsOnly>")
+            .count(),
+        1
+    );
 
     // 7. Soft-deleting all active versions on a versioned+soft-delete account hides HasVersionsOnly.
     let vsoft = Emulator::start(None, &["--versioning-accounts", ACCOUNT]);
@@ -490,4 +496,92 @@ fn list_blobs_include_deletedwithversions_surfaces_has_versions_only_with_delimi
         with_del.contains("<Name>soft.txt</Name>") && with_del.contains("<Deleted>true</Deleted>")
     );
     assert!(!with_del.contains("<HasVersionsOnly>"));
+}
+
+#[test]
+fn purged_version_roots_survive_restart_without_restoring_data_and_expire_on_the_shared_clock() {
+    let disk = tempfile::tempdir().unwrap();
+    let flags = ["--versioning-accounts", ACCOUNT, "--test-clock"];
+    for location in [None, Some(disk.path())] {
+        let mut server = Emulator::start(location, &flags);
+        server.create_container();
+        let purge = |server: &Emulator, bytes: &[u8]| {
+            let version = header(&server.put("purged", &[], bytes), "x-ms-version-id");
+            for path in [
+                blob("purged"),
+                format!("{}?versionid={}", blob("purged"), encode(&version)),
+            ] {
+                assert_eq!(server.send(Method::DELETE, &path, &[], b"").status(), 202);
+            }
+            version
+        };
+        let listing = |server: &Emulator| {
+            let reply = server.send(
+                Method::GET,
+                &format!("{CONTAINER}?restype=container&comp=list&include=deletedwithversions,versions,deleted,snapshots"),
+                &[],
+                b"",
+            );
+            assert_eq!(reply.status(), 200);
+            reply.text().unwrap()
+        };
+        let version = purge(&server, b"permanently removed");
+        if location.is_some() {
+            drop(server);
+            server = Emulator::start(location, &flags);
+        }
+        let root = listing(&server);
+        assert_eq!(blobs_of(&root), [("purged".into(), None, None)]);
+        assert!(
+            root.contains("<HasVersionsOnly>true</HasVersionsOnly>"),
+            "{root}"
+        );
+        assert!(
+            !root.contains("<Deleted>") && !root.contains("<VersionId>"),
+            "{root}"
+        );
+        for path in [
+            blob("purged"),
+            format!("{}?versionid={}", blob("purged"), encode(&version)),
+        ] {
+            assert_eq!(server.send(Method::GET, &path, &[], b"").status(), 404);
+        }
+        assert_eq!(
+            server
+                .send(
+                    Method::PUT,
+                    &format!("{}?comp=undelete", blob("purged")),
+                    &[],
+                    b""
+                )
+                .status(),
+            404
+        );
+        server.advance(59);
+        assert!(listing(&server).contains("<HasVersionsOnly>true</HasVersionsOnly>"));
+        server.advance(1);
+        assert!(blobs_of(&listing(&server)).is_empty());
+
+        purge(&server, b"old root");
+        server.advance(30);
+        let reborn = header(&server.put("purged", &[], b"reborn"), "x-ms-version-id");
+        assert_eq!(
+            server
+                .send(Method::GET, &blob("purged"), &[], b"")
+                .bytes()
+                .unwrap(),
+            b"reborn".as_slice()
+        );
+        assert!(!listing(&server).contains("<HasVersionsOnly>"));
+        for path in [
+            blob("purged"),
+            format!("{}?versionid={}", blob("purged"), encode(&reborn)),
+        ] {
+            assert_eq!(server.send(Method::DELETE, &path, &[], b"").status(), 202);
+        }
+        server.advance(30);
+        assert!(listing(&server).contains("<HasVersionsOnly>true</HasVersionsOnly>"));
+        server.advance(30);
+        assert!(blobs_of(&listing(&server)).is_empty());
+    }
 }

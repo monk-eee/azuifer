@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "files_nfs_http/premium.rs"]
+mod premium;
 #[path = "files_nfs_http/trailing_dots.rs"]
 mod trailing_dots;
 

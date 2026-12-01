@@ -207,6 +207,7 @@ fn blob_key(account: &str, container: &str, name: &str) -> Option<BlobKey> {
 /// Removes expired blobs and soft-deleted containers whose retention ended. Runs
 /// before each metadata action, so the action never sees them.
 pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
+    snapshots::roots::purge_expired(db, now)?;
     super::deleted_containers::purge(db, mode, now)?;
     let due: Vec<(String, String, String)> = {
         let mut query = db

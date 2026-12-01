@@ -149,11 +149,30 @@ pub(super) fn share_headers(headers: &mut HeaderMap, share: &ShareInfo, now: i64
     metadata_headers(headers, &share.metadata)?;
     set(headers, "x-ms-share-quota", &share.quota.to_string())?;
     set(headers, "x-ms-access-tier", &share.access_tier)?;
-    set(
-        headers,
-        "x-ms-access-tier-change-time",
-        &time::http_date(share.access_tier_changed),
-    )?;
+    if let Some(premium) = share.premium_provisioning() {
+        for (name, value) in [
+            ("x-ms-share-provisioned-iops", premium.iops),
+            ("x-ms-share-provisioned-bandwidth-mibps", premium.bandwidth),
+            ("x-ms-share-provisioned-ingress-mbps", premium.ingress),
+            ("x-ms-share-provisioned-egress-mbps", premium.egress),
+        ] {
+            set(headers, name, &value.to_string())?;
+        }
+        set(
+            headers,
+            "x-ms-share-next-allowed-quota-downgrade-time",
+            &time::http_date(share.modified),
+        )?;
+        if share.snapshot.is_none() {
+            set(headers, "x-ms-share-paid-bursting-enabled", "false")?;
+        }
+    } else {
+        set(
+            headers,
+            "x-ms-access-tier-change-time",
+            &time::http_date(share.access_tier_changed),
+        )?;
+    }
     set(headers, "x-ms-enabled-protocols", share.protocol.as_str())?;
     if share.protocol == Protocol::Nfs && share.snapshot.is_none() {
         if let Some(squash) = share.root_squash {
@@ -304,17 +323,23 @@ pub(super) fn list_shares(
         xml.open("Properties");
         xml.element("Last-Modified", &time::http_date(share.modified));
         xml.element("Etag", &share.etag);
-        xml.element("Quota", &share.quota.to_string());
-        xml.element("AccessTier", &share.access_tier);
-        xml.element(
-            "AccessTierChangeTime",
-            &time::http_date(share.access_tier_changed),
-        );
+        let premium = share.premium_provisioning();
+        if premium.is_none() {
+            xml.element("Quota", &share.quota.to_string());
+            xml.element("AccessTier", &share.access_tier);
+            xml.element(
+                "AccessTierChangeTime",
+                &time::http_date(share.access_tier_changed),
+            );
+        }
         let summary = lease::summary(share.lease.as_ref(), now);
         xml.element("LeaseStatus", summary.state.status());
         xml.element("LeaseState", summary.state.name());
         if let Some(duration) = summary.duration {
             xml.element("LeaseDuration", duration);
+        }
+        if premium.is_some() {
+            xml.element("Quota", &share.quota.to_string());
         }
         xml.element("EnabledProtocols", share.protocol.as_str());
         if share.protocol == Protocol::Nfs {
@@ -325,6 +350,26 @@ pub(super) fn list_shares(
                 "EnableSnapshotVirtualDirectoryAccess",
                 &share.snapshot_virtual_directory_access.to_string(),
             );
+        }
+        if let Some(premium) = premium {
+            xml.element("AccessTier", &share.access_tier);
+            for (name, value) in [
+                ("ProvisionedIops", premium.iops),
+                ("ProvisionedBandwidthMiBps", premium.bandwidth),
+                ("ProvisionedIngressMBps", premium.ingress),
+                ("ProvisionedEgressMBps", premium.egress),
+            ] {
+                xml.element(name, &value.to_string());
+            }
+            xml.element(
+                "NextAllowedQuotaDowngradeTime",
+                &time::http_date(share.modified),
+            );
+            if share.snapshot.is_none() {
+                xml.element("PaidBurstingEnabled", "false");
+            }
+            xml.element("DefaultEncryptionScope", "$account-encryption-key");
+            xml.element("DenyEncryptionScopeOverride", "false");
         }
         if let Some(deleted) = &share.deleted {
             xml.element("DeletedTime", &time::http_date(deleted.deleted_at));

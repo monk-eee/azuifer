@@ -451,7 +451,11 @@ pub(super) fn share_row(row: &Row<'_>) -> rusqlite::Result<ShareRow> {
             modified: row.get(4)?,
             quota: u64::try_from(quota)
                 .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(5, quota))?,
-            access_tier: row.get(6)?,
+            access_tier: if protocol == Protocol::Nfs {
+                "Premium".to_owned()
+            } else {
+                row.get(6)?
+            },
             access_tier_changed: row.get(7)?,
             metadata: from_json(&row.get::<_, String>(8)?)?,
             lease: optional_json::<Lease>(row, 10)?,

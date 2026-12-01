@@ -196,7 +196,10 @@ impl Probe<'_> {
         self.step(
             "List Shares reports the NFS share",
             call(GET, &format!("?comp=list&prefix={prefix}")).account(),
-            LISTING,
+            Show {
+                body: Expect::LeavesWith(&["AccessTier"]),
+                ..LISTING
+            },
         )?;
         Ok(())
     }

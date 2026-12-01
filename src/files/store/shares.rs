@@ -271,7 +271,11 @@ impl Store {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
             let tx = db.transaction().map_err(db_error)?;
-            let tier = tier.unwrap_or_else(|| DEFAULT_TIER.to_owned());
+            let tier = match (options.protocol, tier) {
+                (Protocol::Nfs, Some(_)) => return Err(Error::InvalidHeaderValue),
+                (Protocol::Nfs, None) => "Premium".to_owned(),
+                (_, tier) => tier.unwrap_or_else(|| DEFAULT_TIER.to_owned()),
+            };
             let changed = tx
                 .execute(
                     "INSERT INTO shares (account, name, snapshot, etag, modified, quota,
@@ -404,6 +408,9 @@ impl Store {
                 Use::Write,
             )?;
             if row.info.protocol != Protocol::Nfs && nfs != NfsShareSettings::default() {
+                return Err(Error::InvalidHeaderValue);
+            }
+            if row.info.protocol == Protocol::Nfs && tier.is_some() {
                 return Err(Error::InvalidHeaderValue);
             }
             if let Some(quota) = quota {
