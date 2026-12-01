@@ -29,6 +29,16 @@ pub(super) fn lease_row(row: &Row<'_>, first: usize) -> rusqlite::Result<StoredL
     })
 }
 
+pub(super) fn content_headers(row: &Row<'_>, first: usize) -> rusqlite::Result<ContentHeaders> {
+    Ok(ContentHeaders {
+        content_type: row.get(first)?,
+        encoding: row.get(first + 1)?,
+        language: row.get(first + 2)?,
+        disposition: row.get(first + 3)?,
+        cache_control: row.get(first + 4)?,
+    })
+}
+
 pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
     let md5: String = row.get(10)?;
     let entity = entity_row(row)?;
@@ -45,13 +55,7 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
                 created
             },
             length: ContentLength(row_uint(row, 4)?),
-            headers: ContentHeaders {
-                content_type: row.get(5)?,
-                encoding: row.get(6)?,
-                language: row.get(7)?,
-                disposition: row.get(8)?,
-                cache_control: row.get(9)?,
-            },
+            headers: content_headers(row, 5)?,
             md5: (!md5.is_empty()).then_some(md5),
             metadata: metadata_column(row, 11)?,
             tier: crate::domain::AccessTier::parse(&tier)

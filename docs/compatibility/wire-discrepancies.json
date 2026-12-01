@@ -2176,9 +2176,9 @@
       "service": "dfs",
       "operation": "Path - List (showDeleted)",
       "category": "undocumented_live",
-      "summary": "Azure ignores showDeleted on Path - List; Azuifer lists soft-deleted paths for GET ?resource=filesystem&showDeleted=true.",
-      "expected_by_docs_or_sdk": "ADR-0067 specifies showDeleted=true listing soft-deleted paths in DFS JSON.",
-      "observed_behavior": "After a file and its directory were soft-deleted, GET ?resource=filesystem&showDeleted=true&recursive=true returned 200 with no paths on an HNS account with delete retention; Azuifer returns the deleted entries. Open: removing the form changes ADR-0067 and its tests, so the cassette records the step as a documented gap.",
+      "summary": "Path - List ignores showDeleted and lists the live namespace; soft-deleted paths are listed through Blob.",
+      "expected_by_docs_or_sdk": "The original ADR-0067 interpretation treated showDeleted=true as a DFS JSON deleted-path listing.",
+      "observed_behavior": "After a file and its directory were soft-deleted, GET ?resource=filesystem&showDeleted=true&recursive=true returned 200 with no paths. Azuifer now runs normal live-path listing and matches D-21.",
       "evidence": [
         {
           "kind": "docs",
@@ -2194,16 +2194,16 @@
           "detail": "status=200; no paths listed."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-080",
       "service": "dfs",
       "operation": "Undelete Path (Data Lake host)",
       "category": "undocumented_live",
-      "summary": "Azure refuses ?comp=undelete and ?action=undelete on the Data Lake host with 400 MissingRequiredHeader; Azuifer restores the path.",
-      "expected_by_docs_or_sdk": "ADR-0067 serves PUT ?action=undelete and PUT ?comp=undelete with x-ms-undelete-source on the Data Lake listener.",
-      "observed_behavior": "Both forms, sent to the dfs host with a valid x-ms-undelete-source, returned 400 MissingRequiredHeader; the same request on the blob host restored the path. Azuifer restores on its Data Lake listener, a stand-in for the Blob host. Open: needs an ADR-0067 amendment; recorded as documented gaps.",
+      "summary": "Both undelete selectors on the Data Lake host return 400 MissingRequiredHeader. The SDK restores an HNS path on the Blob host with comp=undelete.",
+      "expected_by_docs_or_sdk": "The original ADR-0067 implementation accepted both forms on the Data Lake listener.",
+      "observed_behavior": "Both forms, sent to the DFS host with a valid x-ms-undelete-source, returned 400 MissingRequiredHeader. PUT ?comp=undelete restored the paths on the Blob host. Azuifer replays both distinct hosts without redirecting the recorded requests.",
       "evidence": [
         {
           "kind": "docs",
@@ -2227,16 +2227,16 @@
           "detail": "status=400; MissingRequiredHeader."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-081",
       "service": "dfs",
       "operation": "List Blobs (showonly=deleted on an HNS account)",
       "category": "undocumented_live",
-      "summary": "Azure lists every soft-deleted entry, children included, with the full Blob property set and DeletionId before Deleted; Azuifer lists only the top-level deleted path with a reduced set.",
-      "expected_by_docs_or_sdk": "ADR-0067 lists top-level soft-deleted paths.",
-      "observed_behavior": "After deleting dir/a.txt and then dir, the Blob-host listing with showonly=deleted returned two entries with Expiry-Time, ResourceType, empty content headers, BlobType, AccessTier and OrMetadata; Azuifer returned one entry with fewer properties. Open: documented gap in the cassette.",
+      "summary": "Blob showonly=deleted includes deleted files and directories, with DeletionId before Deleted and the full recorded property sequence.",
+      "expected_by_docs_or_sdk": "The original ADR-0067 listing selected only top-level tombstones and emitted a reduced set of properties.",
+      "observed_behavior": "After deleting dir/a.txt and then dir, the Blob-host listing returned both entries, including Expiry-Time, ResourceType, the file CRC64, empty content fields, tier information and OrMetadata. Azuifer matches the ordered XML projection and also lists children archived in a single recursive delete (tested locally).",
       "evidence": [
         {
           "kind": "docs",
@@ -2252,7 +2252,7 @@
           "detail": "status=200; two deleted entries with the full property set."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-082",

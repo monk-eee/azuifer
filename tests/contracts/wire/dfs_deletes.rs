@@ -83,41 +83,36 @@ impl Probe<'_> {
             "List deleted paths on the Data Lake endpoint",
             Call::blob(GET, "?resource=filesystem&showDeleted=true&recursive=true").dfs(),
             Show {
-                body: Expect::Rows,
+                body: Expect::Rows("paths"),
                 ..Show::default()
             },
         )?;
         self.step(
             "List deleted blobs on the Blob endpoint",
-            Call::blob(GET, "?restype=container&comp=list&showonly=deleted").sdk_blob(),
+            Call::blob(GET, "?restype=container&comp=list&showonly=deleted"),
             LISTING,
         )?;
         self.step(
             "Undelete Path of the file while its parent is deleted",
             Call::blob(PUT, "/dir/a.txt?comp=undelete")
-                .sdk_blob()
                 .header("x-ms-undelete-source", &undelete_from(&file_id)),
             Show::default(),
         )?;
         self.step(
             "Undelete Path with an unknown deletion ID",
             Call::blob(PUT, "/dir/a.txt?comp=undelete")
-                .sdk_blob()
-                .sdk_blob()
                 .header("x-ms-undelete-source", &undelete_from("00000000000000000")),
             Show::default(),
         )?;
         self.step(
             "Undelete Path of the directory",
             Call::blob(PUT, "/dir?comp=undelete")
-                .sdk_blob()
                 .header("x-ms-undelete-source", &undelete_from(&dir_id)),
             RESTORED,
         )?;
         self.step(
             "Undelete Path of the file",
             Call::blob(PUT, "/dir/a.txt?comp=undelete")
-                .sdk_blob()
                 .header("x-ms-undelete-source", &undelete_from(&file_id)),
             RESTORED,
         )?;
@@ -202,8 +197,7 @@ pub(super) fn observe_hns(
         );
     }
     let outcome = (|| {
-        let mut probe = Probe::new(client, blob, bearer, &fs)
-            .with_dfs(dfs.clone(), source == Source::Synthetic);
+        let mut probe = Probe::new(client, blob, bearer, &fs).with_dfs(dfs.clone());
         match case {
             Case::DfsPathSoftDelete => probe.path_soft_delete()?,
             _ => anyhow::bail!("{case:?} is not an HNS case"),

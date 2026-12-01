@@ -129,8 +129,6 @@ pub(super) enum Case {
     FilesNfsShareProperties,
 }
 
-/// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
-/// still differ, so closing a gap fails the test until it is removed here and in the plan.
 impl Case {
     pub(super) fn service(self) -> Service {
         match self {
@@ -166,30 +164,6 @@ impl Case {
             Service::Table => Store::Table,
             _ if self.is_nfs() => Store::NfsShare,
             _ => Store::Share,
-        }
-    }
-
-    fn gaps(self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            Self::DfsPathSoftDelete => &[
-                (
-                    "List deleted blobs on the Blob endpoint",
-                    "Azure lists every deleted entry with the full Blob property set and DeletionId first; Azuifer lists only the top-level deleted path with a reduced set (ADR-0067)",
-                ),
-                (
-                    "List deleted paths on the Data Lake endpoint",
-                    "Azure ignores showDeleted on Path - List; Azuifer lists soft-deleted paths (ADR-0067)",
-                ),
-                (
-                    "Undelete Path with comp=undelete on the Data Lake endpoint",
-                    "Azure refuses Undelete Path on the Data Lake host; Azuifer serves it on its Data Lake listener (ADR-0067)",
-                ),
-                (
-                    "Undelete Path with action=undelete on the Data Lake endpoint",
-                    "Azure has no action=undelete; Azuifer restores the path (ADR-0067)",
-                ),
-            ],
-            _ => &[],
         }
     }
 
@@ -339,16 +313,12 @@ pub(super) struct Cassette {
 
 impl Cassette {
     pub(super) fn validate(&self) -> Result<()> {
-        self.shape(|_| false)
-    }
-
-    fn shape(&self, skip: impl Fn(&str) -> bool) -> Result<()> {
         ensure!(
             self.schema_version == 1,
             "unsupported FileREST cassette schema"
         );
         ensure!(!self.exchanges.is_empty(), "empty FileREST cassette");
-        for exchange in self.exchanges.iter().filter(|e| !skip(&e.step)) {
+        for exchange in &self.exchanges {
             exchange.validate()?;
         }
         Ok(())
@@ -356,9 +326,7 @@ impl Cassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        // A step that is a documented gap may fail Azure's shape (its error need not carry the
-        // request ID); the comparison below still demands that it differ from the recording.
-        actual.shape(|step| self.case.gaps().iter().any(|(gap, _)| *gap == step))?;
+        actual.validate()?;
         ensure!(
             self.case == actual.case
                 && self.schema_version == actual.schema_version
@@ -370,23 +338,11 @@ impl Cassette {
             actual.exchanges.len()
         );
         for (expected, observed) in self.exchanges.iter().zip(&actual.exchanges) {
-            let gap = self
-                .case
-                .gaps()
-                .iter()
-                .find(|(step, _)| *step == expected.step);
-            match gap {
-                Some((step, why)) => ensure!(
-                    expected != observed,
-                    "{:?}/{step}: the documented gap closed ({why}); remove it from the gap list",
-                    self.case
-                ),
-                None => ensure!(
-                    expected == observed,
-                    "{:?}: expected {expected:#?}, observed {observed:#?}",
-                    self.case
-                ),
-            }
+            ensure!(
+                expected == observed,
+                "{:?}: expected {expected:#?}, observed {observed:#?}",
+                self.case
+            );
         }
         Ok(())
     }
@@ -435,8 +391,8 @@ pub(super) enum Expect<'a> {
     Query,
     /// A body that names resources outside the test: only its status matters.
     Opaque,
-    /// A Table JSON result: only the number of entities.
-    Rows,
+    /// The number of rows in the named JSON array (Table `value` or DFS `paths`).
+    Rows(&'a str),
 }
 
 fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
@@ -458,22 +414,21 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
         },
         Expect::Query => blob::query_body(&reply.bytes)?,
         Expect::Opaque => Body::Other,
-        Expect::Rows => Body::Leaves {
-            leaves: vec![("value".to_owned(), json_rows(&reply.bytes).to_string())],
+        Expect::Rows(field) => Body::Leaves {
+            leaves: vec![(
+                "value".to_owned(),
+                json_rows(&reply.bytes, field)?.to_string(),
+            )],
         },
     })
 }
 
-fn json_rows(bytes: &[u8]) -> usize {
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|json| {
-            json["value"]
-                .as_array()
-                .or_else(|| json["paths"].as_array())
-                .map(Vec::len)
-        })
-        .unwrap_or_default()
+fn json_rows(bytes: &[u8], field: &str) -> Result<usize> {
+    let json: serde_json::Value = serde_json::from_slice(bytes)?;
+    json[field]
+        .as_array()
+        .map(Vec::len)
+        .with_context(|| format!("listing has no {field} array"))
 }
 
 /// A Table JSON error: its code and message, with the request ID checked like an XML error.

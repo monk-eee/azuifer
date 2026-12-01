@@ -49,6 +49,12 @@ impl Lifecycle {
 /// Failures specific to the lifecycle operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LifecycleError {
+    HnsRequired,
+    DeletedPathParentNotFound,
+    SoftDeletedBlobNotFound,
+    RestorePathConflict,
+    RestorePathAlreadyExists,
+    RestoreNonEmptyBody,
     ExpiryNotSupportedForDirectory,
     ImmutableDueToPolicy,
     ImmutableDueToLegalHold,
@@ -73,6 +79,36 @@ impl LifecycleError {
     pub(crate) fn describe(self) -> (StatusCode, &'static str, &'static str) {
         use StatusCode as S;
         match self {
+            Self::HnsRequired => (
+                S::CONFLICT,
+                "HierarchicalNamespaceNotEnabled",
+                "The account does not have a hierarchical namespace enabled.",
+            ),
+            Self::DeletedPathParentNotFound => (
+                S::NOT_FOUND,
+                "DestinationParentDirectoryNotFound",
+                "The destination parent directory was not found.",
+            ),
+            Self::SoftDeletedBlobNotFound => (
+                S::NOT_FOUND,
+                "SoftDeletedBlobNotFound",
+                "The soft deleted blob was not found.",
+            ),
+            Self::RestorePathConflict => (
+                S::CONFLICT,
+                "PathConflict",
+                "The path conflicts with a file or directory.",
+            ),
+            Self::RestorePathAlreadyExists => (
+                S::CONFLICT,
+                "PathAlreadyExists",
+                "The specified path already exists.",
+            ),
+            Self::RestoreNonEmptyBody => (
+                S::BAD_REQUEST,
+                "ContentLengthMustBeZero",
+                "The Content-Length request header must be zero.",
+            ),
             Self::ExpiryNotSupportedForDirectory => (
                 S::BAD_REQUEST,
                 "ExpiryNotSupportedForDirectory",

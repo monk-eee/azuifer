@@ -34,7 +34,7 @@ use axum::{
 };
 use error::{DfsError, error_response};
 use futures_util::StreamExt as _;
-use request::{DELETE_BATCH, DeletedListFormat, Operation, View};
+use request::{DELETE_BATCH, Operation, View};
 use std::sync::Arc;
 use token::Continuation;
 use tokio::sync::Semaphore;
@@ -87,54 +87,19 @@ fn is_blob_host(request: &Request) -> bool {
     crate::address::host_account("blob", host).is_some()
 }
 
-/// Whether a path-style request uses a Blob-only query parameter. The Data Lake clients
-/// cannot derive a `blob` host from an IP endpoint, so AzCopy lists a filesystem through
-/// the Blob API on the DFS URL itself; DFS operations never use `restype` or `comp`,
-/// except the Azure Data Lake SDK soft-delete wire forms (`showonly=deleted` listing and
-/// `PUT ?comp=undelete` path restore, ADR-0067).
+/// Proxy ordinary Blob calls for SDKs that cannot derive a Blob host from an IP endpoint.
+/// Deleted-path operations are host-specific (D-21), including encoded selector names/values.
 fn is_blob_query(request: &Request) -> bool {
-    request.uri().query().is_some_and(|query| {
-        query.split('&').any(|pair| {
-            let name = pair.split('=').next().unwrap_or_default();
-            name.eq_ignore_ascii_case("restype") || name.eq_ignore_ascii_case("comp")
-        })
-    })
-}
-
-/// Whether the request uses one of the Azure Data Lake SDK soft-delete wire forms
-/// (`GET ?restype=container&comp=list&showonly=...` or `PUT ?comp=undelete` without `restype`),
-/// which must stay on the DFS listener rather than forwarding to Blob (ADR-0067).
-fn is_dfs_soft_delete_query(request: &Request) -> bool {
-    let Some(query) = request.uri().query() else {
-        return false;
+    let Ok(query) = crate::protocol::parse_query(request.uri().query()) else {
+        return false; // The DFS parser will report the invalid query rather than forwarding it.
     };
-    let mut restype = None;
-    let mut comp = None;
-    let mut has_showonly = false;
-    for pair in query.split('&') {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if name.eq_ignore_ascii_case("restype") {
-            restype = Some(value);
-        } else if name.eq_ignore_ascii_case("comp") {
-            comp = Some(value);
-        } else if name.eq_ignore_ascii_case("showonly") {
-            has_showonly = true;
-        }
+    let comp = query.get("comp").map(String::as_str);
+    let restype = query.get("restype").map(String::as_str);
+    match (request.method(), restype, comp) {
+        (&Method::PUT, None, Some("undelete")) => false,
+        (&Method::GET, Some("container"), Some("list")) if query.contains_key("showonly") => false,
+        _ => restype.is_some() || comp.is_some(),
     }
-    match *request.method() {
-        Method::GET => has_showonly && restype == Some("container") && comp == Some("list"),
-        Method::PUT => restype.is_none() && comp == Some("undelete"),
-        _ => false,
-    }
-}
-
-/// Whether a request on a `blob` host is really a Data Lake SDK soft-delete call: the
-/// deleted-path listing, or `PUT ?comp=undelete` with `x-ms-undelete-source`, which Blob's own
-/// Undelete Blob never sends.
-fn is_sdk_soft_delete_call(request: &Request) -> bool {
-    is_dfs_soft_delete_query(request)
-        && (request.method() == Method::GET
-            || request.headers().contains_key("x-ms-undelete-source"))
 }
 
 /// Rewrites a host-style `{account}.{from}.{domain}` Host header to `{account}.{to}.{domain}`.
@@ -159,15 +124,10 @@ fn rewrite_host(request: &mut Request, from: &str, to: &str) {
 }
 
 async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response {
-    if is_sdk_soft_delete_call(&request) {
-        // The Data Lake SDKs send `list_deleted_paths` and `_undelete_path` to
-        // `{account}.blob.{domain}` on this port; the DFS handler resolves the account from
-        // a `dfs` host (ADR-0067).
-        rewrite_host(&mut request, "blob", "dfs");
-    } else if is_blob_host(&request) {
+    if is_blob_host(&request) {
         return crate::server::dispatch(State(app.blob.clone()), request).await;
     }
-    if is_blob_query(&request) && !is_dfs_soft_delete_query(&request) {
+    if is_blob_query(&request) {
         // The JS Data Lake SDK sends Blob calls to the `dfs` host; the Blob service
         // resolves the account from a `blob` host.
         rewrite_host(&mut request, "dfs", "blob");
@@ -360,37 +320,6 @@ async fn execute(
                 .await?;
             respond::list_paths(entity, page)?
         }
-        Operation::ListDeletedPaths(list) => {
-            let (_, page) = store
-                .list_deleted_paths(
-                    list.key.clone(),
-                    list.prefix.clone(),
-                    list.recursive,
-                    list.after,
-                    list.limit,
-                )
-                .await?;
-            match list.format {
-                DeletedListFormat::Json => respond::list_deleted_paths_json(page)?,
-                DeletedListFormat::Xml {
-                    marker,
-                    limit_given,
-                } => {
-                    let endpoint =
-                        crate::blob_exec::storage_endpoint(&app.blob, list.key.account.as_str());
-                    respond::list_deleted_paths_xml(
-                        respond::DeletedXmlMeta {
-                            endpoint: &endpoint,
-                            container: list.key.name.as_str(),
-                            prefix: &list.prefix,
-                            marker: marker.as_deref(),
-                            limit: limit_given.then_some(list.limit),
-                        },
-                        page,
-                    )?
-                }
-            }
-        }
         Operation::CreatePath(request) => {
             let created = store.create_path(*request).await?;
             let mut response = entity_response(StatusCode::CREATED, created.entity)?;
@@ -542,9 +471,6 @@ async fn execute(
             }
             response
         }
-        Operation::UndeletePath(key, deletion_id) => {
-            respond::undeleted(store.undelete_path(key, deletion_id).await?)?
-        }
         Operation::LeasePath(key, action, conditions) => {
             let result = store.lease_path(key, action, conditions).await?;
             lease_response(action, result)?
@@ -637,7 +563,7 @@ pub(crate) fn fuzz_params_and_continuation(input: &[u8]) {
         headers.insert("x-ms-rename-source", value.clone());
         headers.insert("x-ms-undelete-source", value);
         let _ = params::rename_source(&headers, &container);
-        let _ = params::undelete_source(&headers, &target);
+        let _ = crate::blob_hns::undelete_source(&headers, &target);
     }
 }
 
@@ -678,11 +604,9 @@ mod tests {
         )));
         let list_blob = request("h", "/fs?comp=list&restype=container");
         assert!(is_blob_query(&list_blob));
-        assert!(!is_dfs_soft_delete_query(&list_blob));
 
         let show_deleted = request("h", "/fs?restype=container&comp=list&showonly=deleted");
-        assert!(is_blob_query(&show_deleted));
-        assert!(is_dfs_soft_delete_query(&show_deleted));
+        assert!(!is_blob_query(&show_deleted));
 
         let undelete_path = axum::http::Request::builder()
             .method(Method::PUT)
@@ -690,7 +614,7 @@ mod tests {
             .header("host", "h")
             .body(Body::empty())
             .unwrap();
-        assert!(is_dfs_soft_delete_query(&undelete_path));
+        assert!(!is_blob_query(&undelete_path));
 
         let restore_container = axum::http::Request::builder()
             .method(Method::PUT)
@@ -698,6 +622,6 @@ mod tests {
             .header("host", "h")
             .body(Body::empty())
             .unwrap();
-        assert!(!is_dfs_soft_delete_query(&restore_container));
+        assert!(is_blob_query(&restore_container));
     }
 }

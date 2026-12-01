@@ -1,7 +1,54 @@
 //! DFS path soft delete, deleted-path listing, and `Undelete Path` (ADR-0067).
 
 use super::*;
+use serde::Deserialize;
 use sha2::Digest as _;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DeletedListing {
+    blobs: DeletedBlobs,
+    next_marker: String,
+}
+
+#[derive(Deserialize)]
+struct DeletedBlobs {
+    #[serde(default, rename = "Blob")]
+    entries: Vec<DeletedEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DeletedEntry {
+    name: String,
+    deletion_id: String,
+    deleted: bool,
+    properties: DeletedProperties,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DeletedProperties {
+    resource_type: String,
+    remaining_retention_days: u32,
+    #[serde(rename = "Content-CRC64")]
+    crc64: String,
+    #[serde(rename = "Content-Length")]
+    length: u64,
+    customer_provided_key_sha256: Option<String>,
+    encryption_scope: Option<String>,
+}
+
+fn deleted_listing(server: &Emulator, params: &str) -> DeletedListing {
+    let response = server.blob(
+        "GET",
+        &format!("{LAKE}?restype=container&comp=list&showonly=deleted{params}"),
+        &[],
+        b"",
+    );
+    assert_eq!(response.status(), 200);
+    quick_xml::de::from_str(&response.text().unwrap()).unwrap()
+}
 
 fn enable_soft_delete(server: &Emulator, days: u32) {
     let xml = format!(
@@ -55,19 +102,7 @@ fn soft_delete_disabled_permanently_deletes_without_deletion_id() {
     assert_eq!(del.status(), 200);
     assert!(del.headers().get("x-ms-deletion-id").is_none());
 
-    let listed: Value = serde_json::from_str(
-        &server
-            .dfs(
-                "GET",
-                &format!("{LAKE}?resource=filesystem&showDeleted=true"),
-                &[],
-                b"",
-            )
-            .text()
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(listed["paths"].as_array().unwrap().is_empty());
+    assert!(deleted_listing(&server, "").blobs.entries.is_empty());
 }
 
 #[test]
@@ -120,93 +155,67 @@ fn soft_delete_file_multiple_versions_listing_and_undelete_survive_restart() {
         assert_eq!(del_restart.status(), 200);
         restart_id = header(&del_restart, "x-ms-deletion-id");
 
-        // JSON deleted-path listing with pagination (maxResults=1) and directory/prefix filtering.
-        let page1 = server.dfs(
-            "GET",
-            &format!("{LAKE}?resource=filesystem&showDeleted=true&directory=docs&prefix=report&maxResults=1"),
-            &[],
-            b"",
-        );
-        assert_eq!(page1.status(), 200);
-        let cont = header(&page1, "x-ms-continuation");
-        let json1: Value = serde_json::from_str(&page1.text().unwrap()).unwrap();
-        assert_eq!(json1["paths"].as_array().unwrap().len(), 1);
-        let page2 = server.dfs(
-            "GET",
-            &format!("{LAKE}?resource=filesystem&showDeleted=true&directory=docs&prefix=report&maxResults=1&continuation={cont}"),
-            &[],
-            b"",
-        );
-        assert_eq!(page2.status(), 200);
-        assert!(page2.headers().get("x-ms-continuation").is_none());
-        let json2: Value = serde_json::from_str(&page2.text().unwrap()).unwrap();
-        let combined: Vec<&Value> = json1["paths"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .chain(json2["paths"].as_array().unwrap())
-            .collect();
-        assert_eq!(combined.len(), 2);
-        let entry1 = combined.iter().find(|p| p["deletionId"] == id1).unwrap();
-        let entry2 = combined.iter().find(|p| p["deletionId"] == id2).unwrap();
-        assert_eq!(entry1["name"], "docs/report.txt");
-        assert_eq!(entry1["remainingRetentionDays"], "7");
-        assert_eq!(entry1["contentLength"], "10");
-        assert_eq!(entry1["permissions"], "rw-r-----");
-        assert!(!entry1["deletedTime"].as_str().unwrap().is_empty());
-        assert_eq!(entry2["EncryptionScope"], "scope-v2");
+        // WD-079: ignoring showDeleted means returning live paths, not an always-empty array.
+        write_dfs_file(&server, "docs/live.txt", &[], b"live");
+        let paths = |suffix: &str| {
+            let resp = server.dfs(
+                "GET",
+                &format!("{LAKE}?resource=filesystem&directory=docs&recursive=true{suffix}"),
+                &[],
+                b"",
+            );
+            assert_eq!(resp.status(), 200);
+            serde_json::from_str::<Value>(&resp.text().unwrap()).unwrap()
+        };
+        let live = paths("");
+        assert_eq!(paths("&showDeleted=true"), live);
+        assert_eq!(live["paths"].as_array().unwrap().len(), 1);
+        assert_eq!(live["paths"][0]["name"], "docs/live.txt");
 
-        // Non-recursive root listing hides nested docs/* deleted entries.
-        let top_only: Value = serde_json::from_str(
-            &server
-                .dfs(
-                    "GET",
-                    &format!("{LAKE}?resource=filesystem&showDeleted=true&recursive=false"),
-                    &[],
-                    b"",
-                )
-                .text()
-                .unwrap(),
-        )
-        .unwrap();
-        assert!(top_only["paths"].as_array().unwrap().is_empty());
+        let filter = "&prefix=docs/report&maxresults=1";
+        let first = deleted_listing(&server, filter);
+        assert!(!first.next_marker.is_empty());
+        let second = deleted_listing(&server, &format!("{filter}&marker={}", first.next_marker));
+        assert!(second.next_marker.is_empty());
+        let ([a], [b]) = (
+            first.blobs.entries.as_slice(),
+            second.blobs.entries.as_slice(),
+        ) else {
+            panic!("expected one deletion per page")
+        };
+        for (entry, id, bytes) in [(a, &id1, b"payload-v1"), (b, &id2, b"payload-v2")] {
+            assert!(entry.deleted);
+            assert_eq!(&entry.deletion_id, id);
+            assert_eq!(entry.name, "docs/report.txt");
+            assert_eq!(entry.properties.remaining_retention_days, 7);
+            assert_eq!(entry.properties.length, 10);
+            assert_eq!(entry.properties.resource_type, "file");
+            let crc = crc::Crc::<u64>::new(&crc::CRC_64_NVME).checksum(bytes);
+            assert_eq!(entry.properties.crc64, STANDARD.encode(crc.to_le_bytes()));
+        }
+        assert_eq!(
+            a.properties.customer_provided_key_sha256.as_deref(),
+            Some(sha_a.as_str())
+        );
+        assert_eq!(b.properties.encryption_scope.as_deref(), Some("scope-v2"));
 
-        // Azure SDK wire form: GET ?restype=container&comp=list&showonly=deleted (XML).
-        let xml_resp = server.dfs(
-            "GET",
-            &format!("{LAKE}?restype=container&comp=list&showonly=deleted&prefix=docs/report"),
-            &[],
-            b"",
-        );
-        assert_eq!(xml_resp.status(), 200);
-        let xml = xml_resp.text().unwrap();
-        assert!(xml.contains("<EnumerationResults"), "{xml}");
-        assert!(xml.contains("<Deleted>true</Deleted>"), "{xml}");
-        assert!(
-            xml.contains(&format!("<DeletionId>{id1}</DeletionId>")),
-            "{xml}"
-        );
-        assert!(
-            xml.contains(&format!("<DeletionId>{id2}</DeletionId>")),
-            "{xml}"
-        );
-        assert!(
-            xml.contains(&format!(
-                "<CustomerProvidedKeySha256>{sha_a}</CustomerProvidedKeySha256>"
-            )),
-            "{xml}"
-        );
-        assert!(
-            xml.contains("<EncryptionScope>scope-v2</EncryptionScope>"),
-            "{xml}"
-        );
-        assert!(xml.contains("<ResourceType>file</ResourceType>"), "{xml}");
-
-        // Restore v1 via ?action=undelete with leading-slash x-ms-undelete-source.
+        // A DFS address refuses either selector even with a valid source. Neither restores it.
         let source1 = format!("/docs/report.txt?deletionid={id1}");
-        let restored1 = server.dfs(
+        for query in ["action=undelete", "comp=undelete", "comp=%75ndelete"] {
+            dfs_error(
+                server.dfs(
+                    "PUT",
+                    &format!("{LAKE}/docs/report.txt?{query}"),
+                    &[("x-ms-undelete-source", &source1)],
+                    b"",
+                ),
+                400,
+                "MissingRequiredHeader",
+            );
+        }
+        let restored1 = server.blob(
             "PUT",
-            &format!("{LAKE}/docs/report.txt?action=undelete"),
+            &format!("{LAKE}/docs/report.txt?comp=undelete"),
             &[("x-ms-undelete-source", &source1)],
             b"",
         );
@@ -235,8 +244,8 @@ fn soft_delete_file_multiple_versions_listing_and_undelete_survive_restart() {
 
         // Trying to restore v2 while live path exists fails with 409 PathAlreadyExists.
         let source2 = format!("docs/report.txt?deletionid={id2}");
-        dfs_error(
-            server.dfs(
+        blob_error(
+            server.blob(
                 "PUT",
                 &format!("{LAKE}/docs/report.txt?comp=undelete"),
                 &[("x-ms-undelete-source", &source2)],
@@ -253,7 +262,7 @@ fn soft_delete_file_multiple_versions_listing_and_undelete_survive_restart() {
                 .status(),
             200
         );
-        let restored2 = server.dfs(
+        let restored2 = server.blob(
             "PUT",
             &format!("{LAKE}/docs/report.txt?comp=undelete"),
             &[("x-ms-undelete-source", &source2)],
@@ -270,9 +279,9 @@ fn soft_delete_file_multiple_versions_listing_and_undelete_survive_restart() {
     // Restart from disk: pinned extent of soft-deleted "docs/my file.txt" survives startup recovery.
     let restarted = Emulator::start_on_disk(dir.path(), &["--test-clock"]);
     let source = format!("/docs/my%20file.txt?deletionid={restart_id}");
-    let restored = restarted.dfs(
+    let restored = restarted.blob(
         "PUT",
-        &format!("{LAKE}/docs/my%20file.txt?action=undelete"),
+        &format!("{LAKE}/docs/my%20file.txt?comp=undelete"),
         &[("x-ms-undelete-source", &source)],
         b"",
     );
@@ -316,30 +325,22 @@ fn soft_delete_directory_subtree_preserves_independent_deletions_and_acls() {
     let tree_id = header(&del_tree, "x-ms-deletion-id");
     assert_ne!(old_id, tree_id);
 
-    // Top-level deleted listing shows `tree` (directory) and `tree/old.txt`, not `tree/sub/keep.txt`.
-    let listed: Value = serde_json::from_str(
-        &server
-            .dfs(
-                "GET",
-                &format!("{LAKE}?resource=filesystem&showDeleted=true"),
-                &[],
-                b"",
-            )
-            .text()
-            .unwrap(),
-    )
-    .unwrap();
-    let paths = listed["paths"].as_array().unwrap();
-    let names: Vec<&str> = paths.iter().map(|p| p["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["tree", "tree/old.txt"]);
-    assert_eq!(paths[0]["isDirectory"], "true");
+    let entries = deleted_listing(&server, "").blobs.entries;
+    let names: Vec<_> = entries.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["tree", "tree/old.txt", "tree/sub", "tree/sub/keep.txt"]
+    );
+    assert_eq!(entries[0].properties.resource_type, "directory");
+    assert_eq!(entries[0].deletion_id, tree_id);
+    assert!(entries[0].properties.crc64.is_empty());
 
     // Undeleting tree/old.txt while parent `tree` is missing fails with 404 DestinationParentDirectoryNotFound.
     let old_src = format!("/tree/old.txt?deletionid={old_id}");
-    dfs_error(
-        server.dfs(
+    blob_error(
+        server.blob(
             "PUT",
-            &format!("{LAKE}/tree/old.txt?action=undelete"),
+            &format!("{LAKE}/tree/old.txt?comp=undelete"),
             &[("x-ms-undelete-source", &old_src)],
             b"",
         ),
@@ -349,9 +350,9 @@ fn soft_delete_directory_subtree_preserves_independent_deletions_and_acls() {
 
     // Restore `tree`: restores tree (with ACL), tree/sub, and tree/sub/keep.txt, NOT tree/old.txt.
     let tree_src = format!("/tree?deletionid={tree_id}");
-    let restored_dir = server.dfs(
+    let restored_dir = server.blob(
         "PUT",
-        &format!("{LAKE}/tree?action=undelete"),
+        &format!("{LAKE}/tree?comp=undelete"),
         &[("x-ms-undelete-source", &tree_src)],
         b"",
     );
@@ -380,9 +381,9 @@ fn soft_delete_directory_subtree_preserves_independent_deletions_and_acls() {
     // Now that `tree` is restored, tree/old.txt can be restored independently.
     assert_eq!(
         server
-            .dfs(
+            .blob(
                 "PUT",
-                &format!("{LAKE}/tree/old.txt?action=undelete"),
+                &format!("{LAKE}/tree/old.txt?comp=undelete"),
                 &[("x-ms-undelete-source", &old_src)],
                 b"",
             )
@@ -397,6 +398,50 @@ fn soft_delete_directory_subtree_preserves_independent_deletions_and_acls() {
             .as_ref(),
         b"old"
     );
+}
+
+#[test]
+fn restoring_a_listed_child_directory_does_not_restore_its_siblings() {
+    let server = Emulator::start(&[]);
+    server.filesystem();
+    enable_soft_delete(&server, 1);
+    write_dfs_file(&server, "root/sub/a", &[], b"keep");
+    write_dfs_file(&server, "root/other/b", &[], b"still deleted");
+    assert_eq!(
+        server
+            .dfs("DELETE", &format!("{LAKE}/root?recursive=true"), &[], b"")
+            .status(),
+        200
+    );
+    let entries = deleted_listing(&server, "").blobs.entries;
+    let id = &entries
+        .iter()
+        .find(|e| e.name == "root/sub")
+        .unwrap()
+        .deletion_id;
+    server.directory("root");
+    let response = server.blob(
+        "PUT",
+        &format!("{LAKE}/root/sub?comp=undelete"),
+        &[("x-ms-undelete-source", &format!("?deletionid={id}"))],
+        b"",
+    );
+    assert_eq!(response.status(), 200);
+    let restored = server.dfs("GET", &format!("{LAKE}/root/sub/a"), &[], b"");
+    assert_eq!(restored.status(), 200);
+    assert_eq!(restored.text().unwrap(), "keep");
+    dfs_error(
+        server.dfs("GET", &format!("{LAKE}/root/other/b"), &[], b""),
+        404,
+        "PathNotFound",
+    );
+    let names: Vec<_> = deleted_listing(&server, "")
+        .blobs
+        .entries
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["root", "root/other", "root/other/b"]);
 }
 
 #[test]
@@ -437,10 +482,10 @@ fn soft_delete_expiry_and_error_paths() {
         "/exp/file.txt?deletionid=",
         "/other/file.txt?deletionid=123",
     ] {
-        dfs_error(
-            server.dfs(
+        blob_error(
+            server.blob(
                 "PUT",
-                &format!("{LAKE}/exp/file.txt?action=undelete"),
+                &format!("{LAKE}/exp/file.txt?comp=undelete"),
                 &[("x-ms-undelete-source", bad_src)],
                 b"",
             ),
@@ -448,38 +493,38 @@ fn soft_delete_expiry_and_error_paths() {
             "InvalidHeaderValue",
         );
     }
-    dfs_error(
-        server.dfs(
+    blob_error(
+        server.blob(
             "PUT",
-            &format!("{LAKE}/exp/file.txt?action=undelete"),
+            &format!("{LAKE}/exp/file.txt?comp=undelete"),
             &[("x-ms-undelete-source", &valid_src)],
             b"non-empty",
         ),
         400,
         "ContentLengthMustBeZero",
     );
-    dfs_error(
-        server.dfs(
+    blob_error(
+        server.blob(
             "PUT",
-            "/testaccount/missingfs/exp/file.txt?action=undelete",
+            "/testaccount/missingfs/exp/file.txt?comp=undelete",
             &[("x-ms-undelete-source", &valid_src)],
             b"",
         ),
         404,
-        "FilesystemNotFound",
+        "ContainerNotFound",
     );
-    dfs_error(
-        server.dfs(
+    blob_error(
+        server.blob(
             "PUT",
-            &format!("{LAKE}/exp/file.txt?action=undelete"),
+            &format!("{LAKE}/exp/file.txt?comp=undelete"),
             &[("x-ms-undelete-source", "/exp/file.txt?deletionid=999999")],
             b"",
         ),
         404,
         "SoftDeletedBlobNotFound",
     );
-    dfs_error(
-        server.dfs(
+    blob_error(
+        server.blob(
             "GET",
             &format!("{LAKE}?restype=container&comp=list&showonly=bogus"),
             &[],
@@ -497,10 +542,10 @@ fn soft_delete_expiry_and_error_paths() {
         200
     );
     write_dfs_file(&server, "exp", &[], b"i am a file");
-    dfs_error(
-        server.dfs(
+    blob_error(
+        server.blob(
             "PUT",
-            &format!("{LAKE}/exp/file.txt?action=undelete"),
+            &format!("{LAKE}/exp/file.txt?comp=undelete"),
             &[("x-ms-undelete-source", &valid_src)],
             b"",
         ),
@@ -510,23 +555,11 @@ fn soft_delete_expiry_and_error_paths() {
 
     // Advance past 2-day retention window: soft-deleted entry expires and is lazily purged.
     server.advance(2 * 86_400 + 5);
-    let after_exp: Value = serde_json::from_str(
-        &server
-            .dfs(
-                "GET",
-                &format!("{LAKE}?resource=filesystem&showDeleted=true"),
-                &[],
-                b"",
-            )
-            .text()
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(after_exp["paths"].as_array().unwrap().is_empty());
-    dfs_error(
-        server.dfs(
+    assert!(deleted_listing(&server, "").blobs.entries.is_empty());
+    blob_error(
+        server.blob(
             "PUT",
-            &format!("{LAKE}/exp/file.txt?action=undelete"),
+            &format!("{LAKE}/exp/file.txt?comp=undelete"),
             &[("x-ms-undelete-source", &valid_src)],
             b"",
         ),
@@ -534,7 +567,7 @@ fn soft_delete_expiry_and_error_paths() {
         "SoftDeletedBlobNotFound",
     );
 
-    // Non-HNS account rejects Undelete Path and showonly=deleted on DFS listener.
+    // Both endpoints still enforce the HNS account boundary.
     let flat = Emulator::start_flat(&[]);
     dfs_error(
         flat.dfs(
@@ -546,8 +579,8 @@ fn soft_delete_expiry_and_error_paths() {
         409,
         "HierarchicalNamespaceNotEnabled",
     );
-    dfs_error(
-        flat.dfs(
+    blob_error(
+        flat.blob(
             "PUT",
             &format!("{LAKE}/a.txt?comp=undelete"),
             &[("x-ms-undelete-source", "/a.txt?deletionid=1")],
@@ -556,8 +589,8 @@ fn soft_delete_expiry_and_error_paths() {
         409,
         "HierarchicalNamespaceNotEnabled",
     );
-    dfs_error(
-        flat.dfs(
+    blob_error(
+        flat.blob(
             "GET",
             &format!("{LAKE}?restype=container&comp=list&showonly=deleted"),
             &[],
@@ -565,6 +598,52 @@ fn soft_delete_expiry_and_error_paths() {
         ),
         409,
         "HierarchicalNamespaceNotEnabled",
+    );
+}
+
+#[test]
+fn blob_deleted_listing_and_restore_still_enforce_hns_permissions() {
+    let server = Emulator::start(&["--oauth", "basic"]);
+    server.filesystem();
+    enable_soft_delete(&server, 1);
+    write_dfs_file(&server, "dir/a", &[], b"protected");
+    let path = format!("{LAKE}/dir/a");
+    let id = header(&server.dfs("DELETE", &path, &[], b""), "x-ms-deletion-id");
+    let who = server.token(OID);
+    let list = || {
+        server.send(
+            &server.blob,
+            "GET",
+            &format!("{LAKE}?restype=container&comp=list&showonly=deleted"),
+            &[],
+            b"",
+            &who,
+        )
+    };
+    let restore = || {
+        server.send(
+            &server.blob,
+            "PUT",
+            &format!("{path}?comp=undelete"),
+            &[("x-ms-undelete-source", &format!("?deletionid={id}"))],
+            b"",
+            &who,
+        )
+    };
+    blob_error(list(), 403, "AuthorizationPermissionMismatch");
+    grant(&server, "", "user::rwx,group::r-x,other::r-x");
+    assert_eq!(list().status(), 200);
+    blob_error(restore(), 403, "AuthorizationPermissionMismatch");
+    assert_eq!(server.dfs("GET", &path, &[], b"").status(), 404);
+    grant(
+        &server,
+        "dir",
+        &format!("user::rwx,user:{OID}:rwx,group::---,mask::rwx,other::---"),
+    );
+    assert_eq!(restore().status(), 200);
+    assert_eq!(
+        server.dfs("GET", &path, &[], b"").text().unwrap(),
+        "protected"
     );
 }
 
@@ -582,6 +661,20 @@ fn the_sdks_deleted_path_listing_on_its_blob_host_is_served_by_the_dfs_listener(
     // `list_deleted_paths` there, on the DFS port, signed as a host-style request.
     let port = server.dfs.rsplit(':').next().unwrap();
     let host = format!("{ACCOUNT}.blob.localhost:{port}");
+    let dfs_host = format!("{ACCOUNT}.dfs.localhost:{port}");
+    let id_only = format!("?deletionid={deletion_id}");
+    for selector in ["action=undelete", "comp=undelete"] {
+        dfs_error(
+            server.dfs(
+                "PUT",
+                &format!("/lake/docs/a.txt?{selector}"),
+                &[("host", &dfs_host), ("x-ms-undelete-source", &id_only)],
+                b"",
+            ),
+            400,
+            "MissingRequiredHeader",
+        );
+    }
     let listing = server.dfs(
         "GET",
         "/lake?restype=container&comp=list&showonly=deleted",
@@ -621,7 +714,7 @@ fn the_sdks_deleted_path_listing_on_its_blob_host_is_served_by_the_dfs_listener(
     let other = server.dfs("PUT", "/lake/docs/other.txt?comp=undelete", &headers, b"");
     let restored = server.dfs("PUT", "/lake/docs/a.txt?comp=undelete", &headers, b"");
     assert_eq!(restored.status(), 200);
-    dfs_error(other, 404, "SoftDeletedBlobNotFound");
+    blob_error(other, 404, "SoftDeletedBlobNotFound");
     assert_eq!(header(&restored, "x-ms-resource-type"), "file");
     assert_eq!(
         server

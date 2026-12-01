@@ -31,6 +31,8 @@
 
 ### 2. DFS path soft delete, deleted-path listing, and `Undelete Path`
 
+**Post-recording amendment (D-21):** The [12-exchange HNS recording](../../tests/contracts/cassettes/dfs-path-soft-delete.json) supersedes the original assumption that DFS lists and restores deleted paths. DFS lists only live paths and refuses both undelete selectors with `400 MissingRequiredHeader`. The deleted listing and restore are Blob operations, including when a Data Lake SDK calls them.
+
 - **Storage (`V10` migration, `dfs_deleted_paths`):**
   - When `DeleteRetentionPolicy` is enabled on the account (using the shared service properties and `--test-clock` per [ADR-0012](0012-inject-time-through-one-clock.md)), `Delete Path` archives deleted files and directories into `dfs_deleted_paths` with a unique Windows FILETIME `deletion_id`, `deleted_at`, and `expires_at = deleted_at + retention_days * 86_400_000`.
   - Disk extents referenced by `dfs_deleted_paths.content_id` are pinned across restarts, protected from startup recovery, accounted in memory-mode quota, unpinned on restore/container delete, and lazily purged once `expires_at <= now` on the shared clock.
@@ -38,12 +40,11 @@
   - When `DeleteRetentionPolicy` is disabled, `Delete Path` retains its permanent-delete behavior and omits `x-ms-deletion-id`.
   - When soft delete is enabled and the target path is deleted (no continuation remaining), `Delete Path` returns `200 OK` with `x-ms-deletion-id: <deletion_id>`.
 - **Listing soft-deleted paths:**
-  - `GET /{account}/{fs}?resource=filesystem&showDeleted=true` (optional `directory`, `prefix`, `recursive` defaulting to `true`, `maxResults`, `continuation`, `upn`) lazily purges expired entries and lists top-level soft-deleted paths in DFS JSON (`paths[]` with `name`, `deletionId`, `deletedTime`, `remainingRetentionDays`, `etag`, `lastModified`, `contentLength`, `owner`, `group`, `permissions`, `creationTime`, `expiryTime`, optional `isDirectory`, and optional `EncryptionScope`).
-  - `GET /{account}/{fs}?restype=container&comp=list&showonly=deleted` arriving on the DFS listener (the wire request issued by Azure Data Lake SDKs' `list_deleted_paths()`) lists the same soft-deleted paths as `<EnumerationResults>` XML carrying `<Deleted>true</Deleted>` and `<DeletionId>`.
+  - DFS `GET ?resource=filesystem&recursive=true&showDeleted=true` ignores `showDeleted`. The Blob endpoint's `GET ?restype=container&comp=list&showonly=deleted` returns retained entries, including children, in XML with `<DeletionId>` before `<Deleted>` and the ordered Blob properties. Prefix and marker pagination apply on Blob.
 - **`Undelete Path`:**
-  - Supported on the DFS listener via both `PUT /{account}/{fs}/{path}?action=undelete` and the Azure SDK wire form `PUT /{account}/{fs}/{path}?comp=undelete` (with `x-ms-undelete-source`).
-  - Requires HNS enabled on the account (`409 HierarchicalNamespaceNotEnabled` otherwise), a zero-length body (`400 ContentLengthMustBeZero`), and `x-ms-undelete-source`. A percent-encoded source path with or without a leading slash must match the request path. The SDK form `?deletionid={id}` omits the path and uses the request target. A missing header is `400 MissingRequiredHeader`; a malformed or mismatched header is `400 InvalidHeaderValue`.
-  - Enforces that the filesystem exists (`404 FilesystemNotFound`), the soft-deleted entry exists and has not expired on `--test-clock` (`404 PathNotFound`), the destination's parent directory exists (`404 ParentNotFound`, or `409 PathConflict` if a file occupies the parent path), and no live path occupies the destination or a restored subtree path (`409 PathAlreadyExists`).
+  - Use Blob `PUT /{account}/{fs}/{path}?comp=undelete` with `x-ms-undelete-source`. Headerless `?comp=undelete` on Blob remains ordinary Undelete Blob, not a path restore.
+  - Requires HNS (`409 HierarchicalNamespaceNotEnabled` otherwise) and a zero-length body (`400 ContentLengthMustBeZero`). A percent-encoded source path with or without a leading slash must match the target. The SDK form `?deletionid={id}` uses the request path; a malformed or mismatched header is `400 InvalidHeaderValue`.
+  - The container must exist. An unknown deletion ID returns `404 SoftDeletedBlobNotFound`; a deleted parent returns `404 DestinationParentDirectoryNotFound`. The emulator also checks expiry, a parent replaced by a file, and live destination collisions.
   - Restores the file or directory (and any subtree linked by `parent_deletion_id`), preserving content, ETag, properties/metadata, POSIX owner/group/permissions/ACL, and encryption scope/CPK, and returns `200 OK` with `ETag`, `Last-Modified`, and `x-ms-resource-type: file|directory`. Undelete takes no CPK and does not echo the stored key digest; a subsequent keyed read still enforces the key and reports its digest.
 
 ### Out of scope
@@ -53,11 +54,10 @@
 
 ## Unverified
 
-- **Not yet recorded against live Azure Storage** (pending rows `D-20` and `D-21` in [the recording plan](../compatibility/azure-recording-plan.md)):
+- **Not yet recorded against live Azure Storage** (see [the recording plan](../compatibility/azure-recording-plan.md)):
   - Exact DFS JSON fields emitted by live Azure on `List File Systems` for default encryption scope policy (`defaultEncryptionScope`, `denyEncryptionScopeOverride`).
   - Exact live Azure behavior for CPK headers on `Rename Path` (with and without `x-ms-properties`) and on HNS directories.
-  - Live Azure wire behavior of `GET ?resource=filesystem&showDeleted=true` and `PUT ?action=undelete` alongside Azure SDK's `GET ?restype=container&comp=list&showonly=deleted` and `PUT ?comp=undelete`.
-  - Exact Azure error codes for missing parent (`404 ParentNotFound`) vs expired/missing deletion ID (`404 PathNotFound`) vs destination collision (`409 PathAlreadyExists`) on `Undelete Path`.
+  - Expired (rather than unknown) deletion IDs and destination collisions. D-21 covers an unknown ID and a deleted parent.
 
 ## Alternatives and consequences
 
@@ -70,6 +70,6 @@
 - DFS HTTP protocol tests in `tests/dfs_http.rs` (and submodules under `tests/dfs_http/`) verify:
   - Filesystem encryption scope creation, `HEAD`, `List File Systems`, and `DenyEncryptionScopeOverride` enforcement (`403 RequestForbiddenByContainerEncryptionPolicy`).
   - Path encryption scope inheritance/override and CPK lifecycle across `Create Path`, `Append Data`, `Flush Data`, `Read File`, `Get Path Properties`, `Set Path Properties`, `Rename Path`, and `List Paths`, including validation errors (`400`), missing/wrong/unexpected CPK errors (`409`), restart durability, and confirming raw CPK keys never appear in `metadata.sqlite3`.
-  - Path soft delete (`x-ms-deletion-id` on file and directory deletes), multiple deletions of the same path with distinct deletion IDs, deleted-path listing (`?resource=filesystem&showDeleted=true` and `?restype=container&comp=list&showonly=deleted`), `Undelete Path` (`?action=undelete` and `?comp=undelete`) restoring files, directories with subtrees, POSIX ACLs, and CPK/encryption scopes, plus all failure paths (missing/invalid `x-ms-undelete-source`, expired on `--test-clock`, destination exists, parent missing after parent rename/delete, non-HNS account).
+  - File and directory deletion IDs, multiple deletions of the same path, live-only DFS listing versus paged Blob deleted listing, DFS undelete refusals, Blob-host restore of files and subtrees with ACLs and encryption, and rejection of invalid sources, expired IDs, missing parents, conflicts and non-HNS accounts.
 - Cross-protocol tests in `tests/dfs_cross_http.rs` verify Blob ↔ DFS encryption scope and CPK interoperability (Blob write -> DFS read/append/rename; DFS write -> Blob read/HEAD/list) and restored soft-deleted paths visible on both protocols.
-- Conformance manifest `specs/conformance/dfs.json` keeps all DFS operations `known-difference` (never `exact`), and `docs/compatibility/azure-recording-plan.md` tracks live verification in pending rows `D-20` and `D-21`.
+- The [DFS manifest](../../specs/conformance/dfs.json) distinguishes the matched D-21 journey from pending encryption row D-20. D-21 is not an `exact` rating for every auth mode or path variant.

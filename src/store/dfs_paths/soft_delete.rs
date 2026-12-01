@@ -7,12 +7,16 @@
 //! the directory restores its deleted subtree in one transaction without resurrecting
 //! earlier independently deleted paths.
 
-use super::{PathError, PathResult, attributes_row, located};
+use super::{Caller, Need, PathResult, check_access, located};
 use crate::{
     blob_encryption::BlobEncryption,
+    blob_lifecycle::LifecycleError,
+    blob_page::BlobKind,
     conditions::Guard,
-    domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, Result},
-    posix::{Attributes, PathKind},
+    domain::{
+        AccessTier, BlobKey, ContainerKey, ContentHeaders, ContentLength, Entity, Error, Result,
+    },
+    posix::PathKind,
     stamp::Ticks,
     store::{
         Mode, Store, blob_params, blobs::guard_delete, container, db_error, immutability,
@@ -45,9 +49,14 @@ pub(crate) struct DeletedPath {
     pub(crate) entity: Entity,
     pub(crate) created: u64,
     pub(crate) length: ContentLength,
-    pub(crate) attributes: Attributes,
+    pub(crate) headers: ContentHeaders,
+    pub(crate) md5: String,
+    pub(crate) crc64: String,
+    pub(crate) kind: BlobKind,
+    pub(crate) tier: Option<(AccessTier, u64)>,
     pub(crate) encryption: BlobEncryption,
     pub(crate) deleted_at: u64,
+    pub(crate) expires_at: i64,
     pub(crate) remaining_days: u64,
 }
 
@@ -276,100 +285,139 @@ fn restore_directory_row(
     Ok(())
 }
 
+fn deleted_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<(i64, DeletedPath)> {
+    let tag: Uuid = row.get(4)?;
+    let modified = row_uint(row, 5)?;
+    let created = row_uint(row, 6)?;
+    let expires_at: i64 = row.get(17)?;
+    let tier: String = row.get(22)?;
+    let tier = if tier.is_empty() {
+        None
+    } else {
+        let value = AccessTier::parse(&tier).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                22,
+                rusqlite::types::Type::Text,
+                "invalid stored access tier".into(),
+            )
+        })?;
+        Some((value, row_uint(row, 23)?))
+    };
+    Ok((
+        row.get(24)?,
+        DeletedPath {
+            name: row.get(0)?,
+            deletion_id: row.get(1)?,
+            is_directory: row.get(2)?,
+            entity: Entity {
+                id: row.get::<_, Option<Uuid>>(3)?.unwrap_or(tag),
+                tag,
+                modified,
+                version: None,
+            },
+            created: if created == 0 { modified } else { created },
+            length: ContentLength(row_uint(row, 7)?),
+            headers: crate::store::rows::content_headers(row, 8)?,
+            md5: row.get(13)?,
+            crc64: String::new(),
+            encryption: BlobEncryption::from_stored(row.get(14)?, row.get(15)?),
+            deleted_at: row_uint(row, 16)? / 1000,
+            expires_at,
+            remaining_days: expires_at.abs_diff(now).div_ceil(DAY_MS as u64),
+            kind: BlobKind::from_stored(row.get(18)?, row.get(19)?, row.get(20)?, row.get(21)?),
+            tier,
+        },
+    ))
+}
+
+fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) -> Result<String> {
+    let result = match mode {
+        Mode::Disk { extents, .. } => crate::checksum::read_crc64(crate::store::open_extent(
+            extents,
+            item.entity.id,
+            item.length.0,
+            0,
+        )?),
+        Mode::Memory { .. } => {
+            let content = db
+                .blob_open("main", "dfs_deleted_paths", "bytes", rowid, true)
+                .map_err(db_error)?;
+            if content.len() as u64 != item.length.0 {
+                return Err(crate::store::internal(
+                    "deleted blob length differs from stored bytes",
+                ));
+            }
+            crate::checksum::read_crc64(content)
+        }
+    };
+    result.map_err(crate::store::io_error)
+}
+
 impl Store {
-    /// Lists top-level soft-deleted HNS paths in a filesystem after purging expired rows.
+    /// Lists deleted HNS paths including children archived by a recursive delete.
     pub(crate) async fn list_deleted_paths(
         &self,
         key: ContainerKey,
         prefix: String,
-        recursive: bool,
         after: Option<(String, String)>,
         limit: u32,
-    ) -> PathResult<(Entity, DeletedPathsPage)> {
-        self.run_path(move |db, mode, now| {
+        caller: Caller,
+    ) -> Result<DeletedPathsPage> {
+        self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            check_access(&tx, &caller, &key, None, Need::LIST)?;
             let purged = snapshots::purge_expired(&tx, mode, now)?;
-            let root = container(&tx, &key)?;
+            container(&tx, &key)?;
             let (after_name, after_id) = after.unwrap_or_default();
             let mut query = tx
                 .prepare(
                     "SELECT name, deletion_id, is_directory, content_id, etag, modified, created,
-                            length, posix_owner, posix_group, posix_acl, posix_sticky,
-                            encryption_scope, cpk_sha256, deleted_at, expires_at
+                            length, content_type, content_encoding, content_language, content_disposition,
+                            cache_control, md5, encryption_scope, cpk_sha256, deleted_at, expires_at,
+                            blob_type, sequence_number, append_count, sealed, access_tier, access_tier_changed, rowid
                      FROM dfs_deleted_paths
-                     WHERE account=?1 AND container=?2 AND parent_deletion_id=''
+                     WHERE account=?1 AND container=?2
                        AND expires_at > ?3 AND instr(name, ?4)=1
-                       AND (?5 OR instr(substr(name, length(?4)+1), '/')=0)
-                       AND (name > ?6 OR (name = ?6 AND deletion_id > ?7))
+                       AND (name > ?5 OR (name = ?5 AND deletion_id > ?6))
                      ORDER BY name ASC, deletion_id ASC
-                     LIMIT ?8",
+                     LIMIT ?7",
                 )
                 .map_err(db_error)?;
-            let mut items: Vec<DeletedPath> = query
+            let rows: Vec<_> = query
                 .query_map(
                     params![
                         key.account.as_str(),
                         key.name.as_str(),
                         now,
                         prefix,
-                        recursive,
                         after_name,
                         after_id,
                         limit + 1,
                     ],
-                    |row| {
-                        let is_directory = row.get::<_, i64>(2)? != 0;
-                        let kind = if is_directory {
-                            PathKind::Directory
-                        } else {
-                            PathKind::File
-                        };
-                        let etag: Uuid = row.get(4)?;
-                        let content_id: Option<Uuid> = row.get(3)?;
-                        let modified = row_uint(row, 5)?;
-                        let created = row_uint(row, 6)?;
-                        let length = ContentLength(row_uint(row, 7)?);
-                        let attributes = attributes_row(row, 8, kind)?;
-                        let encryption = BlobEncryption::from_stored(row.get(12)?, row.get(13)?);
-                        let deleted_ms: i64 = row.get(14)?;
-                        let expires_ms: i64 = row.get(15)?;
-                        let deleted_at = u64::try_from(deleted_ms / 1000).unwrap_or(0);
-                        let remaining_days =
-                            u64::try_from((expires_ms - now + DAY_MS - 1) / DAY_MS).unwrap_or(0);
-                        Ok(DeletedPath {
-                            name: row.get(0)?,
-                            deletion_id: row.get(1)?,
-                            is_directory,
-                            entity: Entity {
-                                id: content_id.unwrap_or(etag),
-                                tag: etag,
-                                modified,
-                                version: None,
-                            },
-                            created: if created == 0 { modified } else { created },
-                            length,
-                            attributes,
-                            encryption,
-                            deleted_at,
-                            remaining_days,
-                        })
-                    },
+                    |row| deleted_row(row, now),
                 )
                 .map_err(db_error)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(db_error)?;
             drop(query);
+            let more = rows.len() > limit as usize;
+            let mut items = Vec::with_capacity(rows.len().min(limit as usize));
+            for (rowid, mut item) in rows.into_iter().take(limit as usize) {
+                if !item.is_directory && item.kind.is_block() {
+                    item.crc64 = retained_crc64(&tx, mode, rowid, &item)?;
+                }
+                items.push(item);
+            }
             tx.commit().map_err(db_error)?;
             snapshots::release(db, mode, &purged);
-            let next = if items.len() > limit as usize {
-                items.truncate(limit as usize);
+            let next = if more {
                 items.last().map_or_else(String::new, |item| {
                     encode_deleted_cursor(&item.name, &item.deletion_id)
                 })
             } else {
                 String::new()
             };
-            Ok((root, DeletedPathsPage { items, next }))
+            Ok(DeletedPathsPage { items, next })
         })
         .await
     }
@@ -379,62 +427,74 @@ impl Store {
         &self,
         key: BlobKey,
         deletion_id: String,
-    ) -> PathResult<Undeleted> {
-        self.run_path(move |db, mode, now| {
+        caller: Caller,
+    ) -> Result<Undeleted> {
+        self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            check_access(
+                &tx,
+                &caller,
+                &key.container,
+                Some(key.path.as_str()),
+                Need::REPLACE,
+            )?;
             let mut released = snapshots::purge_expired(&tx, mode, now)?;
             container(&tx, &key.container)?;
             let [account, container_name, name] = blob_params(&key);
-            let target: Option<(i64, Option<Uuid>, Uuid, i64, String, String)> = tx
+            let target = tx
                 .query_row(
-                    "SELECT is_directory, content_id, etag, modified, encryption_scope, cpk_sha256
+                    "SELECT is_directory, content_id, etag, modified, encryption_scope, cpk_sha256,
+                            COALESCE(NULLIF(parent_deletion_id, ''), deletion_id)
                      FROM dfs_deleted_paths
                      WHERE account=?1 AND container=?2 AND name=?3 AND deletion_id=?4
                        AND expires_at > ?5",
                     params![account, container_name, name, deletion_id, now],
                     |row| {
                         Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                            row.get(5)?,
+                            row.get::<_, bool>(0)?,
+                            row.get::<_, Option<Uuid>>(1)?,
+                            row.get::<_, Uuid>(2)?,
+                            row_uint(row, 3)?,
+                            BlobEncryption::from_stored(row.get(4)?, row.get(5)?),
+                            row.get::<_, String>(6)?,
                         ))
                     },
                 )
                 .optional()
                 .map_err(db_error)?;
-            let Some((is_dir, content_id, etag, modified, scope, cpk)) = target else {
+            let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
                 if !released.is_empty() {
                     tx.commit().map_err(db_error)?;
                     snapshots::release(db, mode, &released);
                 }
-                return Err(PathError::SoftDeletedNotFound);
+                return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
             };
             if let Some((parent, _)) = name.rsplit_once('/') {
                 match located(&tx, &key.container, parent)? {
-                    None => return Err(PathError::ParentNotFound),
+                    None => return Err(Error::Ext(LifecycleError::DeletedPathParentNotFound)),
                     Some(found) if found.kind != PathKind::Directory => {
-                        return Err(Error::PathConflict.into());
+                        return Err(Error::Ext(LifecycleError::RestorePathConflict));
                     }
                     Some(_) => (),
                 }
             }
             if located(&tx, &key.container, name)?.is_some() {
-                return Err(Error::BlobAlreadyExists.into());
+                return Err(Error::Ext(LifecycleError::RestorePathAlreadyExists));
             }
-            let kind = if is_dir != 0 {
+            let kind = if is_dir {
+                // A listed child has its own deletion ID but shares the root's archive group.
+                let (low, high) = crate::store::dfs_tree::subtree(name);
                 let mut child_query = tx
                     .prepare(
                         "SELECT name, deletion_id, is_directory, content_id
                          FROM dfs_deleted_paths
                          WHERE account=?1 AND container=?2 AND parent_deletion_id=?3
+                           AND name>=?4 AND name<?5
                          ORDER BY is_directory DESC, name ASC",
                     )
                     .map_err(db_error)?;
                 let children: Vec<(String, String, i64, Option<Uuid>)> = child_query
-                    .query_map(params![account, container_name, deletion_id], |row| {
+                    .query_map(params![account, container_name, group, low, high], |row| {
                         Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
                     })
                     .map_err(db_error)?
@@ -443,7 +503,7 @@ impl Store {
                 drop(child_query);
                 for (child_name, _, _, _) in &children {
                     if located(&tx, &key.container, child_name)?.is_some() {
-                        return Err(Error::BlobAlreadyExists.into());
+                        return Err(Error::Ext(LifecycleError::RestorePathAlreadyExists));
                     }
                 }
                 restore_directory_row(&tx, account, container_name, name, &deletion_id)?;
@@ -466,8 +526,8 @@ impl Store {
                 tx.execute(
                     "DELETE FROM dfs_deleted_paths
                      WHERE account=?1 AND container=?2
-                       AND ((name=?3 AND deletion_id=?4) OR parent_deletion_id=?4)",
-                    params![account, container_name, name, deletion_id],
+                       AND ((name=?3 AND deletion_id=?4) OR (parent_deletion_id=?5 AND name>=?6 AND name<?7))",
+                    params![account, container_name, name, deletion_id, group, low, high],
                 )
                 .map_err(db_error)?;
                 PathKind::Directory
@@ -490,11 +550,11 @@ impl Store {
                 entity: Entity {
                     id: content_id.unwrap_or(etag),
                     tag: etag,
-                    modified: u64::try_from(modified).unwrap_or(0),
+                    modified,
                     version: None,
                 },
                 kind,
-                encryption: BlobEncryption::from_stored(scope, cpk),
+                encryption,
             })
         })
         .await
@@ -600,12 +660,20 @@ mod tests {
                 .await
                 .unwrap();
             if outcome.continuation.is_some() {
-                // Mid-flight batches must not appear in top-level deleted listing yet.
-                let (_, mid) = store
-                    .list_deleted_paths(container_key(), String::new(), true, None, 100)
+                // Committed descendants are visible; the live root is not yet a tombstone.
+                let mid = store
+                    .list_deleted_paths(
+                        container_key(),
+                        String::new(),
+                        None,
+                        100,
+                        Caller::Superuser,
+                    )
                     .await
                     .unwrap();
-                assert!(mid.items.is_empty());
+                assert!(
+                    !mid.items.is_empty() && mid.items.iter().all(|i| i.name.starts_with("root/"))
+                );
                 parent_id = outcome.deletion_id;
             } else {
                 break outcome.deletion_id.expect("final batch emits deletion_id");
@@ -613,18 +681,17 @@ mod tests {
         };
         assert!(batches >= 3, "expected >= 3 batches, got {batches}");
 
-        // Only `root` appears as a top-level deleted item.
-        let (_, listed) = store
-            .list_deleted_paths(container_key(), String::new(), true, None, 100)
+        let listed = store
+            .list_deleted_paths(container_key(), String::new(), None, 100, Caller::Superuser)
             .await
             .unwrap();
-        assert_eq!(listed.items.len(), 1);
+        assert_eq!(listed.items.len(), 6);
         assert_eq!(listed.items[0].name, "root");
         assert_eq!(listed.items[0].deletion_id, final_id);
 
         // Restoring `root` restores the directory and all 5 descendants in one transaction.
         let restored = store
-            .undelete_path(blob_key("root"), final_id)
+            .undelete_path(blob_key("root"), final_id, Caller::Superuser)
             .await
             .unwrap();
         assert_eq!(restored.kind, PathKind::Directory);

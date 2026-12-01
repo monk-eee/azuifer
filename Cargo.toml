@@ -47,7 +47,7 @@ quick-xml = "0.42"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 ring = "0.17"
-rusqlite = { version = "0.43", features = ["backup", "bundled", "uuid"] }
+rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

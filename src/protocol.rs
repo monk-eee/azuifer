@@ -180,6 +180,7 @@ pub(crate) enum Operation {
     LeaseContainer(ContainerKey, LeaseAction, Guard),
     DeleteContainer(ContainerKey, Guard),
     ListBlobs(ContainerKey, ListRequest, Option<LeaseId>),
+    ListDeletedPaths(ContainerKey, crate::blob_hns::DeletedList),
     PutBlob(BlobKey, UploadOptions, BlobWrite),
     PutBlobFromUrl(BlobKey, BlobWrite, SourceRequest),
     PutBlock(
@@ -211,6 +212,7 @@ pub(crate) enum Operation {
         crate::blob_encryption::EncryptionRequest,
     ),
     UndeleteBlob(BlobKey),
+    UndeletePath(BlobKey, String),
     SetBlobTags(BlobKey, Option<Ticks>, UploadOptions, Guard),
     GetBlobTags(BlobKey, Option<Ticks>, Guard),
     FindBlobs(AccountName, Option<ContainerKey>, TagFilter, PageRequest),
@@ -440,6 +442,7 @@ impl Operation {
                 | Self::ContainerProperties(..)
                 | Self::GetContainerAcl(..)
                 | Self::ListBlobs(..)
+                | Self::ListDeletedPaths(..)
                 | Self::GetBlockList(..)
                 | Self::BlocksSelected(..)
                 | Self::ReadBlob(..)
@@ -467,6 +470,8 @@ impl Operation {
             | Self::LeaseContainer(..) => WRITE_CONTAINER,
             Self::DeleteContainer(..) => DELETE_CONTAINER,
             Self::ListBlobs(..) => LIST_BLOBS,
+            Self::ListDeletedPaths(..) => need(Some("l"), Some(('c', "l")), Public::Never),
+            Self::UndeletePath(..) => WRITE_BLOB,
             Self::PutBlob(..)
             | Self::PutBlobFromUrl(..)
             | Self::PutBlock(..)

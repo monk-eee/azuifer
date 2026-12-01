@@ -4,8 +4,9 @@ use crate::{
     blob_page::BlobKind,
     blob_sas::Overrides,
     domain::{
-        BlobInfo, BlobListing, ContainerInfo, Entity, Error, Include, ListEntry, ListRequest,
-        Metadata, Page, PageRequest, PublicAccess, Result, SignedIdentifier,
+        AccessTier, BlobInfo, BlobListing, ContainerInfo, ContentHeaders, ContentLength, Entity,
+        Error, Include, ListEntry, ListRequest, Metadata, Page, PageRequest, PublicAccess, Result,
+        SignedIdentifier,
     },
     lease::LeaseView,
     store::{Download, Payload},
@@ -501,14 +502,13 @@ pub(crate) fn blob_properties(
         info.entity.modified,
         info.entity.etag().as_str().trim_matches('"'),
     )?;
-    xml.element("Content-Length", &info.length.0.to_string());
-    xml.element("Content-Type", &info.headers.content_type);
-    xml.element("Content-Encoding", &info.headers.encoding);
-    xml.element("Content-Language", &info.headers.language);
-    xml.element("Content-CRC64", "");
-    xml.element("Content-MD5", info.md5.as_deref().unwrap_or_default());
-    xml.element("Cache-Control", &info.headers.cache_control);
-    xml.element("Content-Disposition", &info.headers.disposition);
+    content_elements(
+        xml,
+        info.length,
+        &info.headers,
+        "",
+        info.md5.as_deref().unwrap_or_default(),
+    );
     xml.element("BlobType", info.kind.name());
     match info.kind {
         BlobKind::Block => (),
@@ -521,17 +521,7 @@ pub(crate) fn blob_properties(
         BlobKind::Append { sealed: true, .. } => xml.element("Sealed", "true"),
         BlobKind::Append { .. } => (),
     }
-    match info.tier {
-        Some((tier, changed)) => {
-            xml.element("AccessTier", tier.name());
-            xml.element("AccessTierChangeTime", &http_date(changed)?);
-        }
-        None if info.kind.is_block() => {
-            xml.element("AccessTier", "Hot");
-            xml.element("AccessTierInferred", "true");
-        }
-        None => (),
-    }
+    tier_elements(xml, info.kind, info.tier)?;
     lease_elements(xml, info.lease);
     if copy && let Some(copy) = &info.copy {
         xml.element("CopyId", &copy.id);
@@ -557,6 +547,42 @@ pub(crate) fn blob_properties(
         xml.element(name, value);
     }
     xml.close("Properties");
+    Ok(())
+}
+
+pub(crate) fn content_elements(
+    xml: &mut Xml,
+    length: ContentLength,
+    headers: &ContentHeaders,
+    crc64: &str,
+    md5: &str,
+) {
+    xml.element("Content-Length", &length.0.to_string());
+    xml.element("Content-Type", &headers.content_type);
+    xml.element("Content-Encoding", &headers.encoding);
+    xml.element("Content-Language", &headers.language);
+    xml.element("Content-CRC64", crc64);
+    xml.element("Content-MD5", md5);
+    xml.element("Cache-Control", &headers.cache_control);
+    xml.element("Content-Disposition", &headers.disposition);
+}
+
+pub(crate) fn tier_elements(
+    xml: &mut Xml,
+    kind: BlobKind,
+    tier: Option<(AccessTier, u64)>,
+) -> Result<()> {
+    match tier {
+        Some((tier, changed)) => {
+            xml.element("AccessTier", tier.name());
+            xml.element("AccessTierChangeTime", &http_date(changed)?);
+        }
+        None if kind.is_block() => {
+            xml.element("AccessTier", "Hot");
+            xml.element("AccessTierInferred", "true");
+        }
+        None => (),
+    }
     Ok(())
 }
 

@@ -27,7 +27,7 @@ use crate::{
     protocol::{self, UploadOptions},
     store::{
         AccessUpdate, AclMode, Caller, CreatePath, Flush, LeaseUse, Need, PropertyUpdate,
-        RecursiveAcl, Rename, parse_deleted_cursor,
+        RecursiveAcl, Rename,
     },
 };
 use axum::http::{HeaderMap, Method, request::Parts};
@@ -86,23 +86,6 @@ pub(super) struct ListPaths {
     pub(super) page: PageRequest,
 }
 
-pub(super) enum DeletedListFormat {
-    Json,
-    Xml {
-        marker: Option<String>,
-        limit_given: bool,
-    },
-}
-
-pub(super) struct ListDeletedPaths {
-    pub(super) key: ContainerKey,
-    pub(super) prefix: String,
-    pub(super) recursive: bool,
-    pub(super) after: Option<(String, String)>,
-    pub(super) limit: u32,
-    pub(super) format: DeletedListFormat,
-}
-
 pub(super) struct AppendRequest {
     pub(super) key: BlobKey,
     pub(super) position: u64,
@@ -128,7 +111,6 @@ pub(super) enum Operation {
     FilesystemProperties(ContainerKey),
     DeleteFilesystem(ContainerKey, Guard),
     ListPaths(ListPaths),
-    ListDeletedPaths(ListDeletedPaths),
     CreatePath(Box<CreatePath>),
     RenamePath(Box<Rename>),
     Append(Box<AppendRequest>),
@@ -150,7 +132,6 @@ pub(super) enum Operation {
         recursive: bool,
         continuation: Option<Continuation>,
     },
-    UndeletePath(BlobKey, String),
     LeasePath(BlobKey, LeaseAction, Conditions),
 }
 
@@ -193,7 +174,7 @@ pub(super) fn parse(
     request_id: &str,
 ) -> std::result::Result<Parsed, DfsError> {
     if !config.hns_accounts.contains(auth.target.account()) {
-        return Err(DfsError::NamespaceDisabled);
+        return Err(Error::Ext(crate::blob_lifecycle::LifecycleError::HnsRequired).into());
     }
     // The SDKs send empty lease headers when no lease is involved.
     let mut headers = parts.headers.clone();
@@ -282,105 +263,7 @@ impl Input<'_> {
             return self.root_action(key, action);
         }
         match (self.method, self.param("resource")) {
-            (&Method::GET, None)
-                if self.param("restype") == Some("container")
-                    && self.param("comp") == Some("list") =>
-            {
-                self.check(
-                    &[
-                        "restype",
-                        "comp",
-                        "showonly",
-                        "prefix",
-                        "marker",
-                        "maxresults",
-                    ],
-                    &[],
-                )?;
-                if self.param("showonly") != Some("deleted") {
-                    return Err(Error::InvalidQuery.into());
-                }
-                let prefix = self.param("prefix").unwrap_or_default().to_owned();
-                let limit = PageRequest::parse(None, None, self.param("maxresults"))?.limit;
-                let marker = self
-                    .param("marker")
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned);
-                let after = marker.as_deref().map(parse_deleted_cursor).transpose()?;
-                Ok(Parsed {
-                    access: vec![Access {
-                        key: key.clone(),
-                        path: None,
-                        need: Need::LIST,
-                    }],
-                    operation: Operation::ListDeletedPaths(ListDeletedPaths {
-                        key,
-                        prefix,
-                        recursive: true,
-                        after,
-                        limit,
-                        format: DeletedListFormat::Xml {
-                            marker,
-                            limit_given: self.param("maxresults").is_some(),
-                        },
-                    }),
-                    sas: sas(Some("l"), ('c', "l")),
-                })
-            }
             (&Method::GET, Some("filesystem")) => {
-                if boolean(self.param("showdeleted"))? == Some(true) {
-                    self.check(
-                        &[
-                            "resource",
-                            "showdeleted",
-                            "directory",
-                            "prefix",
-                            "recursive",
-                            "continuation",
-                            "maxresults",
-                            "upn",
-                        ],
-                        &[],
-                    )?;
-                    let recursive = boolean(self.param("recursive"))?.unwrap_or(true);
-                    boolean(self.param("upn"))?;
-                    let directory = directory_parameter(self.query)?;
-                    let raw_prefix = self.param("prefix").unwrap_or_default();
-                    let prefix = match directory {
-                        Some(dir) if raw_prefix.is_empty() => format!("{}/", dir.as_str()),
-                        Some(dir) => {
-                            let dir_prefix = format!("{}/", dir.as_str());
-                            if raw_prefix.starts_with(&dir_prefix) {
-                                raw_prefix.to_owned()
-                            } else {
-                                format!("{dir_prefix}{}", raw_prefix.trim_start_matches('/'))
-                            }
-                        }
-                        None => raw_prefix.to_owned(),
-                    };
-                    let limit = PageRequest::parse(None, None, self.param("maxresults"))?.limit;
-                    let after = self
-                        .param("continuation")
-                        .filter(|value| !value.is_empty())
-                        .map(parse_deleted_cursor)
-                        .transpose()?;
-                    return Ok(Parsed {
-                        access: vec![Access {
-                            key: key.clone(),
-                            path: None,
-                            need: Need::LIST,
-                        }],
-                        operation: Operation::ListDeletedPaths(ListDeletedPaths {
-                            key,
-                            prefix,
-                            recursive,
-                            after,
-                            limit,
-                            format: DeletedListFormat::Json,
-                        }),
-                        sas: sas(Some("l"), ('c', "l")),
-                    });
-                }
                 self.check(
                     &[
                         "resource",
