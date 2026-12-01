@@ -171,6 +171,55 @@ class DownloadTests(unittest.TestCase):
                 setup.download("https://example.com/x", Path(directory) / "x")
             self.assertEqual(urlopen.call_count, 1)
 
+    def test_transient_http_errors_back_off_then_download_successfully(self):
+        for code in (429, 503, 618):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                errors = [
+                    urllib.error.HTTPError(
+                        "https://example.com/x",
+                        code,
+                        "jwt:expired" if code == 618 else "transient",
+                        {},
+                        io.BytesIO(b""),
+                    )
+                    for _ in range(2)
+                ]
+                for error in errors:
+                    self.addCleanup(error.close)
+                response = MagicMock()
+                response.__enter__.return_value = io.BytesIO(b"verified later")
+                sleeps = []
+                with patch.object(
+                    setup.urllib.request, "urlopen", side_effect=[*errors, response]
+                ) as urlopen:
+                    target = Path(directory) / "x"
+                    setup.download("https://example.com/x", target, sleep=sleeps.append)
+                    self.assertEqual(target.read_bytes(), b"verified later")
+                self.assertEqual(urlopen.call_count, 3)
+                self.assertEqual(sleeps, [1, 2])
+
+    def test_persistent_transient_http_errors_stop_at_the_retry_limit(self):
+        for code in (429, 503, 618):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                error = urllib.error.HTTPError(
+                    "https://example.com/x",
+                    code,
+                    "jwt:expired" if code == 618 else "transient",
+                    {},
+                    io.BytesIO(b""),
+                )
+                self.addCleanup(error.close)
+                sleeps = []
+                with patch.object(
+                    setup.urllib.request, "urlopen", side_effect=error
+                ) as urlopen:
+                    with self.assertRaisesRegex(setup.SetupError, f"HTTP.*{code}"):
+                        setup.download(
+                            "https://example.com/x", Path(directory) / "x", sleep=sleeps.append
+                        )
+                self.assertEqual(urlopen.call_count, 3)
+                self.assertEqual(sleeps, [1, 2])
+
     def test_a_response_is_written_to_disk(self):
         response = MagicMock()
         response.__enter__.return_value = io.BytesIO(b"payload")
@@ -499,7 +548,7 @@ class ActionDefinitionTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^    - id: setup$")
 
 
-PUBLISHED_CHECKSUMS = Path(__file__).parent / "fixtures" / "v0.1.0" / "SHA256SUMS"
+PUBLISHED_VERSIONS = ("0.1.0", "0.2.0")
 PLATFORMS = [
     ("Linux", "x86_64"),
     ("Linux", "aarch64"),
@@ -511,39 +560,43 @@ PLATFORMS = [
 
 
 class PublishedReleaseTests(unittest.TestCase):
-    """Checks against the `SHA256SUMS` published with v0.1.0, kept as a fixture so no test downloads."""
+    """Verify both published checksum fixtures offline without downloading archives."""
 
-    def digests(self):
-        return setup.parse_checksums(PUBLISHED_CHECKSUMS.read_text(encoding="ascii"))
+    def checksums(self, version):
+        return Path(__file__).parent / "fixtures" / f"v{version}" / "SHA256SUMS"
 
     def test_the_published_checksum_file_names_every_archive_the_packager_builds(self):
-        digests = self.digests()
-        for target in release.TARGETS:
-            with self.subTest(target=target):
-                self.assertRegex(digests[release.archive_name("0.1.0", target)], r"^[0-9a-f]{64}$")
-        self.assertEqual(len(digests), len(release.TARGETS) + 1, "six archives and the SBOM")
-        self.assertIn("azuifer-0.1.0-cargo.spdx.json", digests)
+        for version in PUBLISHED_VERSIONS:
+            with self.subTest(version=version):
+                digests = setup.parse_checksums(self.checksums(version).read_text(encoding="ascii"))
+                for target in release.TARGETS:
+                    with self.subTest(target=target):
+                        self.assertRegex(digests[release.archive_name(version, target)], r"^[0-9a-f]{64}$")
+                self.assertEqual(len(digests), len(release.TARGETS) + 1, "six archives and the SBOM")
+                self.assertIn(f"azuifer-{version}-cargo.spdx.json", digests)
 
     def test_every_platform_asks_for_an_archive_that_release_published(self):
-        digests = self.digests()
-        for system, machine in PLATFORMS:
-            with self.subTest(system=system, machine=machine):
-                target = setup.detect_target(system, machine)
-                self.assertIn(setup.archive_name("0.1.0", target), digests)
+        for version in PUBLISHED_VERSIONS:
+            digests = setup.parse_checksums(self.checksums(version).read_text(encoding="ascii"))
+            for system, machine in PLATFORMS:
+                with self.subTest(version=version, system=system, machine=machine):
+                    target = setup.detect_target(system, machine)
+                    self.assertIn(setup.archive_name(version, target), digests)
 
     def test_a_forged_archive_cannot_pass_the_published_digest(self):
-        published = PUBLISHED_CHECKSUMS.read_bytes()
+        for version in PUBLISHED_VERSIONS:
+            published = self.checksums(version).read_bytes()
 
-        def fetch(url, destination):
-            name = url.rsplit("/", 1)[1]
-            Path(destination).write_bytes(published if name == "SHA256SUMS" else b"not the release")
+            def fetch(url, destination):
+                name = url.rsplit("/", 1)[1]
+                Path(destination).write_bytes(published if name == "SHA256SUMS" else b"not the release")
 
-        for system, machine in PLATFORMS:
-            with self.subTest(system=system, machine=machine), tempfile.TemporaryDirectory() as directory:
-                with self.assertRaises(setup.SetupError) as raised:
-                    setup.install("v0.1.0", "monk-eee/azuifer", directory, system, machine, fetch)
-                self.assertIn("checksum", str(raised.exception).lower())
-                self.assertEqual([path.name for path in Path(directory).rglob("azuifer*")], [])
+            for system, machine in PLATFORMS:
+                with self.subTest(version=version, platform=(system, machine)), tempfile.TemporaryDirectory() as directory:
+                    with self.assertRaises(setup.SetupError) as raised:
+                        setup.install(f"v{version}", "monk-eee/azuifer", directory, system, machine, fetch)
+                    self.assertIn("checksum", str(raised.exception).lower())
+                    self.assertEqual([path.name for path in Path(directory).rglob("azuifer*")], [])
 
 
 @unittest.skipUnless(os.environ.get("AZUIFER_SETUP_BINARY"), "set AZUIFER_SETUP_BINARY to a built azuifer")

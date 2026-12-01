@@ -137,13 +137,20 @@ def download(url, destination, attempts=3, sleep=time.sleep):
                     file.write(chunk)
             return
         except urllib.error.HTTPError as error:
-            if error.code < 500:
+            error.close()
+            if error.code not in (429, 618) and not 500 <= error.code < 600:
                 raise SetupError(f"downloading {url}: HTTP {error.code}") from error
             last = error
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             last = error
         if attempt + 1 < attempts:
-            sleep(2**attempt)
+            delay = 2**attempt
+            print(
+                f"downloading {url}: {last}; retrying in {delay}s "
+                f"(attempt {attempt + 2}/{attempts})",
+                file=sys.stderr,
+            )
+            sleep(delay)
     raise SetupError(f"downloading {url}: {last}")
 
 
