@@ -90,7 +90,6 @@ const LEAVES: &[&str] = &[
     "Quota",
     "EnabledProtocols",
     "RootSquash",
-    "AccessTier",
     "DenyEncryptionScopeOverride",
     "EncryptionScope",
     "CustomerProvidedKeySha256",
