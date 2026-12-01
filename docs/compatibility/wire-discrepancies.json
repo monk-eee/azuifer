@@ -1939,6 +1939,138 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-072",
+      "service": "blob",
+      "operation": "Get Blob / List Blobs (anonymous)",
+      "category": "undocumented_live",
+      "summary": "An anonymous request that the container's public access level would allow if it were set, but does not, is answered 401 NoAuthenticationInformation, not 403 or 404.",
+      "expected_by_docs_or_sdk": "Azuifer answered 403 AuthenticationFailed for a denied anonymous container read and 404 ResourceNotFound for a denied anonymous blob read.",
+      "observed_behavior": "On an account that allows public access, an anonymous List Blobs on a blob-level container and an anonymous Get Blob after reverting the container to private both returned 401 with x-ms-error-code NoAuthenticationInformation and a request-ID-correlated message. Azuifer now answers the same for an existing private container; a missing container and requests no public level can allow keep their earlier answers, which this recording does not cover.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/authorize-requests-to-azure-storage",
+          "detail": "Describes anonymous access without the status Azure returns when it is denied."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-public-access.json#List%20Blobs%20anonymously%20at%20blob-level%20access",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=401; NoAuthenticationInformation."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-public-access.json#Get%20Blob%20anonymously%20after%20reverting%20to%20private",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=401; NoAuthenticationInformation."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-073",
+      "service": "blob",
+      "operation": "Get Blob / Put Block List (customer-provided key)",
+      "category": "undocumented_live",
+      "summary": "A customer-provided key that does not match the blob's key is refused with 409 BlobCustomerSpecifiedEncryptionMismatch, distinct from the BlobUsesCustomerSpecifiedEncryption refusal for no key.",
+      "expected_by_docs_or_sdk": "Azuifer answered BlobUsesCustomerSpecifiedEncryption for both a missing key and a wrong key.",
+      "observed_behavior": "Get Blob with a different key and Put Block List with a key different from the staged block's key returned 409 BlobCustomerSpecifiedEncryptionMismatch; Get Blob and Set Blob Metadata with no key returned 409 BlobUsesCustomerSpecifiedEncryption. Blob now matches. DFS keeps its earlier answer until D-20 records it.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/blob-service-error-codes",
+          "detail": "Lists the customer-provided key error codes without saying which request triggers which."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-encryption-scopes-cpk.json#Get%20Blob%20with%20a%20mismatched%20key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; BlobCustomerSpecifiedEncryptionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-encryption-scopes-cpk.json#Put%20Block%20List%20with%20a%20mismatched%20key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; BlobCustomerSpecifiedEncryptionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-encryption-scopes-cpk.json#Get%20Blob%20without%20CPK%20headers",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; BlobUsesCustomerSpecifiedEncryption."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-074",
+      "service": "blob",
+      "operation": "List Containers",
+      "category": "undocumented_live",
+      "summary": "List Containers leaves out MaxResults when the request did not set it, and reports ImmutableStorageWithVersioningEnabled for every container.",
+      "expected_by_docs_or_sdk": "Azuifer always wrote MaxResults and wrote ImmutableStorageWithVersioningEnabled only when true.",
+      "observed_behavior": "A prefix-only List Containers returned no MaxResults element, and a plain container carried an ImmutableStorageWithVersioningEnabled element. Azuifer now omits MaxResults unless requested and writes the element as true or false.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-containers2",
+          "detail": "Documents MaxResults as an optional request parameter and the element as present when set."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-encryption-scopes-cpk.json#List%20Containers%20reports%20the%20scope%20policy",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; no MaxResults leaf; ImmutableStorageWithVersioningEnabled present."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-075",
+      "service": "blob",
+      "operation": "Put Blob (encryption policy)",
+      "category": "undocumented_live",
+      "summary": "A write that conflicts with a deny-override container's encryption policy is refused with 403 RequestForbiddenByContainerEncryptionPolicy and the message 'The request is forbidden by the container encryption policy.'.",
+      "expected_by_docs_or_sdk": "Azuifer used the same code with a different message ('The encryption scope specified is not allowed by the container's encryption policy.').",
+      "observed_behavior": "Put Blob naming another scope, and Put Blob with CPK headers, on a container created with x-ms-deny-encryption-scope-override both returned 403 with the message above. Azuifer now sends that message for Blob.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/azure/storage/blobs/encryption-scope-manage",
+          "detail": "Describes the deny-override policy without the error text."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-encryption-scopes-cpk.json#Put%20Blob%20with%20a%20different%20scope%20on%20the%20deny-override%20container",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403; RequestForbiddenByContainerEncryptionPolicy."
+        },
+        {
+          "kind": "live",
+          "reference": "2f32edbb580c719f7c7e42aef2e0273906168c91:tests/contracts/cassettes/blob-encryption-scopes-cpk.json#Put%20Blob%20with%20CPK%20headers%20on%20the%20deny-override%20container",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403; RequestForbiddenByContainerEncryptionPolicy."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

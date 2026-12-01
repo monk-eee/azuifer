@@ -12,7 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.
+- Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.### Changed
+
+### Changed
+
+- **Blob matches live Azure on anonymous denial, CPK mismatch and container listings** (recording-plan rows B-35 and B-59): a denied anonymous request to an existing container answers `401 NoAuthenticationInformation`; a wrong customer-provided key answers `409 BlobCustomerSpecifiedEncryptionMismatch`; List Containers omits `MaxResults` unless requested and always reports `ImmutableStorageWithVersioningEnabled`.
 
 ## [0.2.0] - 2026-12-01
 
