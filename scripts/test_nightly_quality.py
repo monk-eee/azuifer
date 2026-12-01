@@ -123,12 +123,14 @@ class QualityTests(unittest.TestCase):
             (output / "outcomes.json").write_text(json.dumps({
                 "caught": 0, "missed": 0, "timeout": 0, "unviable": 0,
             }), encoding="utf-8")
-            return 0
+            return code
 
-        with patch.object(quality, "run", side_effect=fake_run):
-            self.assertEqual(quality.mutants(self.folder), 1)
-        report = json.loads((self.folder / "summary.json").read_text())
-        self.assertIn("No mutants tested", report["error"])
+        for code, message in ((0, "No mutants tested"), (4, "baseline/tool failure")):
+            with self.subTest(code=code):
+                with patch.object(quality, "run", side_effect=fake_run):
+                    self.assertEqual(quality.mutants(self.folder), code or 1)
+                report = json.loads((self.folder / "summary.json").read_text())
+                self.assertIn(message, report["error"])
         with patch.object(quality, "run", return_value=4):
             self.assertEqual(quality.mutants(self.folder), 4)
         report = json.loads((self.folder / "summary.json").read_text())

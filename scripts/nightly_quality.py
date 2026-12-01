@@ -142,7 +142,8 @@ def mutants(folder: Path) -> int:
     code = run(
         [
             "cargo", "mutants", "--file", module, "--shard", shard,
-            "--all-features", "--cargo-arg=--locked", "--timeout", "120",
+            "--all-features", "--cargo-arg=--locked",
+            "--minimum-test-timeout", "120", "--timeout-multiplier", "3",
             "--build-timeout", "600", "--output", str(output),
         ],
         output / "run.log",

@@ -37,6 +37,9 @@ Any minimized crash or defect found by `bolero` or `cargo-mutants` should be pro
 rotates through the ten ADR-0069 pure-logic modules, one per UTC day, using the
 repository's pinned stable toolchain. Both jobs publish Markdown summaries and
 JSON/log artifacts, including fuzz corpus and crashes.
+Mutation test timeouts scale from the passing unmutated baseline (three times
+its duration, with a 120-second minimum), rather than cutting off the baseline
+itself after a fixed short timeout. The job still has an overall time limit.
 
 For a short manual smoke run:
 
