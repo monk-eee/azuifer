@@ -11,7 +11,7 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 | Account key | The public development key works, so `UseDevelopmentStorage=true` works | `serve` needs `AZUIFER_ACCOUNT_KEY` and refuses the public key; the [`azurite` command](#replacing-azurite) accepts it |
 | `--fault-injection`, `--test-clock`, `--oauth basic` | Available | Refused, because they need a loopback bind |
 
-**Release status.** The recipes pin `0.1.0`, published on [`v0.1.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.1.0) with all six native archives, `SHA256SUMS`, and the public multi-arch image [`ghcr.io/monk-eee/azuifer:0.1.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) (see [Releases](releases.md)). No `latest` tag is published. To test unreleased commits from a local checkout instead, build with `docker build -t azuifer:local .` and substitute `azuifer:local`.
+**Release status.** The recipes pin `0.2.0`, published on [`v0.2.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.2.0) with all six native archives, `SHA256SUMS`, and the public multi-arch image [`ghcr.io/monk-eee/azuifer:0.2.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) (see [Releases](releases.md)). No `latest` tag is published. To test unreleased commits from a local checkout instead, build with `docker build -t azuifer:local .` and substitute `azuifer:local`.
 
 ### The container contract
 
@@ -52,9 +52,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: monk-eee/azuifer/.github/actions/setup@v0.1.0
+      - uses: monk-eee/azuifer/.github/actions/setup@v0.2.0
         with:
-          version: v0.1.0
+          version: v0.2.0
           start: true
           args: --in-memory --skip-api-version-check
       - run: dotnet test
@@ -66,7 +66,7 @@ The server binds `127.0.0.1` on the default ports, so the public development key
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | required | Release tag such as `v0.1.0`; a bare `0.1.0` also works. `latest` is refused. |
+| `version` | required | Release tag such as `v0.2.0`; a bare `0.2.0` also works. `latest` is refused. |
 | `repository` | `monk-eee/azuifer` | Repository that publishes the release, as `owner/name`. Its release must be public. |
 | `start` | `false` | Start `azuifer serve` in the background. |
 | `args` | empty | Extra `serve` arguments, split like a shell command line. |
@@ -76,6 +76,7 @@ The server binds `127.0.0.1` on the default ports, so the public development key
 Outputs: `version`, `install-dir`, and, with `start`, `pid` and `log-file`.
 
 - **Checksums are mandatory.** A missing `SHA256SUMS` entry or a mismatch fails the step before anything is extracted or run. The step also confirms that the binary reports `azuifer <version>`. For provenance, see `gh attestation verify` in [Releases](releases.md).
+- **Download retries.** The action on `main` makes at most three download attempts for HTTP `429`, `5xx`, `618` (`jwt:expired`) and transient connection errors, waiting one then two seconds between attempts. Retries are logged; an exhausted retry budget fails the step. Other HTTP failures, such as a missing asset, fail immediately. The immutable `v0.2.0` action ref predates the `429` retry fix.
 - **Readiness.** The probe uses `--admin-port` from `args`, then `AZUIFER_ADMIN_PORT`, then `10005`. If a `--config` file changes the admin port, repeat it in `args`.
 - **Lifetime.** Nothing stops the background server; the runner ends it with the job. If it fails to start, the step prints the tail of the log.
 - **Install only.** Leave `start` off to use `azuifer` in later steps yourself, for example `azuifer serve --in-memory &`.
@@ -90,7 +91,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       azuifer:
-        image: ghcr.io/monk-eee/azuifer:0.1.0
+        image: ghcr.io/monk-eee/azuifer:0.2.0
         env:
           AZUIFER_BIND: 0.0.0.0
           AZUIFER_IN_MEMORY: "true"
@@ -120,7 +121,7 @@ Changing only the image does not work. `AzuriteBuilder` overrides the container 
 using DotNet.Testcontainers.Builders;
 using Testcontainers.Azurite;
 
-await using var azurite = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.1.0")
+await using var azurite = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.2.0")
     .WithEntrypoint("/azuifer", "azurite")
     .WithInMemoryPersistence()
     .WithCommand("--loose", "--skipApiVersionCheck")
@@ -140,7 +141,7 @@ The connection string uses the public account. To use your own accounts, set `AZ
 
 The [Testcontainers guide](testcontainers.md) has complete, copy-paste examples for Java, .NET, Node.js, Python and Go that start `serve` with a private key. Each one:
 
-- starts `ghcr.io/monk-eee/azuifer:0.1.0` (or your local tag) with `AZUIFER_ACCOUNT_KEY`, `serve --bind 0.0.0.0 --in-memory --skip-api-version-check`, and the six ports exposed;
+- starts `ghcr.io/monk-eee/azuifer:0.2.0` (or your local tag) with `AZUIFER_ACCOUNT_KEY`, `serve --bind 0.0.0.0 --in-memory --skip-api-version-check`, and the six ports exposed;
 - waits on `GET /readyz` on port `10005`;
 - reads the mapped port from the container instead of hard-coding `10000`, so parallel tests do not collide;
 - builds a blob client for `http://<host>:<mapped port>/devstoreaccount1` with the generated key.
@@ -155,7 +156,7 @@ The [Testcontainers guide](testcontainers.md) has complete, copy-paste examples 
 var storage = builder.AddAzureStorage("storage")
     .RunAsEmulator(emulator => emulator
         .WithImageRegistry("ghcr.io")
-        .WithImage("monk-eee/azuifer", "0.1.0")
+        .WithImage("monk-eee/azuifer", "0.2.0")
         .WithDataVolume());
 
 var blobs = storage.AddBlobs("blobs");
@@ -182,7 +183,7 @@ var key = builder.AddParameter(
     () => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
     secret: true);
 
-var azuifer = builder.AddContainer("azuifer", "ghcr.io/monk-eee/azuifer", "0.1.0")
+var azuifer = builder.AddContainer("azuifer", "ghcr.io/monk-eee/azuifer", "0.2.0")
     .WithEnvironment("AZUIFER_BIND", "0.0.0.0")
     .WithEnvironment("AZUIFER_IN_MEMORY", "true")
     .WithEnvironment("AZUIFER_SKIP_API_VERSION_CHECK", "true")
@@ -229,7 +230,7 @@ To use Azuifer from your own Compose project with a private key, run the image a
 ```yaml
 services:
   azuifer:
-    image: ghcr.io/monk-eee/azuifer:0.1.0
+    image: ghcr.io/monk-eee/azuifer:0.2.0
     environment:
       AZUIFER_BIND: 0.0.0.0
       AZUIFER_IN_MEMORY: "true"
@@ -281,7 +282,7 @@ services:
       azuifer:
         condition: service_healthy
   azuifer:
-    image: ghcr.io/monk-eee/azuifer:0.1.0
+    image: ghcr.io/monk-eee/azuifer:0.2.0
     environment:
       AZUIFER_BIND: 0.0.0.0
       AZUIFER_IN_MEMORY: "true"
@@ -295,8 +296,8 @@ Add `10001` to `10004` to `forwardPorts` to reach the other services from your h
 
 | Recipe | Evidence |
 | --- | --- |
-| Setup action | The script's download, checksum, extraction, start and readiness logic is unit-tested in `packaging/test_setup_action.py`, including a tampered archive and a forged checksum file. CI also installs and starts the freshly built binary through the same code on Linux, macOS and Windows. The checksums published with `v0.1.0` are pinned as a fixture ([packaging/fixtures/v0.1.0/SHA256SUMS](../packaging/fixtures/v0.1.0/SHA256SUMS)), and the tests check that every platform asks for an archive that release lists and that a forged archive cannot pass those digests. On 2026-11-30 the script was also run by hand on Windows x64 against the real `v0.1.0` release: it downloaded and verified the archive, installed `azuifer 0.1.0`, started the server and waited until `/readyz` answered. The manual [Release smoke](../.github/workflows/release-smoke.yml) workflow then ran the action itself (`uses:` with `start: 'true'`) against `v0.1.0` on GitHub-hosted Linux x64, macOS arm64 and Windows x64 on 2026-11-30 ([run 46412548277](https://github.com/monk-eee/azuifer/actions/runs/46412548277)): each installed 0.1.0, started it, and reported ready. Linux arm64 and macOS Intel archives are covered only by the fixture checks. |
-| Container settings | The environment-variable configuration, key requirement and healthcheck were run against a locally built image. The published `ghcr.io/monk-eee/azuifer:0.1.0` multi-arch index (`linux/amd64`, `linux/arm64`) and GitHub Sigstore provenance attestation were verified live against GHCR. |
+| Setup action | The script's download, checksum, extraction, start and readiness logic is unit-tested in `packaging/test_setup_action.py`, including transient HTTP recovery and exhaustion, a tampered archive and a forged checksum file. CI also installs and starts the freshly built binary through the same code on Linux, macOS and Windows. The published checksums for both [`v0.1.0`](../packaging/fixtures/v0.1.0/SHA256SUMS) and [`v0.2.0`](../packaging/fixtures/v0.2.0/SHA256SUMS) are pinned as fixtures, and the tests check that every platform asks for an archive each release lists and that a forged archive cannot pass either release's digests. On 2026-11-30 the script was also run by hand on Windows x64 against the real `v0.1.0` release: it downloaded and verified the archive, installed `azuifer 0.1.0`, started the server and waited until `/readyz` answered. The manual [Release smoke](../.github/workflows/release-smoke.yml) workflow then ran the action itself (`uses:` with `start: 'true'`) against `v0.1.0` on GitHub-hosted Linux x64, macOS arm64 and Windows x64 on 2026-11-30 ([run 46412548277](https://github.com/monk-eee/azuifer/actions/runs/46412548277)): each installed 0.1.0, started it, and reported ready. Linux arm64 and macOS Intel archives are covered only by the fixture checks. |
+| Container settings | The environment-variable configuration, key requirement and healthcheck were run against a locally built image. The published `ghcr.io/monk-eee/azuifer:0.2.0` multi-arch index (`linux/amd64`, `linux/arm64`) and GitHub Sigstore provenance attestation were verified live against GHCR. |
 | Service container, Compose, dev container | Same container settings as above. The YAML has not run on GitHub-hosted runners or in a dev container. |
 | Aspire | The `RunAsEmulator` swap compiles against `Aspire.Hosting.Azure.Storage`, its resolved image reference was inspected, and its arguments were run against the image. The AppHost itself was not started. The plain-container recipe compiles only. |
 | Testcontainers.Azurite | The snippet was run against a locally built image with the Blob, Queue and Table SDKs. |

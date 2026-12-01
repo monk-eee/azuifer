@@ -64,7 +64,7 @@ def release_tag(version):
     bare = value[1:] if value.startswith("v") else value
     if not VERSION.fullmatch(bare):
         raise SetupError(
-            f"version must be a release tag such as v0.1.0, got {version!r}; `latest` is not accepted"
+            f"version must be a release tag such as v0.2.0, got {version!r}; `latest` is not accepted"
         )
     return f"v{bare}", bare
 
@@ -137,13 +137,20 @@ def download(url, destination, attempts=3, sleep=time.sleep):
                     file.write(chunk)
             return
         except urllib.error.HTTPError as error:
-            if error.code < 500:
+            error.close()
+            if error.code not in (429, 618) and not 500 <= error.code < 600:
                 raise SetupError(f"downloading {url}: HTTP {error.code}") from error
             last = error
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             last = error
         if attempt + 1 < attempts:
-            sleep(2**attempt)
+            delay = 2**attempt
+            print(
+                f"downloading {url}: {last}; retrying in {delay}s "
+                f"(attempt {attempt + 2}/{attempts})",
+                file=sys.stderr,
+            )
+            sleep(delay)
     raise SetupError(f"downloading {url}: {last}")
 
 
@@ -286,7 +293,7 @@ def tool_directory(environ, tag, target):
 def run(environ):
     version = environ.get("INPUT_VERSION", "")
     if not version.strip():
-        raise SetupError("the version input is required, for example v0.1.0")
+        raise SetupError("the version input is required, for example v0.2.0")
     repository = environ.get("INPUT_REPOSITORY") or DEFAULT_REPOSITORY
     launch = boolean("start", environ.get("INPUT_START") or "false")
     wait = boolean("wait-ready", environ.get("INPUT_WAIT_READY") or "true")
