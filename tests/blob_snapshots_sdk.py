@@ -459,7 +459,17 @@ def list_include_system_and_deletedwithversions(ctx):
     after = list(
         ctx.container.list_blobs(name_starts_with="dwv-sdk", include=["deletedwithversions"])
     )
-    require(after == [], f"blob still listed after all versions deleted: {[b.name for b in after]}")
+    require(
+        len(after) == 1
+        and after[0].name == "dwv-sdk.txt"
+        and after[0].has_versions_only is True
+        and after[0].version_id is None,
+        f"unexpected post-purge root: {[(b.name, b.has_versions_only, b.version_id) for b in after]}",
+    )
+    expect(ResourceNotFoundError, "BlobNotFound", blob.download_blob)
+    for version_id in (v1, v2):
+        purged = ctx.blob("dwv-sdk.txt", version_id=version_id)
+        expect(ResourceNotFoundError, "BlobNotFound", purged.download_blob)
 
 
 @check("snapshot and version SAS scopes (sr=bs, sr=bv)")
