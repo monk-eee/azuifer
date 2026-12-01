@@ -3,7 +3,7 @@ use anyhow::{Result, anyhow};
 use reqwest::{Url, blocking::Client, redirect::Policy};
 use std::time::Duration;
 
-fn with_azure_hns<T>(
+pub(super) fn with_azure_hns<T>(
     observe: impl FnOnce(&LiveTarget, &Client, &str, &Url, &Url, &str) -> Result<T>,
 ) -> Result<T> {
     let target = LiveTarget::configured()?;

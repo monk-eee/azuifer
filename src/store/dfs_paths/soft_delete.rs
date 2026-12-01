@@ -410,7 +410,7 @@ impl Store {
                     tx.commit().map_err(db_error)?;
                     snapshots::release(db, mode, &released);
                 }
-                return Err(Error::BlobMissing.into());
+                return Err(PathError::SoftDeletedNotFound);
             };
             if let Some((parent, _)) = name.rsplit_once('/') {
                 match located(&tx, &key.container, parent)? {

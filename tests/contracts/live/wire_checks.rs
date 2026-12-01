@@ -146,3 +146,19 @@ fn check_live_queue_acl_and_sas() -> Result<()> {
 fn check_live_table_acl_and_sas() -> Result<()> {
     live_wire(wire::Case::TableAclAndSas)
 }
+
+#[test]
+#[ignore = "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account"]
+fn check_live_dfs_path_soft_delete() -> Result<()> {
+    let case = wire::Case::DfsPathSoftDelete;
+    match std::env::var_os(super::CAPTURE) {
+        Some(flag) if flag == "1" => {
+            super::dfs_checks::with_azure_hns(|_, client, _, blob, dfs, bearer| {
+                let azure = wire::observe_hns(client, blob, dfs, bearer, Source::Azure, case)?;
+                azure.validate()?;
+                save_azure(Record::Wire(&azure))
+            })
+        }
+        _ => anyhow::bail!("set AZUIFER_CONTRACT_CAPTURE=1 to capture this case"),
+    }
+}

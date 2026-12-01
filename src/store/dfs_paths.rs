@@ -107,6 +107,8 @@ pub(crate) enum PathError {
     FilesystemImmutabilityPolicyLocked,
     /// The parent directory of a soft-deleted path does not exist during `Undelete Path` (ADR-0067).
     ParentNotFound,
+    /// No soft-deleted path has the requested deletion ID during `Undelete Path`.
+    SoftDeletedNotFound,
 }
 
 impl From<Error> for PathError {

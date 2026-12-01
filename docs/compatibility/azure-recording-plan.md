@@ -7,11 +7,11 @@ The target is the five Azure Storage REST services, using the operations and aut
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 399 | 244 | 643 |
-| DFS | 20 | 118 | 0 | 185 | 97 | 282 |
+| DFS | 20 | 118 | 0 | 188 | 97 | 285 |
 | FileREST | 46 | 223 | 0 | 271 | 168 | 439 |
 | Queue | 18 | 79 | 0 | 63 | 52 | 115 |
 | Table | 20 | 81 | 1 | 84 | 52 | 136 |
-| **Total** | **159** | **804** | **2** | **1,002** | **613** | **1,615** |
+| **Total** | **159** | **804** | **2** | **1,005** | **613** | **1,618** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,615-exchange**
+target can record, not Azuifer's advertised scope or the full **1,618-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -179,7 +179,7 @@ verifier to read the ACLs on unreachable entries. D-16 tracks
 | D-18 | hns | Bearer | Create Path for an empty file; Append Data with flush=true at position 0 and record the status and response headers; read the file through DFS GET; read the file through Blob GET and compare the bytes and the ETag; Append Data with flush=false at the end of the file; read the file through DFS GET to verify the data is not published; Append Data with flush=true that continues the staged chunk; read the file through DFS GET to verify both chunks are published; Append Data with flush=maybe; Append Data with flush=true at a position that leaves a gap; read the file through DFS GET to verify nothing changed; Append Data with flush=true and a wrong Content-MD5; Append Data with flush=true and x-ms-lease-action acquire; Append Data with flush=true and x-ms-lease-action release with the lease id; Append Data with x-ms-lease-action release and flush=false; Append Data with flush=true and x-ms-content-type; Append Data with flush=true and close=true | 17 | [fixture](../../tests/contracts/cassettes/dfs-append-flush.json) |
 | D-19 | hns | Bearer | Create Path for dir/held.txt in a container with an active time-based retention policy set by the account owner; Append Data with flush=false at position 0; Append Data with flush=true; Flush Data; Create Path over the existing file; Set Path Properties; Rename Path of the file; Rename Path of its parent directory; Rename Path of another file onto the file; Delete Path of the file; Delete Path of the parent directory with recursive=true; Delete the filesystem; Set Access Control on the file; Set Path Expiry on the file; read the file through DFS GET and Blob GET to compare the bytes and the ETag | 15 | [fixture](../../tests/contracts/cassettes/dfs-worm-immutability.json) |
 | D-20 | hns | Bearer | Create File System with x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override true; Get File System Properties and List File Systems to record the scope policy fields; Create Path for a file and a directory inheriting the default scope; try Create Path with a different scope and with CPK headers to record 403 RequestForbiddenByContainerEncryptionPolicy; Create Path with CPK headers on a standard filesystem; Append Data and Flush Data with matching CPK; Read File and Get Path Properties with matching, missing and mismatched CPK to record 409 BlobUsesCustomerSpecifiedEncryption and the x-ms-server-encrypted headers; Get Path Properties with CPK on a non-CPK path to record 409 BlobDoesNotUseCustomerSpecifiedEncryption; Rename Path of a CPK file and of a directory with and without x-ms-properties; List Paths | 10 | pending |
-| D-21 | hns | Bearer | enable the account delete retention policy; Create Path for dir/a.txt; Delete Path of the file and record x-ms-deletion-id; Delete Path of dir with recursive=true; list deleted paths with GET ?resource=filesystem&showDeleted=true and with the SDK form GET ?restype=container&comp=list&showonly=deleted; Undelete Path with PUT ?comp=undelete and PUT ?action=undelete; try Undelete Path with a missing parent, an unknown deletion id and an occupied destination to record the status and error code; read the restored file through DFS and Blob to compare the bytes, ETag and ACL; Delete the filesystem and re-create it immediately to record the recreation delay | 9 | pending |
+| D-21 | hns | Bearer | Delete Path of the file; Delete Path of the directory recursively; List deleted paths on the Data Lake endpoint; List deleted blobs on the Blob endpoint; Undelete Path of the file while its parent is deleted; Undelete Path with an unknown deletion ID; Undelete Path of the directory; Undelete Path of the file; Read the restored file through the Data Lake endpoint; Read the restored file through the Blob endpoint; Undelete Path with comp=undelete on the Data Lake endpoint; Undelete Path with action=undelete on the Data Lake endpoint | 12 | gap [fixture](../../tests/contracts/cassettes/dfs-path-soft-delete.json) (Azure ignores showDeleted on Path - List, refuses Undelete Path on the Data Lake host and lists every deleted entry with the full Blob property set, while Azuifer follows ADR-0067) |
 
 ### FileREST
 

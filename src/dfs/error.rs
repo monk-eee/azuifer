@@ -87,8 +87,13 @@ fn path_error(error: PathError) -> Described {
         ),
         PathError::ParentNotFound => (
             S::NOT_FOUND,
-            "ParentNotFound",
-            "The parent directory of the specified path does not exist.",
+            "DestinationParentDirectoryNotFound",
+            "The destination parent directory was not found.",
+        ),
+        PathError::SoftDeletedNotFound => (
+            S::NOT_FOUND,
+            "SoftDeletedBlobNotFound",
+            "The soft deleted blob was not found.",
         ),
     }
 }

@@ -1,0 +1,445 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_path_soft_delete",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Delete Path of the file",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "x-ms-deletion-id": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Path of the directory recursively",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "x-ms-deletion-id": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List deleted paths on the Data Lake endpoint",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "0"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List deleted blobs on the Blob endpoint",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "dir"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/DeletionId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Deleted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Creation-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Expiry-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ResourceType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Length",
+            "0"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Type",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Encoding",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Language",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-CRC64",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-MD5",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Cache-Control",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Disposition",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/BlobType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTier",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTierInferred",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ServerEncrypted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/DeletedTime",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/RemainingRetentionDays",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/OrMetadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Name",
+            "dir/a.txt"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/DeletionId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Deleted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Creation-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Expiry-Time",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ResourceType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Type",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Encoding",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Language",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-CRC64",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-MD5",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Cache-Control",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/Content-Disposition",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/BlobType",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTier",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/AccessTierInferred",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/ServerEncrypted",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/DeletedTime",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/Properties/RemainingRetentionDays",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Blobs/Blob/OrMetadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Undelete Path of the file while its parent is deleted",
+      "version": "2023-11-03",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "DestinationParentDirectoryNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "DestinationParentDirectoryNotFound",
+        "message": "The destination parent directory was not found.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Undelete Path with an unknown deletion ID",
+      "version": "2023-11-03",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "SoftDeletedBlobNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "SoftDeletedBlobNotFound",
+        "message": "The soft deleted blob was not found.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Undelete Path of the directory",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "directory"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path of the file",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Read the restored file through the Data Lake endpoint",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "Read the restored file through the Blob endpoint",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with comp=undelete on the Data Lake endpoint",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "MissingRequiredHeader"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "MissingRequiredHeader",
+        "message": "An HTTP header that's mandatory for this request is not specified.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Undelete Path with action=undelete on the Data Lake endpoint",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "MissingRequiredHeader"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "MissingRequiredHeader",
+        "message": "An HTTP header that's mandatory for this request is not specified.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}
