@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+#[path = "files_http/auth_edges.rs"]
+mod auth_edges;
 #[path = "files_http/header_contracts.rs"]
 mod header_contracts;
 #[path = "files_http/nfs_trailing_dots.rs"]

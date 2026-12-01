@@ -2,6 +2,8 @@
 //! and Submit Batch (ADR-0018, ADR-0019). The server is the built binary; the
 //! helpers mirror `blob_http.rs` so the two files merge independently.
 
+#[path = "blob_versions_http/copy_edges.rs"]
+mod copy_edges;
 #[path = "blob_versions_http/creation_immutability.rs"]
 mod creation_immutability;
 #[path = "blob_versions_http/list_includes.rs"]
@@ -10,6 +12,8 @@ mod list_includes;
 mod permanent_delete;
 #[path = "support/query_avro.rs"]
 mod query_avro;
+#[path = "blob_versions_http/query_defaults.rs"]
+mod query_defaults;
 #[path = "blob_versions_http/query_sql.rs"]
 mod query_sql;
 #[path = "blob_versions_http/sas_scopes.rs"]

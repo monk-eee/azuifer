@@ -18,6 +18,8 @@ mod accounts;
 mod admin_edges;
 #[path = "ops_http/admin_reset.rs"]
 mod admin_reset;
+#[path = "ops_http/boundary.rs"]
+mod boundary;
 #[path = "ops_http/compat.rs"]
 mod compat;
 #[path = "ops_http/cors.rs"]

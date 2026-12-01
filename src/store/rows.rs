@@ -86,3 +86,63 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
         lease,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::lease_row;
+
+    fn read(id: &str) -> rusqlite::Result<crate::lease::StoredLease> {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection.query_row("SELECT ?1, 1, -1, 0", [id], |row| lease_row(row, 0))
+    }
+
+    #[test]
+    fn a_stored_lease_id_that_is_not_a_guid_is_a_typed_column_error_not_a_panic() {
+        let error = read("not-a-lease-id").unwrap_err();
+        assert!(
+            matches!(error, rusqlite::Error::InvalidColumnType(0, ref name, _) if name == "lease_id"),
+            "{error:?}"
+        );
+        let lease = read("5b5a8f56-6bd1-4a08-b2a5-3c0c1d6e0a55").unwrap();
+        assert_eq!(
+            lease.id.map(|id| id.text()).as_deref(),
+            Some("5b5a8f56-6bd1-4a08-b2a5-3c0c1d6e0a55")
+        );
+    }
+
+    fn one<T>(
+        sql: &str,
+        map: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        rusqlite::Connection::open_in_memory()
+            .unwrap()
+            .query_row(sql, [], |row| map(row))
+    }
+
+    #[test]
+    fn corrupt_numeric_and_metadata_columns_are_typed_errors_not_panics() {
+        let negative = one("SELECT -1", |row| crate::store::row_uint(row, 0)).unwrap_err();
+        assert!(
+            matches!(negative, rusqlite::Error::IntegralValueOutOfRange(0, -1)),
+            "{negative:?}"
+        );
+        assert_eq!(
+            one("SELECT 7", |row| crate::store::row_uint(row, 0)).unwrap(),
+            7
+        );
+
+        let broken = one("SELECT '{not json'", |row| {
+            crate::store::metadata_column(row, 0)
+        })
+        .unwrap_err();
+        assert!(
+            matches!(broken, rusqlite::Error::FromSqlConversionFailure(0, _, _)),
+            "{broken:?}"
+        );
+        assert!(
+            one("SELECT '{}'", |row| crate::store::metadata_column(row, 0))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
