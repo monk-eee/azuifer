@@ -122,3 +122,9 @@ fn check_live_blob_public_access() -> Result<()> {
 fn check_live_blob_encryption() -> Result<()> {
     live_wire(wire::Case::BlobEncryption)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_shared_key_intent() -> Result<()> {
+    live_wire(wire::Case::FilesSharedKeyIntent)
+}

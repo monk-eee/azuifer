@@ -549,10 +549,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 13,
+    "cassettes": 14,
     "target_exchanges": 438,
-    "recorded_exchanges": 101,
-    "matched_exchanges": 101,
+    "recorded_exchanges": 104,
+    "matched_exchanges": 104,
     "matched_operation_auth": {
       "Create Directory": {
         "Bearer": "F-04"

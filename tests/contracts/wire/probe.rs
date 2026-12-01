@@ -1,10 +1,13 @@
 use super::{Exchange, Reply, Show, project};
 use crate::contracts::{cassette::Source, finish_cleanup, live};
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
     blocking::{Client, RequestBuilder},
 };
+use sha2::Sha256;
 use std::time::SystemTime;
 use uuid::Uuid;
 
@@ -23,6 +26,7 @@ pub(super) struct Call {
     body: Vec<u8>,
     account: bool,
     anonymous: bool,
+    shared_key: bool,
 }
 
 /// Which kind of test resource a journey runs inside.
@@ -43,6 +47,7 @@ impl Call {
             body: Vec::new(),
             account: false,
             anonymous: false,
+            shared_key: false,
         }
     }
 
@@ -74,6 +79,12 @@ impl Call {
         self
     }
 
+    /// Signed with the account key instead of a Bearer token.
+    pub(super) fn shared_key(mut self) -> Self {
+        self.shared_key = true;
+        self
+    }
+
     /// No credential at all.
     pub(super) fn anonymous(mut self) -> Self {
         self.anonymous = true;
@@ -92,6 +103,7 @@ pub(super) struct Probe<'a> {
     endpoint: &'a Url,
     bearer: &'a str,
     share: &'a str,
+    key: Option<Vec<u8>>,
     exchanges: Vec<Exchange>,
 }
 
@@ -107,8 +119,15 @@ impl<'a> Probe<'a> {
             endpoint,
             bearer,
             share,
+            key: None,
             exchanges: Vec::new(),
         }
+    }
+
+    /// The account key, held in memory only, for requests marked `shared_key`.
+    pub(super) fn with_key(mut self, key: Vec<u8>) -> Self {
+        self.key = Some(key);
+        self
     }
 
     pub(super) fn into_exchanges(self) -> Vec<Exchange> {
@@ -134,12 +153,20 @@ impl<'a> Probe<'a> {
         } else {
             format!("{}{}", self.share, call.path)
         };
+        let url = self.endpoint.join(&target)?;
+        let date = httpdate::fmt_http_date(SystemTime::now());
         let mut builder = self
             .client
-            .request(call.method.clone(), self.endpoint.join(&target)?)
+            .request(call.method.clone(), url.clone())
             .header("x-ms-version", call.version)
-            .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()));
-        if !call.anonymous {
+            .header("x-ms-date", &date);
+        if call.shared_key {
+            let key = self
+                .key
+                .as_deref()
+                .context("no account key for a Shared Key call")?;
+            builder = builder.header("authorization", shared_key_header(call, &url, &date, key)?);
+        } else if !call.anonymous {
             builder = builder.bearer_auth(self.bearer);
         }
         if let Some(intent) = call.intent {
@@ -248,4 +275,79 @@ pub(super) fn with_share<T>(
         setup_store(client, endpoint, bearer, store, Method::DELETE, &name, 202)
     };
     finish_cleanup(outcome, cleanup)
+}
+
+/// The account the signature names: the first host label on Azure, the first path segment on
+/// the path-style local endpoint.
+fn signing_account(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    if host.parse::<std::net::IpAddr>().is_ok() || host == "localhost" {
+        url.path_segments()
+            .and_then(|mut parts| parts.next())
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        host.split('.').next().unwrap_or_default().to_owned()
+    }
+}
+
+/// `Authorization: SharedKey` for Blob, Queue and Files requests (the 2009-09-19 string to sign).
+fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<String> {
+    let account = signing_account(url);
+    let mut named: Vec<(String, String)> = vec![
+        ("x-ms-date".into(), date.to_owned()),
+        ("x-ms-version".into(), call.version.to_owned()),
+    ];
+    if let Some(intent) = call.intent {
+        named.push(("x-ms-file-request-intent".into(), intent.to_owned()));
+    }
+    let mut plain = std::collections::BTreeMap::new();
+    for (name, value) in &call.headers {
+        if name.starts_with("x-ms-") {
+            named.push(((*name).to_owned(), value.trim().to_owned()));
+        } else {
+            plain.insert((*name).to_lowercase(), value.clone());
+        }
+    }
+    named.sort();
+    let headers: String = named.iter().map(|(n, v)| format!("{n}:{v}\n")).collect();
+    let mut resource = format!("/{account}{}", url.path());
+    let mut query: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (name, value) in url.query_pairs() {
+        query
+            .entry(name.to_lowercase())
+            .or_default()
+            .push(value.into_owned());
+    }
+    for (name, mut values) in query {
+        values.sort();
+        resource.push_str(&format!("\n{name}:{}", values.join(",")));
+    }
+    let field = |name: &str| plain.get(name).cloned().unwrap_or_default();
+    let length = if matches!(call.method, Method::PUT | Method::POST) && !call.body.is_empty() {
+        call.body.len().to_string()
+    } else {
+        String::new()
+    };
+    let to_sign = format!(
+        "{}\n{}\n{}\n{length}\n{}\n{}\n\n{}\n{}\n{}\n{}\n{}\n{headers}{resource}",
+        call.method,
+        field("content-encoding"),
+        field("content-language"),
+        field("content-md5"),
+        field("content-type"),
+        field("if-modified-since"),
+        field("if-match"),
+        field("if-none-match"),
+        field("if-unmodified-since"),
+        field("range"),
+    );
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("invalid account key"))?;
+    mac.update(to_sign.as_bytes());
+    Ok(format!(
+        "SharedKey {account}:{}",
+        STANDARD.encode(mac.finalize().into_bytes())
+    ))
 }

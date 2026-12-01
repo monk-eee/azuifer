@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 mod blob;
 mod blob_config;
+mod files_keys;
 mod files_more;
 mod journeys;
 mod probe;
@@ -100,6 +101,7 @@ pub(super) enum Case {
     BlobQuerySql,
     BlobPublicAccess,
     BlobEncryption,
+    FilesSharedKeyIntent,
 }
 
 /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -149,6 +151,7 @@ impl Case {
             Self::BlobQuerySql => "blob-query-sql-extensions",
             Self::BlobPublicAccess => "blob-public-access",
             Self::BlobEncryption => "blob-encryption-scopes-cpk",
+            Self::FilesSharedKeyIntent => "files-shared-key-intent",
         }
     }
 }
@@ -542,6 +545,9 @@ pub(super) fn observe(
 ) -> Result<Cassette> {
     probe::with_share(client, endpoint, bearer, source, case.store(), |share| {
         let mut probe = probe::Probe::new(client, endpoint, bearer, share);
+        if case == Case::FilesSharedKeyIntent {
+            probe = probe.with_key(files_keys::key_for(source)?);
+        }
         match case {
             Case::Directories => probe.directories()?,
             Case::Files => probe.files()?,
@@ -561,6 +567,7 @@ pub(super) fn observe(
             Case::BlobQuerySql => probe.query_sql()?,
             Case::BlobPublicAccess => probe.public_access()?,
             Case::BlobEncryption => probe.encryption()?,
+            Case::FilesSharedKeyIntent => probe.shared_key_intent()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -684,6 +691,11 @@ fn replay_blob_encryption() -> Result<()> {
 }
 
 #[test]
+fn replay_files_shared_key_intent() -> Result<()> {
+    reviewed(Case::FilesSharedKeyIntent)?.compare(&local(Case::FilesSharedKeyIntent)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -712,6 +724,7 @@ fn dump_local_files_observations() -> Result<()> {
         Case::BlobQuerySql,
         Case::BlobPublicAccess,
         Case::BlobEncryption,
+        Case::FilesSharedKeyIntent,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),
