@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **DFS path soft delete matches Azure's errors** (row D-21): `Undelete Path` answers `DestinationParentDirectoryNotFound` for a deleted parent and `SoftDeletedBlobNotFound` for an unknown deletion ID, and a Blob read of a file on an HNS account carries `x-ms-resource-type: file`. The Data Lake-host `showDeleted` listing and undelete forms Azure does not have remain, tracked as `WD-079` to `WD-081`.
 - **File shares list MaxResults only when requested** and six NFS journeys are recorded against Azure (rows F-13, F-18, F-19, F-21, F-22, F-23); Azuifer already matched the link, parent and listing behavior. The premium tier and provisioning properties of a premium share remain a tracked gap (`WD-083`).
 - **Queue, Table, Files and Blob SAS errors match Azure** (rows Q-12, T-18, F-40, B-51 and T-16): Put Blob over an existing blob with a create-only SAS answers `UnauthorizedBlobOverwrite`; a user-delegation SAS naming another service than its key answers `AuthenticationFailed` with a key-target detail; a service SAS on a share-level request answers `AuthorizationFailure`; and a Table key-range denial sends no `x-ms-error-code` header.
+- **Files copy-source SAS refusals and the source MD5 header match Azure** (rows F-24 and F-28): a source SAS without read permission and an expired one answer `CannotVerifyCopySource` with Azure's two messages, and Put Range From URL ignores `x-ms-source-content-md5`.
 
 ## [0.2.0] - 2026-12-01
 
