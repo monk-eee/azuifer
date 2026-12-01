@@ -262,9 +262,9 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 15,
-    "target_exchanges": 282,
-    "recorded_exchanges": 132,
+    "cassettes": 16,
+    "target_exchanges": 285,
+    "recorded_exchanges": 144,
     "matched_exchanges": 132,
     "matched_operation_auth": {
       "Create File System": {

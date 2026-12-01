@@ -334,7 +334,7 @@ fn soft_delete_directory_subtree_preserves_independent_deletions_and_acls() {
     assert_eq!(names, vec!["tree", "tree/old.txt"]);
     assert_eq!(paths[0]["isDirectory"], "true");
 
-    // Undeleting tree/old.txt while parent `tree` is missing fails with 404 ParentNotFound.
+    // Undeleting tree/old.txt while parent `tree` is missing fails with 404 DestinationParentDirectoryNotFound.
     let old_src = format!("/tree/old.txt?deletionid={old_id}");
     dfs_error(
         server.dfs(
@@ -344,7 +344,7 @@ fn soft_delete_directory_subtree_preserves_independent_deletions_and_acls() {
             b"",
         ),
         404,
-        "ParentNotFound",
+        "DestinationParentDirectoryNotFound",
     );
 
     // Restore `tree`: restores tree (with ACL), tree/sub, and tree/sub/keep.txt, NOT tree/old.txt.
@@ -476,7 +476,7 @@ fn soft_delete_expiry_and_error_paths() {
             b"",
         ),
         404,
-        "PathNotFound",
+        "SoftDeletedBlobNotFound",
     );
     dfs_error(
         server.dfs(
@@ -531,7 +531,7 @@ fn soft_delete_expiry_and_error_paths() {
             b"",
         ),
         404,
-        "PathNotFound",
+        "SoftDeletedBlobNotFound",
     );
 
     // Non-HNS account rejects Undelete Path and showonly=deleted on DFS listener.
@@ -621,7 +621,7 @@ fn the_sdks_deleted_path_listing_on_its_blob_host_is_served_by_the_dfs_listener(
     let other = server.dfs("PUT", "/lake/docs/other.txt?comp=undelete", &headers, b"");
     let restored = server.dfs("PUT", "/lake/docs/a.txt?comp=undelete", &headers, b"");
     assert_eq!(restored.status(), 200);
-    dfs_error(other, 404, "PathNotFound");
+    dfs_error(other, 404, "SoftDeletedBlobNotFound");
     assert_eq!(header(&restored, "x-ms-resource-type"), "file");
     assert_eq!(
         server

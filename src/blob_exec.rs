@@ -262,6 +262,7 @@ pub(crate) async fn execute(
         }
         Operation::ReadBlob(key, options) => {
             let with_body = options.with_body;
+            let hns = app.config.hns_accounts.contains(&key.container.account);
             match store.read_path(key, options).await? {
                 PathRead::File(download)
                     if with_body && download.info.lifecycle.incremental.is_some() =>
@@ -269,7 +270,18 @@ pub(crate) async fn execute(
                     Err(Error::Ext(crate::blob_lifecycle::LifecycleError::OperationNotAllowedOnIncrementalCopyBlob))
                 }
                 PathRead::File(download) => {
-                    respond::download_response(*download, ctx.credentials.overrides())
+                    // A Blob read of a file on an HNS account names the resource type (D-21).
+                    respond::download_response(*download, ctx.credentials.overrides()).map(
+                        |mut response| {
+                            if hns {
+                                response.headers_mut().insert(
+                                    "x-ms-resource-type",
+                                    axum::http::HeaderValue::from_static("file"),
+                                );
+                            }
+                            response
+                        },
+                    )
                 }
                 PathRead::Directory(entity, metadata, encryption) => {
                     wire::blob_directory_response(StatusCode::OK, entity, metadata, &encryption)

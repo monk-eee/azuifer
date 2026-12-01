@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 mod blob;
 mod blob_config;
+mod dfs_deletes;
 mod files_keys;
 mod files_more;
 mod journeys;
@@ -53,6 +54,7 @@ const EXACT: &[&str] = &[
     "x-ms-lease-state",
     "x-ms-lease-status",
     "x-ms-request-server-encrypted",
+    "x-ms-resource-type",
     "x-ms-server-encrypted",
     "x-ms-type",
     "x-ms-version",
@@ -107,6 +109,7 @@ pub(super) enum Case {
     FilesShareAcl,
     QueueAclAndSas,
     TableAclAndSas,
+    DfsPathSoftDelete,
 }
 
 /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -116,6 +119,7 @@ impl Case {
         match self {
             Self::QueueAclAndSas => Service::Queue,
             Self::TableAclAndSas => Service::Table,
+            Self::DfsPathSoftDelete => Service::Blob,
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
@@ -136,8 +140,27 @@ impl Case {
     }
 
     fn gaps(self) -> &'static [(&'static str, &'static str)] {
-        let _ = self;
-        &[]
+        match self {
+            Self::DfsPathSoftDelete => &[
+                (
+                    "List deleted blobs on the Blob endpoint",
+                    "Azure lists every deleted entry with the full Blob property set and DeletionId first; Azuifer lists only the top-level deleted path with a reduced set (ADR-0067)",
+                ),
+                (
+                    "List deleted paths on the Data Lake endpoint",
+                    "Azure ignores showDeleted on Path - List; Azuifer lists soft-deleted paths (ADR-0067)",
+                ),
+                (
+                    "Undelete Path with comp=undelete on the Data Lake endpoint",
+                    "Azure refuses Undelete Path on the Data Lake host; Azuifer serves it on its Data Lake listener (ADR-0067)",
+                ),
+                (
+                    "Undelete Path with action=undelete on the Data Lake endpoint",
+                    "Azure has no action=undelete; Azuifer restores the path (ADR-0067)",
+                ),
+            ],
+            _ => &[],
+        }
     }
 
     pub(super) fn file_stem(self) -> &'static str {
@@ -164,6 +187,7 @@ impl Case {
             Self::FilesShareAcl => "files-share-acl-policy-sas",
             Self::QueueAclAndSas => "queue-acl-and-service-sas",
             Self::TableAclAndSas => "table-acl-and-service-sas",
+            Self::DfsPathSoftDelete => "dfs-path-soft-delete",
         }
     }
 }
@@ -403,18 +427,26 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
 fn json_rows(bytes: &[u8]) -> usize {
     serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
-        .and_then(|json| json["value"].as_array().map(Vec::len))
+        .and_then(|json| {
+            json["value"]
+                .as_array()
+                .or_else(|| json["paths"].as_array())
+                .map(Vec::len)
+        })
         .unwrap_or_default()
 }
 
 /// A Table JSON error: its code and message, with the request ID checked like an XML error.
 fn json_error(reply: &Reply) -> Option<Body> {
     let json: serde_json::Value = serde_json::from_slice(&reply.bytes).ok()?;
-    let error = json.get("odata.error")?;
-    let (message, correlation) = error_message(
-        error["message"]["value"].as_str()?,
-        reply.field("x-ms-request-id"),
-    );
+    let (error, text) = match json.get("odata.error") {
+        Some(error) => (error, error["message"]["value"].as_str()?),
+        None => {
+            let error = json.get("error")?;
+            (error, error["message"].as_str()?)
+        }
+    };
+    let (message, correlation) = error_message(text, reply.field("x-ms-request-id"));
     Some(Body::Error {
         code: error["code"].as_str()?.to_owned(),
         message: message.to_owned(),
@@ -620,6 +652,7 @@ pub(super) fn observe(
             Case::FilesShareAcl => probe.share_acl()?,
             Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
             Case::TableAclAndSas => probe.table_acl_and_sas()?,
+            Case::DfsPathSoftDelete => anyhow::bail!("HNS cases run through observe_hns"),
         }
         Ok(Cassette {
             schema_version: 1,
@@ -628,6 +661,23 @@ pub(super) fn observe(
             case,
             exchanges: probe.into_exchanges(),
         })
+    })
+}
+
+pub(super) fn observe_hns(
+    client: &Client,
+    blob: &Url,
+    dfs: &Url,
+    bearer: &str,
+    source: Source,
+    case: Case,
+) -> Result<Cassette> {
+    dfs_deletes::observe_hns(client, blob, dfs, bearer, source, case)
+}
+
+pub(super) fn local_hns(case: Case) -> Result<Cassette> {
+    super::with_local_hns(|client, blob, dfs, bearer| {
+        observe_hns(client, blob, dfs, bearer, Source::Synthetic, case)
     })
 }
 
@@ -760,6 +810,11 @@ fn replay_queue_acl_and_sas() -> Result<()> {
 #[test]
 fn replay_table_acl_and_sas() -> Result<()> {
     reviewed(Case::TableAclAndSas)?.compare(&local(Case::TableAclAndSas)?)
+}
+
+#[test]
+fn replay_dfs_path_soft_delete() -> Result<()> {
+    reviewed(Case::DfsPathSoftDelete)?.compare(&local_hns(Case::DfsPathSoftDelete)?)
 }
 
 #[test]
