@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 use uuid::Uuid;
 
 mod blob;
+mod blob_config;
 mod files_more;
 mod journeys;
 mod probe;
@@ -37,6 +38,11 @@ const EXACT: &[&str] = &[
     "x-ms-content-length",
     "x-ms-blob-committed-block-count",
     "x-ms-blob-sealed",
+    "x-ms-blob-public-access",
+    "x-ms-default-encryption-scope",
+    "x-ms-deny-encryption-scope-override",
+    "x-ms-encryption-scope",
+    "x-ms-encryption-key-sha256",
     "x-ms-blob-type",
     "x-ms-copy-status",
     "x-ms-file-attributes",
@@ -67,6 +73,10 @@ const LEAVES: &[&str] = &[
     "Value",
     "TagValue",
     "Where",
+    "DefaultEncryptionScope",
+    "DenyEncryptionScopeOverride",
+    "EncryptionScope",
+    "CustomerProvidedKeySha256",
 ];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -88,6 +98,8 @@ pub(super) enum Case {
     BlobTags,
     BlobSourceChecksums,
     BlobQuerySql,
+    BlobPublicAccess,
+    BlobEncryption,
 }
 
 /// Steps where Azuifer knowingly differs from Azure, with why. Replay requires each to
@@ -98,7 +110,9 @@ impl Case {
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
-            | Self::BlobQuerySql => Service::Blob,
+            | Self::BlobQuerySql
+            | Self::BlobPublicAccess
+            | Self::BlobEncryption => Service::Blob,
             _ => Service::File,
         }
     }
@@ -133,6 +147,8 @@ impl Case {
             Self::BlobTags => "blob-tags-and-find",
             Self::BlobSourceChecksums => "blob-from-url-source-checksums",
             Self::BlobQuerySql => "blob-query-sql-extensions",
+            Self::BlobPublicAccess => "blob-public-access",
+            Self::BlobEncryption => "blob-encryption-scopes-cpk",
         }
     }
 }
@@ -428,7 +444,9 @@ fn leaves(bytes: &[u8]) -> Result<Vec<(String, String)>> {
             }
             Event::Empty(tag) => {
                 let name = tag.name().into_inner();
-                out.push((format!("{}/{name}", path.join("/")), "(empty)".to_owned()));
+                path.push(name.to_owned());
+                out.push((path.join("/"), "(empty)".to_owned()));
+                path.pop();
             }
             Event::Text(value) => {
                 childless = false;
@@ -437,7 +455,11 @@ fn leaves(bytes: &[u8]) -> Result<Vec<(String, String)>> {
                 let kept = LEAVES.contains(&name.as_str());
                 out.push((
                     path.join("/"),
-                    if kept { value } else { "(present)".to_owned() },
+                    if kept {
+                        anonymize(&value)
+                    } else {
+                        "(present)".to_owned()
+                    },
                 ));
             }
             Event::End(_) => {
@@ -537,6 +559,8 @@ pub(super) fn observe(
             Case::BlobTags => probe.tags()?,
             Case::BlobSourceChecksums => probe.source_checksums()?,
             Case::BlobQuerySql => probe.query_sql()?,
+            Case::BlobPublicAccess => probe.public_access()?,
+            Case::BlobEncryption => probe.encryption()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -650,6 +674,16 @@ fn replay_blob_query_sql() -> Result<()> {
 }
 
 #[test]
+fn replay_blob_public_access() -> Result<()> {
+    reviewed(Case::BlobPublicAccess)?.compare(&local(Case::BlobPublicAccess)?)
+}
+
+#[test]
+fn replay_blob_encryption() -> Result<()> {
+    reviewed(Case::BlobEncryption)?.compare(&local(Case::BlobEncryption)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -676,6 +710,8 @@ fn dump_local_files_observations() -> Result<()> {
         Case::BlobTags,
         Case::BlobSourceChecksums,
         Case::BlobQuerySql,
+        Case::BlobPublicAccess,
+        Case::BlobEncryption,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

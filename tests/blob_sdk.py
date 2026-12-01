@@ -313,7 +313,7 @@ def sas(ctx):
 def policies_and_public_access(ctx):
     blob = ctx.blob("public.txt")
     blob.upload_blob(b"public body")
-    expect(HttpResponseError, "ResourceNotFound",
+    expect(HttpResponseError, "NoAuthenticationInformation",
            lambda: BlobClient.from_blob_url(ctx.url("public.txt")).download_blob())
     policy = AccessPolicy(permission=ContainerSasPermissions(read=True, list=True),
                           start=datetime.now(timezone.utc) - timedelta(hours=1), expiry=ctx.far())
@@ -323,7 +323,7 @@ def policies_and_public_access(ctx):
     require([p.id for p in acl["signed_identifiers"]] == ["reader"], "identifiers")
     anonymous = BlobClient.from_blob_url(ctx.url("public.txt"))
     require(anonymous.download_blob().readall() == b"public body", "anonymous blob read")
-    expect(HttpResponseError, "AuthenticationFailed",
+    expect(HttpResponseError, "NoAuthenticationInformation",
            lambda: list(ContainerClient(ctx.account_url, ctx.container_name).list_blobs()))
     token = generate_container_sas(ctx.account, ctx.container_name, account_key=ctx.key, policy_id="reader")
     by_policy = ContainerClient(ctx.account_url, ctx.container_name, credential=token)

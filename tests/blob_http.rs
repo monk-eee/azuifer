@@ -748,7 +748,7 @@ fn rejects_unsigned_stale_and_tampered_requests_and_enforces_content_limits() {
         .header("x-ms-version", VERSION)
         .send()
         .unwrap();
-    error(unsigned, 403, "AuthenticationFailed");
+    error(unsigned, 401, "NoAuthenticationInformation");
     error(
         server.request_with_key(Method::GET, CONTAINER, &[], b"", &[24; 32]),
         403,
@@ -4120,17 +4120,25 @@ fn anonymous_access_follows_the_container_public_access_level() {
     let anon = |method, path: &str| server.raw(method, path, &[], b"");
 
     // Private: nothing is readable anonymously, and blobs look absent.
-    error(anon(Method::GET, BLOB), 404, "ResourceNotFound");
+    error(anon(Method::GET, BLOB), 401, "NoAuthenticationInformation");
     let head = anon(Method::HEAD, BLOB);
     assert_eq!(
         (
             head.status().as_u16(),
             header_text(&head, "x-ms-error-code")
         ),
-        (404, "ResourceNotFound".into())
+        (401, "NoAuthenticationInformation".into())
     );
-    error(anon(Method::GET, listing), 403, "AuthenticationFailed");
-    error(anon(Method::GET, CONTAINER), 403, "AuthenticationFailed");
+    error(
+        anon(Method::GET, listing),
+        401,
+        "NoAuthenticationInformation",
+    );
+    error(
+        anon(Method::GET, CONTAINER),
+        401,
+        "NoAuthenticationInformation",
+    );
     error(
         anon(Method::GET, "/testaccount/?comp=list"),
         403,
@@ -4171,8 +4179,16 @@ fn anonymous_access_follows_the_container_public_access_level() {
         anon(Method::GET, &format!("{BLOB}?comp=blocklist")).status(),
         200
     );
-    error(anon(Method::GET, listing), 403, "AuthenticationFailed");
-    error(anon(Method::GET, CONTAINER), 403, "AuthenticationFailed");
+    error(
+        anon(Method::GET, listing),
+        401,
+        "NoAuthenticationInformation",
+    );
+    error(
+        anon(Method::GET, CONTAINER),
+        401,
+        "NoAuthenticationInformation",
+    );
     error(anon(Method::GET, acl), 403, "AuthenticationFailed");
     error(
         server.raw(Method::PUT, BLOB, &[("x-ms-blob-type", "BlockBlob")], b""),
@@ -4226,7 +4242,7 @@ fn anonymous_access_follows_the_container_public_access_level() {
     assert_eq!(created.status(), 201);
     // Setting the ACL without the header makes the container private again.
     assert_eq!(server.request(Method::PUT, acl, &[], b"").status(), 200);
-    error(anon(Method::GET, BLOB), 404, "ResourceNotFound");
+    error(anon(Method::GET, BLOB), 401, "NoAuthenticationInformation");
 }
 
 #[test]
@@ -5030,8 +5046,8 @@ fn host_style_addressing_names_the_account_in_the_host() {
             &[("host", &host)],
             b"",
         ),
-        404,
-        "ResourceNotFound",
+        401,
+        "NoAuthenticationInformation",
     );
     // An unknown account, or a signature made for a different account, fails.
     let unknown = format!("nobodyhere.blob.localhost:{port}");
@@ -5487,7 +5503,7 @@ fn the_web_host_serves_the_web_container_as_a_static_website() {
         server
             .raw(Method::GET, "/testaccount/$web/index.html", &[], b"")
             .status(),
-        404
+        401
     );
 
     // Turning the website off answers 404 with the web error code.

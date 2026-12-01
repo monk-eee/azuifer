@@ -132,9 +132,14 @@ fn cpk_block_blob_lifecycle_metadata_snapshot_list_copy_and_rotation() {
     ] {
         let resp = emu.send(method.clone(), path, extra, b"");
         assert_eq!(resp.status(), 409, "{method} {path}");
+        let expected = if extra.is_empty() {
+            "BlobUsesCustomerSpecifiedEncryption"
+        } else {
+            "BlobCustomerSpecifiedEncryptionMismatch"
+        };
         assert_eq!(
             header_str(&resp, "x-ms-error-code"),
-            Some("BlobUsesCustomerSpecifiedEncryption"),
+            Some(expected),
             "{method} {path}"
         );
     }

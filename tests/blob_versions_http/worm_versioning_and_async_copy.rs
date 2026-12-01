@@ -429,7 +429,9 @@ fn a_seeded_container_reports_version_level_immutability_and_keeps_it_across_res
         assert!(container("vault").contains(
             "<ImmutableStorageWithVersioningEnabled>true</ImmutableStorageWithVersioningEnabled>"
         ));
-        assert!(!container("plain").contains("ImmutableStorageWithVersioning"));
+        assert!(container("plain").contains(
+            "<ImmutableStorageWithVersioningEnabled>false</ImmutableStorageWithVersioningEnabled>"
+        ));
     }
 }
 

@@ -110,3 +110,15 @@ fn check_live_files_range_allocation() -> Result<()> {
 fn check_live_files_management_versions() -> Result<()> {
     live_wire(wire::Case::ManagementVersions)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_public_access() -> Result<()> {
+    live_wire(wire::Case::BlobPublicAccess)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_blob_encryption() -> Result<()> {
+    live_wire(wire::Case::BlobEncryption)
+}

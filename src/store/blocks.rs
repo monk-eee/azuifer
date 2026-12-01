@@ -39,7 +39,8 @@ fn check_block_cpk(block_cpk: Option<&str>, commit_cpk: Option<&str>) -> Result<
     match (block_cpk, commit_cpk) {
         (None, None) => Ok(()),
         (Some(a), Some(b)) if a == b => Ok(()),
-        (Some(_), _) => Err(Error::BlobUsesCustomerSpecifiedEncryption),
+        (Some(_), Some(_)) => Err(Error::BlobCustomerSpecifiedEncryptionMismatch),
+        (Some(_), None) => Err(Error::BlobUsesCustomerSpecifiedEncryption),
         (None, Some(_)) => Err(Error::BlobDoesNotUseCustomerSpecifiedEncryption),
     }
 }

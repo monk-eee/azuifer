@@ -359,7 +359,12 @@ async fn anonymous(store: &Store, target: &Target, need: &Need) -> Result<()> {
         (Public::Blob, PublicAccess::Blob | PublicAccess::Container)
             | (Public::Container, PublicAccess::Container)
     );
-    if allowed { Ok(()) } else { Err(denied) }
+    // Azure answers an anonymous request to an existing private container with a 401.
+    if allowed {
+        Ok(())
+    } else {
+        Err(Error::NoAuthenticationInformation)
+    }
 }
 
 #[cfg(test)]

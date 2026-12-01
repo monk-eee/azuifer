@@ -147,7 +147,7 @@ static class V020Probes
                 var missing = await Code(async () => await With(null).DownloadContentAsync(), 409);
                 check(missing == "BlobUsesCustomerSpecifiedEncryption", missing);
                 var wrong = await Code(async () => await With(NewKey()).DownloadContentAsync(), 409);
-                check(wrong == "BlobUsesCustomerSpecifiedEncryption", wrong);
+                check(wrong == "BlobCustomerSpecifiedEncryptionMismatch", wrong);
                 await container.DeleteAsync();
             });
 

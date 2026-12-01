@@ -357,20 +357,20 @@ pub(crate) fn lease_elements(xml: &mut Xml, view: LeaseView) {
 
 pub(crate) fn container_list_xml(endpoint: &str, page: &PageRequest) -> Xml {
     let mut xml = Xml::root("EnumerationResults", &[("ServiceEndpoint", endpoint)]);
-    paging_elements(&mut xml, page, true);
+    paging_elements(&mut xml, page);
     xml.open("Containers");
     xml
 }
 
-/// Azure lists containers with `MaxResults` always, and blobs only when the request set it.
-pub(crate) fn paging_elements(xml: &mut Xml, page: &PageRequest, always_limit: bool) {
+/// Azure echoes `MaxResults` only when the request set it.
+pub(crate) fn paging_elements(xml: &mut Xml, page: &PageRequest) {
     if !page.prefix.is_empty() {
         xml.element("Prefix", &page.prefix);
     }
     if let Some(marker) = page.marker() {
         xml.element("Marker", &marker);
     }
-    if always_limit || page.limit_given {
+    if page.limit_given {
         xml.element("MaxResults", &page.limit.to_string());
     }
 }
@@ -396,9 +396,14 @@ pub(crate) fn list_containers(
         );
         xml.element("HasImmutabilityPolicy", "false");
         xml.element("HasLegalHold", "false");
-        if info.immutable_versioning {
-            xml.element("ImmutableStorageWithVersioningEnabled", "true");
-        }
+        xml.element(
+            "ImmutableStorageWithVersioningEnabled",
+            if info.immutable_versioning {
+                "true"
+            } else {
+                "false"
+            },
+        );
         xml.close("Properties");
         if metadata {
             xml.metadata(info.metadata);
@@ -415,7 +420,7 @@ pub(crate) fn blob_list_xml(endpoint: &str, container: &str, request: &ListReque
         "EnumerationResults",
         &[("ServiceEndpoint", endpoint), ("ContainerName", container)],
     );
-    paging_elements(&mut xml, &request.page, false);
+    paging_elements(&mut xml, &request.page);
     if let Some(delimiter) = &request.delimiter {
         xml.element("Delimiter", delimiter);
     }

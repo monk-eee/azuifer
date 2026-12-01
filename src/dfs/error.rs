@@ -316,7 +316,9 @@ fn request_error(error: Error) -> Described {
             "RequestForbiddenByContainerEncryptionPolicy",
             "The encryption scope specified is not allowed by the container's encryption policy.",
         ),
-        Error::BlobUsesCustomerSpecifiedEncryption => (
+        // Blob measured the mismatch code (B-59); DFS keeps its earlier answer until D-20 records it.
+        Error::BlobUsesCustomerSpecifiedEncryption
+        | Error::BlobCustomerSpecifiedEncryptionMismatch => (
             S::CONFLICT,
             "BlobUsesCustomerSpecifiedEncryption",
             "The blob is encrypted with customer specified encryption, but it was not provided in the request.",

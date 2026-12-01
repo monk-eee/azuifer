@@ -24,6 +24,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "AuthenticationFailed",
             "Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature.",
         ),
+        Error::NoAuthenticationInformation => (
+            S::UNAUTHORIZED,
+            "NoAuthenticationInformation",
+            "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        ),
         Error::InvalidAuthenticationInfo => (
             S::UNAUTHORIZED,
             "InvalidAuthenticationInfo",
@@ -381,12 +386,17 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
         Error::EncryptionPolicyForbidden => (
             S::FORBIDDEN,
             "RequestForbiddenByContainerEncryptionPolicy",
-            "The encryption scope specified is not allowed by the container's encryption policy.",
+            "The request is forbidden by the container encryption policy.",
         ),
         Error::BlobUsesCustomerSpecifiedEncryption => (
             S::CONFLICT,
             "BlobUsesCustomerSpecifiedEncryption",
             "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        ),
+        Error::BlobCustomerSpecifiedEncryptionMismatch => (
+            S::CONFLICT,
+            "BlobCustomerSpecifiedEncryptionMismatch",
+            "The given customer specified encryption does not match the encryption used to encrypt the blob.",
         ),
         Error::BlobDoesNotUseCustomerSpecifiedEncryption => (
             S::CONFLICT,
@@ -504,6 +514,7 @@ pub(crate) fn request_error_response(
     let correlation = matches!(
         error,
         Error::PermissionMismatch
+            | Error::NoAuthenticationInformation
             | Error::InvalidHeader
             | Error::DirectoryNotEmpty
             | Error::DirectoryWriteConflict
@@ -531,6 +542,7 @@ pub(crate) fn request_error_response(
             | Error::SnapshotsPresent
             | Error::EncryptionPolicyForbidden
             | Error::BlobUsesCustomerSpecifiedEncryption
+            | Error::BlobCustomerSpecifiedEncryptionMismatch
             | Error::BlobDoesNotUseCustomerSpecifiedEncryption
             | Error::Ext(
                 LifecycleError::OperationNotAllowedOnIncrementalCopyBlob
