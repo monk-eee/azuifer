@@ -16,7 +16,8 @@ use crate::{
     oauth::Principal,
     posix, protocol,
     ranges::RangeMap,
-    sas, service_props, table, xml_tree,
+    redact::Redactor,
+    request_log, sas, service_props, table, xml_tree,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
 use std::{
@@ -390,6 +391,41 @@ fn fuzz_delegation_key_and_bindings() {
                     &query,
                     Some(raw_query),
                     &headers,
+                );
+            }
+        });
+}
+
+#[test]
+fn fuzz_request_log_filter_parser() {
+    bolero::check!()
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            if let Ok(text) = std::str::from_utf8(input) {
+                request_log::fuzz_filter(text, 1);
+                request_log::fuzz_filter(text, 10_000);
+            }
+        });
+}
+
+/// Whatever surrounds it, the value of a credential parameter never survives the redaction
+/// the request inspector applies to every recorded query (ADR-0070).
+#[test]
+fn prop_request_log_query_redaction_never_keeps_a_signature() {
+    let redactor = Redactor::new([]);
+    bolero::check!()
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            let Ok(text) = std::str::from_utf8(input) else {
+                return;
+            };
+            for name in ["sig", "SIG", "%73ig", "Signature", "token", "access_token"] {
+                let query = format!("{text}&{name}=TOPSECRET9");
+                assert!(
+                    !redactor.query(&query).contains("TOPSECRET9"),
+                    "{query:?} kept the secret"
                 );
             }
         });

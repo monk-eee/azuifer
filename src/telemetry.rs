@@ -7,6 +7,7 @@ use crate::{
     config::{Config, Service},
     metrics::{LATENCY_BUCKETS, Metrics},
     redact::Redactor,
+    request_log::{RequestLog, Seen},
     runtime_metrics::{self, Kind},
 };
 use anyhow::{Context as _, Result, bail, ensure};
@@ -178,6 +179,8 @@ pub(crate) struct Observer {
     metrics: Arc<Metrics>,
     redactor: Redactor,
     instruments: Option<Instruments>,
+    /// The request inspector's buffer, when --request-log-size is above zero (ADR-0070).
+    log: Option<Arc<RequestLog>>,
 }
 
 impl Observer {
@@ -261,6 +264,8 @@ impl Telemetry {
                 metrics,
                 redactor,
                 instruments,
+                log: (config.request_log_size > 0)
+                    .then(|| Arc::new(RequestLog::new(config.request_log_size))),
             }),
             prometheus: settings.prometheus,
             providers,
@@ -270,6 +275,11 @@ impl Telemetry {
     /// The metrics served at `/metrics`, when Prometheus is enabled.
     pub(crate) fn prometheus(&self) -> Option<Arc<Metrics>> {
         self.prometheus.then(|| self.observer.metrics.clone())
+    }
+
+    /// The request inspector's buffer, when it is enabled.
+    pub(crate) fn request_log(&self) -> Option<Arc<RequestLog>> {
+        self.observer.log.clone()
     }
 
     pub(crate) fn otlp_enabled(&self) -> bool {
@@ -513,6 +523,14 @@ async fn observe(
         "http.response.status_code" = tracing::field::Empty,
     );
     let request_bytes = declared_length(request.headers()).unwrap_or(0);
+    // The inspector keeps the same redacted text the span carries, and nothing else of the request.
+    let logged = observer.log.as_ref().map(|_| {
+        (
+            redactor.text(request.uri().path()),
+            redactor.query(query),
+            redactor.text(header_text(request.headers(), "x-ms-client-request-id")),
+        )
+    });
     let mut response = next.run(request).instrument(span.clone()).await;
 
     let status = response.status();
@@ -522,7 +540,22 @@ async fn observe(
     }
     let request_id = header_text(response.headers(), "x-ms-request-id");
     span.record("azuifer.request_id", request_id);
-    observer.finish(service, status.as_u16(), started.elapsed(), request_bytes);
+    let elapsed = started.elapsed();
+    observer.finish(service, status.as_u16(), elapsed, request_bytes);
+    if let (Some(log), Some((path, query, client_request_id))) = (&observer.log, &logged) {
+        log.record(&Seen {
+            service,
+            operation: &operation,
+            method: method.as_str(),
+            path,
+            query,
+            request_id,
+            client_request_id,
+            status: status.as_u16(),
+            error_code: header_text(response.headers(), "x-ms-error-code"),
+            elapsed,
+        });
+    }
 
     if method == Method::HEAD {
         return response;

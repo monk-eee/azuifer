@@ -48,6 +48,7 @@ mod protocol;
 mod queue;
 mod ranges;
 mod redact;
+mod request_log;
 mod respond;
 mod runtime_metrics;
 mod sas;

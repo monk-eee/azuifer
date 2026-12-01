@@ -63,6 +63,10 @@ pub(crate) struct Options {
     /// Enable opt-in live state reset at `POST /_admin/reset` on the admin listener (ADR-0063).
     #[arg(long, env = "AZUIFER_ADMIN_RESET", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub(crate) admin_reset: Option<bool>,
+    /// Keep the most recent N requests and serve them at `GET /_admin/requests` on the admin
+    /// listener (ADR-0070). 0, the default, turns the inspector off; the most is 10000.
+    #[arg(long, env = "AZUIFER_REQUEST_LOG_SIZE", global = true)]
+    request_log_size: Option<usize>,
     #[arg(long, env = "AZUIFER_UPLOAD_TIMEOUT_SECONDS", global = true)]
     upload_timeout_seconds: Option<u64>,
     #[arg(long, env = "AZUIFER_SKIP_API_VERSION_CHECK", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -134,6 +138,7 @@ struct FileConfig {
     test_clock: Option<bool>,
     fault_injection: Option<bool>,
     admin_reset: Option<bool>,
+    request_log_size: Option<usize>,
     upload_timeout_seconds: Option<u64>,
     skip_api_version_check: Option<bool>,
     compatibility_mode: Option<crate::compat::Mode>,
@@ -225,6 +230,8 @@ pub(crate) struct Config {
     pub(crate) test_clock: bool,
     pub(crate) fault_injection: bool,
     pub(crate) admin_reset: bool,
+    /// Requests the inspector keeps; 0 when it is off (ADR-0070).
+    pub(crate) request_log_size: usize,
     pub(crate) upload_timeout: Duration,
     pub(crate) versions: crate::versions::Versions,
     pub(crate) compat: crate::compat::Policy,
@@ -528,6 +535,15 @@ impl Config {
             "--fault-injection requires loopback binding"
         );
         let admin_reset = options.admin_reset.or(file.admin_reset).unwrap_or(false);
+        let request_log_size = options
+            .request_log_size
+            .or(file.request_log_size)
+            .unwrap_or(0);
+        ensure!(
+            request_log_size <= crate::request_log::MAX_ENTRIES,
+            "--request-log-size is at most {}",
+            crate::request_log::MAX_ENTRIES
+        );
         let versions = crate::versions::Versions::load(
             options
                 .skip_api_version_check
@@ -552,6 +568,7 @@ impl Config {
             test_clock,
             fault_injection,
             admin_reset,
+            request_log_size,
             upload_timeout: Duration::from_secs(upload_timeout),
             versions,
             compat: crate::compat::Policy::resolve(

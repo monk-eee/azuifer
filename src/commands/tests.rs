@@ -202,6 +202,7 @@ fn status_json(admin_url: &str, location: Option<&str>, services: &[&str]) -> St
         otlp: false,
         fault_injection: false,
         admin_reset: false,
+        request_log_size: 0,
         compatibility: None,
         accounts: Vec::new(),
     })

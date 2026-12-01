@@ -12,7 +12,7 @@ use std::path::Path;
 pub(super) const ACCOUNT: &str = "devstoreaccount1";
 pub(super) const DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
-const VERSION: &str = "2023-11-03";
+pub(super) const VERSION: &str = "2023-11-03";
 
 pub(super) fn parse_json(response: reqwest::blocking::Response) -> Value {
     let text = response.text().unwrap();

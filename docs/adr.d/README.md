@@ -77,6 +77,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0067: ADLS Gen2 / DFS encryption scopes, CPK, and path soft delete (`Undelete Path`)](0067-dfs-soft-delete-and-encryption.md) | Accepted |
 | [ADR-0068: Hold Copy Blob pending on the shared clock, and report the version-level immutability flag](0068-blob-pending-copy-and-version-level-immutability-flag.md) | Accepted |
 | [ADR-0069: Bolero fuzzing, scoped mutation testing, and deterministic boundary hardening](0069-bolero-fuzzing-and-scoped-mutation-testing.md) | Accepted |
+| [ADR-0070: Read-only request inspector at `GET /_admin/requests`](0070-admin-request-inspector.md) | Accepted |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 
