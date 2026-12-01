@@ -2071,6 +2071,39 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-076",
+      "service": "file",
+      "operation": "Get File Properties (Shared Key, request intent)",
+      "category": "undocumented_live",
+      "summary": "A Shared Key request ignores x-ms-file-request-intent, whatever its value; only Bearer requests are checked.",
+      "expected_by_docs_or_sdk": "Azuifer rejected a non-empty value other than backup with 400 InvalidHeaderValue on every credential, on the assumption that Shared Key was validated like Bearer (ADR-0057).",
+      "observed_behavior": "Get File Properties signed with the account key and intent bogus, backup, or empty returned 200 each time. Azuifer now skips the intent check for Shared Key; SAS keeps it until recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-file-properties",
+          "detail": "Documents x-ms-file-request-intent for OAuth requests only."
+        },
+        {
+          "kind": "live",
+          "reference": "0494a40de18e58a667ddbced0adf6f6995e26d40:tests/contracts/cassettes/files-shared-key-intent.json#Get%20File%20Properties%20with%20Shared%20Key%20and%20intent%20bogus",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200; the bogus value is ignored."
+        },
+        {
+          "kind": "live",
+          "reference": "0494a40de18e58a667ddbced0adf6f6995e26d40:tests/contracts/cassettes/files-shared-key-intent.json#Get%20File%20Properties%20with%20Shared%20Key%20and%20an%20empty%20intent",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200; an empty value is ignored."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
