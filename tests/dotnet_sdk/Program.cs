@@ -14,6 +14,12 @@ using Azure.Storage.Files.Shares.Models;
 using Azure.Storage.Queues;
 using Azure.Storage.Sas;
 
+if (args is ["v030"])
+{
+    await V030Probes.RunAsync();
+    return 0;
+}
+
 const string account = "devstoreaccount1";
 const string key = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 var cred = new StorageSharedKeyCredential(account, key);

@@ -87,7 +87,7 @@ jobs:
           azure-storage-file-share azure-storage-file-datalake azure-data-tables requests
       - name: Run the Python SDK scripts
         run: |
-          echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost testaccount.queue.localhost testaccount.table.localhost testaccount.file.localhost" | sudo tee -a /etc/hosts
+          echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost testaccount.queue.localhost testaccount.table.localhost testaccount.file.localhost devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           binary=./target/debug/azuifer
           serve() {
             "$binary" serve --in-memory --skip-api-version-check "$@" > azuifer.log 2>&1 &
@@ -122,6 +122,7 @@ jobs:
           python3 tests/request_log_sdk.py --binary "$binary"
           python3 tests/tls_auth_sdk.py --binary "$binary"
           python3 tests/v020_sdk.py --binary "$binary"
+          python3 tests/sdk_v030/run.py --binary "$binary" -- python3 tests/sdk_v030/python_probe.py
       - name: Show the server log on failure
         if: failure()
         run: tail -n 100 azuifer.log
@@ -133,6 +134,7 @@ jobs:
       - run: cargo build --locked
       - name: Run the .NET SDK scenarios against all five services
         run: |
+          echo "127.0.0.1 devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           ./target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
             --skip-api-version-check --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection > azuifer.log 2>&1 &
@@ -141,6 +143,7 @@ jobs:
             sleep 1
           done
           dotnet run --project tests/dotnet_sdk
+          python3 tests/sdk_v030/run.py --binary ./target/debug/azuifer -- dotnet run --no-build --project tests/dotnet_sdk -- v030
       - name: Show the server log on failure
         if: failure()
         run: tail -n 100 azuifer.log
@@ -164,6 +167,7 @@ jobs:
           done
           node probe.js
           node v020_probe.js
+          python3 ../sdk_v030/run.py --binary ../../target/debug/azuifer -- node v030_probe.js
         working-directory: tests/js_sdk
       - name: Show the server log on failure
         if: failure()
@@ -177,7 +181,7 @@ jobs:
       - name: Run the Java SDK scenarios against all five services
         run: |
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
-          echo "127.0.0.1 devstoreaccount1.file.localhost" | sudo tee -a /etc/hosts
+          echo "127.0.0.1 devstoreaccount1.file.localhost devstoreaccount1.dfs.localhost devstoreaccount1.blob.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
             --skip-api-version-check --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection --file-port 80 > azuifer.log 2>&1 &
@@ -186,6 +190,7 @@ jobs:
             sleep 1
           done
           mvn -q -B compile org.codehaus.mojo:exec-maven-plugin:3.7.0:java
+          python3 ../sdk_v030/run.py --binary ../../target/debug/azuifer --file-port 443 -- mvn -q -B org.codehaus.mojo:exec-maven-plugin:3.7.0:java -Dexec.args=v030
         working-directory: tests/java_sdk
       - name: Show the server log on failure
         if: failure()
@@ -198,6 +203,7 @@ jobs:
       - run: cargo build --locked
       - name: Run the Go SDK scenarios against all five services
         run: |
+          echo "127.0.0.1 devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
             --skip-api-version-check --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection > azuifer.log 2>&1 &
@@ -206,6 +212,7 @@ jobs:
             sleep 1
           done
           go run .
+          python3 ../sdk_v030/run.py --binary ../../target/debug/azuifer -- go test -count=1 -run '^TestV030$' .
         working-directory: tests/go_sdk
       - name: Show the server log on failure
         if: failure()

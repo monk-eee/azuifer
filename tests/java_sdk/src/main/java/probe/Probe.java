@@ -113,6 +113,10 @@ public class Probe {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("v030")) {
+            V030Probes.run();
+            return;
+        }
         if (args.length > 0) only = args[0];
         String host = System.getenv().getOrDefault("AZUIFER_HOST", "127.0.0.1");
         String account = "devstoreaccount1";

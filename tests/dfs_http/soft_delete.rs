@@ -213,7 +213,12 @@ fn soft_delete_file_multiple_versions_listing_and_undelete_survive_restart() {
         assert_eq!(restored1.status(), 200);
         assert_eq!(header(&restored1, "x-ms-resource-type"), "file");
         assert!(!etag(&restored1).is_empty());
-        assert_eq!(header(&restored1, "x-ms-encryption-key-sha256"), sha_a);
+        assert!(
+            !restored1
+                .headers()
+                .contains_key("x-ms-encryption-key-sha256"),
+            "undelete did not present a CPK to acknowledge"
+        );
 
         // Restored v1 keeps bytes, properties, POSIX permissions, and CPK enforcement.
         dfs_error(
@@ -223,6 +228,7 @@ fn soft_delete_file_multiple_versions_listing_and_undelete_survive_restart() {
         );
         let read1 = server.dfs("GET", &format!("{LAKE}/docs/report.txt"), &cpk_a, b"");
         assert_eq!(read1.status(), 200);
+        assert_eq!(header(&read1, "x-ms-encryption-key-sha256"), sha_a);
         assert_eq!(header(&read1, "x-ms-properties"), props_v1);
         assert_eq!(header(&read1, "x-ms-permissions"), "rw-r-----");
         assert_eq!(read1.bytes().unwrap().as_ref(), b"payload-v1");
@@ -606,4 +612,22 @@ fn the_sdks_deleted_path_listing_on_its_blob_host_is_served_by_the_dfs_listener(
     assert_eq!(header(&restored, "x-ms-resource-type"), "file");
     let read = server.dfs("GET", &format!("{LAKE}/docs/a.txt"), &[], b"");
     assert_eq!(read.text().unwrap(), "a");
+
+    // JS sends only the deletion ID in the header; the request URI supplies the path.
+    let deleted = server.dfs("DELETE", &format!("{LAKE}/docs/a.txt"), &[], b"");
+    assert_eq!(deleted.status(), 200);
+    let source = format!("?deletionid={}", header(&deleted, "x-ms-deletion-id"));
+    let headers = [("host", host.as_str()), ("x-ms-undelete-source", &source)];
+    let other = server.dfs("PUT", "/lake/docs/other.txt?comp=undelete", &headers, b"");
+    let restored = server.dfs("PUT", "/lake/docs/a.txt?comp=undelete", &headers, b"");
+    assert_eq!(restored.status(), 200);
+    dfs_error(other, 404, "PathNotFound");
+    assert_eq!(header(&restored, "x-ms-resource-type"), "file");
+    assert_eq!(
+        server
+            .blob("GET", &format!("{LAKE}/docs/a.txt"), &[], b"")
+            .text()
+            .unwrap(),
+        "a"
+    );
 }

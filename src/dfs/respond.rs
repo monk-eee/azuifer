@@ -262,7 +262,10 @@ pub(super) fn undeleted(restored: Undeleted) -> Result<Response> {
             "file"
         }),
     );
-    insert_encryption_identity(headers, &restored.encryption);
+    // Undelete takes no CPK. A key digest here would acknowledge a key the client never sent.
+    if !restored.encryption.is_cpk() {
+        insert_encryption_identity(headers, &restored.encryption);
+    }
     Ok(response)
 }
 
