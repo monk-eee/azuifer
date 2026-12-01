@@ -88,7 +88,7 @@ runtime coupling.
 
 ## Verification criteria
 
-- `cargo deny check --all-features --locked` passes without weakening `deny.toml`,
+- `cargo deny --all-features --locked check` passes without weakening `deny.toml`,
   adding git dependencies, or changing Azuifer's unsafe-code prohibition.
 - Existing clock, checkpoint, redaction, protocol, and SDK tests pass unchanged.
   Focused additions verify fixed-time precision, signed offset restoration,
