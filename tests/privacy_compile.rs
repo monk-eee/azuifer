@@ -12,11 +12,13 @@ fn credentials_require_explicit_access_and_cannot_be_implicitly_serialized() {
         .into_iter()
         .map(|name| (name.to_owned(), manifest["dependencies"][name].clone()))
         .collect::<toml::Table>();
+    let dependencies =
+        toml::Table::from_iter([("dependencies".to_owned(), toml::Value::Table(dependencies))]);
     fs::write(
         scratch.path().join("Cargo.toml"),
         format!(
             "[package]\nname = \"privacy-contract\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-             [workspace]\n[dependencies]\n{}",
+             [workspace]\n{}",
             toml::to_string(&dependencies).unwrap()
         ),
     )
@@ -27,7 +29,9 @@ fn credentials_require_explicit_access_and_cannot_be_implicitly_serialized() {
     let cases = [
         (
             "explicit_access",
-            "let _: &String = credential.expose(); let _ = format!(\"{credential:?} {credential}\");",
+            "let _: &String = credential.expose(); let _ = credential.redacted(); \
+             let _ = format!(\"{credential:?} {credential}\"); \
+             let _ = serde_json::to_string(credential.expose()).unwrap();",
             None,
         ),
         (
