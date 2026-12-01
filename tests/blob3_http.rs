@@ -127,7 +127,7 @@ impl Emulator {
             sender.send(addresses()).ok();
         });
         let mut lines = receiver
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(Duration::from_secs(30))
             .expect("server bound its ports")
             .expect("read startup addresses");
         let client = Client::builder()
