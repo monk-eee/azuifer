@@ -44,6 +44,7 @@ mod lease;
 mod metrics;
 mod oauth;
 mod posix;
+mod privacy;
 #[cfg(test)]
 mod prng;
 mod protocol;

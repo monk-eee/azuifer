@@ -3,10 +3,11 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
-pub(crate) const MASK: &str = "REDACTED";
+use crate::privacy::Credential;
+pub(crate) use crate::privacy::MASK;
 
 /// Query parameters and assignments whose values are credentials.
-const SENSITIVE_NAMES: [&str; 9] = [
+const SENSITIVE_NAMES: [&str; 10] = [
     "sig",
     "signature",
     "sas",
@@ -16,13 +17,15 @@ const SENSITIVE_NAMES: [&str; 9] = [
     "accountkey",
     "key",
     "popreceipt",
+    "x-ms-encryption-key",
 ];
 /// Authorization schemes whose credential follows the scheme name.
 const SENSITIVE_SCHEMES: [&str; 3] = ["sharedkeylite ", "sharedkey ", "bearer "];
 
 /// Masks configured account keys and credential-shaped text.
+#[derive(Debug)]
 pub(crate) struct Redactor {
-    secrets: Vec<String>,
+    secrets: Vec<Credential<String>>,
     /// Query parameters, beyond the built-in list, whose values are masked: the ones the
     /// compatibility mode ignores, whose values are unknown to Azuifer (ADR-0038).
     names: Vec<String>,
@@ -34,8 +37,10 @@ impl Redactor {
         let mut secrets = Vec::new();
         for key in keys.into_iter().filter(|key| !key.is_empty()) {
             let encoded = STANDARD.encode(key);
-            secrets.push(utf8_percent_encode(&encoded, NON_ALPHANUMERIC).to_string());
-            secrets.push(encoded);
+            secrets.push(Credential::new(
+                utf8_percent_encode(&encoded, NON_ALPHANUMERIC).to_string(),
+            ));
+            secrets.push(Credential::new(encoded));
         }
         Self {
             secrets,
@@ -53,7 +58,7 @@ impl Redactor {
     pub(crate) fn text(&self, input: &str) -> String {
         let mut output = input.to_owned();
         for secret in &self.secrets {
-            output = output.replace(secret, MASK);
+            output = output.replace(secret.expose().as_str(), &secret.redacted());
         }
         mask_schemes(&mask_assignments(&output, &self.names))
     }
@@ -68,14 +73,14 @@ impl Redactor {
             if index != 0 {
                 query.push('&');
             }
-            if let Some((name, _)) = pair.split_once('=')
+            if let Some((name, value)) = pair.split_once('=')
                 && name.contains('%')
                 && let Ok(decoded) = percent_decode_str(name).decode_utf8()
                 && sensitive_names(&self.names).any(|secret| decoded.eq_ignore_ascii_case(secret))
             {
                 query.push_str(name);
                 query.push('=');
-                query.push_str(MASK);
+                query.push_str(&Credential::new(value).redacted());
             } else {
                 query.push_str(pair);
             }
@@ -106,22 +111,34 @@ fn mask_assignments(input: &str, extra: &[String]) -> String {
     let mut index = 0;
     while index < bytes.len() {
         let at_boundary = index == 0 || !is_name_byte(bytes[index - 1]);
-        let name = sensitive_names(extra).find(|name| {
-            at_boundary
-                && lower[index..].starts_with(name.as_bytes())
-                && bytes.get(index + name.len()) == Some(&b'=')
+        let value_start = sensitive_names(extra).find_map(|name| {
+            if !at_boundary || !lower[index..].starts_with(name.as_bytes()) {
+                return None;
+            }
+            let separator = index + name.len();
+            match bytes.get(separator) {
+                Some(b'=') => Some(separator + 1),
+                Some(b':') => Some(
+                    separator
+                        + 1
+                        + bytes[separator + 1..]
+                            .iter()
+                            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                            .count(),
+                ),
+                _ => None,
+            }
         });
-        let Some(name) = name else {
+        let Some(value_start) = value_start else {
             index += 1;
             continue;
         };
-        let value_start = index + name.len() + 1;
         let value_end = bytes[value_start..]
             .iter()
             .position(|byte| is_value_end(*byte))
             .map_or(bytes.len(), |offset| value_start + offset);
         output.push_str(&input[copied..value_start]);
-        output.push_str(MASK);
+        output.push_str(&Credential::new(&input[value_start..value_end]).redacted());
         copied = value_end;
         index = value_end;
     }
@@ -150,7 +167,7 @@ fn mask_schemes(input: &str) -> String {
             .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'"' | b'\''))
             .map_or(bytes.len(), |offset| credential_start + offset);
         output.push_str(&input[copied..credential_start]);
-        output.push_str(MASK);
+        output.push_str(&Credential::new(&input[credential_start..credential_end]).redacted());
         copied = credential_end;
         index = credential_end;
     }
@@ -217,6 +234,14 @@ mod tests {
             "{text}"
         );
         assert_eq!(text, "key REDACTED and REDACTED");
+    }
+
+    #[test]
+    fn debugging_the_redactor_does_not_expose_configured_keys() {
+        let encoded = STANDARD.encode(KEY);
+        let percent = utf8_percent_encode(&encoded, NON_ALPHANUMERIC).to_string();
+        let debug = format!("{:?}", redactor());
+        assert!(!debug.contains(&encoded) && !debug.contains(&percent));
     }
 
     #[test]

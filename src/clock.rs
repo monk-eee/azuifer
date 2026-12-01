@@ -19,17 +19,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(crate) struct Clock(std::sync::Arc<ClockState>);
 
 struct ClockState {
+    source: tick::SimpleClock,
     offset: std::sync::atomic::AtomicI64,
     #[cfg(test)]
-    fixed_base_millis: Option<i64>,
+    fixed: bool,
 }
 
 impl Clock {
     pub(crate) fn new() -> Self {
         Self(std::sync::Arc::new(ClockState {
+            source: tick::SimpleClock::new_system(),
             offset: std::sync::atomic::AtomicI64::new(0),
             #[cfg(test)]
-            fixed_base_millis: None,
+            fixed: false,
         }))
     }
 
@@ -38,16 +40,17 @@ impl Clock {
     #[cfg(test)]
     pub(crate) fn fixed(at: SystemTime) -> Self {
         Self(std::sync::Arc::new(ClockState {
+            source: tick::ClockControl::new_at(at).to_simple_clock(),
             offset: std::sync::atomic::AtomicI64::new(0),
-            fixed_base_millis: Some(to_millis(at)),
+            fixed: true,
         }))
     }
 
     pub(crate) fn now(&self) -> SystemTime {
         let offset = self.0.offset.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(test)]
-        if let Some(base_millis) = self.0.fixed_base_millis {
-            let total = base_millis.saturating_add(offset);
+        if self.0.fixed {
+            let total = to_millis(self.0.source.system_time()).saturating_add(offset);
             let shift = Duration::from_millis(total.unsigned_abs());
             return if total >= 0 {
                 UNIX_EPOCH + shift
@@ -55,7 +58,7 @@ impl Clock {
                 UNIX_EPOCH - shift
             };
         }
-        let base = SystemTime::now();
+        let base = self.0.source.system_time();
         let shift = Duration::from_millis(offset.unsigned_abs());
         if offset >= 0 {
             base + shift
@@ -191,5 +194,34 @@ mod tests {
         assert_eq!(clock.now_millis(), 1_700_000_000_500);
         clock.reset();
         assert_eq!(clock.now_millis(), 1_700_000_000_000);
+    }
+
+    #[test]
+    fn signed_offsets_are_shared_restorable_and_resettable_across_the_epoch() {
+        let clock = Clock::fixed(UNIX_EPOCH + Duration::from_millis(123));
+        let clone = clock.clone();
+        clone.set_offset(-500);
+        assert_eq!(clock.now_millis(), -377);
+        clock.advance(Duration::from_millis(377));
+        let saved = clone.offset();
+        assert_eq!(saved, -123);
+        assert_eq!(clone.now(), UNIX_EPOCH);
+        clock.reset();
+        assert_eq!(clone.now_millis(), 123);
+        clone.set_offset(saved);
+        assert_eq!(clock.now(), UNIX_EPOCH);
+    }
+
+    #[test]
+    fn fixed_clock_truncates_submillisecond_bases_on_either_side_of_the_epoch() {
+        let fraction = Duration::from_nanos(1_234_567);
+        for (start, millis) in [(UNIX_EPOCH + fraction, 1), (UNIX_EPOCH - fraction, -1)] {
+            let clock = Clock::fixed(start);
+            assert_eq!(clock.now(), from_millis(millis).unwrap());
+            clock.advance(Duration::from_millis(1));
+            assert_eq!(clock.now(), from_millis(millis + 1).unwrap());
+            clock.reset();
+            assert_eq!(clock.now(), from_millis(millis).unwrap());
+        }
     }
 }
