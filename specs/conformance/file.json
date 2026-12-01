@@ -4,7 +4,7 @@
   "operations": [
     {
       "name": "Abort Copy File",
-      "state": "known-difference",
+      "state": "compatible",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
@@ -13,7 +13,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Copies complete synchronously, so every valid request returns 409 NoPendingCopyOperation after the destination and lease checks."
+      "notes": "Copies complete synchronously, so every valid request returns 409 NoPendingCopyOperation after the destination and lease checks. F-10 records Azure answering 409 NoPendingCopyOperation, with request correlation, for a completed same-account copy; aborting a pending copy cannot be observed here."
     },
     {
       "name": "Copy File",
@@ -124,14 +124,14 @@
     },
     {
       "name": "Delete Share",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Honors x-ms-delete-snapshots (include, include-leased), ShareHasSnapshots and DeleteShareWhenSnapshotLeased, and deletes a single snapshot with sharesnapshot. Deletion is immediate unless the operator sets --share-retention-days above zero; then a deleted share is kept, restorable, for that many days on the injected clock."
+      "notes": "Honors x-ms-delete-snapshots (include, include-leased), ShareHasSnapshots and DeleteShareWhenSnapshotLeased, and deletes a single snapshot with sharesnapshot. Deletion is immediate unless the operator sets --share-retention-days above zero; then a deleted share is kept, restorable, for that many days on the injected clock. Not recorded: F-11 shows Azure refusing a Bearer delete with 409 FileOAuthManagementApiRestrictedToSrp, and F-01 is pending."
     },
     {
       "name": "Force Close Handles",
@@ -300,14 +300,14 @@
     },
     {
       "name": "Lease Share",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Acquire, renew, change, release and break with fixed (15 to 60 s) or infinite durations on shares and share snapshots. State is computed lazily from the clock and survives restart. Lease-use mismatches return 412 with the FileShare operation codes from the error list rather than the 409 shown in the outcome table."
+      "notes": "Acquire, renew, change, release and break with fixed (15 to 60 s) or infinite durations on shares and share snapshots. State is computed lazily from the clock and survives restart. Lease-use mismatches return 412 with the FileShare operation codes from the error list rather than the 409 shown in the outcome table. Not recorded: F-08 shows Azure refusing a Bearer Lease Share with 409 FileOAuthManagementApiRestrictedToSrp, so no lease behaviour is verified (F-02 needs a Shared Key target)."
     },
     {
       "name": "List Directories and Files",
@@ -516,14 +516,14 @@
     },
     {
       "name": "Set Share Metadata",
-      "state": "compatible",
+      "state": "known-difference",
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Replaces all metadata; requires the lease ID when leased."
+      "notes": "Replaces all metadata; requires the lease ID when leased. Not recorded: F-01 is pending."
     },
     {
       "name": "Set Share Properties",
