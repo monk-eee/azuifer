@@ -103,7 +103,7 @@ fn call(server: &Server, service: &str, method: &str, target: &str) -> reqwest::
     send_signed(server, service, method, target, &[], None, vec![])
 }
 
-fn populate_all_five_services(server: &Server) {
+pub(super) fn populate_all_five_services(server: &Server) {
     // 1. Blob: container + block blob + snapshot + container immutability policy.
     assert_eq!(
         call(

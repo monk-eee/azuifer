@@ -15,6 +15,7 @@ mod file;
 use file::read_file;
 mod service;
 pub(crate) use service::Service;
+use service::check_service_limits;
 
 const DEV_ACCOUNT: &str = "devstoreaccount1";
 // Public emulator interoperability fixture, never permitted on a non-loopback bind.
@@ -65,6 +66,12 @@ pub(crate) struct Options {
     /// Enable opt-in live state reset at `POST /_admin/reset` on the admin listener (ADR-0063).
     #[arg(long, env = "AZUIFER_ADMIN_RESET", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub(crate) admin_reset: Option<bool>,
+    /// Enable named local state checkpoints on the admin listener.
+    #[arg(long, env = "AZUIFER_ADMIN_CHECKPOINTS", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    admin_checkpoints: Option<bool>,
+    /// Maximum named checkpoints (1 through 32; default 8).
+    #[arg(long, env = "AZUIFER_MAX_CHECKPOINTS", global = true)]
+    max_checkpoints: Option<usize>,
     /// Keep the most recent N requests and serve them at `GET /_admin/requests` on the admin
     /// listener (ADR-0070). 0, the default, turns the inspector off; the most is 10000.
     #[arg(long, env = "AZUIFER_REQUEST_LOG_SIZE", global = true)]
@@ -140,6 +147,8 @@ struct FileConfig {
     test_clock: Option<bool>,
     fault_injection: Option<bool>,
     admin_reset: Option<bool>,
+    admin_checkpoints: Option<bool>,
+    max_checkpoints: Option<usize>,
     request_log_size: Option<usize>,
     upload_timeout_seconds: Option<u64>,
     skip_api_version_check: Option<bool>,
@@ -232,6 +241,8 @@ pub(crate) struct Config {
     pub(crate) test_clock: bool,
     pub(crate) fault_injection: bool,
     pub(crate) admin_reset: bool,
+    pub(crate) admin_checkpoints: bool,
+    pub(crate) max_checkpoints: usize,
     /// Requests the inspector keeps; 0 when it is off (ADR-0070).
     pub(crate) request_log_size: usize,
     pub(crate) upload_timeout: Duration,
@@ -535,6 +546,18 @@ impl Config {
             "--fault-injection requires loopback binding"
         );
         let admin_reset = options.admin_reset.or(file.admin_reset).unwrap_or(false);
+        let admin_checkpoints = options
+            .admin_checkpoints
+            .or(file.admin_checkpoints)
+            .unwrap_or(false);
+        let max_checkpoints = options
+            .max_checkpoints
+            .or(file.max_checkpoints)
+            .unwrap_or(8);
+        ensure!(
+            (1..=32).contains(&max_checkpoints),
+            "--max-checkpoints must be between 1 and 32"
+        );
         let request_log_size = options
             .request_log_size
             .or(file.request_log_size)
@@ -568,6 +591,8 @@ impl Config {
             test_clock,
             fault_injection,
             admin_reset,
+            admin_checkpoints,
+            max_checkpoints,
             request_log_size,
             upload_timeout: Duration::from_secs(upload_timeout),
             versions,
@@ -676,22 +701,6 @@ where
         ));
     }
     build_accounts(entries, loopback, allow_dev_key_on_bind, root)
-}
-
-/// Data Lake runs on the hierarchical namespace, so an account cannot be limited to it
-/// without having one.
-fn check_service_limits(
-    limits: &HashMap<AccountName, BTreeSet<Service>>,
-    hns: &HashSet<AccountName>,
-) -> Result<()> {
-    for (account, services) in limits {
-        ensure!(
-            !services.contains(&Service::Dfs) || hns.contains(account),
-            "account `{}` lists the dfs service but has no hierarchical namespace; set hns = true",
-            account.as_str()
-        );
-    }
-    Ok(())
 }
 
 fn build_accounts(

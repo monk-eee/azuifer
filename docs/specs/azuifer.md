@@ -154,6 +154,8 @@ Implemented surface ([ADR-0038](../adr.d/0038-named-compatibility-mode.md), exte
 
 Opt-in fault injection ([ADR-0042](../adr.d/0042-opt-in-admin-fault-injection.md)): `--fault-injection` (`AZUIFER_FAULT_INJECTION`, TOML `fault_injection`, default `false`, loopback binding required) enables `/_admin/faults` on the admin listener (`POST`, `GET`, `DELETE`, `DELETE /{id}`) and one shared middleware across all five storage listeners for deterministic `503`/`429`/`500`/custom Azure XML or JSON error injection, `Retry-After` headers, hit-count auto-expiry (`remaining`), and bounded latency (`delay_ms <= 30_000`, at most `64` active rules). `GET /status` reports `fault_injection`. When disabled, `/_admin/faults` returns `404` and request paths pay zero overhead.
 
+[Named local checkpoints](../admin-checkpoints.md) ([ADR-0072](../adr.d/0072-admin-state-checkpoints.md)) let a test return all running stores, the test-clock offset and fault rules to a client-built baseline. The `/_admin/checkpoints` routes are admin-only and disabled by default; `GET /status` reports `admin_checkpoints` and `max_checkpoints`. A live reset leaves saved checkpoints intact; the offline `reset --yes` removes them with the rest of the instance.
+
 ## 11. Observability
 
 Use OpenTelemetry for traces of requests, authentication, metadata transactions, content operations, and copy. Collect metrics for rate, latency, statuses, bytes, queue depth, active leases, SQLite contention, garbage collection, and backend failures. Emit structured logs with request IDs and trace correlation.

@@ -19,7 +19,7 @@ mod pending_copy;
 mod probe;
 mod readers;
 mod recovery;
-mod reset;
+pub(crate) mod reset;
 mod rows;
 mod schema;
 mod service;

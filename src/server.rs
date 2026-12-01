@@ -45,6 +45,11 @@ pub(crate) struct App {
 
 pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Result<()> {
     let config = Arc::new(config);
+    // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
+    let checkpoints = crate::checkpoints::Setup::open(&config).await?;
+    if checkpoints.is_some() && !config.admin.ip().is_loopback() {
+        tracing::warn!(admin = %config.admin, "admin checkpoints enabled on a non-loopback listener; publish the admin port on loopback only");
+    }
     let telemetry = Telemetry::start(&config)?;
     if config.dev_key_on_non_loopback {
         tracing::warn!(
@@ -201,6 +206,11 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
         });
         let acceptor = tls.as_ref().map(|tls| tls.acceptor.clone());
         let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
+        let router = if let Some(cp) = &checkpoints {
+            cp.gate.attach(router)
+        } else {
+            router
+        };
         services.push((listener, router, acceptor));
     }
     let request_log = telemetry.request_log();
@@ -222,8 +232,8 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     if let Some(log) = request_log {
         admin_router = admin_router.merge(crate::request_log::router(log));
     }
-    if config.admin_reset {
-        admin_router = admin_router.merge(admin_reset::router(ResetHandles {
+    if config.admin_reset || checkpoints.is_some() {
+        let handles = ResetHandles {
             config: config.clone(),
             running: config.services.clone(),
             namespace: namespace.as_ref().map(|(store, _)| store.clone()),
@@ -232,7 +242,13 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
             files: files_store,
             faults,
             clock: clock.clone(),
-        }));
+        };
+        if config.admin_reset {
+            admin_router = admin_router.merge(admin_reset::router(handles.clone()));
+        }
+        if let Some(cp) = checkpoints {
+            admin_router = cp.gate.attach(admin_router).merge(cp.router(handles));
+        }
     }
     tracing::info!(admin = %admin_address, "listening");
     println!("admin_url=http://{admin_address}");

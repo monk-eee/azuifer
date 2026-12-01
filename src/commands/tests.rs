@@ -129,8 +129,12 @@ fn reset_has_nothing_to_do_in_memory_or_without_state() {
     reset(&config_at(None), true).unwrap();
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("unrelated.txt"), b"keep").unwrap();
+    let unrelated = dir.path().join(".azuifer-checkpoints");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("notes"), b"keep").unwrap();
     reset(&config_at(Some(dir.path())), true).unwrap();
     assert!(dir.path().join("unrelated.txt").exists());
+    assert_eq!(fs::read(unrelated.join("notes")).unwrap(), b"keep");
 }
 
 #[test]
@@ -202,6 +206,8 @@ fn status_json(admin_url: &str, location: Option<&str>, services: &[&str]) -> St
         otlp: false,
         fault_injection: false,
         admin_reset: false,
+        admin_checkpoints: false,
+        max_checkpoints: 8,
         request_log_size: 0,
         compatibility: None,
         accounts: Vec::new(),

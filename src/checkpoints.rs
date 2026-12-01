@@ -1,0 +1,230 @@
+//! Instance-wide local test checkpoints (ADR-0072).
+
+mod catalog;
+pub(crate) mod image;
+
+use crate::{admin_reset::ResetHandles, config::Config};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use catalog::Catalog;
+pub(crate) use catalog::owned_directory;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use tokio::sync::RwLock;
+
+/// Read admission for normal requests; an exclusive owner performs one checkpoint operation.
+#[derive(Clone)]
+pub(crate) struct Gate(Arc<RwLock<bool>>);
+
+impl Gate {
+    pub(crate) fn attach(&self, router: Router) -> Router {
+        router.layer(middleware::from_fn_with_state(self.clone(), admit))
+    }
+}
+
+async fn admit(State(gate): State<Gate>, req: Request, next: Next) -> Response {
+    let guard = gate.0.read_owned().await;
+    if !*guard {
+        return ApiError::Offline.into_response();
+    }
+    // Dropping the request future cannot cancel a spawn_blocking database transaction.
+    // Keep ownership of admission through the end of the actual handler instead.
+    match tokio::spawn(async move {
+        let _admission = guard;
+        next.run(req).await
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(e) => ApiError::Internal(e.into()).into_response(),
+    }
+}
+
+pub(crate) struct Setup {
+    pub gate: Gate,
+    catalog: Catalog,
+}
+
+impl Setup {
+    pub(crate) async fn open(config: &Config) -> anyhow::Result<Option<Self>> {
+        let enabled = config.admin_checkpoints;
+        let max = config.max_checkpoints;
+        let location = config.location.clone();
+        if !enabled && location.is_none() {
+            return Ok(None);
+        }
+        let catalog =
+            tokio::task::spawn_blocking(move || Catalog::open(location.as_deref(), enabled, max))
+                .await??;
+        Ok(enabled.then(|| Self {
+            gate: Gate(Arc::new(RwLock::new(true))),
+            catalog,
+        }))
+    }
+
+    pub(crate) fn router(self, handles: ResetHandles) -> Router {
+        Router::new()
+            .route("/_admin/checkpoints", get(list))
+            .route("/_admin/checkpoints/{name}", post(create).delete(delete))
+            .route("/_admin/checkpoints/{name}/restore", post(restore))
+            .with_state(Admin {
+                gate: self.gate,
+                catalog: Arc::new(Mutex::new(self.catalog)),
+                handles,
+            })
+    }
+}
+
+#[derive(Clone)]
+struct Admin {
+    gate: Gate,
+    catalog: Arc<Mutex<Catalog>>,
+    handles: ResetHandles,
+}
+
+enum ApiError {
+    Invalid(&'static str),
+    Conflict(&'static str),
+    Missing,
+    Offline,
+    Internal(anyhow::Error),
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (code, message) = match self {
+            Self::Invalid(m) => (StatusCode::BAD_REQUEST, m),
+            Self::Missing => (StatusCode::NOT_FOUND, "checkpoint not found"),
+            Self::Conflict(m) => (StatusCode::CONFLICT, m),
+            Self::Offline => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "checkpoint recovery required; restart the instance",
+            ),
+            Self::Internal(error) => {
+                tracing::error!(error = %format_args!("{error:#}"), "checkpoint operation failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "checkpoint operation failed",
+                )
+            }
+        };
+        (code, Json(serde_json::json!({"error":message}))).into_response()
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    (1..=64).contains(&name.len())
+        && name.bytes().next().is_some_and(allowed)
+        && name.bytes().all(|b| allowed(b) || matches!(b, b'-' | b'_'))
+}
+
+fn name(value: String) -> Result<String, ApiError> {
+    if valid_name(&value) {
+        Ok(value)
+    } else {
+        Err(ApiError::Invalid("invalid checkpoint name"))
+    }
+}
+
+impl Admin {
+    async fn run<T: Send + 'static>(
+        self,
+        op: impl FnOnce(&mut Catalog, &ResetHandles, &mut bool) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let mut guard = self.gate.0.write_owned().await;
+        if !*guard {
+            return Err(ApiError::Offline);
+        }
+        tokio::task::spawn_blocking(move || {
+            let mut catalog = self
+                .catalog
+                .lock()
+                .map_err(|_| anyhow::anyhow!("checkpoint catalog poisoned"))?;
+            let result = op(&mut catalog, &self.handles, &mut guard);
+            *guard &= catalog.synced();
+            result
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))?
+    }
+}
+
+#[derive(Serialize)]
+struct Entry {
+    name: String,
+    #[serde(flatten)]
+    summary: image::Summary,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct CreateOptions {
+    overwrite: bool,
+}
+
+async fn list(State(admin): State<Admin>) -> Result<Json<serde_json::Value>, ApiError> {
+    admin
+        .run(|catalog, _, _| {
+            let entries: Vec<_> = catalog
+                .list()
+                .map(|(n, s)| Entry {
+                    name: n.to_owned(),
+                    summary: s.clone(),
+                })
+                .collect();
+            Ok(Json(serde_json::json!({"checkpoints":entries})))
+        })
+        .await
+}
+
+async fn create(
+    State(admin): State<Admin>,
+    Path(n): Path<String>,
+    options: Result<Query<CreateOptions>, axum::extract::rejection::QueryRejection>,
+) -> Result<(StatusCode, Json<Entry>), ApiError> {
+    let name = name(n)?;
+    let Query(options) = options
+        .map_err(|_| ApiError::Invalid("expected only overwrite=true or overwrite=false"))?;
+    admin
+        .run(move |catalog, h, _| {
+            let summary = catalog.create(h, name.clone(), options.overwrite)?;
+            Ok((StatusCode::CREATED, Json(Entry { name, summary })))
+        })
+        .await
+}
+
+async fn restore(
+    State(admin): State<Admin>,
+    Path(n): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let name = name(n)?;
+    admin
+        .run(move |catalog, h, healthy| {
+            catalog.restore(h, &name, healthy)?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
+}
+
+async fn delete(State(admin): State<Admin>, Path(n): Path<String>) -> Result<StatusCode, ApiError> {
+    let name = name(n)?;
+    admin
+        .run(move |catalog, _, _| {
+            catalog.delete(&name)?;
+            Ok(StatusCode::NO_CONTENT)
+        })
+        .await
+}

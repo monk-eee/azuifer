@@ -20,13 +20,15 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, params};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
+mod checkpoint;
 
 /// A held copy: the bytes to deliver and what the destination reports meanwhile.
 pub(super) struct Staged {
     key: BlobKey,
     id: String,
-    options: BlobWrite,
-    upload: Uploaded,
+    md5: [u8; 16],
+    length: ContentLength,
+    data: super::UploadedData,
     due: i64,
 }
 
@@ -57,7 +59,7 @@ impl Store {
         let delay = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
         let due = self.0.clock.now_millis().saturating_add(delay);
         let total = upload.length.0;
-        let delivered = options.clone();
+        let md5 = options.md5.unwrap_or(upload.checksums.md5);
         options.copy = Some(CopyRecord {
             state: CopyState::pending(due, total),
             ..record.clone()
@@ -77,8 +79,9 @@ impl Store {
                 Staged {
                     key,
                     id: record.id,
-                    options: delivered,
-                    upload,
+                    md5,
+                    length: upload.length,
+                    data: upload.data,
                     due,
                 },
             );
@@ -147,8 +150,9 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
     let Staged {
         key,
         id,
-        options,
-        upload,
+        md5,
+        length,
+        data,
         ..
     } = staged;
     let tx = db.transaction().map_err(db_error)?;
@@ -164,7 +168,7 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
         return Ok(());
     };
     let state = copy.state.clone();
-    let length = upload.length.0;
+    let length = length.0;
     if check_memory_quota(&tx, mode, 0, length).is_err() {
         drop(tx);
         return set_state(
@@ -175,7 +179,6 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
         );
     }
     let entity = new_entity(now)?;
-    let md5 = options.md5.unwrap_or(upload.checksums.md5);
     let [account, container, name] = blob_params(&key);
     tx.execute(
         "UPDATE blobs SET id=?1, etag=?1, modified=?2, length=?3, md5=?4, bytes=?5,
@@ -186,14 +189,14 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
             sqlite_int(entity.modified)?,
             sqlite_int(length)?,
             STANDARD.encode(md5),
-            upload.data.bytes(),
+            data.bytes(),
             account,
             container,
             name
         ],
     )
     .map_err(db_error)?;
-    upload.data.persist(mode, entity.id)?;
+    data.persist(mode, entity.id)?;
     tx.commit().map_err(db_error)?;
     reclaim(mode, row.info.entity.id);
     Ok(())

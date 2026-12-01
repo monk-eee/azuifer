@@ -142,6 +142,40 @@ pub(super) enum Mode {
 }
 
 impl Store {
+    pub(crate) fn capture_checkpoint(
+        &self,
+        image: &mut crate::checkpoints::image::Image,
+    ) -> anyhow::Result<()> {
+        let db = self
+            .0
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
+        let extents = match &self.0.env.mode {
+            Mode::Disk { extents, .. } => Some(extents.as_path()),
+            Mode::Memory { .. } => None,
+        };
+        image.capture(crate::checkpoints::image::Engine::Files, &db, extents)
+    }
+
+    pub(crate) fn restore_checkpoint(
+        &self,
+        image: &crate::checkpoints::image::Image,
+    ) -> anyhow::Result<()> {
+        let mut db = self
+            .0
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
+        let extents = match &self.0.env.mode {
+            Mode::Disk {
+                extents, readers, ..
+            } => Some((extents.as_path(), Some(readers.as_ref()))),
+            Mode::Memory { .. } => None,
+        };
+        image.restore(crate::checkpoints::image::Engine::Files, &mut db, extents)
+    }
+
     /// Opens `<location>/file/`, or an in-memory store when `location` is `None`.
     pub(crate) fn open(
         location: Option<&Path>,
