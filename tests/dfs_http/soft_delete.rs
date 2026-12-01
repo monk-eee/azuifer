@@ -561,3 +561,49 @@ fn soft_delete_expiry_and_error_paths() {
         "HierarchicalNamespaceNotEnabled",
     );
 }
+
+#[test]
+fn the_sdks_deleted_path_listing_on_its_blob_host_is_served_by_the_dfs_listener() {
+    let server = Emulator::start(&[]);
+    server.filesystem();
+    enable_soft_delete(&server, 7);
+    write_dfs_file(&server, "docs/a.txt", &[], b"a");
+    let deleted = server.dfs("DELETE", &format!("{LAKE}/docs/a.txt"), &[], b"");
+    assert_eq!(deleted.status(), 200);
+    let deletion_id = header(&deleted, "x-ms-deletion-id");
+
+    // The Data Lake SDKs derive `{account}.blob.{domain}` from their DFS URL and send
+    // `list_deleted_paths` there, on the DFS port, signed as a host-style request.
+    let port = server.dfs.rsplit(':').next().unwrap();
+    let host = format!("{ACCOUNT}.blob.localhost:{port}");
+    let listing = server.dfs(
+        "GET",
+        "/lake?restype=container&comp=list&showonly=deleted",
+        &[("host", host.as_str())],
+        b"",
+    );
+    assert_eq!(listing.status(), 200);
+    let xml = listing.text().unwrap();
+    assert!(xml.contains("<Name>docs/a.txt</Name>"), "{xml}");
+    assert!(
+        xml.contains(&format!("<DeletionId>{deletion_id}</DeletionId>")),
+        "{xml}"
+    );
+
+    // Its `_undelete_path` goes to the same blob host: `PUT ?comp=undelete` carrying
+    // `x-ms-undelete-source`, which Blob's own Undelete Blob never sends.
+    let source = format!("docs/a.txt?deletionid={deletion_id}");
+    let restored = server.dfs(
+        "PUT",
+        "/lake/docs/a.txt?comp=undelete",
+        &[
+            ("host", host.as_str()),
+            ("x-ms-undelete-source", source.as_str()),
+        ],
+        b"",
+    );
+    assert_eq!(restored.status(), 200);
+    assert_eq!(header(&restored, "x-ms-resource-type"), "file");
+    let read = server.dfs("GET", &format!("{LAKE}/docs/a.txt"), &[], b"");
+    assert_eq!(read.text().unwrap(), "a");
+}
