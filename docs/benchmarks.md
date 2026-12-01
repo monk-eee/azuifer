@@ -2,6 +2,9 @@
 
 The [benchmark runner](../scripts/benchmark.py) measures one native Azuifer binary on loopback. It requires Python 3.11 or later and no packages, SDKs, Azure account, or collector. Use it for release-over-release regression measurements, not Azure performance equivalence.
 
+[Scoped mutation evidence](test-strength.md) records parser and range-map
+test-strength measurements separately from performance and Azure conformance.
+
 ## Run and compare
 
 Build the candidate with the pinned Rust toolchain, or extract a verified archive using the [release guide](releases.md). Run the same revision of the harness against both binaries. Replace `CANDIDATE_SHA` and `BASELINE_SHA` with the full source commits that built the binaries, not the commit that contains the harness. Use `azuifer.exe` for native Windows builds.
