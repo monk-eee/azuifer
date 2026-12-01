@@ -777,6 +777,7 @@ func main() {
 	})
 
 	runADRProbes(ctx, host, sfx, key, bc)
+	runV020Probes(ctx, sfx, key)
 
 	if failures == 0 {
 		fmt.Println("ALL PASSED")
