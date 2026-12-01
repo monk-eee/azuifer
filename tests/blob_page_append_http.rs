@@ -12,7 +12,7 @@ use sha2::Sha256;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead as _, BufReader, Write as _},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpStream,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
@@ -162,17 +162,7 @@ impl Emulator {
         if length.is_some() {
             request = request.body(body.to_vec());
         }
-        // A server that rejects an oversize body before reading it can reset the
-        // connection while the client is still writing; the rejection is the answer
-        // under test, so retry until the response is read.
-        let mut failure = None;
-        for _ in 0..5 {
-            match request.try_clone().expect("buffered body").send() {
-                Ok(response) => return response,
-                Err(error) => failure = Some(error),
-            }
-        }
-        panic!("HTTP request completed: {failure:?}");
+        request.send().expect("HTTP request completed")
     }
 
     /// A request authenticated only by what the path carries (a SAS).
@@ -249,26 +239,31 @@ impl Emulator {
         )
     }
 
-    /// Sends only the headers of an append that declares `length` bytes and reads the
-    /// answer. A body this large cannot be sent portably: the server answers before it
-    /// reads the body, and some platforms reset the connection under the writer.
-    fn oversize_append(&self, path: &str, length: usize) -> String {
-        let target = format!("{path}?comp=appendblock");
-        let url = Url::parse(&format!("{}{target}", self.blob)).unwrap();
-        let headers = signed(&Method::PUT, &url, &[], Some(length));
-        let mut head = format!("PUT {target} HTTP/1.1\r\nhost: {}\r\n", url.authority());
-        for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str("connection: close\r\n\r\n");
-        let mut stream = TcpStream::connect(url.authority()).unwrap();
+    /// The server rejects the declared length before reading the body. Send only headers
+    /// so the client reads the refusal instead of racing the socket close during upload.
+    fn assert_oversized_put(&self, path: &str, extra: &[(&str, &str)], length: usize) {
+        let mut stream = self.start_partial_request(path, extra, length, b"");
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        stream.write_all(head.as_bytes()).unwrap();
         let mut answer = String::new();
-        let _ = std::io::Read::read_to_string(&mut stream, &mut answer);
-        answer
+        stream
+            .read_to_string(&mut answer)
+            .expect("read PUT refusal");
+        let (head, body) = answer
+            .split_once("\r\n\r\n")
+            .expect("HTTP response headers");
+        assert!(head.starts_with("HTTP/1.1 413 "), "{head}");
+        assert!(
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .any(|(name, value)| {
+                    name.eq_ignore_ascii_case("x-ms-error-code")
+                        && value.trim() == "RequestBodyTooLarge"
+                }),
+            "{head}"
+        );
+        assert!(body.contains("<Code>RequestBodyTooLarge</Code>"), "{body}");
     }
 
     fn page_ranges(&self, path: &str, query: &str, extra: &[(&str, &str)]) -> Response {
@@ -649,10 +644,18 @@ fn put_page_validates_ranges_bodies_and_checksums() {
             .status(),
         201
     );
-    error(
-        server.write_pages(PAGE, 0, &vec![7u8; four_mib + 512], &[]),
-        413,
-        "RequestBodyTooLarge",
+    let oversized = four_mib + 512;
+    server.assert_oversized_put(
+        &format!("{PAGE}?comp=page"),
+        &[
+            ("x-ms-page-write", "update"),
+            ("x-ms-range", &format!("bytes=0-{}", oversized - 1)),
+        ],
+        oversized,
+    );
+    assert_eq!(
+        ranges(server.page_ranges(PAGE, "", &[])),
+        [(0, four_mib as u64 - 1)]
     );
     assert_eq!(
         server.clear_pages(PAGE, 0, 8 * 1024 * 1024, &[]).status(),
@@ -1215,9 +1218,11 @@ fn append_conditions_checksums_and_limits_are_enforced() {
     error(server.append(APPEND, b"", &[]), 400, "InvalidHeaderValue");
     let four_mib = 4 * 1024 * 1024;
     // Version 2022-11-02 raised the Append Block limit to 100 MiB.
-    let refusal = server.oversize_append(APPEND, 100 * 1024 * 1024 + 1);
-    assert!(refusal.starts_with("HTTP/1.1 413"), "{refusal}");
-    assert!(refusal.contains("RequestBodyTooLarge"), "{refusal}");
+    server.assert_oversized_put(
+        &format!("{APPEND}?comp=appendblock"),
+        &[],
+        100 * 1024 * 1024 + 1,
+    );
     assert_eq!(body(server.read(APPEND, None)), b"12345abc");
     let big = server.append(APPEND, &vec![1u8; four_mib], &[]);
     assert_eq!(big.status(), 201);
