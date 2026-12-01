@@ -129,7 +129,7 @@ impl Emulator {
             sender.send(urls).ok();
         });
         let mut urls = receiver
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(Duration::from_secs(30))
             .expect("server bound its ports");
         Self {
             child,

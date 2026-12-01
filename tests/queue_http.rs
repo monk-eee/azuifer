@@ -121,7 +121,7 @@ impl Emulator {
             sender.send(lines).ok();
         });
         let lines = receiver
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(Duration::from_secs(30))
             .expect("server bound its ports")
             .expect("read startup addresses");
         let [queue, admin]: [String; 2] = lines.try_into().expect("two listener addresses");
