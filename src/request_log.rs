@@ -287,5 +287,14 @@ pub(crate) fn router(log: Arc<RequestLog>) -> Router {
         .with_state(log)
 }
 
+/// Parses an arbitrary query string and checks what a successful parse promises (ADR-0069).
+#[cfg(test)]
+pub(crate) fn fuzz_filter(raw: &str, capacity: usize) {
+    if let Ok(filter) = Filter::parse(Some(raw), capacity) {
+        assert!((1..=capacity.max(1)).contains(&filter.limit));
+        assert!(filter.services.len() <= raw.len() && filter.statuses.len() <= raw.len());
+    }
+}
+
 #[cfg(test)]
 mod tests;
