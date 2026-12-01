@@ -25,7 +25,7 @@ const LISTING: Show<'static> = Show {
 const JSON: Show<'static> = Show {
     present: &[],
     exact: &[],
-    body: Expect::Rows,
+    body: Expect::Rows("value"),
 };
 
 fn escape(text: &str) -> String {

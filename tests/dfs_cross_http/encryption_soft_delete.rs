@@ -320,7 +320,7 @@ fn undeleted_dfs_paths_are_coherent_across_blob_and_dfs() {
 
     // Undelete via Azure SDK wire form (?comp=undelete).
     let src = format!("/shared?deletionid={del_id}");
-    let restored = server.dfs(
+    let restored = server.blob(
         "PUT",
         &format!("{LAKE}/shared?comp=undelete"),
         &[("x-ms-undelete-source", &src)],

@@ -3,8 +3,8 @@
 //! sees it as gone on the shared clock (ADR-0012).
 
 use super::{
-    BlobRow, Caller, Mode, Need, PathError, Store, blob, blob_params, db_error, dfs_paths,
-    internal, namespace, require_blob, snapshots,
+    BlobRow, Caller, Mode, Need, Store, blob, blob_params, db_error, dfs_paths, namespace,
+    require_blob, snapshots,
 };
 use crate::{
     blob_expiry::ExpiryOption,
@@ -273,11 +273,7 @@ impl Store {
                     &key.container,
                     Some(key.path.as_str()),
                     Need::WRITE,
-                )
-                .map_err(|error| match error {
-                    PathError::Shared(error) => error,
-                    _ => internal("unexpected path error during expiry authorization"),
-                })?;
+                )?;
                 if namespace::directory(&tx, &key.container, key.path.as_str())?.is_some() {
                     return Err(Error::Ext(LifecycleError::ExpiryNotSupportedForDirectory));
                 }

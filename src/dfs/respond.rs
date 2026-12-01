@@ -2,14 +2,14 @@
 
 use super::{error::JSON, request::View};
 use crate::{
-    blob_encryption::{ContainerEncryption, insert_encryption_identity, read_response_headers},
+    blob_encryption::{ContainerEncryption, read_response_headers},
     blob_expiry,
     domain::{ContainerInfo, Entity, Metadata, Page, PathEntry, Result},
-    posix::{Attributes, PathKind},
+    posix::Attributes,
     respond::{http_date, lease_headers},
     stamp::Ticks,
-    store::{DeletedPathsPage, PathRead, PathView, Undeleted},
-    wire::{self, Xml, entity_response, json_response, modified, set},
+    store::{PathRead, PathView},
+    wire::{self, entity_response, json_response, modified, set},
 };
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
@@ -152,121 +152,6 @@ pub(super) fn list_paths(_entity: Entity, page: Page<(PathEntry, Attributes)>) -
         })
         .collect::<Result<Vec<_>>>()?;
     list_response(serde_json::json!({ "paths": paths }), &page.next)
-}
-
-pub(super) fn list_deleted_paths_json(page: DeletedPathsPage) -> Result<Response> {
-    let paths = page
-        .items
-        .into_iter()
-        .map(|item| {
-            let creation_time = Ticks::from_seconds(item.created).filetime()?.to_string();
-            let mut path = serde_json::json!({
-                "name": item.name,
-                "deletionId": item.deletion_id,
-                "deletedTime": http_date(item.deleted_at)?,
-                "remainingRetentionDays": item.remaining_days.to_string(),
-                "etag": item.entity.etag().as_str().trim_matches('"'),
-                "lastModified": modified(item.entity)?,
-                "contentLength": item.length.0.to_string(),
-                "owner": item.attributes.owner,
-                "group": item.attributes.group,
-                "permissions": item.attributes.mode().render(),
-                "creationTime": creation_time,
-                "expiryTime": "0",
-            });
-            if item.is_directory {
-                path["isDirectory"] = serde_json::Value::from("true");
-            }
-            if let Some(scope) = item.encryption.scope {
-                path["EncryptionScope"] = serde_json::Value::from(scope);
-            }
-            Ok(path)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    list_response(serde_json::json!({ "paths": paths }), &page.next)
-}
-
-pub(super) struct DeletedXmlMeta<'a> {
-    pub(super) endpoint: &'a str,
-    pub(super) container: &'a str,
-    pub(super) prefix: &'a str,
-    pub(super) marker: Option<&'a str>,
-    pub(super) limit: Option<u32>,
-}
-
-pub(super) fn list_deleted_paths_xml(
-    meta: DeletedXmlMeta<'_>,
-    page: DeletedPathsPage,
-) -> Result<Response> {
-    let mut xml = Xml::root(
-        "EnumerationResults",
-        &[
-            ("ServiceEndpoint", meta.endpoint),
-            ("ContainerName", meta.container),
-        ],
-    );
-    if !meta.prefix.is_empty() {
-        xml.element("Prefix", meta.prefix);
-    }
-    if let Some(marker) = meta.marker {
-        xml.element("Marker", marker);
-    }
-    if let Some(limit) = meta.limit {
-        xml.element("MaxResults", &limit.to_string());
-    }
-    xml.open("Blobs");
-    for item in page.items {
-        xml.open("Blob");
-        xml.element("Name", &item.name);
-        xml.element("Deleted", "true");
-        xml.element("DeletionId", &item.deletion_id);
-        xml.open("Properties");
-        xml.element("Creation-Time", &http_date(item.created)?);
-        xml.element("Last-Modified", &http_date(item.entity.modified)?);
-        xml.element("Etag", item.entity.etag().as_str().trim_matches('"'));
-        xml.element("Content-Length", &item.length.0.to_string());
-        xml.element(
-            "ResourceType",
-            if item.is_directory {
-                "directory"
-            } else {
-                "file"
-            },
-        );
-        xml.element("ServerEncrypted", "true");
-        if let Some(sha) = &item.encryption.cpk_sha256 {
-            xml.element("CustomerProvidedKeySha256", sha);
-        }
-        if let Some(scope) = &item.encryption.scope {
-            xml.element("EncryptionScope", scope);
-        }
-        xml.element("DeletedTime", &http_date(item.deleted_at)?);
-        xml.element("RemainingRetentionDays", &item.remaining_days.to_string());
-        xml.close("Properties");
-        xml.close("Blob");
-    }
-    xml.close("Blobs");
-    xml.element("NextMarker", &page.next);
-    Ok(xml.finish("EnumerationResults", StatusCode::OK))
-}
-
-pub(super) fn undeleted(restored: Undeleted) -> Result<Response> {
-    let mut response = entity_response(StatusCode::OK, restored.entity)?;
-    let headers = response.headers_mut();
-    headers.insert("content-length", HeaderValue::from_static("0"));
-    headers.insert(
-        "x-ms-resource-type",
-        HeaderValue::from_static(if restored.kind == PathKind::Directory {
-            "directory"
-        } else {
-            "file"
-        }),
-    );
-    // Undelete takes no CPK. A key digest here would acknowledge a key the client never sent.
-    if !restored.encryption.is_cpk() {
-        insert_encryption_identity(headers, &restored.encryption);
-    }
-    Ok(response)
 }
 
 pub(super) fn list_response(body: serde_json::Value, next: &str) -> Result<Response> {

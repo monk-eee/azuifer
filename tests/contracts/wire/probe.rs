@@ -29,7 +29,6 @@ pub(super) struct Call {
     shared_key: bool,
     table_key: bool,
     dfs: bool,
-    sdk_blob: bool,
 }
 
 /// Which kind of test resource a journey runs inside.
@@ -56,7 +55,6 @@ impl Call {
             shared_key: false,
             table_key: false,
             dfs: false,
-            sdk_blob: false,
         }
     }
 
@@ -101,13 +99,6 @@ impl Call {
         self
     }
 
-    /// A Data Lake SDK soft-delete form that Azure serves on the Blob host and Azuifer serves
-    /// on its Data Lake listener (ADR-0067).
-    pub(super) fn sdk_blob(mut self) -> Self {
-        self.sdk_blob = true;
-        self
-    }
-
     /// Sent to the Data Lake endpoint instead of the Blob endpoint.
     pub(super) fn dfs(mut self) -> Self {
         self.dfs = true;
@@ -134,7 +125,6 @@ pub(super) struct Probe<'a> {
     share: &'a str,
     key: Option<Vec<u8>>,
     dfs: Option<Url>,
-    sdk_blob_on_dfs: bool,
     exchanges: Vec<Exchange>,
 }
 
@@ -152,16 +142,13 @@ impl<'a> Probe<'a> {
             share,
             key: None,
             dfs: None,
-            sdk_blob_on_dfs: false,
             exchanges: Vec::new(),
         }
     }
 
-    /// The Data Lake endpoint, for calls marked `dfs`. `sdk_blob_on_dfs` sends the `sdk_blob`
-    /// calls there too, as Azuifer expects.
-    pub(super) fn with_dfs(mut self, dfs: Url, sdk_blob_on_dfs: bool) -> Self {
+    /// The Data Lake endpoint for calls marked `dfs`, both live and during replay.
+    pub(super) fn with_dfs(mut self, dfs: Url) -> Self {
         self.dfs = Some(dfs);
-        self.sdk_blob_on_dfs = sdk_blob_on_dfs;
         self
     }
 
@@ -199,7 +186,7 @@ impl<'a> Probe<'a> {
         } else {
             format!("{}{}", self.share, call.path)
         };
-        let base = if call.dfs || (call.sdk_blob && self.sdk_blob_on_dfs) {
+        let base = if call.dfs {
             self.dfs.as_ref().context("no Data Lake endpoint")?
         } else {
             self.endpoint

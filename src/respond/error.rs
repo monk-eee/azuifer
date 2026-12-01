@@ -546,7 +546,13 @@ pub(crate) fn request_error_response(
             | Error::BlobDoesNotUseCustomerSpecifiedEncryption
             | Error::Ext(
                 LifecycleError::OperationNotAllowedOnIncrementalCopyBlob
-                    | LifecycleError::ExpiryNotSupportedForDirectory,
+                    | LifecycleError::ExpiryNotSupportedForDirectory
+                    | LifecycleError::DeletedPathParentNotFound
+                    | LifecycleError::SoftDeletedBlobNotFound
+                    | LifecycleError::HnsRequired
+                    | LifecycleError::RestorePathAlreadyExists
+                    | LifecycleError::RestorePathConflict
+                    | LifecycleError::RestoreNonEmptyBody,
             )
             | Error::Page(
                 PageError::AppendPositionConditionNotMet

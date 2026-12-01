@@ -105,10 +105,6 @@ pub(crate) enum PathError {
     ImmutableDueToPolicy,
     /// Container-level immutability policy blocks deleting the filesystem (ADR-0060).
     FilesystemImmutabilityPolicyLocked,
-    /// The parent directory of a soft-deleted path does not exist during `Undelete Path` (ADR-0067).
-    ParentNotFound,
-    /// No soft-deleted path has the requested deletion ID during `Undelete Path`.
-    SoftDeletedNotFound,
 }
 
 impl From<Error> for PathError {
@@ -345,11 +341,11 @@ impl Store {
         key: ContainerKey,
         path: Option<BlobPath>,
         need: Need,
-    ) -> PathResult<()> {
+    ) -> Result<()> {
         if matches!(caller, Caller::Superuser) {
             return Ok(());
         }
-        self.run_path(move |db, _, _| {
+        self.run(move |db, _, _| {
             check_access(db, &caller, &key, path.as_ref().map(BlobPath::as_str), need)
         })
         .await

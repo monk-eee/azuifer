@@ -10,12 +10,12 @@
 
 use crate::store::container;
 use crate::{
-    domain::{ContainerKey, Error},
+    domain::{ContainerKey, Error, Result},
     posix::{Attributes, PathKind, Perms, Subject},
 };
 use rusqlite::Connection;
 
-use super::{PathError, PathResult, located};
+use super::located;
 
 /// Who is asking, for the POSIX access check.
 #[derive(Clone, Debug)]
@@ -90,7 +90,7 @@ pub(in crate::store) fn check_access(
     key: &ContainerKey,
     path: Option<&str>,
     need: Need,
-) -> PathResult<()> {
+) -> Result<()> {
     let Caller::Principal(oid) = caller else {
         return Ok(());
     };
@@ -103,7 +103,7 @@ pub(in crate::store) fn check_access(
         if attributes.permits(&subject, wanted) {
             Ok(())
         } else {
-            Err(PathError::Shared(Error::PermissionMismatch))
+            Err(Error::PermissionMismatch)
         }
     };
     let Some(path) = path else {

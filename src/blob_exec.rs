@@ -195,6 +195,25 @@ pub(crate) async fn execute(
             let listing = store.list_blobs(key, request, lease).await?;
             respond::list_blobs(xml, listing, &include, hierarchical)
         }
+        Operation::ListDeletedPaths(key, request) => {
+            let endpoint = storage_endpoint(app, key.account.as_str());
+            let xml = crate::blob_hns::list_xml(&endpoint, key.name.as_str(), &request);
+            let page = store
+                .list_deleted_paths(
+                    key,
+                    request.page.prefix,
+                    request.after,
+                    request.page.limit,
+                    ctx.credentials.dfs_caller(),
+                )
+                .await?;
+            crate::blob_hns::listing(xml, page)
+        }
+        Operation::UndeletePath(key, id) => crate::blob_hns::undeleted(
+            store
+                .undelete_path(key, id, ctx.credentials.dfs_caller())
+                .await?,
+        ),
         Operation::PutBlob(key, body_options, mut options) => {
             options.create_only = !ctx.credentials.allows_overwrite();
             let upload = receive_upload(app, body, &body_options).await?;

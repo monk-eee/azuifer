@@ -12,6 +12,7 @@ mod blob_encryption;
 mod blob_exec;
 mod blob_expiry;
 mod blob_external;
+mod blob_hns;
 mod blob_immutability;
 mod blob_lifecycle;
 mod blob_page;

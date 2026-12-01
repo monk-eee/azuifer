@@ -178,6 +178,36 @@ impl Request<'_> {
                 )
             }
             (Some("container"), Some("list")) if *self.method == Method::GET => {
+                if let Some(show) = self.param("showonly") {
+                    if show != "deleted" {
+                        return Err(Error::InvalidQuery);
+                    }
+                    self.check(
+                        &[
+                            "comp",
+                            "restype",
+                            "showonly",
+                            "prefix",
+                            "marker",
+                            "maxresults",
+                        ],
+                        &[],
+                        false,
+                    )?;
+                    if !self.config.hns_accounts.contains(&key.account) {
+                        return Err(Error::Ext(
+                            crate::blob_lifecycle::LifecycleError::HnsRequired,
+                        ));
+                    }
+                    return Ok(Operation::ListDeletedPaths(
+                        key,
+                        crate::blob_hns::DeletedList::parse(
+                            self.param("prefix"),
+                            self.param("marker"),
+                            self.param("maxresults"),
+                        )?,
+                    ));
+                }
                 self.check(
                     &[
                         "comp",

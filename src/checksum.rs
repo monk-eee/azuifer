@@ -5,6 +5,19 @@ use md5::{Digest as _, Md5};
 
 const CRC64: Crc<u64> = Crc::<u64>::new(&CRC_64_NVME);
 
+/// Computes the wire CRC of a retained extent without loading the entire blob.
+pub(crate) fn read_crc64(mut reader: impl std::io::Read) -> std::io::Result<String> {
+    let mut digest = CRC64.digest();
+    let mut buf = [0; 16 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            return Ok(STANDARD.encode(digest.finalize().to_le_bytes()));
+        }
+        digest.update(&buf[..n]);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Checksum {
     Md5([u8; 16]),

@@ -1,5 +1,5 @@
 //! Path-level DFS request parsing: create, rename, append, flush, properties, ACLs,
-//! read, delete, undelete, and lease operations.
+//! read, delete, and lease operations.
 
 use super::{
     Access, AppendRequest, CONDITIONS, CONTENT, Input, LEASE, LEASE_ACTION, MAX_APPEND_BYTES,
@@ -12,7 +12,7 @@ use crate::{
     dfs::{
         error::DfsError,
         headers::{boolean, content_update, creation, expiry, lease_use, properties, read_range},
-        params::{position, rename_source, undelete_source},
+        params::{position, rename_source},
         token::Continuation,
     },
     domain::{BlobKey, BlobRead, ContentHeaders, Error},
@@ -41,9 +41,9 @@ impl Input<'_> {
             access,
         };
         match (self.method, self.param("resource"), self.param("action")) {
-            (&Method::PUT, None, Some("undelete")) => self.undelete(key, "action"),
+            (&Method::PUT, None, Some("undelete")) => Err(Error::MissingHeader.into()),
             (&Method::PUT, None, None) if self.param("comp") == Some("undelete") => {
-                self.undelete(key, "comp")
+                Err(Error::MissingHeader.into())
             }
             (&Method::PUT, resource, None) => {
                 self.bodiless()?;
@@ -295,26 +295,6 @@ impl Input<'_> {
             }
             _ => Err(Error::Unsupported.into()),
         }
-    }
-
-    fn undelete(
-        &self,
-        key: BlobKey,
-        param_name: &'static str,
-    ) -> std::result::Result<Parsed, DfsError> {
-        self.bodiless()?;
-        self.check(&[param_name], &[&["x-ms-undelete-source"]])?;
-        let deletion_id = undelete_source(self.headers, &key)?;
-        let access = vec![Access {
-            key: key.container.clone(),
-            path: Some(key.path.clone()),
-            need: Need::REPLACE,
-        }];
-        Ok(Parsed {
-            operation: Operation::UndeletePath(key, deletion_id),
-            sas: sas(Some("w"), ('o', "w")),
-            access,
-        })
     }
 
     fn create(&self, key: BlobKey, kind: PathKind) -> std::result::Result<Parsed, DfsError> {

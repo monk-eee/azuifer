@@ -330,6 +330,16 @@ impl Request<'_> {
                 )
             }
             (&Method::PUT, Some("undelete")) => {
+                if self.headers.contains_key("x-ms-undelete-source") {
+                    self.check(&["comp"], &[&["x-ms-undelete-source"]], false)?;
+                    if !self.config.hns_accounts.contains(&key.container.account) {
+                        return Err(Error::Ext(
+                            crate::blob_lifecycle::LifecycleError::HnsRequired,
+                        ));
+                    }
+                    let id = crate::blob_hns::undelete_source(self.headers, &key)?;
+                    return Ok(Operation::UndeletePath(key, id));
+                }
                 self.check(&["comp"], &[], false)?;
                 Operation::UndeleteBlob(key)
             }

@@ -14,7 +14,6 @@ use std::time::SystemTime;
 pub(super) const JSON: &str = "application/json;charset=utf-8";
 
 pub(super) enum DfsError {
-    NamespaceDisabled,
     AuthorizationFailure,
     MissingRecursive,
     MissingParameter(&'static str),
@@ -84,16 +83,6 @@ fn path_error(error: PathError) -> Described {
             S::CONFLICT,
             "FilesystemImmutabilityPolicyLocked",
             "This operation is not permitted as the filesystem has an immutability policy.",
-        ),
-        PathError::ParentNotFound => (
-            S::NOT_FOUND,
-            "DestinationParentDirectoryNotFound",
-            "The destination parent directory was not found.",
-        ),
-        PathError::SoftDeletedNotFound => (
-            S::NOT_FOUND,
-            "SoftDeletedBlobNotFound",
-            "The soft deleted blob was not found.",
         ),
     }
 }
@@ -351,11 +340,6 @@ fn request_error(error: Error) -> Described {
 pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime) -> Response {
     use StatusCode as S;
     let (status, code, message) = match &error {
-        DfsError::NamespaceDisabled => (
-            S::CONFLICT,
-            "HierarchicalNamespaceNotEnabled",
-            "The account does not have a hierarchical namespace enabled.",
-        ),
         DfsError::AuthorizationFailure => (
             S::FORBIDDEN,
             "AuthorizationFailure",

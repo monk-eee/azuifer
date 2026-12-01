@@ -37,7 +37,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Returns the shared ETag, Last-Modified, the HNS flag, x-ms-properties, x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override (ADR-0067; unrecorded until D-20). D-01 records the read with x-ms-namespace-enabled and x-ms-properties. List Paths with showDeleted lists soft-deleted paths (ADR-0067; unrecorded until D-21)."
+      "notes": "Returns the shared ETag, Last-Modified, the HNS flag, x-ms-properties, x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override (ADR-0067; unrecorded until D-20). D-01 records the read with x-ms-namespace-enabled and x-ms-properties."
     },
     {
       "name": "Set File System Properties",
@@ -63,7 +63,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes the shared container immediately; D-01 records the delete and the 404 on a later read. Azure's recreation delay and retention are not modeled (D-21 pending), which keeps this a known difference. Refuses deletion with 409 FilesystemImmutabilityPolicyLocked when a container-level immutability policy is active (ADR-0060; verified live in D-19)."
+      "notes": "Deletes the shared container immediately; D-01 records the delete and the 404 on a later read. Filesystem recreation delay and retention are not modeled; D-21 covers path deletion, not filesystem deletion. Refuses deletion with 409 FilesystemImmutabilityPolicyLocked when a container-level immutability policy is active (ADR-0060; verified live in D-19)."
     },
     {
       "name": "List Paths",
@@ -76,7 +76,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Lists files and directories recursively or one level at a time, optionally scoped to a directory, with owner, group, permissions, creationTime, and expiryTime (decimal Windows FILETIME 100 ns ticks strings; expiryTime is \"0\" when unset, as Azure emits, WD-050), and opaque local continuation tokens in binary name order. D-03 records nonrecursive and recursive pages with continuation and D-09 a list inside a directory-scoped user-delegation SAS. Azure's slash-first listing order is not matched. upn is accepted but ignored. contentLength is a string and isDirectory is the string \"true\", present only for directories."
+      "notes": "Lists files and directories recursively or one level at a time, optionally scoped to a directory, with owner, group, permissions, creationTime, and expiryTime (decimal Windows FILETIME 100 ns ticks strings; expiryTime is \"0\" when unset, as Azure emits, WD-050), and opaque local continuation tokens in binary name order. D-03 records nonrecursive and recursive pages with continuation and D-09 a list inside a directory-scoped user-delegation SAS. Azure's slash-first listing order is not matched. upn and showDeleted are ignored. D-21/WD-079 records a live-path listing, not tombstones, with showDeleted=true; use Blob List Blobs with showonly=deleted for tombstones (WD-081). contentLength is a string and isDirectory is the string \"true\", present only for directories."
     },
     {
       "name": "Create Path",
@@ -245,7 +245,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes files, empty directories, and with recursive=true whole subtrees in one transaction, paged by continuation; non-empty directories without recursive answer DirectoryNotEmpty. Answers 200; no reviewed cassette covers a successful delete or a continued recursive delete (D-04 pending), and D-19 records only the container-level WORM refusals (409 PathImmutableDueToPolicy). When the account enables a delete retention policy, the path (and a directory's subtree) is kept until the retention expires on the shared clock and 200 carries x-ms-deletion-id; the filesystem recreation delay is not modeled (ADR-0067; unrecorded until D-21). Staged extents of a deleted file are reclaimed at the next start. A file with a legal hold or unexpired immutability policy is not deleted, and a recursive delete is refused before its first batch when one lies below the directory: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054, no Azure counterpart)."
+      "notes": "Deletes files, empty directories, and with recursive=true whole subtrees in batches. A non-empty directory without recursive answers DirectoryNotEmpty. D-21 records 200 with x-ms-deletion-id on the file and directory deletes with retention enabled; continuation across delete batches is unrecorded (D-04). The path and archived subtree remain until retention expires on the shared clock. D-19 records container-level WORM refusals (409 PathImmutableDueToPolicy). Staged extents of a deleted file are reclaimed at the next start. A file with a legal hold or unexpired immutability policy is not deleted, and a recursive delete is refused before its first batch when one lies below the directory: 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold (ADR-0054, no Azure counterpart)."
     },
     {
       "name": "Undelete Path",
@@ -258,14 +258,14 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Restores a soft-deleted file or directory subtree through PUT ?action=undelete or the SDK form PUT ?comp=undelete. An ID-only x-ms-undelete-source uses the request path; an explicit path must match. Undelete preserves encryption state without echoing a CPK digest. Missing parent, expired deletion id and destination collision answer 404 ParentNotFound, 404 PathNotFound and 409 PathAlreadyExists, all unverified against Azure until D-21 is recorded (ADR-0067)."
+      "notes": "Restores a soft-deleted HNS path on Blob with PUT ?comp=undelete and x-ms-undelete-source. An ID-only source uses the request path; an explicit path must match. D-21 records Bearer restores of a directory and file, reads on both hosts, 404 DestinationParentDirectoryNotFound for a deleted parent and 404 SoftDeletedBlobNotFound for an unknown ID. Both undelete selectors on DFS return 400 MissingRequiredHeader (WD-080). Restore of a recursively deleted subtree, expiry, destination collision and CPK preservation have local tests but are not covered by that recording."
     }
   ],
   "live_azure_evidence": {
     "cassettes": 16,
     "target_exchanges": 285,
     "recorded_exchanges": 144,
-    "matched_exchanges": 132,
+    "matched_exchanges": 144,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01"

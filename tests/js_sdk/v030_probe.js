@@ -61,11 +61,13 @@ async function run(env) {
   await readKeyed();
   await assert.rejects(() => path.read(), e => e.statusCode === 409 && e.code === "BlobUsesCustomerSpecifiedEncryption");
   await path.delete();
+  // The JS SDK's cloud endpoint mapping does not translate *.dfs.localhost to Blob.
+  const deletedFs = new DataLakeServiceClient(env.V030_BLOB, cred).getFileSystemClient("lake");
   const deleted = [];
-  for await (const item of fs.listDeletedPaths()) if (item.name === "keyed") deleted.push(item);
+  for await (const item of deletedFs.listDeletedPaths()) if (item.name === "keyed") deleted.push(item);
   assert.equal(deleted.length, 1);
   assert.ok(deleted[0].deletionId);
-  await fs.undeletePath("keyed", deleted[0].deletionId);
+  await deletedFs.undeletePath("keyed", deleted[0].deletionId);
   await readKeyed();
 
   for (const target of [done, abort]) {
