@@ -18,13 +18,78 @@ SMALL_BLOB = BLOCK[:1024]
 DFS_BYTES = BLOCK[:4096]
 SERVICES = ("blob", "dfs", "file", "queue", "table")
 OPERATIONS = {
-    "blob": ("put_small", "get_small", "list", "put_stream", "get_stream"),
+    "blob": ("put_small", "get_small", "list", "query_sql", "put_stream", "get_stream"),
     "dfs": ("create", "append", "flush", "rename_directory"),
     "file": ("create", "put_range", "get_range", "list"),
     "queue": ("enqueue", "dequeue", "delete"),
     "table": ("insert", "query", "batch"),
+    "admin": ("reset_reseed",),
 }
 STREAM_OPERATIONS = ("blob.put_stream", "blob.get_stream")
+ROWS = 2000
+QUERY_CSV = ("id,name,score\n" + "".join(f"{n},user{n},{n % 100}\n" for n in range(ROWS))).encode("ascii")
+QUERY_SQL = "SELECT id, name FROM BlobStorage WHERE CAST(score AS INT) >= 90 AND name LIKE 'user%'"
+QUERY_RESULT = "".join(f"{n},user{n}\n" for n in range(ROWS) if n % 100 >= 90).encode("ascii")
+QUERY_BODY = (
+    "<QueryRequest><QueryType>SQL</QueryType>"
+    f"<Expression>{QUERY_SQL.replace('>', '&gt;')}</Expression>"
+    "<InputSerialization><Format><Type>delimited</Type><DelimitedTextConfiguration>"
+    "<ColumnSeparator>,</ColumnSeparator><FieldQuote>\"</FieldQuote><RecordSeparator>\n</RecordSeparator>"
+    "<HasHeaders>true</HasHeaders></DelimitedTextConfiguration></Format></InputSerialization>"
+    "<OutputSerialization><Format><Type>delimited</Type><DelimitedTextConfiguration>"
+    "<ColumnSeparator>,</ColumnSeparator><RecordSeparator>\n</RecordSeparator>"
+    "</DelimitedTextConfiguration></Format></OutputSerialization></QueryRequest>"
+).encode("ascii")
+SEEDED = {"container": "seeded", "queue": "seeded", "table": "Seeded", "share": "seeded"}
+
+
+def avro_long(data, at):
+    shift = value = 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return (value >> 1) ^ -(value & 1), at
+        shift += 7
+
+
+def avro_bytes(data, at):
+    size, at = avro_long(data, at)
+    require(0 <= size and at + size <= len(data), "truncated Avro value")
+    return data[at:at + size], at + size
+
+
+def query_result(stream):
+    """Decodes the Query Blob Contents Avro container: returns the result bytes and total size."""
+    require(stream[:4] == b"Obj\x01", "query response is not an Avro container")
+    at = 4
+    count, at = avro_long(stream, at)
+    for _ in range(count):
+        _, at = avro_bytes(stream, at)
+        _, at = avro_bytes(stream, at)
+    _, at = avro_long(stream, at)
+    sync = stream[at:at + 16]
+    at += 16
+    data, total = [], None
+    while at < len(stream):
+        records, at = avro_long(stream, at)
+        _, at = avro_long(stream, at)
+        for _ in range(records):
+            kind, at = avro_long(stream, at)
+            if kind == 0:
+                chunk, at = avro_bytes(stream, at)
+                data.append(chunk)
+            elif kind == 2:
+                _, at = avro_long(stream, at)
+                _, at = avro_long(stream, at)
+            elif kind == 3:
+                total, at = avro_long(stream, at)
+            else:
+                raise ValueError("query response carried an error record")
+        require(stream[at:at + 16] == sync, "bad Avro sync marker")
+        at += 16
+    return b"".join(data), total
 
 
 def require(condition, message):
@@ -62,14 +127,16 @@ class Workloads:
         for block in itertools.repeat(BLOCK, self.blocks):
             digest.update(block)
         self.stream_digest = digest.digest()
-        self.samples = {f"{service}.{op}": [] for service in SERVICES for op in OPERATIONS[service]}
+        self.samples = {f"{service}.{op}": [] for service, ops in OPERATIONS.items() for op in ops}
+        self.admin = http.client.HTTPConnection("127.0.0.1", ports["admin"], timeout=30)
         self.measuring = False
 
     def close(self):
-        for connection in self.connections.values():
+        for connection in (*self.connections.values(), self.admin):
             connection.close()
 
-    def call(self, service, method, path, status, *, op=None, headers=None, body=None, stream=False):
+    def call(self, service, method, path, status, *, op=None, headers=None, body=None, stream=False,
+             limit=MIB):
         label = f"{service}.{op}" if op else f"{service} {method} {path.split('?', 1)[0]}"
         connection = self.connections[service]
         target = f"/{ACCOUNT}{path}{'&' if '?' in path else '?'}{self.sas}"
@@ -94,8 +161,8 @@ class Workloads:
                         f"{label}: received incorrect streaming bytes")
                 result = b""
             else:
-                result = response.read(MIB + 1)
-                require(len(result) <= MIB, f"{label}: unexpected large response")
+                result = response.read(limit + 1)
+                require(len(result) <= limit, f"{label}: unexpected large response")
         elapsed = time.perf_counter_ns() - started
         if self.measuring and op is not None:
             self.samples[label].append(elapsed)
@@ -104,12 +171,14 @@ class Workloads:
     def setup(self):
         for service, path in (
             ("blob", "/small?restype=container"), ("blob", "/stream?restype=container"),
+            ("blob", "/query?restype=container"),
             ("dfs", "/lake?resource=filesystem"), ("file", "/share?restype=share"),
             ("queue", "/messages"),
         ):
             self.call(service, "PUT", path, 201)
         self.call("table", "POST", "/Tables", 204,
                   headers=TABLE_JSON, body=b'{"TableName":"Benchmark"}')
+        self.call("blob", "PUT", "/query/rows.csv", 201, headers=BLOB_TYPE, body=QUERY_CSV)
 
     def blob(self):
         self.call("blob", "PUT", "/small/data", 201, op="put_small",
@@ -119,6 +188,11 @@ class Workloads:
         listing = self.call("blob", "GET", "/small?restype=container&comp=list", 200, op="list")
         require(ET.fromstring(listing).findtext("./Blobs/Blob/Name") == "data",
                 "Blob list did not contain the stored blob")
+        stream = self.call("blob", "POST", "/query/rows.csv?comp=query", 200, op="query_sql",
+                           body=QUERY_BODY, headers={"Content-Type": "application/xml"}, limit=4 * MIB)
+        rows, total = query_result(stream)
+        require(rows == QUERY_RESULT and total == len(QUERY_CSV),
+                "Query Blob Contents did not return the filtered rows")
 
     def stream(self):
         self.call("blob", "PUT", "/stream/data", 201, op="put_stream", headers=BLOB_TYPE, stream=True)
@@ -201,5 +275,42 @@ class Workloads:
                       headers={"If-Match": "*"})
 
 
+
+    def reset(self):
+        """Fills every seeded resource, times one ``reset?reseed=true`` and checks what is left."""
+        name = SEEDED
+        self.call("blob", "PUT", f"/{name['container']}/data", 201, headers=BLOB_TYPE, body=SMALL_BLOB)
+        self.call("queue", "POST", f"/{name['queue']}/messages", 201, headers={"Content-Type": "application/xml"},
+                  body=b"<QueueMessage><MessageText>benchmark message</MessageText></QueueMessage>")
+        self.call("table", "POST", f"/{name['table']}", 204, headers=TABLE_JSON,
+                  body=b'{"PartitionKey":"p","RowKey":"r","Value":"v"}')
+        self.call("file", "PUT", f"/{name['share']}/data", 201,
+                  headers={"x-ms-type": "file", "x-ms-content-length": "1024"})
+        started = time.perf_counter_ns()
+        self.admin.request("POST", "/_admin/reset?reseed=true")
+        with self.admin.getresponse() as response:
+            body = response.read(MIB + 1)
+            status = response.status
+        elapsed = time.perf_counter_ns() - started
+        require(status == 200, f"admin.reset_reseed: expected HTTP 200, got {status}")
+        result = json.loads(body)
+        require(result["status"] == "ok" and result["reseeded"] is True
+                and sorted(result["services"]) == sorted(SERVICES),
+                "admin.reset_reseed: unexpected reset report")
+        if self.measuring:
+            self.samples["admin.reset_reseed"].append(elapsed)
+        self.call("blob", "GET", f"/{name['container']}/data", 404)
+        listing = self.call("blob", "GET", f"/{name['container']}?restype=container&comp=list", 200)
+        require(ET.fromstring(listing).find("./Blobs/Blob") is None, "reset left a seeded-container blob")
+        peeked = self.call("queue", "GET", f"/{name['queue']}/messages?peekonly=true", 200)
+        require(ET.fromstring(peeked).find("QueueMessage") is None, "reset left a queue message")
+        query = urlencode({"$filter": "PartitionKey eq 'p'"})
+        rows = self.call("table", "GET", f"/{name['table']}()?{query}", 200, headers=TABLE_JSON)
+        require(json.loads(rows)["value"] == [], "reset left a table entity")
+        files = self.call("file", "GET", f"/{name['share']}?restype=directory&comp=list", 200)
+        require(ET.fromstring(files).find("./Entries/File") is None, "reset left a file")
+
+
 BLOB_TYPE = {"x-ms-blob-type": "BlockBlob"}
 TABLE_JSON = {"Content-Type": "application/json", "Prefer": "return-no-content"}
+

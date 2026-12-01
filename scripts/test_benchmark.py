@@ -15,9 +15,10 @@ import tempfile
 import unittest
 
 if __package__:
-    from . import benchmark
+    from . import benchmark, benchmark_workloads as workload
 else:
     import benchmark
+    import benchmark_workloads as workload
 
 SCRIPT = Path(__file__).with_name("benchmark.py").resolve()
 COMMIT = "a" * 40
@@ -34,9 +35,9 @@ def report():
         for op in benchmark.OPERATIONS
     }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "commit_sha": COMMIT,
-        "azuifer_version": "0.1.0",
+        "azuifer_version": "0.2.0",
         "binary_sha256": "b" * 64,
         "platform": {
             "system": "Linux", "release": "test", "version": "test", "arch": "x86_64",
@@ -83,6 +84,49 @@ class BenchmarkTests(unittest.TestCase):
                 modify(invalid)
                 with self.assertRaisesRegex(ValueError, error):
                     benchmark.validate(invalid)
+
+    def test_version_one_reports_are_refused_because_the_workload_set_changed(self):
+        old = report()
+        old["schema_version"] = 1
+        for name in ("blob.query_sql", "admin.reset_reseed"):
+            for mode in old["modes"].values():
+                mode["operations"].pop(name)
+        with self.assertRaisesRegex(ValueError, "schema_version 2"):
+            benchmark.validate(old)
+        with self.assertRaisesRegex(ValueError, "baseline: expected benchmark schema_version 2"):
+            benchmark.compare(old, report(), 10, 15, 15)
+
+    def test_new_workloads_are_part_of_every_report(self):
+        for name in ("blob.query_sql", "admin.reset_reseed"):
+            self.assertIn(name, benchmark.OPERATIONS)
+            missing = report()
+            missing["modes"]["in_memory"]["operations"].pop(name)
+            with self.assertRaisesRegex(ValueError, "incomplete operations"):
+                benchmark.validate(missing)
+
+    def test_query_result_decoder_reads_the_avro_container_and_refuses_errors(self):
+        def long(value):
+            n, out = (value << 1) ^ (value >> 63), b""
+            while n >= 0x80:
+                out, n = out + bytes([(n & 0x7F) | 0x80]), n >> 7
+            return out + bytes([n])
+
+        def chunk(value):
+            return long(len(value)) + value
+
+        sync = b"s" * 16
+        head = b"Obj\x01" + long(1) + chunk(b"avro.schema") + chunk(b"[]") + long(0) + sync
+
+        def block(kind, *fields):
+            record = long(kind) + b"".join(fields)
+            return long(1) + chunk(record) + sync
+
+        stream = head + block(0, chunk(b"a,b\n")) + block(2, long(5), long(9)) + block(0, chunk(b"c,d\n")) + block(3, long(9))
+        self.assertEqual(workload.query_result(stream), (b"a,b\nc,d\n", 9))
+        with self.assertRaisesRegex(ValueError, "error record"):
+            workload.query_result(head + block(1, b"\x00", chunk(b"n"), chunk(b"d"), long(0)))
+        with self.assertRaisesRegex(ValueError, "not an Avro"):
+            workload.query_result(b"nope")
 
     def test_cli_fails_a_regression_and_honors_each_tolerance(self):
         baseline = report()
@@ -148,8 +192,11 @@ class BenchmarkSmokeTest(unittest.TestCase):
             self.assertGreater(data["peak_rss_kib"], 0, mode)
             self.assertLessEqual(data["peak_rss_kib"], report["parameters"]["peak_rss_limits_kib"][mode], mode)
             operations = data["operations"]
-            self.assertEqual(len(operations), 19)
-            self.assertEqual({name.split(".")[0] for name in operations}, {"blob", "dfs", "file", "queue", "table"})
+            self.assertEqual(len(operations), 21)
+            self.assertEqual({name.split(".")[0] for name in operations},
+                             {"admin", "blob", "dfs", "file", "queue", "table"})
+            for name in ("blob.query_sql", "admin.reset_reseed"):
+                self.assertEqual(operations[name]["samples"], 2)
             self.assertEqual(operations["table.batch"]["samples"], 2)
             for name in ("blob.put_stream", "blob.get_stream"):
                 self.assertEqual(operations[name]["samples"], 1)
