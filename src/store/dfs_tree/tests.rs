@@ -139,10 +139,10 @@ async fn directory_lease_guards_reject_moves_and_deletes_without_changing_either
         );
         assert_eq!(names(&store).await, before);
         let unchanged = state(&store, "source").await;
-        assert_eq!(unchanged.0.etag(), source.0.etag());
+        assert_eq!(unchanged.0.etag().as_str(), source.0.etag().as_str());
         assert_eq!(unchanged.1, source.1);
         let unchanged = state(&store, "target").await;
-        assert_eq!(unchanged.0.etag(), target.0.etag());
+        assert_eq!(unchanged.0.etag().as_str(), target.0.etag().as_str());
         assert_eq!(unchanged.1, target.1);
     }
     assert!(matches!(
@@ -152,7 +152,10 @@ async fn directory_lease_guards_reject_moves_and_deletes_without_changing_either
         Err(PathError::Shared(Error::LeaseNotPresentBlob))
     ));
     assert_eq!(names(&store).await, before);
-    assert_eq!(state(&store, "source").await.0.etag(), source.0.etag());
+    assert_eq!(
+        state(&store, "source").await.0.etag().as_str(),
+        source.0.etag().as_str()
+    );
 }
 
 #[tokio::test]
@@ -168,10 +171,10 @@ async fn directory_rename_replaces_properties_and_moves_children_over_an_empty_d
     let moved = store.rename_path(request).await.unwrap().0;
     let target = state(&store, "target").await;
     assert_eq!(target.1, properties);
-    assert_eq!(target.0.etag(), moved.etag());
-    assert_ne!(target.0.etag(), source.0.etag());
+    assert_eq!(target.0.etag().as_str(), moved.etag().as_str());
+    assert_ne!(target.0.etag().as_str(), source.0.etag().as_str());
     let moved_child = state(&store, "target/child").await;
-    assert_eq!(moved_child.0.etag(), child.0.etag());
+    assert_eq!(moved_child.0.etag().as_str(), child.0.etag().as_str());
     assert_eq!(moved_child.1, child.1);
     assert_eq!(names(&store).await, ["target", "target/child"]);
 }
@@ -207,7 +210,10 @@ async fn file_and_consumed_directory_deletion_ids_cannot_delete_live_replacement
             .await,
         Err(PathError::Shared(Error::InvalidQuery))
     ));
-    assert_eq!(state(&store, "file").await.0.etag(), file.0.etag());
+    assert_eq!(
+        state(&store, "file").await.0.etag().as_str(),
+        file.0.etag().as_str()
+    );
     create(&store, "root/old", PathKind::File).await;
     let deleted = store
         .delete_tree(key("root"), Guard::default(), 10, true, None)
@@ -231,7 +237,10 @@ async fn file_and_consumed_directory_deletion_ids_cannot_delete_live_replacement
         Err(PathError::Shared(Error::InvalidQuery))
     ));
     assert_eq!(names(&store).await, before);
-    assert_eq!(state(&store, "root").await.0.etag(), replacement.0.etag());
+    assert_eq!(
+        state(&store, "root").await.0.etag().as_str(),
+        replacement.0.etag().as_str()
+    );
     let retained = store
         .list_deleted_paths(
             key("root").container,

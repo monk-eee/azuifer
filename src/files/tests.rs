@@ -5,7 +5,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 fn config() -> Config {
     let mut options = crate::config::Options::default();
     options.in_memory = Some(true);
-    Config::load_with_env(options, |_| None).unwrap()
+    Config::load_with_env(options, |_| Ok(None)).unwrap()
 }
 
 fn app() -> Arc<App> {
@@ -127,8 +127,8 @@ async fn seeding_propagates_parent_and_storage_errors_without_publishing_a_file(
     let mut options = crate::config::Options::default();
     options.config = Some(path);
     options.in_memory = Some(true);
-    let config = Config::load_with_env(options, |_| None).unwrap();
-    let (account, seeds) = config.seeds.accounts().next().unwrap();
+    let config = Config::load_with_env(options, |_| Ok(None)).unwrap();
+    let (account, seeds) = config.seeds.accounts().first().unwrap();
     let share = ShareRef {
         account: account.clone(),
         share: seeds.shares[0].name.clone(),
