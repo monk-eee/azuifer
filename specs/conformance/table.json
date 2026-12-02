@@ -224,66 +224,115 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 17,
+    "cassettes": 21,
     "target_exchanges": 136,
-    "recorded_exchanges": 78,
-    "matched_exchanges": 78,
+    "recorded_exchanges": 127,
+    "matched_exchanges": 127,
     "matched_operation_auth": {
       "Create Table": {
-        "Bearer": "T-01"
+        "Bearer": "T-01",
+        "SharedKey": "T-19",
+        "SharedKeyLite": "T-19",
+        "AccountSAS": "T-19"
       },
       "Query Tables": {
-        "Bearer": "T-01"
+        "Bearer": "T-01",
+        "SharedKey": "T-19",
+        "SharedKeyLite": "T-19",
+        "AccountSAS": "T-19"
       },
       "Delete Table": {
-        "Bearer": "T-01"
+        "Bearer": "T-01",
+        "SharedKey": "T-19",
+        "SharedKeyLite": "T-19",
+        "AccountSAS": "T-19"
       },
       "Insert Entity": {
         "Bearer": "T-02",
-        "UserDelegationSAS": "T-18"
+        "UserDelegationSAS": "T-18",
+        "SharedKey": "T-20",
+        "SharedKeyLite": "T-20",
+        "AccountSAS": "T-20",
+        "ServiceSAS": "T-20"
       },
       "Query Entities": {
         "Bearer": "T-02",
         "ServiceSAS": "T-06",
-        "UserDelegationSAS": "T-18"
+        "UserDelegationSAS": "T-18",
+        "SharedKey": "T-22",
+        "SharedKeyLite": "T-22",
+        "AccountSAS": "T-22"
       },
       "Merge Entity": {
         "Bearer": "T-02",
-        "UserDelegationSAS": "T-18"
+        "UserDelegationSAS": "T-18",
+        "SharedKey": "T-21",
+        "SharedKeyLite": "T-21",
+        "AccountSAS": "T-21",
+        "ServiceSAS": "T-21"
       },
       "Update Entity": {
         "Bearer": "T-02",
-        "UserDelegationSAS": "T-18"
+        "UserDelegationSAS": "T-18",
+        "SharedKey": "T-21",
+        "SharedKeyLite": "T-21",
+        "AccountSAS": "T-21",
+        "ServiceSAS": "T-21"
       },
       "Delete Entity": {
         "Bearer": "T-02",
-        "UserDelegationSAS": "T-18"
+        "UserDelegationSAS": "T-18",
+        "SharedKey": "T-21",
+        "SharedKeyLite": "T-21",
+        "AccountSAS": "T-21",
+        "ServiceSAS": "T-21"
       },
       "Insert Or Merge Entity": {
-        "Bearer": "T-03"
+        "Bearer": "T-03",
+        "SharedKey": "T-20",
+        "SharedKeyLite": "T-20",
+        "AccountSAS": "T-20",
+        "ServiceSAS": "T-20"
       },
       "Insert Or Replace Entity": {
         "Bearer": "T-03",
-        "UserDelegationSAS": "T-18"
+        "UserDelegationSAS": "T-18",
+        "SharedKey": "T-20",
+        "SharedKeyLite": "T-20",
+        "AccountSAS": "T-20",
+        "ServiceSAS": "T-20"
       },
       "Entity Group Transactions": {
-        "Bearer": "T-05"
+        "Bearer": "T-05",
+        "SharedKey": "T-22",
+        "SharedKeyLite": "T-22",
+        "AccountSAS": "T-22",
+        "ServiceSAS": "T-22"
       },
       "Set Table ACL": {
-        "SharedKey": "T-06"
+        "SharedKey": "T-06",
+        "SharedKeyLite": "T-22",
+        "Bearer": "T-22"
       },
       "Get Table ACL": {
         "SharedKey": "T-06",
-        "Bearer": "T-14"
+        "Bearer": "T-14",
+        "SharedKeyLite": "T-22"
       },
       "Set Table Service Properties": {
-        "Bearer": "T-08"
+        "Bearer": "T-08",
+        "SharedKey": "T-19",
+        "SharedKeyLite": "T-19",
+        "AccountSAS": "T-19"
       },
       "Get Table Service Stats": {
         "Bearer": "T-09"
       },
       "Get Table Service Properties": {
-        "Bearer": "T-14"
+        "Bearer": "T-14",
+        "SharedKey": "T-19",
+        "SharedKeyLite": "T-19",
+        "AccountSAS": "T-19"
       },
       "Preflight Table Request": {
         "Anonymous": "T-14"
@@ -295,6 +344,6 @@
     "matched_unsupported_boundaries": {
       "Atom payloads": "T-10"
     },
-    "wire_discrepancies": 12
+    "wire_discrepancies": 13
   }
 }

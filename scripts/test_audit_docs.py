@@ -204,7 +204,7 @@ class FixtureTests(unittest.TestCase):
 
     def test_exchange_and_cassette_counts_are_checked(self) -> None:
         contracts = "docs/compatibility/azure-contracts.md"
-        value = self.bump(contracts, r"tracks \*\*(\d+) of [\d,]+ planned exchanges matched")
+        value = self.bump(contracts, r"tracks \*\*([\d,]+) of [\d,]+ planned exchanges matched")
         self.assert_error(f"azure-contracts.md: planned exchanges claims {value:,}")
         value = self.bump("README.md", r"\*\*(\d+) reviewed Azure cassettes\*\*")
         self.assert_error(f"README.md: cassettes and exchanges claims {value}")

@@ -60,7 +60,7 @@ impl Probe<'_> {
     }
 
     /// `call` signed, or carrying a SAS, as `auth`.
-    fn grid(&self, auth: Auth, call: Call) -> Result<Call> {
+    fn queue_grid_call(&self, auth: Auth, call: Call) -> Result<Call> {
         Ok(match auth {
             Auth::Key => call.shared_key(),
             Auth::Lite => call.shared_key_lite(),
@@ -95,7 +95,7 @@ impl Probe<'_> {
             let call = Call::blob(PUT, properties)
                 .account()
                 .body(NO_PROPERTIES.as_bytes());
-            let call = self.grid(auth, call)?;
+            let call = self.queue_grid_call(auth, call)?;
             self.step(
                 &format!("Set Queue Service Properties with {}", auth.label()),
                 call,
@@ -103,7 +103,7 @@ impl Probe<'_> {
             )?;
         }
         for auth in KEYED {
-            let call = self.grid(auth, Call::blob(GET, properties).account())?;
+            let call = self.queue_grid_call(auth, Call::blob(GET, properties).account())?;
             self.step(
                 &format!("Get Queue Service Properties with {}", auth.label()),
                 call,
@@ -112,7 +112,7 @@ impl Probe<'_> {
         }
         let list = format!("?comp=list&prefix={}", self.share());
         for auth in KEYED {
-            let call = self.grid(auth, Call::blob(GET, &list).account())?;
+            let call = self.queue_grid_call(auth, Call::blob(GET, &list).account())?;
             self.step(
                 &format!("List Queues with {}", auth.label()),
                 call,
@@ -120,13 +120,13 @@ impl Probe<'_> {
             )?;
         }
         for (queue, auth) in [("-a", Auth::Key), ("-b", Auth::Lite), ("-c", Auth::Account)] {
-            let create = self.grid(auth, Call::blob(PUT, queue))?;
+            let create = self.queue_grid_call(auth, Call::blob(PUT, queue))?;
             self.step(
                 &format!("Create Queue with {}", auth.label()),
                 create,
                 plain,
             )?;
-            let delete = self.grid(auth, Call::blob(DELETE, queue))?;
+            let delete = self.queue_grid_call(auth, Call::blob(DELETE, queue))?;
             self.step(
                 &format!("Delete Queue with {}", auth.label()),
                 delete,
@@ -142,7 +142,7 @@ impl Probe<'_> {
         let metadata = "?comp=metadata";
         for auth in KEYED {
             let call = Call::blob(PUT, metadata).header("x-ms-meta-grid", "one");
-            let call = self.grid(auth, call)?;
+            let call = self.queue_grid_call(auth, call)?;
             self.step(
                 &format!("Set Queue Metadata with {}", auth.label()),
                 call,
@@ -151,7 +151,7 @@ impl Probe<'_> {
         }
         let read = Show::empty_body(&["x-ms-approximate-messages-count"], &["x-ms-meta-grid"]);
         for auth in [Auth::Key, Auth::Lite, Auth::Account, Auth::Service] {
-            let call = self.grid(auth, Call::blob(GET, metadata))?;
+            let call = self.queue_grid_call(auth, Call::blob(GET, metadata))?;
             self.step(
                 &format!("Get Queue Metadata with {}", auth.label()),
                 call,
@@ -160,7 +160,7 @@ impl Probe<'_> {
         }
         let acl = "?comp=acl";
         for auth in [Auth::Lite, Auth::Account] {
-            let call = self.grid(auth, Call::blob(GET, acl))?;
+            let call = self.queue_grid_call(auth, Call::blob(GET, acl))?;
             self.step(
                 &format!("Get Queue ACL with {}", auth.label()),
                 call,
@@ -168,7 +168,7 @@ impl Probe<'_> {
             )?;
         }
         for auth in [Auth::Lite, Auth::Account] {
-            let call = self.grid(auth, Call::blob(PUT, acl).body(ACL.as_bytes()))?;
+            let call = self.queue_grid_call(auth, Call::blob(PUT, acl).body(ACL.as_bytes()))?;
             self.step(&format!("Set Queue ACL with {}", auth.label()), call, plain)?;
         }
         self.step(
@@ -189,7 +189,8 @@ impl Probe<'_> {
     /// Row Q-15: Put, Peek and Get Messages.
     pub(super) fn queue_grid_read(&mut self) -> Result<()> {
         for auth in KEYED {
-            let call = self.grid(auth, Call::blob(POST, "/messages").body(MESSAGE.as_bytes()))?;
+            let call =
+                self.queue_grid_call(auth, Call::blob(POST, "/messages").body(MESSAGE.as_bytes()))?;
             self.step(
                 &format!("Put Message with {}", auth.label()),
                 call,
@@ -197,7 +198,7 @@ impl Probe<'_> {
             )?;
         }
         for auth in KEYED {
-            let call = self.grid(auth, Call::blob(GET, "/messages?peekonly=true"))?;
+            let call = self.queue_grid_call(auth, Call::blob(GET, "/messages?peekonly=true"))?;
             self.step(
                 &format!("Peek Messages with {}", auth.label()),
                 call,
@@ -210,7 +211,7 @@ impl Probe<'_> {
                 201,
                 "seed a message",
             )?;
-            let call = self.grid(auth, Call::blob(GET, "/messages?numofmessages=1"))?;
+            let call = self.queue_grid_call(auth, Call::blob(GET, "/messages?numofmessages=1"))?;
             self.step(
                 &format!("Get Messages with {}", auth.label()),
                 call,
@@ -227,7 +228,8 @@ impl Probe<'_> {
         for auth in [Auth::Key, Auth::Lite, Auth::Account, Auth::Service] {
             let (id, receipt) = self.leased_message()?;
             let path = format!("/messages/{id}?popreceipt={receipt}&visibilitytimeout=30");
-            let call = self.grid(auth, Call::blob(PUT, &path).body(MESSAGE.as_bytes()))?;
+            let call =
+                self.queue_grid_call(auth, Call::blob(PUT, &path).body(MESSAGE.as_bytes()))?;
             self.step(
                 &format!("Update Message with {}", auth.label()),
                 call,
@@ -237,7 +239,7 @@ impl Probe<'_> {
         for auth in [Auth::Key, Auth::Lite, Auth::Account, Auth::Service] {
             let (id, receipt) = self.leased_message()?;
             let path = format!("/messages/{id}?popreceipt={receipt}");
-            let call = self.grid(auth, Call::blob(DELETE, &path))?;
+            let call = self.queue_grid_call(auth, Call::blob(DELETE, &path))?;
             self.step(
                 &format!("Delete Message with {}", auth.label()),
                 call,
@@ -245,7 +247,7 @@ impl Probe<'_> {
             )?;
         }
         for auth in KEYED {
-            let call = self.grid(auth, Call::blob(DELETE, "/messages"))?;
+            let call = self.queue_grid_call(auth, Call::blob(DELETE, "/messages"))?;
             self.step(
                 &format!("Clear Messages with {}", auth.label()),
                 call,

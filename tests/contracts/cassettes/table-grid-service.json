@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_grid_service",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Table Service Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Table Service Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Table Service Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Table Service Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Table Service Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Table Service Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Tables with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Tables with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Tables with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Create Table with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Table with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Table with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Table with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Table with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Table with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}
