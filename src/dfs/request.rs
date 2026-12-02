@@ -14,7 +14,6 @@ use crate::{
     blob::auth::Target,
     blob::encryption::{CONTAINER_HEADERS, ContainerEncryption, CustomerKey, EncryptionRequest},
     blob::sas::{Need as SasNeed, Public, ScopePolicy},
-    compat::Relax,
     config::Config,
     domain::BlobRead,
     protocol::{self, UploadOptions},
@@ -24,6 +23,7 @@ use crate::{
     },
 };
 use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::compat::Relax;
 use azuifer_core::{
     auth::{Query, header},
     conditions::{Conditions, Guard},

@@ -1,8 +1,6 @@
-use crate::{
-    compat,
-    config::{CONFORMANCE, Service},
-};
+use crate::config::{CONFORMANCE, Service};
 use anyhow::{Context as _, Result, ensure};
+use azuifer_core::compat;
 use azuifer_core::domain::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::{

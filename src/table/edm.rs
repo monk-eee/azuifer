@@ -408,8 +408,8 @@ mod tests {
                 return false;
             };
             let target = protocol::parse_target("Fixture()").unwrap();
-            let policy = crate::compat::Policy::default();
-            let relax = crate::compat::Relax::new(&policy, "table", "test");
+            let policy = azuifer_core::compat::Policy::default();
+            let relax = azuifer_core::compat::Relax::new(&policy, "table", "test");
             protocol::build(
                 &Method::GET,
                 target,

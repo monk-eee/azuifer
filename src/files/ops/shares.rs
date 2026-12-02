@@ -51,10 +51,10 @@ pub(super) async fn get_user_delegation_key(ctx: &Context<'_>, body: Body) -> Re
         .versions
         .baseline(crate::config::Service::File)
         .as_str();
-    crate::delegation::respond_for_service(
+    azuifer_core::delegation::respond_for_service(
         &ctx.app.config.delegation,
-        &crate::delegation::IssueRequest {
-            service: crate::delegation::SignedService::File,
+        &azuifer_core::delegation::IssueRequest {
+            service: azuifer_core::delegation::SignedService::File,
             account: &ctx.target.account,
             principal,
             body: &bytes,

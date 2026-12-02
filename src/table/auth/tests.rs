@@ -1,5 +1,5 @@
 use super::*;
-use crate::delegation::{Issued, SignedService};
+use azuifer_core::delegation::{Issued, SignedService};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;

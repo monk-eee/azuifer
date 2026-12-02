@@ -3,7 +3,74 @@
 
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::Connection;
-use std::path::Path;
+use std::{fs, io, path::Path};
+
+/// The files SQLite keeps beside `<stem>.sqlite3` in write-ahead logging mode.
+const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
+
+pub fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+fn refusal(path: &Path, what: &str) -> io::Error {
+    io::Error::other(format!("storage path {} {what}", path.display()))
+}
+
+pub fn require_directory(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if is_link(&metadata) {
+        return Err(refusal(
+            path,
+            "is a link; Azuifer does not follow links in its data",
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(refusal(path, "must be a directory"));
+    }
+    Ok(())
+}
+
+/// A file that does not exist yet passes; one that exists must be a regular file.
+pub fn require_file_if_present(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if is_link(&metadata) => Err(refusal(
+            path,
+            "is a link; Azuifer does not follow links in its data",
+        )),
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(_) => Err(refusal(path, "must be a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Checks the database and its write-ahead and shared-memory files.
+pub fn require_database(directory: &Path, file_name: &str) -> io::Result<()> {
+    require_file_if_present(&directory.join(file_name))?;
+    for suffix in SIDE_FILES {
+        require_file_if_present(&directory.join(format!("{file_name}{suffix}")))?;
+    }
+    Ok(())
+}
+
+/// Makes a new directory entry durable where the platform allows it.
+pub fn sync_directory(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(path)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
 
 /// Switches `path` to WAL and returns the journal mode SQLite reports, which is not "wal"
 /// on file systems that cannot support it.

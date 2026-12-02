@@ -8,7 +8,7 @@ pub(super) type Result<T> = std::result::Result<T, QueueError>;
 /// Structured Queue service failures; the wire status, code, message, and
 /// extra XML elements are derived in one place.
 #[derive(Debug, Eq, PartialEq)]
-pub(super) enum QueueError {
+pub enum QueueError {
     AuthenticationFailed,
     /// A SAS that names a stored access policy the queue does not hold.
     SasIdentifierNotFound,
@@ -256,7 +256,7 @@ impl QueueError {
         }
     }
 
-    pub(super) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         self.parts().1
     }
 
@@ -310,11 +310,8 @@ impl From<rusqlite::Error> for QueueError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, Options};
     use axum::body::to_bytes;
-    use azuifer_core::clock::Clock;
-    use azuifer_core::xml_tree;
-    use std::sync::Arc;
+    use azuifer_core::{clock::Clock, runtime::ServiceRuntime, xml_tree};
 
     fn parse_xml_elements(body: &[u8]) -> Vec<(String, String)> {
         let root = xml_tree::parse(body).expect("valid Azure error XML");
@@ -548,12 +545,10 @@ mod tests {
 
     #[tokio::test]
     async fn queue_router_error_responses_carry_standard_azure_headers() {
-        let mut options = Options::default();
-        options.in_memory = Some(true);
-        let config = Arc::new(Config::load_without_env_accounts(options).unwrap());
+        let config = ServiceRuntime::for_test();
         let version = config
             .versions
-            .baseline(crate::config::Service::Queue)
+            .baseline(azuifer_core::service::Service::Queue)
             .as_str()
             .to_owned();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

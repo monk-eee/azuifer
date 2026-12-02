@@ -1,5 +1,5 @@
 use super::*;
-use azuifer_core::auth::Query;
+use crate::auth::Query;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 

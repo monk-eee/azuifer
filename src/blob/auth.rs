@@ -9,10 +9,10 @@
 use crate::{
     blob::sas::{Connection, Need, Overrides, Public, Resource, Token, VerifyRequest},
     config::Service,
-    delegation::Keys,
     store::Store,
 };
 use axum::http::{HeaderMap, Method};
+use azuifer_core::delegation::Keys;
 use azuifer_core::domain::{AccountName, BlobKey, ContainerKey, Error, PublicAccess, Result};
 use azuifer_core::{
     auth::{self, Query, header},

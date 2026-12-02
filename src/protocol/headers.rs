@@ -2,8 +2,9 @@
 //! what an operation does not implement.
 
 use super::{BLOB_PROPERTIES, MAX_COMMITTED_BLOCKS, UploadOptions};
-use crate::{blob::auth::Target, compat::Relax, config::Config, domain::BlobWrite};
+use crate::{blob::auth::Target, config::Config, domain::BlobWrite};
 use axum::http::HeaderMap;
+use azuifer_core::compat::Relax;
 use azuifer_core::{
     auth::{Query, header},
     conditions::{Guard, lease_id},
@@ -345,7 +346,7 @@ pub(crate) fn check(
         (false, true) => &["x-ms-source-if-tags"],
         (false, false) => &[],
     };
-    if crate::compat::check(
+    if azuifer_core::compat::check(
         query.keys().map(String::as_str),
         headers,
         allowed_query,

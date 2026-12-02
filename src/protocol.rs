@@ -4,11 +4,11 @@ use crate::{
     blob::sas::{Need, Public, ScopePolicy},
     blob::snapshot::{Removal, Selector},
     blob::tags::TagFilter,
-    compat::Relax,
     config::{Config, Service},
     domain::{BlobRead, BlobWrite, ContainerCreate},
 };
 use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::compat::Relax;
 use azuifer_core::{
     address,
     checksum::Checksum,

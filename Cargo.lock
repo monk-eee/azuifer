@@ -234,6 +234,7 @@ dependencies = [
  "anyhow",
  "axum",
  "azuifer-core",
+ "azuifer-queue",
  "base64 0.23.1",
  "bolero",
  "clap",
@@ -308,6 +309,29 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uniflight",
+ "uuid",
+]
+
+[[package]]
+name = "azuifer-queue"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "azuifer-core",
+ "base64 0.23.1",
+ "hmac",
+ "httpdate",
+ "percent-encoding",
+ "quick-xml",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

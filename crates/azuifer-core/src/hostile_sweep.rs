@@ -122,3 +122,36 @@ pub fn sweep(seeds: &[&str], nesting: (&str, &str), parse: impl Fn(&str) + Send 
         }
     });
 }
+
+/// Replays a directory of fixed protocol cases in file-name order on a small stack.
+pub fn replay(category: &str, check: impl Fn(&[u8]) -> bool + Send + 'static) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("fuzz")
+        .join("corpus")
+        .join(category);
+    let mut cases: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
+        .map(|entry| entry.expect("read corpus directory entry"))
+        .collect();
+    assert!(!cases.is_empty(), "{}: empty corpus", dir.display());
+    cases.sort_unstable_by_key(std::fs::DirEntry::file_name);
+    on_small_stack(move || {
+        for entry in cases {
+            let path = entry.path();
+            let expected = match path.extension().and_then(|ext| ext.to_str()) {
+                Some("ok") => true,
+                Some("err") => false,
+                _ => panic!("{}: expected a .ok or .err case", path.display()),
+            };
+            assert!(
+                entry.file_type().unwrap().is_file() && entry.metadata().unwrap().len() <= 65536,
+                "{}: expected a regular file no larger than 64 KiB",
+                path.display(),
+            );
+            let input =
+                std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert_eq!(check(&input), expected, "{}", path.display());
+        }
+    });
+}

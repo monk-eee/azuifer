@@ -84,7 +84,7 @@ pub(crate) struct Options {
     /// operation does not implement; `lenient` also ignores the names on a short list and logs
     /// each one.
     #[arg(long, env = "AZUIFER_COMPATIBILITY_MODE", global = true, value_enum)]
-    pub(crate) compatibility_mode: Option<crate::compat::Mode>,
+    pub(crate) compatibility_mode: Option<azuifer_core::compat::Mode>,
     /// Comma-separated extra names `lenient` may ignore: `x-ms-*` names are headers, others
     /// are query parameters. Names that carry protocol meaning are refused.
     #[arg(long, env = "AZUIFER_COMPATIBILITY_ALLOW", global = true)]
@@ -152,7 +152,7 @@ struct FileConfig {
     request_log_size: Option<usize>,
     upload_timeout_seconds: Option<u64>,
     skip_api_version_check: Option<bool>,
-    compatibility_mode: Option<crate::compat::Mode>,
+    compatibility_mode: Option<azuifer_core::compat::Mode>,
     compatibility_allow: Option<String>,
     services: Option<String>,
     queue_port: Option<u16>,
@@ -246,9 +246,9 @@ pub(crate) struct Config {
     /// Requests the inspector keeps; 0 when it is off (ADR-0070).
     pub(crate) request_log_size: usize,
     pub(crate) upload_timeout: Duration,
-    pub(crate) versions: azuifer_core::versions::Versions,
-    pub(crate) compat: crate::compat::Policy,
-    pub(crate) accounts: HashMap<AccountName, Vec<Vec<u8>>>,
+    pub(crate) versions: std::sync::Arc<azuifer_core::versions::Versions>,
+    pub(crate) compat: azuifer_core::compat::Policy,
+    pub(crate) accounts: std::sync::Arc<HashMap<AccountName, Vec<Vec<u8>>>>,
     /// The services an account is limited to; an account not listed has all of them.
     pub(crate) account_services: HashMap<AccountName, BTreeSet<Service>>,
     /// Declarative startup resources to ensure exist before listeners serve (ADR-0062).
@@ -262,8 +262,8 @@ pub(crate) struct Config {
     pub(crate) disable_product_style_url: bool,
     pub(crate) dev_key_on_non_loopback: bool,
     pub(crate) tls: Option<azuifer_core::tls::Settings>,
-    pub(crate) oauth: azuifer_core::oauth::OAuth,
-    pub(crate) delegation: crate::delegation::Keys,
+    pub(crate) oauth: std::sync::Arc<azuifer_core::oauth::OAuth>,
+    pub(crate) delegation: std::sync::Arc<azuifer_core::delegation::Keys>,
     /// The Blob baseline, for the services and helpers that report it.
     pub(crate) api_version: ApiVersion,
     pub(crate) telemetry: telemetry::Settings,
@@ -294,9 +294,9 @@ impl Config {
 impl Options {
     /// The compatibility policy these options select (command line, then environment, then
     /// the TOML file), for commands that do not load the whole configuration.
-    pub(crate) fn compat_policy(&self) -> Result<crate::compat::Policy> {
+    pub(crate) fn compat_policy(&self) -> Result<azuifer_core::compat::Policy> {
         let file = read_file(self.config.as_deref())?;
-        crate::compat::Policy::resolve(
+        azuifer_core::compat::Policy::resolve(
             self.compatibility_mode.or(file.compatibility_mode),
             self.compatibility_allow
                 .as_deref()
@@ -552,15 +552,15 @@ impl Config {
             max_checkpoints,
             request_log_size,
             upload_timeout: Duration::from_secs(upload_timeout),
-            versions,
-            compat: crate::compat::Policy::resolve(
+            versions: std::sync::Arc::new(versions),
+            compat: azuifer_core::compat::Policy::resolve(
                 options.compatibility_mode.or(file.compatibility_mode),
                 options
                     .compatibility_allow
                     .as_deref()
                     .or(file.compatibility_allow.as_deref()),
             )?,
-            accounts,
+            accounts: std::sync::Arc::new(accounts),
             account_services,
             seeds,
             hns_accounts,
@@ -572,8 +572,12 @@ impl Config {
             disable_product_style_url: options.disable_product_style_url,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
             tls: azuifer_core::tls::Settings::resolve(options.tls, file.tls)?,
-            oauth: azuifer_core::oauth::OAuth::resolve(options.oauth, file.oauth, all_loopback)?,
-            delegation: crate::delegation::Keys::default(),
+            oauth: std::sync::Arc::new(azuifer_core::oauth::OAuth::resolve(
+                options.oauth,
+                file.oauth,
+                all_loopback,
+            )?),
+            delegation: std::sync::Arc::new(azuifer_core::delegation::Keys::default()),
             api_version,
             telemetry: telemetry::Settings::resolve(
                 options.telemetry,
@@ -766,5 +770,18 @@ impl Config {
     /// `https` when the listeners terminate TLS, otherwise `http`.
     pub(crate) fn scheme(&self) -> &'static str {
         if self.tls.is_some() { "https" } else { "http" }
+    }
+
+    pub(crate) fn service_runtime(&self) -> std::sync::Arc<azuifer_core::runtime::ServiceRuntime> {
+        std::sync::Arc::new(azuifer_core::runtime::ServiceRuntime {
+            accounts: self.accounts.clone(),
+            oauth: self.oauth.clone(),
+            delegation: self.delegation.clone(),
+            versions: self.versions.clone(),
+            compat: self.compat.clone(),
+            upload_timeout: self.upload_timeout,
+            https: self.tls.is_some(),
+            disable_product_style_url: self.disable_product_style_url,
+        })
     }
 }

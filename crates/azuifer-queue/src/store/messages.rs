@@ -1,7 +1,7 @@
 //! Queue message transactions, including visibility, expiry, and pop receipts.
 
 use super::{NewMessage, Store, require_queue};
-use crate::queue::{
+use crate::{
     error::{QueueError, Result},
     model::{Message, PopReceipt},
 };
@@ -38,7 +38,7 @@ pub(super) fn insert(
 }
 
 impl Store {
-    pub(in crate::queue) async fn put_message(
+    pub(crate) async fn put_message(
         &self,
         account: AccountName,
         queue: String,
@@ -52,7 +52,7 @@ impl Store {
         .await
     }
 
-    pub(in crate::queue) async fn get_messages(
+    pub(crate) async fn get_messages(
         &self,
         account: AccountName,
         queue: String,
@@ -82,7 +82,7 @@ impl Store {
         .await
     }
 
-    pub(in crate::queue) async fn peek_messages(
+    pub(crate) async fn peek_messages(
         &self,
         account: AccountName,
         queue: String,
@@ -98,7 +98,7 @@ impl Store {
 
     /// Replaces the pop receipt and visibility, and the text when one is given.
     /// Visibility is `now + visibility_millis` and is not clamped to `expires` (live Azure, Q-11).
-    pub(in crate::queue) async fn update_message(
+    pub(crate) async fn update_message(
         &self,
         account: AccountName,
         queue: String,
@@ -120,7 +120,7 @@ impl Store {
         .await
     }
 
-    pub(in crate::queue) async fn delete_message(
+    pub(crate) async fn delete_message(
         &self,
         account: AccountName,
         queue: String,
@@ -135,11 +135,7 @@ impl Store {
         .await
     }
 
-    pub(in crate::queue) async fn clear_messages(
-        &self,
-        account: AccountName,
-        queue: String,
-    ) -> Result<()> {
+    pub(crate) async fn clear_messages(&self, account: AccountName, queue: String) -> Result<()> {
         self.run(move |tx, _| {
             require_queue(tx, &account, &queue)?;
             tx.execute(

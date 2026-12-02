@@ -95,7 +95,7 @@ async fn unreadable_service_properties_fail_reads_and_updates() {
     );
     assert_eq!(
         store
-            .update_properties(account(), crate::queue::model::PropertiesPatch::default())
+            .update_properties(account(), crate::model::PropertiesPatch::default())
             .await,
         Err(QueueError::Internal)
     );
