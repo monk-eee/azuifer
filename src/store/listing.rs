@@ -157,6 +157,27 @@ impl Store {
                     info.lifecycle = *found;
                 }
             }
+            // The current version's ID, which a listing of a versioned account shows.
+            let mut versions = db
+                .prepare(
+                    "SELECT name, version_id FROM blobs
+                     WHERE account=?1 AND container=?2 AND version_id != 0",
+                )
+                .map_err(super::db_error)?;
+            let versions: std::collections::HashMap<String, i64> = versions
+                .query_map([key.account.as_str(), key.name.as_str()], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .map_err(super::db_error)?
+                .collect::<std::result::Result<_, _>>()
+                .map_err(super::db_error)?;
+            for entry in &mut entries {
+                if let ListEntry::Blob(name, info) = entry
+                    && let Some(version) = versions.get(name.as_str())
+                {
+                    info.entity.version = Some(crate::stamp::Ticks(*version));
+                }
+            }
             Ok(BlobListing { entries, next })
         })
         .await

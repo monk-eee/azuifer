@@ -204,7 +204,11 @@ fn list_blobs_include_deletedwithversions_surfaces_has_versions_only_with_delimi
         )
         .text()
         .unwrap();
-    assert_eq!(blobs_of(&plain), [("live.txt".into(), None, None)]);
+    // A versioned account lists the current version's ID, as live Azure does (B-60).
+    let plain_blobs = blobs_of(&plain);
+    assert_eq!(plain_blobs.len(), 1);
+    assert_eq!(plain_blobs[0].0, "live.txt");
+    assert!(plain_blobs[0].1.is_none() && plain_blobs[0].2.is_some());
 
     // 2. include=deletedwithversions returns dir/nested.txt, gone.txt (HasVersionsOnly=true), and live.txt.
     let dwv = server

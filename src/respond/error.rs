@@ -368,7 +368,7 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "TagsTooLarge",
             "The tags specified exceed the permitted number or length.",
         ),
-        Error::InvalidInput | Error::InvalidBatchEnvelope => (
+        Error::InvalidInput | Error::InvalidCopyId | Error::InvalidBatchEnvelope => (
             S::BAD_REQUEST,
             "InvalidInput",
             "One of the request inputs is not valid.",
@@ -529,6 +529,8 @@ pub(crate) fn request_error_response(
             | Error::SourceConditionNotMet
             | Error::CopySourceRange
             | Error::NoPendingCopy
+            | Error::CopyIdMismatch
+            | Error::InvalidCopyId
             | Error::BlobMissing
             | Error::ContainerExists
             | Error::ContainerMissing

@@ -105,9 +105,10 @@ def pending_copy(ctx):
     require(properties.copy.progress == f"0/{len(BODY)}", properties.copy.progress)
     require(properties.size == 0, "the destination is empty while the copy is pending")
     require(destination.download_blob().readall() == b"", "nothing to read yet")
-    expect("PendingCopyOperation", lambda: destination.upload_blob(b"x", overwrite=True))
-    expect("PendingCopyOperation", lambda: destination.set_blob_metadata({"a": "b"}))
-    expect("PendingCopyOperation", destination.create_snapshot)
+    # Azure lets metadata and snapshots through while the copy is pending (B-60).
+    destination.set_blob_metadata({"a": "b"})
+    require(destination.create_snapshot()["snapshot"], "a pending destination can be snapshotted")
+    require(destination.get_blob_properties().copy.status == "pending", "still pending")
     listed = {b.name: b for b in ctx.container.list_blobs(include=["copy"])}
     require(listed["pending"].copy.status == "pending", "List Blobs include=copy shows pending")
     ctx.advance(HOLD_SECONDS)

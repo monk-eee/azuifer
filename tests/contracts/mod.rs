@@ -356,6 +356,16 @@ fn with_local_service_env<T>(
     env: &[(&str, &str)],
     observe: impl FnOnce(&Client, &Url, &str) -> Result<T>,
 ) -> Result<T> {
+    with_local_service_args(service, &[], env, observe)
+}
+
+/// The same with extra command-line arguments, such as `--config` and a copy hold.
+fn with_local_service_args<T>(
+    service: Service,
+    extra: &[&str],
+    env: &[(&str, &str)],
+    observe: impl FnOnce(&Client, &Url, &str) -> Result<T>,
+) -> Result<T> {
     // Files setup and the newer-version Queue, Table and Files journeys need the version check off.
     let is_file = matches!(service, Service::File | Service::Queue | Service::Table);
     let service = service.name();
@@ -371,6 +381,7 @@ fn with_local_service_env<T>(
     if is_file {
         args.push("--skip-api-version-check");
     }
+    args.extend_from_slice(extra);
     let server = Server::start(&args, env);
     let trusting = client(Some(&server.generated_certificate()));
     let endpoint = Url::parse(&format!("{}/{ACCOUNT}/", server.url(service)))?;

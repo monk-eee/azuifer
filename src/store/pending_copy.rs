@@ -97,11 +97,14 @@ impl Store {
         lease: Option<LeaseId>,
     ) -> Result<()> {
         let aborted = key.clone();
+        // Live Azure answers the nil GUID for a pending copy with `InvalidInput` (B-60).
+        let nil = copy_id.trim_matches(['0', '-']).is_empty();
         self.run(move |db, _, now| {
             let row = require_blob(db, &key, now)?;
             row.lease
                 .check(lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             match row.info.copy {
+                Some(copy) if nil && copy.state.is_pending() => Err(Error::InvalidCopyId),
                 Some(copy) if copy.id != copy_id => Err(Error::CopyIdMismatch),
                 Some(copy) if copy.state.is_pending() => {
                     set_state(db, &key, &copy.state.ended(CopyStatus::Aborted, ""), now)

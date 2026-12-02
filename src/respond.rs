@@ -308,13 +308,16 @@ pub(crate) fn container_response(info: ContainerInfo, metadata_only: bool) -> Re
             "x-ms-deny-encryption-scope-override",
             info.encryption.deny_override_str(),
         )?;
-        if info.immutable_versioning {
-            set(
-                headers,
-                "x-ms-immutable-storage-with-versioning-enabled",
-                "true",
-            )?;
-        }
+        // Azure sends the flag for every container, false when Resource Manager did not set it.
+        set(
+            headers,
+            "x-ms-immutable-storage-with-versioning-enabled",
+            if info.immutable_versioning {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
     }
     metadata_headers(headers, info.metadata)?;
     Ok(response)
@@ -447,6 +450,11 @@ pub(crate) fn list_blobs(
             ListEntry::Blob(name, info) => {
                 xml.open("Blob");
                 xml.element("Name", &name);
+                // An account that keeps versions lists the current version's ID (live, B-60).
+                if let Some(version) = info.entity.version {
+                    xml.element("VersionId", &version.text());
+                    xml.element("IsCurrentVersion", "true");
+                }
                 blob_properties(
                     &mut xml,
                     &info,
@@ -509,7 +517,16 @@ pub(crate) fn blob_properties(
         info.length,
         &info.headers,
         "",
-        info.md5.as_deref().unwrap_or_default(),
+        // A destination still being copied has no checksum yet (live, B-60).
+        if info
+            .copy
+            .as_ref()
+            .is_some_and(|copy| copy.state.is_pending())
+        {
+            ""
+        } else {
+            info.md5.as_deref().unwrap_or_default()
+        },
     );
     xml.element("BlobType", info.kind.name());
     match info.kind {
@@ -527,8 +544,8 @@ pub(crate) fn blob_properties(
     lease_elements(xml, info.lease);
     if copy && let Some(copy) = &info.copy {
         xml.element("CopyId", &copy.id);
-        xml.element("CopyStatus", copy.state.status.name());
         xml.element("CopySource", &copy.source);
+        xml.element("CopyStatus", copy.state.status.name());
         xml.element("CopyProgress", &copy.state.progress(info.length.0));
         if !copy.state.is_pending() {
             xml.element("CopyCompletionTime", &http_date(copy.completed)?);

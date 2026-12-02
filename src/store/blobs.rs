@@ -25,7 +25,9 @@ use std::io::Read as _;
 /// The largest range for which Azure computes a checksum on the fly.
 const MAX_RANGE_CHECKSUM: u64 = 4 * 1024 * 1024;
 
-/// A destination with a Copy Blob in progress refuses every change and snapshot (ADR-0068).
+/// Azure lets Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob and Delete Blob change a
+/// destination that is still being copied (B-60); the other writers keep refusing it, because
+/// no recording shows what Azure does for them (ADR-0068).
 pub(super) fn check_copy_idle(row: &BlobRow) -> Result<()> {
     match &row.info.copy {
         Some(copy) if copy.state.is_pending() => Err(Error::PendingCopy),
@@ -51,9 +53,22 @@ pub(super) fn guard_write(
     exclusive: bool,
     now: i64,
 ) -> Result<()> {
+    // A replacing write (Put Blob) may overwrite a pending destination; in-place changes may not.
+    if !exclusive && let Some(row) = old {
+        check_copy_idle(row)?;
+    }
+    guard_ignoring_copy(guard, old, exclusive, now)
+}
+
+/// The same checks for the writers Azure lets change a destination that is still being copied.
+pub(super) fn guard_ignoring_copy(
+    guard: &Guard,
+    old: Option<&BlobRow>,
+    exclusive: bool,
+    now: i64,
+) -> Result<()> {
     match old {
         Some(row) => {
-            check_copy_idle(row)?;
             row.lease
                 .check(guard.lease, LeaseNeed::Required, LeaseOwner::Blob, now)?;
             row.info.lifecycle.check_write(now)?;
@@ -73,7 +88,7 @@ pub(super) fn guard_write(
 /// Checks a delete of the current blob: a write\'s checks, and no legal hold or
 /// unexpired immutability policy even in a versioned account.
 pub(super) fn guard_delete(guard: &Guard, old: &BlobRow, now: i64) -> Result<()> {
-    guard_write(guard, Some(old), false, now)?;
+    guard_ignoring_copy(guard, Some(old), false, now)?;
     old.info.lifecycle.protection.check_delete(now)
 }
 
@@ -249,6 +264,12 @@ impl Store {
                 return Ok((row.info.entity, row.info.encryption.clone()));
             }
             check_overwrite(options.create_only, old.as_ref())?;
+            // Azure refuses a second copy onto a pending destination but lets Put Blob replace it.
+            if options.copy.is_some()
+                && let Some(row) = old.as_ref()
+            {
+                check_copy_idle(row)?;
+            }
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
             let mut discard = remove_staged(&tx, mode, &key)?;
@@ -425,10 +446,9 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let old = require_blob(&tx, &key, now)?;
-            check_copy_idle(&old)?;
             let effective =
                 check_existing_write(&container_enc, &old.info.encryption, &encryption)?;
-            guard_write(&guard, Some(&old), false, now)?;
+            guard_ignoring_copy(&guard, Some(&old), false, now)?;
             let json = serde_json::to_string(&metadata)
                 .map_err(|_| internal("could not encode metadata"))?;
             let version = snapshots::begin_write(
@@ -490,13 +510,13 @@ impl Store {
             if history.is_some() && !old.info.kind.is_block() {
                 return Err(Error::Page(crate::blob::page::PageError::InvalidBlobType));
             }
+            check_copy_idle(&old)?;
             crate::blob::page::check_tier(old.info.kind, Some(tier)).map_err(
                 |error| match error {
                     Error::InvalidHeader => Error::IncompatibleBlobTier,
                     other => other,
                 },
             )?;
-            check_copy_idle(&old)?;
             old.lease
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             guard.conditions.check(Some(old.info.entity), false)?;
@@ -550,7 +570,6 @@ impl Store {
         self.run(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             let row = require_blob(&tx, &key, now)?;
-            check_copy_idle(&row)?;
             conditions.check(Some(row.info.entity), false)?;
             conditions.check_tags(Some(&row.info.tags))?;
             let outcome = row.lease.apply(action, now)?;

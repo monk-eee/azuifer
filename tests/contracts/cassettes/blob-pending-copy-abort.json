@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_pending_copy_abort",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Abort Copy Blob of a pending copy",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob Properties of the aborted destination",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-completion-time": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "aborted"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

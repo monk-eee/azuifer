@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Pending copies and the version-level immutability flag match Azure** (rows B-45 and B-60): Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob and Delete Blob succeed on a destination that is still being copied, aborting a pending copy with the nil ID answers `InvalidInput`, a list of a versioned account carries `VersionId` and `IsCurrentVersion`, a pending destination lists no `Content-MD5` and `CopySource` before `CopyStatus`, every container reports `x-ms-immutable-storage-with-versioning-enabled` (`false` unless Resource Manager set it), and Create Container ignores that request header.
+
 ### Fixed
 
 - **Browser SDK requests work in the default `strict` mode** ([ADR-0040](docs/adr.d/0040-strict-unknown-headers-across-all-services.md)): `x-ms-useragent`, which the browser and React Native builds of the Azure JavaScript SDK send on every request, is accepted by Blob, Data Lake, Queue, Table and Files without `--compatibility-mode lenient`. Any other unknown `x-ms-*` header is still refused with `501 NotImplemented`, even beside it. `lenient` now ignores only the names you list, so `/status`, `azuifer status` and `conformance export` no longer report `x-ms-useragent` as an ignored header.

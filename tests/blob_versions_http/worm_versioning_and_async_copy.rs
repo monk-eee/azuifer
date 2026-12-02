@@ -88,24 +88,14 @@ fn a_held_copy_is_pending_refuses_changes_and_completes_when_the_clock_passes_it
     );
     assert!(!listing.contains("CopyCompletionTime"), "{listing}");
 
+    // Azure lets Put Blob, Set Metadata, Snapshot, Lease and Delete change a pending destination
+    // (B-60); the writers no recording covers stay refused.
     let blocked = [
-        (
-            "Put Blob",
-            Method::PUT,
-            blob("copy"),
-            vec![("x-ms-blob-type", "BlockBlob")],
-        ),
         (
             "Put Block",
             Method::PUT,
             format!("{}?comp=block&blockid=AAAA", blob("copy")),
             vec![],
-        ),
-        (
-            "Set Metadata",
-            Method::PUT,
-            format!("{}?comp=metadata", blob("copy")),
-            vec![("x-ms-meta-a", "b")],
         ),
         (
             "Set Properties",
@@ -119,22 +109,6 @@ fn a_held_copy_is_pending_refuses_changes_and_completes_when_the_clock_passes_it
             format!("{}?comp=tier", blob("copy")),
             vec![("x-ms-access-tier", "Cool")],
         ),
-        (
-            "Snapshot",
-            Method::PUT,
-            format!("{}?comp=snapshot", blob("copy")),
-            vec![],
-        ),
-        (
-            "Lease",
-            Method::PUT,
-            format!("{}?comp=lease", blob("copy")),
-            vec![
-                ("x-ms-lease-action", "acquire"),
-                ("x-ms-lease-duration", "-1"),
-            ],
-        ),
-        ("Delete", Method::DELETE, blob("copy"), vec![]),
     ];
     for (name, method, path, headers) in blocked {
         let body: &[u8] = if name == "Put Block" { b"x" } else { b"" };
@@ -251,10 +225,10 @@ fn abort_cancels_a_pending_copy_and_leaves_an_empty_blob_that_can_be_copied_agai
     let id = start_copy(&server, "copy", &[("x-ms-meta-kept", "yes")]);
 
     let wrong = abort(&server, "copy", "00000000-0000-0000-0000-000000000000");
-    assert_eq!(wrong.status(), 409);
+    assert_eq!(wrong.status(), 400);
     assert_eq!(
         header(&wrong, "x-ms-error-code").as_deref(),
-        Some("CopyIdMismatch")
+        Some("InvalidInput")
     );
     assert_eq!(
         header(&head(&server, "copy"), "x-ms-copy-status").as_deref(),
@@ -499,7 +473,10 @@ fn a_seeded_container_reports_version_level_immutability_and_keeps_it_across_res
             &[],
             b"",
         );
-        assert!(header(&plain, "x-ms-immutable-storage-with-versioning-enabled").is_none());
+        assert_eq!(
+            header(&plain, "x-ms-immutable-storage-with-versioning-enabled").as_deref(),
+            Some("false")
+        );
 
         let list = server
             .send(Method::GET, "/testaccount?comp=list", &[], b"")
@@ -531,11 +508,14 @@ fn seeding_only_sets_the_flag_when_it_creates_the_container() {
         b"",
     );
     assert_eq!(vault.status(), 200);
-    assert!(header(&vault, "x-ms-immutable-storage-with-versioning-enabled").is_none());
+    assert_eq!(
+        header(&vault, "x-ms-immutable-storage-with-versioning-enabled").as_deref(),
+        Some("false")
+    );
 }
 
 #[test]
-fn create_container_has_no_request_header_for_the_flag() {
+fn create_container_ignores_the_request_header_for_the_flag() {
     let server = Emulator::memory();
     let response = server.send(
         Method::PUT,
@@ -543,12 +523,16 @@ fn create_container_has_no_request_header_for_the_flag() {
         &[("x-ms-immutable-storage-with-versioning-enabled", "true")],
         b"",
     );
-    assert_eq!(response.status(), 501);
-    let missing = server.send(
+    // Azure accepts and ignores the header: only Resource Manager sets the flag (B-60).
+    assert_eq!(response.status(), 201);
+    let created = server.send(
         Method::GET,
         "/testaccount/vault?restype=container",
         &[],
         b"",
     );
-    assert_eq!(missing.status(), 404);
+    assert_eq!(
+        header(&created, "x-ms-immutable-storage-with-versioning-enabled").as_deref(),
+        Some("false")
+    );
 }

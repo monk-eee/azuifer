@@ -95,8 +95,10 @@ pub(crate) enum Error {
     LeaseBreakingNoChange,
     LeaseBrokenNoRenew,
     NoPendingCopy,
-    /// The destination blob has a Copy Blob in progress (ADR-0068).
+    /// A copy ID that cannot name a copy: Azure answers `InvalidInput` for the nil GUID.
+    InvalidCopyId,
     PendingCopy,
+    /// The destination blob has a Copy Blob in progress (ADR-0068).
     CopyIdMismatch,
     CopySourceDenied,
     CopySourceMissing,
