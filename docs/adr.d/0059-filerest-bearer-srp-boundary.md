@@ -48,6 +48,6 @@ From live Azure (Entra-only account, `tests/contracts/cassettes/`):
 ## Verification criteria
 
 - `tests/tls_auth_http/file_intent.rs`: management operations are `409` at `2023-11-03` and `2024-08-04` and succeed at `2024-11-04` without an intent; data operations keep the intent rules; Put Range From URL needs the source token.
-- `src/files/store/nodes/ranges.rs` unit tests for sector alignment.
+- `crates/azuifer-files/src/store/nodes/ranges.rs` unit tests for sector alignment.
 - The F-05, F-07, F-08, F-10, F-11, F-36 and F-37 cassettes replay exactly; F-39 replays with no gap.
 - `tests/tls_auth_sdk.py`, `tests/files_sdk.py` and `tests/files_nfs_sdk.py` still pass.

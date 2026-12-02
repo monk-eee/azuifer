@@ -26,7 +26,13 @@ pkg-fmt = "zip"
 
 [workspace]
 resolver = "3"
-members = ["crates/azuifer-core", "crates/azuifer-queue", "crates/azuifer-table", "."]
+members = [
+    "crates/azuifer-core",
+    "crates/azuifer-files",
+    "crates/azuifer-queue",
+    "crates/azuifer-table",
+    ".",
+]
 
 [workspace.package]
 version = "0.3.1"
@@ -39,6 +45,7 @@ repository = "https://github.com/monk-eee/azuifer"
 anyhow = "1"
 axum = "0.8"
 azuifer-core = { path = "crates/azuifer-core" }
+azuifer-files = { path = "crates/azuifer-files" }
 azuifer-queue = { path = "crates/azuifer-queue" }
 azuifer-table = { path = "crates/azuifer-table" }
 base64 = "0.23"
@@ -80,6 +87,7 @@ unsafe_code = "forbid"
 anyhow.workspace = true
 axum.workspace = true
 azuifer-core.workspace = true
+azuifer-files.workspace = true
 azuifer-queue.workspace = true
 azuifer-table.workspace = true
 base64.workspace = true
@@ -114,6 +122,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 azuifer-core = { path = "crates/azuifer-core", features = ["test-util"] }
+azuifer-files = { path = "crates/azuifer-files", features = ["test-util"] }
 azuifer-table = { path = "crates/azuifer-table", features = ["test-util"] }
 bolero = "0.13"
 future_assert.workspace = true
