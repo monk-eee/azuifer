@@ -1,16 +1,19 @@
 //! Regression tests for incompatibilities found by running AzCopy 10.34.2 against
 //! Azuifer (see the AzCopy sections of `docs/compatibility/blob.md` and `files.md`).
 //!
-//! The helpers are a local copy of the harness in `blob_http.rs` and `files_http.rs`.
 //! Set `AZCOPY_REGRESSION_BINARY` to run the suite against another build, for example
 //! one made before a fix, to see the test fail.
 
 mod common;
 
-use crate::common::{sas, server, signing::SharedKey};
+use crate::common::{
+    http::{self, Reply},
+    sas, server,
+    signing::SharedKey,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
+use reqwest::{Method, Url, blocking::Client};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -34,22 +37,6 @@ struct Server {
     blob: String,
     file: String,
     client: Client,
-}
-
-struct Reply {
-    status: u16,
-    headers: HeaderMap,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn header(&self, name: &str) -> &str {
-        self.headers
-            .get(name)
-            .unwrap_or_else(|| panic!("missing header {name}: {:?}", self.headers))
-            .to_str()
-            .unwrap()
-    }
 }
 
 impl Server {
@@ -76,9 +63,13 @@ impl Server {
     fn blob(&self, method: &str, path: &str, extra: &[(&str, &str)], body: &[u8]) -> Reply {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
-        let length = (method == Method::PUT).then_some(body.len());
-        let headers = signed(&method, &url, extra, length);
-        self.dispatch(method, url, headers, body, length.is_some())
+        let body = (method == Method::PUT).then_some(body);
+        SharedKey(ACCOUNT, &KEY)
+            .at(VERSION, SystemTime::now())
+            .signed(&self.client, method, url, extra, body)
+            .send()
+            .expect("HTTP request completed")
+            .into()
     }
 
     /// A SAS request to the Files listener, as AzCopy sends them.
@@ -90,42 +81,24 @@ impl Server {
         for (name, value) in extra {
             headers.insert((*name).into(), (*value).into());
         }
-        let with_body = method == Method::PUT;
-        self.dispatch(method, url, headers, body, with_body)
-    }
-
-    fn dispatch(
-        &self,
-        method: Method,
-        url: Url,
-        headers: BTreeMap<String, String>,
-        body: &[u8],
-        with_body: bool,
-    ) -> Reply {
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if with_body {
-            request = request.body(body.to_vec());
-        }
-        let response = request.send().expect("HTTP request completed");
-        Reply {
-            status: response.status().as_u16(),
-            headers: response.headers().clone(),
-            body: response.bytes().expect("response body").to_vec(),
-        }
+        let body = (method == Method::PUT).then_some(body);
+        http::request(&self.client, method, url, headers, body)
+            .send()
+            .expect("HTTP request completed")
+            .into()
     }
 
     fn start_partial_upload(&self, path: &str, length: usize) -> TcpStream {
         let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
         let address = url.socket_addrs(|| None).unwrap()[0];
         let mut socket = TcpStream::connect(address).unwrap();
-        let headers = signed(
-            &Method::PUT,
+        let headers = SharedKey(ACCOUNT, &KEY).headers(
+            "PUT",
             &url,
             &[("x-ms-blob-type", "BlockBlob")],
             Some(length),
+            Some(VERSION),
+            SystemTime::now(),
         );
         write!(
             socket,
@@ -139,22 +112,6 @@ impl Server {
         socket.write_all(b"incomplete").unwrap();
         socket
     }
-}
-
-fn signed(
-    method: &Method,
-    url: &Url,
-    extra: &[(&str, &str)],
-    length: Option<usize>,
-) -> BTreeMap<String, String> {
-    SharedKey(ACCOUNT, &KEY).headers(
-        method.as_str(),
-        url,
-        extra,
-        length,
-        Some(VERSION),
-        SystemTime::now(),
-    )
 }
 
 /// An account SAS for the File service covering shares, directories, and files.

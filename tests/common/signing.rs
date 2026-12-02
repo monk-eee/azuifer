@@ -1,10 +1,34 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
-use reqwest::Url;
+use reqwest::{
+    Method, Url,
+    blocking::{Client, RequestBuilder},
+};
 use sha2::Sha256;
 use std::{collections::BTreeMap, time::SystemTime};
 
 pub type Headers = BTreeMap<String, String>;
+
+pub fn request_headers(
+    now: SystemTime,
+    version: Option<&str>,
+    length: Option<usize>,
+    extra: &[(&str, &str)],
+) -> Headers {
+    let mut headers = Headers::from([("x-ms-date".into(), httpdate::fmt_http_date(now))]);
+    if let Some(version) = version {
+        headers.insert("x-ms-version".into(), version.into());
+    }
+    if let Some(length) = length {
+        headers.insert("content-length".into(), length.to_string());
+    }
+    headers.extend(
+        extra
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into())),
+    );
+    headers
+}
 
 pub fn sign(key: &[u8], text: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("fixture HMAC key");
@@ -21,7 +45,31 @@ pub enum KeyScheme {
     Lite,
 }
 
-impl SharedKey<'_> {
+impl<'a> SharedKey<'a> {
+    pub fn at(self, version: &'a str, now: SystemTime) -> RequestSigner<'a> {
+        RequestSigner {
+            key: self,
+            version: Some(version),
+            now,
+        }
+    }
+
+    pub fn sign_declared(
+        self,
+        scheme: KeyScheme,
+        method: &Method,
+        url: &Url,
+        headers: &Headers,
+    ) -> String {
+        self.authorization(
+            scheme,
+            method.as_str(),
+            url,
+            headers,
+            headers.get("content-length").map_or("", String::as_str),
+        )
+    }
+
     pub fn authorization(
         self,
         scheme: KeyScheme,
@@ -129,23 +177,83 @@ impl SharedKey<'_> {
         version: Option<&str>,
         now: SystemTime,
     ) -> Headers {
-        let mut headers = Headers::from([("x-ms-date".into(), httpdate::fmt_http_date(now))]);
-        if let Some(version) = version {
-            headers.insert("x-ms-version".into(), version.into());
+        RequestSigner {
+            key: self,
+            version,
+            now,
         }
-        if let Some(length) = length {
-            headers.insert("content-length".into(), length.to_string());
-        }
-        headers.extend(
-            extra
-                .iter()
-                .map(|(name, value)| ((*name).into(), (*value).into())),
-        );
+        .headers(KeyScheme::Full, method, url, extra, length)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct RequestSigner<'a> {
+    key: SharedKey<'a>,
+    version: Option<&'a str>,
+    now: SystemTime,
+}
+
+impl RequestSigner<'_> {
+    pub fn headers(
+        self,
+        scheme: KeyScheme,
+        method: &str,
+        url: &Url,
+        extra: &[(&str, &str)],
+        length: Option<usize>,
+    ) -> Headers {
+        let mut headers = request_headers(self.now, self.version, length, extra);
         let length = length
             .filter(|n| *n > 0)
             .map_or("", |_| headers["content-length"].as_str());
-        let auth = self.authorization(KeyScheme::Full, method, url, &headers, length);
+        let auth = self
+            .key
+            .authorization(scheme, method, url, &headers, length);
         headers.insert("authorization".into(), auth);
         headers
+    }
+
+    pub fn signed(
+        self,
+        client: &Client,
+        method: Method,
+        url: Url,
+        extra: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> RequestBuilder {
+        let headers = self.headers(
+            KeyScheme::Full,
+            method.as_str(),
+            &url,
+            extra,
+            body.map(<[u8]>::len),
+        );
+        super::http::request(client, method, url, headers, body)
+    }
+
+    /// These clients sign the payload length but let reqwest supply the wire header.
+    pub fn implicit_length(
+        self,
+        client: &Client,
+        method: Method,
+        url: Url,
+        extra: &[(&str, &str)],
+        body: &[u8],
+    ) -> RequestBuilder {
+        let mut headers = request_headers(self.now, self.version, None, &[]);
+        headers.extend(
+            extra
+                .iter()
+                .map(|(name, value)| (name.to_ascii_lowercase(), (*value).to_owned())),
+        );
+        let length = if body.is_empty() {
+            String::new()
+        } else {
+            body.len().to_string()
+        };
+        let auth =
+            self.key
+                .authorization(KeyScheme::Full, method.as_str(), &url, &headers, &length);
+        super::http::request(client, method, url, headers, Some(body)).header("authorization", auth)
     }
 }

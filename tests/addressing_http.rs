@@ -76,23 +76,16 @@ impl Emulator {
     ) -> Reply {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let (url, host) = self.target(service, style, target);
-        let mut all = BTreeMap::from([
-            (
-                "x-ms-date".to_owned(),
-                httpdate::fmt_http_date(SystemTime::now()),
-            ),
-            ("x-ms-version".to_owned(), VERSION.to_owned()),
-        ]);
-        if !body.is_empty() {
-            all.insert("content-length".into(), body.len().to_string());
-        }
-        for (name, value) in headers {
-            all.insert((*name).into(), (*value).into());
-        }
+        let mut all = common::signing::request_headers(
+            SystemTime::now(),
+            Some(VERSION),
+            (!body.is_empty()).then_some(body.len()),
+            headers,
+        );
         let authorization = if service == "table" {
             sign_table(&method, &url, &all)
         } else {
-            authorize(&method, &url, &all)
+            SharedKey(ACCOUNT, &KEY).sign_declared(KeyScheme::Full, &method, &url, &all)
         };
         all.insert("authorization".into(), authorization);
         self.dispatch(method, url, host, &all, body)
@@ -176,18 +169,6 @@ fn expect_auth_failure(reply: Reply) {
         reply.error_code,
         reply.body
     );
-}
-
-/// Shared Key for Queue, Files and DFS (the Blob scheme): the account name followed by the
-/// path exactly as sent.
-fn authorize(method: &Method, url: &Url, headers: &BTreeMap<String, String>) -> String {
-    SharedKey(ACCOUNT, &KEY).authorization(
-        KeyScheme::Full,
-        method.as_str(),
-        url,
-        headers,
-        headers.get("content-length").map_or("", String::as_str),
-    )
 }
 
 /// Shared Key for Table: `Date` is the `x-ms-date` value and only `comp` is signed.
@@ -278,7 +259,8 @@ fn queue_host_style_rejects_a_signature_over_the_wrong_path() {
         ),
         ("x-ms-version".to_owned(), VERSION.to_owned()),
     ]);
-    let path_style_signature = authorize(&Method::GET, &url, &headers);
+    let path_style_signature =
+        SharedKey(ACCOUNT, &KEY).sign_declared(KeyScheme::Full, &Method::GET, &url, &headers);
     let mut request = server
         .client
         .get(format!("{}/hosted?comp=metadata", server.urls["queue"]))
@@ -310,11 +292,11 @@ fn queue_sas_validates_on_a_host_style_url() {
     );
     assert!(listing.body.contains("<Name>sassy</Name>"));
 
-    let service = sas::service_sas(
-        sas::Service::Queue,
-        &format!("/queue/{ACCOUNT}/sassy"),
-        &KEY,
-        &[("sv", VERSION), ("sp", "r"), ("se", FAR_FUTURE)],
+    let service = sas::queue_sas(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "sassy",
+        &[("sp", "r"), ("se", FAR_FUTURE)],
     );
     let peek = expect(
         server.send_sas("queue", HOSTED, "/sassy/messages?peekonly=true", &service),

@@ -5,7 +5,11 @@
 
 mod common;
 
-use crate::common::{server, signing::SharedKey};
+use crate::common::{
+    http::{etag, header_text as header},
+    server,
+    signing::SharedKey,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{
@@ -15,7 +19,6 @@ use reqwest::{
 use serde_json::Value;
 use sha2::Sha256;
 use std::{
-    collections::BTreeMap,
     path::Path,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
@@ -89,21 +92,13 @@ impl Emulator {
     ) -> Response {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let url = Url::parse(&format!("{base}{path}")).unwrap();
-        let has_body = matches!(method.as_str(), "PUT" | "PATCH" | "POST");
-        let mut request = self.client.request(method.clone(), url.clone());
-        for (name, value) in shared_key(
-            method.as_str(),
-            &url,
-            headers,
-            has_body.then_some(body.len()),
-            SystemTime::now() + Duration::from_secs(self.offset.load(Ordering::Relaxed)),
-        ) {
-            request = request.header(name, value);
-        }
-        if has_body {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("HTTP request completed")
+        let body = matches!(method, Method::PUT | Method::PATCH | Method::POST).then_some(body);
+        let now = SystemTime::now() + Duration::from_secs(self.offset.load(Ordering::Relaxed));
+        SharedKey(ACCOUNT, &KEY)
+            .at(VERSION, now)
+            .signed(&self.client, method, url, headers, body)
+            .send()
+            .expect("HTTP request completed")
     }
 
     fn dfs(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Response {
@@ -156,30 +151,6 @@ impl Emulator {
         assert_eq!(flushed.status(), 200);
         flushed
     }
-}
-
-fn shared_key(
-    method: &str,
-    url: &Url,
-    extra: &[(&str, &str)],
-    length: Option<usize>,
-    now: SystemTime,
-) -> BTreeMap<String, String> {
-    SharedKey(ACCOUNT, &KEY).headers(method, url, extra, length, Some(VERSION), now)
-}
-
-fn etag(response: &Response) -> String {
-    response.headers()["etag"].to_str().unwrap().to_owned()
-}
-
-fn header(response: &Response, name: &str) -> String {
-    response
-        .headers()
-        .get(name)
-        .unwrap_or_else(|| panic!("missing {name}"))
-        .to_str()
-        .unwrap()
-        .to_owned()
 }
 
 fn dfs_error(response: Response, status: u16, code: &str) {

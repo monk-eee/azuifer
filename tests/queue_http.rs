@@ -1,7 +1,7 @@
 mod common;
 
 use crate::common::{
-    sas, server,
+    http, sas, server,
     signing::{KeyScheme, SharedKey, sign as hmac},
 };
 
@@ -91,13 +91,14 @@ impl Emulator {
         now: SystemTime,
     ) -> Response {
         let has_body = !body.is_empty();
-        let mut headers: BTreeMap<String, String> = BTreeMap::from([
-            ("x-ms-date".into(), httpdate::fmt_http_date(now)),
-            ("x-ms-version".into(), VERSION.into()),
-        ]);
+        let mut headers = common::signing::request_headers(
+            now,
+            Some(VERSION),
+            has_body.then_some(body.len()),
+            &[],
+        );
         if has_body {
             headers.insert("content-type".into(), "application/xml".into());
-            headers.insert("content-length".into(), body.len().to_string());
         }
         for (name, value) in extra {
             headers.insert((*name).into(), (*value).into());
@@ -114,14 +115,15 @@ impl Emulator {
         };
         let signature = authorize(&method, &sign_url, &headers, scheme);
         headers.insert("authorization".into(), signature);
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if has_body {
-            request = request.body(body.to_owned());
-        }
-        request.send().expect("HTTP request completed")
+        http::request(
+            &self.client,
+            method,
+            url,
+            headers,
+            has_body.then_some(body.as_bytes()),
+        )
+        .send()
+        .expect("HTTP request completed")
     }
 
     fn restart(self, location: &Path) -> Self {
@@ -145,32 +147,14 @@ impl Emulator {
         body: &str,
         scheme: Scheme,
     ) -> Response {
-        let url = self.url(target);
-        let has_body = !body.is_empty();
-        let mut headers: BTreeMap<String, String> = BTreeMap::from([
-            (
-                "x-ms-date".into(),
-                httpdate::fmt_http_date(SystemTime::now()),
-            ),
-            ("x-ms-version".into(), VERSION.into()),
-        ]);
-        if has_body {
-            headers.insert("content-type".into(), "application/xml".into());
-            headers.insert("content-length".into(), body.len().to_string());
-        }
-        for (name, value) in extra {
-            headers.insert((*name).into(), (*value).into());
-        }
-        let signature = authorize(&method, &url, &headers, scheme);
-        headers.insert("authorization".into(), signature);
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if has_body {
-            request = request.body(body.to_owned());
-        }
-        request.send().expect("HTTP request completed")
+        self.send_at(
+            method,
+            (self.url(target), false),
+            extra,
+            body,
+            scheme,
+            SystemTime::now(),
+        )
     }
 
     /// A request carrying a SAS token and no Authorization header.
@@ -228,13 +212,7 @@ fn authorize(
         Scheme::SharedKey(key) => (KeyScheme::Full, key),
         Scheme::SharedKeyLite(key) => (KeyScheme::Lite, key),
     };
-    SharedKey(ACCOUNT, key).authorization(
-        scheme,
-        method.as_str(),
-        url,
-        headers,
-        headers.get("content-length").map_or("", String::as_str),
-    )
+    SharedKey(ACCOUNT, key).sign_declared(scheme, method, url, headers)
 }
 
 fn message_xml(text: &str) -> String {
@@ -286,26 +264,6 @@ fn account_sas(
         fields.push(("spr", protocol));
     }
     sas::account_sas(ACCOUNT, &KEY, &fields)
-}
-
-fn service_sas(
-    queue: &str,
-    permissions: &str,
-    expiry: &str,
-    identifier: &str,
-) -> Vec<(String, String)> {
-    let mut fields = vec![("sv", VERSION)];
-    for (name, value) in [("sp", permissions), ("se", expiry), ("si", identifier)] {
-        if !value.is_empty() {
-            fields.push((name, value));
-        }
-    }
-    sas::service_sas(
-        sas::Service::Queue,
-        &format!("/queue/{ACCOUNT}/{queue}"),
-        &KEY,
-        &fields,
-    )
 }
 
 fn assert_http_date(value: &str) {
@@ -1142,7 +1100,10 @@ fn service_sas_uses_queue_resource_permissions_and_stored_policies() {
     server.create_queue("servicesas");
     server.create_queue("othersas");
 
-    let all = service_sas("servicesas", "raup", FAR_FUTURE, "");
+    let token = |fields: &[(&str, &str)]| {
+        sas::queue_sas(SharedKey(ACCOUNT, &KEY), VERSION, "servicesas", fields)
+    };
+    let all = token(&[("sp", "raup"), ("se", FAR_FUTURE)]);
     let put = server.sas(
         Method::POST,
         "/servicesas/messages",
@@ -1158,7 +1119,7 @@ fn service_sas_uses_queue_resource_permissions_and_stored_policies() {
         403,
         "AuthenticationFailed",
     );
-    let read_only = service_sas("servicesas", "r", FAR_FUTURE, "");
+    let read_only = token(&[("sp", "r"), ("se", FAR_FUTURE)]);
     assert_eq!(
         server
             .sas(
@@ -1198,7 +1159,7 @@ fn service_sas_uses_queue_resource_permissions_and_stored_policies() {
             "AuthorizationPermissionMismatch",
         );
     }
-    let expired = service_sas("servicesas", "raup", "2001-01-01T00:00:00Z", "");
+    let expired = token(&[("sp", "raup"), ("se", "2001-01-01T00:00:00Z")]);
     error(
         server.sas(Method::GET, "/servicesas?comp=metadata", &expired, ""),
         403,
@@ -1214,7 +1175,7 @@ fn service_sas_uses_queue_resource_permissions_and_stored_policies() {
             .status(),
         204
     );
-    let stored = service_sas("servicesas", "", "", "reader");
+    let stored = token(&[("si", "reader")]);
     let ok = server.sas(Method::GET, "/servicesas?comp=metadata", &stored, "");
     assert_eq!(
         ok.status(),
@@ -1231,13 +1192,13 @@ fn service_sas_uses_queue_resource_permissions_and_stored_policies() {
         403,
         "AuthorizationPermissionMismatch",
     );
-    let old = service_sas("servicesas", "", "", "old");
+    let old = token(&[("si", "old")]);
     error(
         server.sas(Method::GET, "/servicesas?comp=metadata", &old, ""),
         403,
         "AuthenticationFailed",
     );
-    let unknown = service_sas("servicesas", "", "", "revoked");
+    let unknown = token(&[("si", "revoked")]);
     error(
         server.sas(Method::GET, "/servicesas?comp=metadata", &unknown, ""),
         403,
@@ -1553,16 +1514,11 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
         )
     };
     let svc_sip = |sip: &str| {
-        sas::service_sas(
-            sas::Service::Queue,
-            &format!("/queue/{ACCOUNT}/ipq"),
-            &KEY,
-            &[
-                ("sv", VERSION),
-                ("sp", "r"),
-                ("se", FAR_FUTURE),
-                ("sip", sip),
-            ],
+        sas::queue_sas(
+            SharedKey(ACCOUNT, &KEY),
+            VERSION,
+            "ipq",
+            &[("sp", "r"), ("se", FAR_FUTURE), ("sip", sip)],
         )
     };
 

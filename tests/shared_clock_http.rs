@@ -4,7 +4,7 @@
 mod common;
 
 use crate::common::{
-    server,
+    http, server,
     signing::{KeyScheme, SharedKey},
 };
 
@@ -96,42 +96,25 @@ impl Emulator {
         let url = Url::parse(&format!("{}/{ACCOUNT}{target}", self.urls[service])).unwrap();
         // Signed dates follow the server's clock so advancing it never trips the skew check.
         let now = UNIX_EPOCH + Duration::from_millis(self.clock_at("admin").unsigned_abs());
-        let mut headers = BTreeMap::from([
-            ("x-ms-date".to_owned(), httpdate::fmt_http_date(now)),
-            ("x-ms-version".to_owned(), VERSION.to_owned()),
-        ]);
-        if !body.is_empty() {
-            headers.insert("content-length".into(), body.len().to_string());
-        }
-        for (name, value) in extra {
-            headers.insert((*name).into(), (*value).into());
-        }
-        let authorization = authorize(&method, &url, &headers);
+        let mut headers = common::signing::request_headers(
+            now,
+            Some(VERSION),
+            (!body.is_empty()).then_some(body.len()),
+            extra,
+        );
+        let authorization =
+            SharedKey(ACCOUNT, &KEY).sign_declared(KeyScheme::Full, &method, &url, &headers);
         headers.insert("authorization".into(), authorization);
-        let mut request = self.client.request(method.clone(), url);
-        for (name, value) in &headers {
-            request = request.header(name, value);
-        }
-        if matches!(method, Method::PUT | Method::POST) {
-            request = request.body(body.to_owned());
-        }
-        let response = request.send().expect("HTTP request completed");
+        let body = matches!(method, Method::PUT | Method::POST).then_some(body.as_bytes());
+        let response = http::request(&self.client, method, url, headers, body)
+            .send()
+            .expect("HTTP request completed");
         Reply {
             status: response.status().as_u16(),
             headers: response.headers().clone(),
             body: response.text().unwrap(),
         }
     }
-}
-
-fn authorize(method: &Method, url: &Url, headers: &BTreeMap<String, String>) -> String {
-    SharedKey(ACCOUNT, &KEY).authorization(
-        KeyScheme::Full,
-        method.as_str(),
-        url,
-        headers,
-        headers.get("content-length").map_or("", String::as_str),
-    )
 }
 
 fn expect(reply: Reply, status: u16) -> Reply {

@@ -3,6 +3,7 @@
 mod common;
 
 use crate::common::{
+    http::{self, Reply},
     sas, server,
     signing::{KeyScheme, SharedKey},
 };
@@ -11,7 +12,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crc::{CRC_64_NVME, Crc};
 use md5::{Digest as _, Md5};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
+use reqwest::{Method, Url, blocking::Client};
 use std::{
     collections::BTreeMap,
     io::Write as _,
@@ -42,26 +43,6 @@ struct Emulator {
     child: server::Process,
     base: String,
     client: Client,
-}
-
-struct Reply {
-    status: u16,
-    headers: HeaderMap,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn header(&self, name: &str) -> &str {
-        self.headers
-            .get(name)
-            .unwrap_or_else(|| panic!("missing header {name}: {:?}", self.headers))
-            .to_str()
-            .unwrap()
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8(self.body.clone()).unwrap()
-    }
 }
 
 impl Emulator {
@@ -108,8 +89,15 @@ impl Emulator {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let url = self.url(target);
         let length = (method == Method::PUT).then_some(body.len());
-        let headers = signed(&method, &url, extra, length, key, lite);
-        self.dispatch(method, url, headers, body, length.is_some())
+        let scheme = if lite {
+            KeyScheme::Lite
+        } else {
+            KeyScheme::Full
+        };
+        let headers = SharedKey(ACCOUNT, key)
+            .at(VERSION, SystemTime::now())
+            .headers(scheme, method.as_str(), &url, extra, length);
+        self.dispatch(method, url, headers, length.map(|_| body))
     }
 
     /// Sends exactly the given headers, for requests that carry their own credentials.
@@ -123,8 +111,7 @@ impl Emulator {
             method.clone(),
             self.url(target),
             headers,
-            b"",
-            method == Method::PUT,
+            (method == Method::PUT).then_some(b"".as_slice()),
         )
     }
 
@@ -133,22 +120,12 @@ impl Emulator {
         method: Method,
         url: Url,
         headers: BTreeMap<String, String>,
-        body: &[u8],
-        with_body: bool,
+        body: Option<&[u8]>,
     ) -> Reply {
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if with_body {
-            request = request.body(body.to_vec());
-        }
-        let response = request.send().expect("HTTP request completed");
-        let reply = Reply {
-            status: response.status().as_u16(),
-            headers: response.headers().clone(),
-            body: response.bytes().expect("response body").to_vec(),
-        };
+        let reply: Reply = http::request(&self.client, method, url, headers, body)
+            .send()
+            .expect("HTTP request completed")
+            .into();
         assert_eq!(reply.header("x-ms-request-id").len(), 32);
         assert!(reply.headers.contains_key("date"));
         assert!(
@@ -157,41 +134,6 @@ impl Emulator {
         );
         reply
     }
-}
-
-fn signed(
-    method: &Method,
-    url: &Url,
-    extra: &[(&str, &str)],
-    length: Option<usize>,
-    key: &[u8],
-    lite: bool,
-) -> BTreeMap<String, String> {
-    let mut headers: BTreeMap<String, String> = BTreeMap::from([
-        (
-            "x-ms-date".into(),
-            httpdate::fmt_http_date(SystemTime::now()),
-        ),
-        ("x-ms-version".into(), VERSION.into()),
-    ]);
-    if let Some(length) = length {
-        headers.insert("content-length".into(), length.to_string());
-    }
-    for (name, value) in extra {
-        headers.insert((*name).into(), (*value).into());
-    }
-    let length = length
-        .filter(|n| *n > 0)
-        .map_or("", |_| headers["content-length"].as_str());
-    let scheme = if lite {
-        KeyScheme::Lite
-    } else {
-        KeyScheme::Full
-    };
-    let auth =
-        SharedKey(ACCOUNT, key).authorization(scheme, method.as_str(), url, &headers, length);
-    headers.insert("authorization".into(), auth);
-    headers
 }
 
 fn expect(reply: Reply, status: u16) -> Reply {
@@ -1568,27 +1510,13 @@ fn service_sas_for(
     resource: &str,
     path: &str,
 ) -> String {
-    let (kind, canonical) = (
-        if path.is_empty() { "s" } else { "f" },
-        format!(
-            "/file/{account}/{resource}{}",
-            if path.is_empty() {
-                String::new()
-            } else {
-                format!("/{path}")
-            }
-        ),
-    );
-    sas::literal_query(&sas::service_sas(
-        sas::Service::File,
-        &canonical,
-        key,
-        &[
-            ("sv", VERSION),
-            ("sr", kind),
-            ("sp", permissions),
-            ("se", expiry),
-        ],
+    sas::literal_query(&sas::file_sas(
+        SharedKey(account, key),
+        VERSION,
+        resource,
+        (!path.is_empty()).then_some(path),
+        permissions,
+        expiry,
     ))
 }
 
@@ -2124,8 +2052,8 @@ fn state_survives_restart_and_abrupt_termination() {
         let url = emulator.url(&format!("/{ACCOUNT}/keep/Dir/data.bin?comp=range"));
         let address = url.socket_addrs(|| None).unwrap()[0];
         let mut socket = TcpStream::connect(address).unwrap();
-        let headers = signed(
-            &Method::PUT,
+        let headers = SharedKey(ACCOUNT, &KEY).headers(
+            "PUT",
             &url,
             &[
                 ("x-ms-range", "bytes=0-1999"),
@@ -2133,8 +2061,8 @@ fn state_survives_restart_and_abrupt_termination() {
                 ("x-ms-lease-id", "1f812371-a41d-49e6-b123-f4b542e851c5"),
             ],
             Some(2000),
-            &KEY,
-            false,
+            Some(VERSION),
+            SystemTime::now(),
         );
         write!(
             socket,
@@ -2634,17 +2562,15 @@ fn as_other(
     body: &[u8],
 ) -> Reply {
     let sas = account_sas_for(OTHER, &OTHER_KEY, "rwdlc", "sco", "2099-01-01T00:00:00Z");
-    let joiner = if target.contains('?') { '&' } else { '?' };
     let mut headers = BTreeMap::from([("x-ms-version".to_owned(), VERSION.to_owned())]);
     for (name, value) in extra {
         headers.insert((*name).to_owned(), (*value).to_owned());
     }
     emulator.dispatch(
         Method::from_bytes(method.as_bytes()).unwrap(),
-        emulator.url(&format!("{target}{joiner}{sas}")),
+        emulator.url(&sas::with_token(target, &sas)),
         headers,
-        body,
-        method == "PUT",
+        (method == "PUT").then_some(body),
     )
 }
 

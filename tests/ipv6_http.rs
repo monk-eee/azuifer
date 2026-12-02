@@ -113,9 +113,8 @@ impl Server {
         body: &[u8],
         sip: Option<&str>,
     ) -> Reply {
-        let separator = if target.contains('?') { '&' } else { '?' };
         let token = sas_query(service, sip);
-        let url = format!("{}/{ACCOUNT}{target}{separator}{token}", self.url(service));
+        let url = sas::with_token(&format!("{}/{ACCOUNT}{target}", self.url(service)), &token);
         self.send(
             Method::from_bytes(method.as_bytes()).unwrap(),
             &url,
@@ -125,19 +124,17 @@ impl Server {
     }
 
     fn send(&self, method: Method, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
-        let mut request = self
-            .client
-            .request(method.clone(), Url::parse(url).unwrap())
-            .header("x-ms-version", VERSION);
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        if matches!(method, Method::PUT | Method::POST | Method::PATCH) {
-            request = request.body(body.to_vec());
-        }
-        let response = request
-            .send()
-            .unwrap_or_else(|error| panic!("{url}: {error}"));
+        let headers = std::iter::once(("x-ms-version", VERSION)).chain(headers.iter().copied());
+        let body = matches!(method, Method::PUT | Method::POST | Method::PATCH).then_some(body);
+        let response = common::http::request(
+            &self.client,
+            method,
+            Url::parse(url).unwrap(),
+            headers,
+            body,
+        )
+        .send()
+        .unwrap_or_else(|error| panic!("{url}: {error}"));
         Reply {
             status: response.status().as_u16(),
             headers: response
