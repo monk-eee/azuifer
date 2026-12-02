@@ -27,6 +27,7 @@ pub(super) struct Call {
     account: bool,
     anonymous: bool,
     shared_key: bool,
+    lite: bool,
     table_key: bool,
     dfs: bool,
     second: bool,
@@ -71,6 +72,7 @@ impl Call {
             account: false,
             anonymous: false,
             shared_key: false,
+            lite: false,
             table_key: false,
             dfs: false,
             second: false,
@@ -108,6 +110,21 @@ impl Call {
     /// Signed with the account key instead of a Bearer token.
     pub(super) fn shared_key(mut self) -> Self {
         self.shared_key = true;
+        self
+    }
+
+    /// Carries a SAS in its query string and no other credential.
+    pub(super) fn with_sas(mut self, sas: &str) -> Self {
+        let separator = if self.path.contains('?') { '&' } else { '?' };
+        self.path.push(separator);
+        self.path.push_str(sas);
+        self.anonymous = true;
+        self
+    }
+
+    /// Signed with the account key in the Shared Key Lite scheme (Blob, Queue and Files).
+    pub(super) fn shared_key_lite(mut self) -> Self {
+        self.lite = true;
         self
     }
 
@@ -247,6 +264,15 @@ impl<'a> Probe<'a> {
                 .or(self.key.as_deref())
                 .context("no account key for a Shared Key call")?;
             builder = builder.header("authorization", shared_key_header(call, &url, &date, key)?);
+        } else if call.lite {
+            let key = self
+                .key
+                .as_deref()
+                .context("no account key for Shared Key Lite")?;
+            builder = builder.header(
+                "authorization",
+                shared_key_lite_header(&call, &url, &date, key)?,
+            );
         } else if !call.anonymous {
             builder = builder.bearer_auth(self.bearer);
         }
@@ -488,6 +514,44 @@ fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<S
     mac.update(to_sign.as_bytes());
     Ok(format!(
         "SharedKey {account}:{}",
+        STANDARD.encode(mac.finalize().into_bytes())
+    ))
+}
+
+/// `Authorization: SharedKeyLite` for Blob, Queue and Files: the verb, MD5 and content type,
+/// the canonicalized `x-ms-*` headers (which carry the date) and the resource with only `comp`.
+fn shared_key_lite_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<String> {
+    let account = signing_account(url);
+    let mut named: Vec<(String, String)> = vec![
+        ("x-ms-date".into(), date.to_owned()),
+        ("x-ms-version".into(), call.version.to_owned()),
+    ];
+    let mut plain = std::collections::BTreeMap::new();
+    for (name, value) in &call.headers {
+        if name.starts_with("x-ms-") {
+            named.push(((*name).to_owned(), value.trim().to_owned()));
+        } else {
+            plain.insert((*name).to_lowercase(), value.clone());
+        }
+    }
+    named.sort();
+    let headers: String = named.iter().map(|(n, v)| format!("{n}:{v}\n")).collect();
+    let mut resource = format!("/{account}{}", url.path());
+    if let Some((_, comp)) = url.query_pairs().find(|(name, _)| name == "comp") {
+        resource.push_str(&format!("?comp={comp}"));
+    }
+    let field = |name: &str| plain.get(name).cloned().unwrap_or_default();
+    let to_sign = format!(
+        "{}\n{}\n{}\n\n{headers}{resource}",
+        call.method,
+        field("content-md5"),
+        field("content-type"),
+    );
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("invalid account key"))?;
+    mac.update(to_sign.as_bytes());
+    Ok(format!(
+        "SharedKeyLite {account}:{}",
         STANDARD.encode(mac.finalize().into_bytes())
     ))
 }

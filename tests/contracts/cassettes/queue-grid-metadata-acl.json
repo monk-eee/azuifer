@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "queue_grid_metadata_acl",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Queue Metadata with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Queue Metadata with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Queue Metadata with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue Metadata with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-approximate-messages-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-grid": {
+          "is": "one"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue Metadata with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-approximate-messages-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-grid": {
+          "is": "one"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue Metadata with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-approximate-messages-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-grid": {
+          "is": "one"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue Metadata with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-approximate-messages-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-grid": {
+          "is": "one"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue ACL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "SignedIdentifiers",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Queue ACL with Account SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Queue ACL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Queue ACL with Account SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Queue ACL with a bearer token",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Preflight Queue Request with a bearer token",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "CorsPreflightFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CorsPreflightFailure",
+        "message": "CORS not enabled or no matching rule found for this request.",
+        "correlation": "matches",
+        "extras": {
+          "MessageDetails": "(present)"
+        }
+      }
+    }
+  ]
+}

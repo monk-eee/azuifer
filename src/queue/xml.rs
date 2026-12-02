@@ -364,7 +364,7 @@ pub(super) struct Listing<'a> {
     pub(super) endpoint: &'a str,
     pub(super) prefix: &'a str,
     pub(super) marker: &'a str,
-    pub(super) limit: u32,
+    pub(super) limit: Option<u32>,
     pub(super) queues: Vec<(String, Metadata)>,
     pub(super) next: &'a str,
     pub(super) metadata: bool,
@@ -381,7 +381,9 @@ pub(super) fn list_queues(listing: Listing<'_>) -> Response {
     if !listing.marker.is_empty() {
         xml.element("Marker", listing.marker);
     }
-    xml.element("MaxResults", &listing.limit.to_string());
+    if let Some(limit) = listing.limit {
+        xml.element("MaxResults", &limit.to_string());
+    }
     xml.open("Queues");
     for (name, metadata) in &listing.queues {
         xml.open("Queue");
@@ -614,7 +616,7 @@ mod tests {
             endpoint: "http://h/acct/",
             prefix: "",
             marker: "",
-            limit: 5000,
+            limit: None,
             queues: vec![
                 ("a".into(), Metadata::from([("k".into(), "v".into())])),
                 ("b".into(), Metadata::new()),
@@ -624,10 +626,32 @@ mod tests {
         }))
         .await;
         assert!(xml.contains("ServiceEndpoint=\"http://h/acct/\""));
-        assert!(!xml.contains("<Prefix>") && !xml.contains("<Marker>"));
+        assert!(
+            !xml.contains("<Prefix>") && !xml.contains("<Marker>") && !xml.contains("MaxResults")
+        );
         assert!(xml.contains("<Queue><Name>a</Name><Metadata><k>v</k></Metadata></Queue>"));
         assert!(xml.contains("<Queue><Name>b</Name><Metadata></Metadata></Queue>"));
         assert!(xml.ends_with("<NextMarker></NextMarker></EnumerationResults>"));
+    }
+
+    #[tokio::test]
+    async fn the_page_limit_is_repeated_only_when_the_request_sent_one() {
+        let listing = |limit| Listing {
+            endpoint: "http://h/acct/",
+            prefix: "",
+            marker: "",
+            limit,
+            queues: Vec::new(),
+            next: "",
+            metadata: false,
+        };
+        let sent = body(list_queues(listing(Some(3)))).await;
+        assert!(sent.contains("<MaxResults>3</MaxResults>"), "{sent}");
+        assert!(
+            !body(list_queues(listing(None)))
+                .await
+                .contains("MaxResults")
+        );
     }
 
     #[test]

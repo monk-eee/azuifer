@@ -27,6 +27,8 @@ pub(super) struct ListOptions {
     pub(super) page: PageRequest,
     pub(super) marker: String,
     pub(super) metadata: bool,
+    /// Azure repeats MaxResults in the listing only when the request carried maxresults.
+    pub(super) echo_limit: bool,
 }
 
 pub(super) struct PutOptions {
@@ -124,8 +126,10 @@ impl Operation {
             Self::CreateQueue(..) => grant(Scope::Container, "cw", None),
             Self::DeleteQueue(_) => grant(Scope::Container, "d", None),
             Self::GetQueueMetadata(_) => grant(Scope::Container, "r", Some('r')),
-            Self::GetQueueAcl(_) => grant(Scope::Container, "r", None),
-            Self::SetQueueMetadata(..) | Self::SetQueueAcl(_) => grant(Scope::Container, "w", None),
+            // Azure refuses an Account SAS for the access-policy operations whatever it permits
+            // (`AuthorizationPermissionMismatch`), so no permission letter grants them.
+            Self::GetQueueAcl(_) | Self::SetQueueAcl(_) => grant(Scope::Container, "", None),
+            Self::SetQueueMetadata(..) => grant(Scope::Container, "w", None),
             Self::PutMessage(..) => grant(Scope::Object, "a", Some('a')),
             Self::GetMessages(..) | Self::DeleteMessage(..) => grant(Scope::Object, "p", Some('p')),
             Self::PeekMessages(..) => grant(Scope::Object, "r", Some('r')),
@@ -430,6 +434,7 @@ fn list_options(query: &Query) -> Result<ListOptions> {
         page,
         marker: marker.to_owned(),
         metadata,
+        echo_limit: query.contains_key("maxresults"),
     })
 }
 
@@ -708,6 +713,29 @@ mod tests {
             create(&[("x-ms-meta-big", &big)]),
             Err(QueueError::MetadataTooLarge)
         ));
+    }
+
+    #[test]
+    fn no_account_sas_permission_grants_the_access_policy_operations() {
+        for (method, query) in [("GET", "comp=acl"), ("PUT", "comp=acl")] {
+            let grant = operation(method, &format!("/devstoreaccount1/jobs?{query}"))
+                .unwrap()
+                .grant()
+                .unwrap();
+            assert!(grant.account.is_empty() && grant.service.is_none());
+        }
+        let metadata = operation("PUT", "/devstoreaccount1/jobs?comp=metadata").unwrap();
+        assert_eq!(metadata.grant().unwrap().account, "w");
+    }
+
+    #[test]
+    fn a_listing_repeats_maxresults_only_when_the_request_sent_it() {
+        let echo = |q: &str| match operation("GET", &format!("/devstoreaccount1/?comp=list{q}")) {
+            Ok(Operation::ListQueues(options)) => options.echo_limit,
+            _ => panic!("not a listing"),
+        };
+        assert!(!echo(""));
+        assert!(echo("&maxresults=3"));
     }
 
     #[test]
