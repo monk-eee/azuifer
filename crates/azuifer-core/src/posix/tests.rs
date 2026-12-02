@@ -264,7 +264,7 @@ fn stored_attributes_round_trip_through_their_columns() {
 
 #[test]
 fn hostile_permission_text_is_answered_without_panic() {
-    crate::hostile::sweep(
+    crate::hostile_sweep::sweep(
         &["rwxr-x--T", "0750", "1777", "rwxrwxrwx+"],
         ("r", "w"),
         |text| {
@@ -273,7 +273,7 @@ fn hostile_permission_text_is_answered_without_panic() {
     );
     let seed =
         "user::rwx,group:11111111-2222-3333-4444-555555555555:r-x,default:other::---,mask::rwx";
-    crate::hostile::sweep(&[seed], ("user::rwx,", ""), |text| {
+    crate::hostile_sweep::sweep(&[seed], ("user::rwx,", ""), |text| {
         let _ = parse_entries(text, Form::Full);
         let _ = parse_entries(text, Form::Removal);
     });

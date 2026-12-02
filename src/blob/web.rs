@@ -3,11 +3,8 @@
 //! static website service property.
 
 use crate::{
-    address,
     conditions::Guard,
-    domain::{
-        AccountName, BlobKey, BlobPath, BlobRead, ByteRange, ContainerKey, ContainerName, Error,
-    },
+    domain::BlobRead,
     protocol,
     respond::{self, set},
     server::App,
@@ -17,6 +14,10 @@ use axum::{
     body::Body,
     http::{Method, StatusCode, request::Parts},
     response::Response,
+};
+use azuifer_core::{
+    address,
+    domain::{AccountName, BlobKey, BlobPath, ByteRange, ContainerKey, ContainerName, Error},
 };
 
 const WEB_CONTAINER: &str = "$web";

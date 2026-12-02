@@ -2,8 +2,9 @@ use super::{
     BLOB_COLUMN_COUNT, BLOB_COLUMNS, Store, blob_row, containers::require_container, db_error,
     entity_row,
 };
-use crate::{
-    domain::{BlobListing, Include, ListEntry, ListRequest, Result},
+use crate::domain::{BlobListing, ListEntry};
+use azuifer_core::{
+    domain::{Include, ListRequest, Result},
     lease::{LeaseId, LeaseNeed, LeaseOwner},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -85,7 +86,7 @@ fn listing_sql(uncommitted: bool, directories: bool) -> String {
 impl Store {
     pub(crate) async fn list_blobs(
         &self,
-        key: crate::domain::ContainerKey,
+        key: azuifer_core::domain::ContainerKey,
         request: ListRequest,
         lease: Option<LeaseId>,
     ) -> Result<BlobListing> {

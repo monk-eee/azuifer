@@ -13,6 +13,8 @@ use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     blob::snapshot::DeleteSnapshots,
     conditions::Guard,
+};
+use azuifer_core::{
     domain::{BlobKey, ContainerKey, Entity, Error, Metadata, Result},
     lease::{LeaseNeed, LeaseOwner},
     posix::PathKind,
@@ -438,7 +440,7 @@ fn delete_tree(
             for (name, directory) in entries.into_iter().take(batch) {
                 let child = BlobKey {
                     container: key.container.clone(),
-                    path: crate::domain::BlobPath::parse(name)?,
+                    path: azuifer_core::domain::BlobPath::parse(name)?,
                 };
                 if directory {
                     soft_delete::archive_directory(&tx, &child_ctx, &child, None, &mut released)?;
@@ -472,7 +474,7 @@ fn delete_tree(
             for (name, directory) in entries.into_iter().take(batch) {
                 let child = BlobKey {
                     container: key.container.clone(),
-                    path: crate::domain::BlobPath::parse(name.clone())?,
+                    path: azuifer_core::domain::BlobPath::parse(name.clone())?,
                 };
                 if directory {
                     tx.execute(

@@ -9,18 +9,21 @@ use crate::blob;
 use crate::{
     blob::exec::Context,
     blob::snapshot::Selector,
-    domain::{BlobRead, Error, Result, xml_safe},
+    domain::BlobRead,
     protocol::Operation,
     respond,
     server::App,
     store::PathRead,
     wire::{correlated_error_message, xml_error},
-    xml_tree,
 };
 use axum::{
     body::{Body, Bytes, to_bytes},
     http::{HeaderValue, StatusCode},
     response::Response,
+};
+use azuifer_core::{
+    domain::{Error, Result, xml_safe},
+    xml_tree,
 };
 use format::Format;
 use sql::{Query, Scope, SqlError};

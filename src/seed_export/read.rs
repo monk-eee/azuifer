@@ -1,8 +1,8 @@
 //! What the exporter reads from a running instance, in the order a bundle lists it.
 
 use super::wire::{Client, Service, path};
-use crate::xml_tree::Node;
 use anyhow::{Context as _, Result, bail};
+use azuifer_core::xml_tree::Node;
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime},

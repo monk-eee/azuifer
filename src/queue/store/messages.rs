@@ -1,13 +1,11 @@
 //! Queue message transactions, including visibility, expiry, and pop receipts.
 
 use super::{NewMessage, Store, require_queue};
-use crate::{
-    domain::AccountName,
-    queue::{
-        error::{QueueError, Result},
-        model::{Message, PopReceipt},
-    },
+use crate::queue::{
+    error::{QueueError, Result},
+    model::{Message, PopReceipt},
 };
+use azuifer_core::domain::AccountName;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use uuid::Uuid;

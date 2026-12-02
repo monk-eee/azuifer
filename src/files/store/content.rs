@@ -1,13 +1,13 @@
 //! Immutable content extents, staging, range-map persistence, and reclamation.
 
 use super::{Env, Mode, Store, db_error, from_sql, internal, io_error, to_sql};
-use crate::{
+use crate::files::error::{Error, Result};
+use axum::body::Bytes;
+use azuifer_core::{
     checksum::{Checksum, Checksums, Hasher},
     extent_readers::{ExtentSlice, Piece, ReadBody},
-    files::error::{Error, Result},
     ranges::{Mapping, RangeMap, Segment},
 };
-use axum::body::Bytes;
 use futures_util::stream::BoxStream;
 use rusqlite::{Connection, params};
 use std::{
@@ -97,8 +97,8 @@ impl Upload {
             return Err(Error::InvalidInput);
         }
         let checksums = self.hash.finish(expected).map_err(|error| match error {
-            crate::domain::Error::Md5Mismatch => Error::Md5Mismatch,
-            crate::domain::Error::Crc64Mismatch => Error::Crc64Mismatch,
+            azuifer_core::domain::Error::Md5Mismatch => Error::Md5Mismatch,
+            azuifer_core::domain::Error::Crc64Mismatch => Error::Crc64Mismatch,
             _ => Error::Internal,
         })?;
         let data = match self.sink {
@@ -361,7 +361,10 @@ pub(super) fn recover(db: &Connection, dir: &Path) -> anyhow::Result<()> {
         if orphan && entry.file_type()?.is_file() {
             let bytes = entry.metadata()?.len();
             std::fs::remove_file(entry.path())?;
-            crate::runtime_metrics::removed(crate::runtime_metrics::Removal::Recovered, bytes);
+            azuifer_core::runtime_metrics::removed(
+                azuifer_core::runtime_metrics::Removal::Recovered,
+                bytes,
+            );
         }
     }
     Ok(())

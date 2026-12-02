@@ -163,7 +163,7 @@ mod tests {
             let _ = std::fs::remove_file(&path);
             init(&path, false, choices).unwrap();
             let config = load(&path);
-            let account = crate::domain::AccountName::parse("devstoreaccount1").unwrap();
+            let account = azuifer_core::domain::AccountName::parse("devstoreaccount1").unwrap();
             assert_eq!(config.hns_accounts.contains(&account), choices.hns);
             assert_eq!(
                 config.versioning_accounts.contains(&account),

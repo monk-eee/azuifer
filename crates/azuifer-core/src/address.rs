@@ -11,7 +11,7 @@ use crate::domain::AccountName;
 use axum::http::request::Parts;
 
 /// The authority a client addressed, from `Host` or an HTTP/2 `:authority`.
-pub(crate) fn request_host(parts: &Parts) -> Option<&str> {
+pub fn request_host(parts: &Parts) -> Option<&str> {
     parts
         .uri
         .authority()
@@ -26,7 +26,7 @@ pub(crate) fn request_host(parts: &Parts) -> Option<&str> {
 
 /// The lowercased first label of a host-style authority for `service`, if the
 /// authority is `{label}.{service}.{domain}`.
-pub(crate) fn host_label(service: &str, host: Option<&str>) -> Option<String> {
+pub fn host_label(service: &str, host: Option<&str>) -> Option<String> {
     let host = host?;
     let name = if let Some(rest) = host.strip_prefix('[') {
         rest.split(']').next()?
@@ -42,21 +42,21 @@ pub(crate) fn host_label(service: &str, host: Option<&str>) -> Option<String> {
 }
 
 /// The account named by a host-style authority for `service`, if it has that form.
-pub(crate) fn host_account(service: &str, host: Option<&str>) -> Option<AccountName> {
+pub fn host_account(service: &str, host: Option<&str>) -> Option<AccountName> {
     AccountName::parse(&host_label(service, host)?).ok()
 }
 
 /// The suffix of the read-only secondary endpoint of a geo-redundant account.
-pub(crate) const SECONDARY: &str = "-secondary";
+pub const SECONDARY: &str = "-secondary";
 
 /// Like [`host_account`], and also the account of a `{account}-secondary` host.
-pub(crate) fn host_account_or_secondary(service: &str, host: Option<&str>) -> Option<AccountName> {
+pub fn host_account_or_secondary(service: &str, host: Option<&str>) -> Option<AccountName> {
     let label = host_label(service, host)?;
     AccountName::parse(label.strip_suffix(SECONDARY).unwrap_or(&label)).ok()
 }
 
 /// The path-style form of a request path, given the account from the host if any.
-pub(crate) fn logical_path(host_account: Option<&AccountName>, path: &str) -> String {
+pub fn logical_path(host_account: Option<&AccountName>, path: &str) -> String {
     match host_account {
         Some(account) => format!("/{}{path}", account.as_str()),
         None => path.to_owned(),
@@ -67,10 +67,10 @@ pub(crate) fn logical_path(host_account: Option<&AccountName>, path: &str) -> St
 /// suffix removed from the account segment), host header when host-style, and
 /// whether the request targeted the read-only `-secondary` endpoint.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Resolved<'a> {
-    pub(crate) path: String,
-    pub(crate) host: Option<&'a str>,
-    pub(crate) secondary: bool,
+pub struct Resolved<'a> {
+    pub path: String,
+    pub host: Option<&'a str>,
+    pub secondary: bool,
 }
 
 /// Resolves host-style (`{account}[-secondary].{service}.{domain}`) or
@@ -82,7 +82,7 @@ pub(crate) fn resolve_endpoint<'a>(service: &str, parts: &'a Parts) -> Resolved<
 
 /// Like [`resolve_endpoint`], disabling host-style account extraction when
 /// `allow_host_style` is `false` (Azurite `--disableProductStyleUrl`, ADR-0061).
-pub(crate) fn resolve_endpoint_with_host<'a>(
+pub fn resolve_endpoint_with_host<'a>(
     service: &str,
     parts: &'a Parts,
     allow_host_style: bool,
@@ -137,7 +137,7 @@ pub(crate) fn account_of_or_secondary(service: &str, parts: &Parts) -> Option<Ac
 
 /// Like [`account_of_or_secondary`], skipping host-style account lookup when
 /// `allow_host_style` is `false`.
-pub(crate) fn account_of_or_secondary_with_host(
+pub fn account_of_or_secondary_with_host(
     service: &str,
     parts: &Parts,
     allow_host_style: bool,
@@ -154,7 +154,7 @@ pub(crate) fn account_of_or_secondary_with_host(
 /// For a path-style `-secondary` URI (`/{account}-secondary...`), returns the
 /// equivalent primary-account path (`/{account}...`) so Shared Key verification
 /// accepts clients that sign either path form (ADR-0051).
-pub(crate) fn primary_signing_path(account: &AccountName, raw_path: &str) -> Option<String> {
+pub fn primary_signing_path(account: &AccountName, raw_path: &str) -> Option<String> {
     let prefix = format!("/{}{SECONDARY}", account.as_str());
     let rest = raw_path.strip_prefix(&prefix)?;
     if rest.is_empty() || rest.starts_with('/') {
@@ -166,7 +166,7 @@ pub(crate) fn primary_signing_path(account: &AccountName, raw_path: &str) -> Opt
 
 /// The request path in path-style form for `service`, and the host when the
 /// request used host-style addressing.
-pub(crate) fn resolve<'a>(service: &str, parts: &'a Parts) -> (String, Option<&'a str>) {
+pub fn resolve<'a>(service: &str, parts: &'a Parts) -> (String, Option<&'a str>) {
     let host = request_host(parts);
     match host_account(service, host) {
         Some(account) => (logical_path(Some(&account), parts.uri.path()), host),

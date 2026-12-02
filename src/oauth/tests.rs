@@ -1,5 +1,5 @@
 use super::*;
-use crate::jwt::tests::{jwks, sign};
+use azuifer_core::jwt::test_helpers::{jwks, sign};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 mod remote;

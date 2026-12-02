@@ -14,7 +14,7 @@ use super::{
     dfs_paths::{Caller, PathResult, ancestors, located, save_attributes},
     dfs_tree::tree_after,
 };
-use crate::{
+use azuifer_core::{
     domain::{BlobPath, ContainerKey, Error},
     posix::{Entry, PathKind, Perms, Subject},
 };
@@ -75,7 +75,7 @@ impl Reach<'_> {
     }
 
     /// Records the search right of a directory about to be changed.
-    fn note(&mut self, name: &str, attributes: &crate::posix::Attributes) {
+    fn note(&mut self, name: &str, attributes: &azuifer_core::posix::Attributes) {
         let allowed = attributes.permits(&self.subject(), Perms::EXECUTE);
         self.searchable.insert(name.to_owned(), allowed);
     }

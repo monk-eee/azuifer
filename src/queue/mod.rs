@@ -18,9 +18,7 @@ use crate::{
     auth::header,
     clock::Clock,
     config::{Config, Service},
-    cors,
-    domain::{ApiVersion, Page},
-    telemetry,
+    cors, telemetry,
 };
 use anyhow::Context as _;
 use axum::{
@@ -30,6 +28,7 @@ use axum::{
     http::{HeaderName, HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
 };
+use azuifer_core::domain::{ApiVersion, Page};
 use error::{QueueError, Result};
 use model::{MAX_MESSAGE_BYTES, Metadata};
 use protocol::Operation;
@@ -350,7 +349,7 @@ async fn execute(
                         "{scheme}://{}/{}{}/",
                         app.address,
                         account.as_str(),
-                        crate::address::SECONDARY
+                        azuifer_core::address::SECONDARY
                     )
                 }
                 None => format!("{scheme}://{}/{}/", app.address, account.as_str()),

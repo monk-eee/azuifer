@@ -21,11 +21,14 @@ use super::{
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     conditions::Guard,
-    domain::{BlobKey, BlobWrite, ContentLength, Entity, Error, Result},
+    domain::BlobWrite,
+};
+use assemble::{Assembled, assemble, link_extent};
+use azuifer_core::{
+    domain::{BlobKey, ContentLength, Entity, Error, Result},
     lease::{LeaseAction, LeaseDuration, LeaseId, LeaseNeed, LeaseOwner, StoredLease},
     ranges::{Mapping, RangeMap},
 };
-use assemble::{Assembled, assemble, link_extent};
 use rusqlite::{Connection, params};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -560,7 +563,7 @@ fn publish(
     // Live Azure Flush Data and Append Data (flush=true) replace omitted content headers
     // with defaults (Content-Type -> application/octet-stream), matching Put Block List.
     let options = BlobWrite {
-        headers: crate::domain::ContentHeaders {
+        headers: azuifer_core::domain::ContentHeaders {
             content_type: headers
                 .content_type
                 .clone()

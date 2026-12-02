@@ -4,7 +4,7 @@
 
 ## Context
 
-Azuifer already validates storage semantics with seven seeded state-machine models (`src/prng.rs`), offline-replayed live Azure cassettes (`tests/contracts/`), five official Azure SDK suites, four Azure CLI releases, fixed-token hostile sweeps (`src/hostile.rs`), and 37 static corpus cases (`fuzz/corpus/`).
+Azuifer already validates storage semantics with seven seeded state-machine models (`crates/azuifer-core/src/prng.rs`), offline-replayed live Azure cassettes (`tests/contracts/`), five official Azure SDK suites, four Azure CLI releases, fixed-token hostile sweeps (`src/hostile.rs`), and 37 static corpus cases (`fuzz/corpus/`).
 
 Three test-strength gaps remain:
 
@@ -21,13 +21,13 @@ Keep Azuifer as a binary-only crate (`src/main.rs`) with no library fuzzing faca
 - Place all `bolero::check!()` targets in one `#[cfg(test)]` module (`src/hostile/bolero.rs`), using `#[cfg(test)] pub(crate)` helpers only where a parser module is private to its service. Production non-test visibility does not change.
 - Confining targets to `src/hostile/bolero.rs` keeps Bolero's generated `__fuzz__/` working directories under `src/hostile/`, which is excluded from Git (`.gitignore`) and Docker build contexts (`.dockerignore`). Minimized crash or regression inputs are committed explicitly to `fuzz/corpus/` or as named deterministic unit tests.
 - Every target caps its normal `cargo test` budget with explicit `.with_iterations(...)` and `.with_max_len(...)` bounds so Linux, macOS, and Windows PR runs stay fast on stable Rust. Under `cargo bolero test`, Bolero ignores `.with_iterations(...)` and runs coverage-guided `libFuzzer` for the configured time budget.
-- `bolero` covers both byte-oriented parser fuzzing and structured property tests with shrinking (`with_type` / `with_generator`), so `proptest` is not added separately and the seven existing `src/prng.rs` store models are kept rather than rewritten.
+- `bolero` covers both byte-oriented parser fuzzing and structured property tests with shrinking (`with_type` / `with_generator`), so `proptest` is not added separately and the seven existing `crates/azuifer-core/src/prng.rs` store models are kept rather than rewritten.
 
 ### 2. Scoped `cargo-mutants` (external CLI, zero `Cargo.toml` dependencies)
 
 Measure test strength against mechanical AST mutations using the external `cargo-mutants` CLI rather than maintaining a parallel library of hand-edited `.patch` files.
 
-- Scope campaigns to high-value pure-logic modules (`src/conditions.rs`, `src/ranges.rs`, `src/lease.rs`, `src/files/lease.rs`, `src/sas.rs`, `src/auth.rs`, `src/posix.rs`, `src/table/filter.rs`, `src/blob/query/sql/eval.rs`, `src/files/sd.rs`) and run them on-demand locally or in scheduled nightly CI, never in normal `cargo test` or PR checks.
+- Scope campaigns to high-value pure-logic modules (`src/conditions.rs`, `crates/azuifer-core/src/ranges.rs`, `crates/azuifer-core/src/lease.rs`, `src/files/lease.rs`, `src/sas.rs`, `src/auth.rs`, `crates/azuifer-core/src/posix.rs`, `src/table/filter.rs`, `src/blob/query/sql/eval.rs`, `src/files/sd.rs`) and run them on-demand locally or in scheduled nightly CI, never in normal `cargo test` or PR checks.
 - Report caught, missed, timeout, and unviable counts per module. Do not enforce a single aggregate mutation-score gate, do not write tests that assert implementation details solely to kill compiler noise, and never cite mutation results as proof of Azure compatibility (live Azure cassettes remain the parity authority).
 
 ### 3. Deterministic exact-tick and interrupted-upload testing without `turmoil`
@@ -44,7 +44,7 @@ Measure test strength against mechanical AST mutations using the external `cargo
 ## Alternatives and consequences
 
 - **`cargo-fuzz` in a separate `fuzz/` Cargo workspace:** Rejected because `azuifer` is a binary-only crate and an external fuzz crate would require exposing a library crate facade (`lib.rs`) solely for fuzzing. Trade-off: `bolero` enters `[dev-dependencies]` and therefore `Cargo.lock` and the workspace Cargo SPDX SBOM (though it is never linked into the release `azuifer` binary); its dependency tree uses `MIT` and `Apache-2.0` licenses compatible with `deny.toml`.
-- **Rewriting the seven existing `src/prng.rs` store models in `proptest`:** Rejected as unnecessary duplication; `bolero` already provides structured generators with shrinking for new property targets.
+- **Rewriting the seven existing `crates/azuifer-core/src/prng.rs` store models in `proptest`:** Rejected as unnecessary duplication; `bolero` already provides structured generators with shrinking for new property targets.
 - **Maintaining a permanent curated `.patch` mutation manifest and custom runner:** Rejected because patch hunks bit-rot rapidly on an active codebase; `cargo-mutants` generates AST mutations from live source with zero `Cargo.toml` dependencies.
 - **`turmoil` deterministic network simulator:** Rejected because Azuifer is a single-process SQLite server rather than a multi-node distributed cluster; `Clock::fixed()` plus raw `TcpStream` disconnect tests cover timing boundaries and interrupted bodies without adding a transport abstraction seam.
 - **AddressSanitizer with bundled C/assembly dependencies:** `cargo bolero test` enables `-Zsanitizer=address` by default. If `rusqlite` (bundled SQLite C code) or `ring` assembly conflicts with ASan linkage on a nightly runner, the workflow may fall back to `--sanitizer NONE` while preserving full LLVM coverage-guided `libFuzzer` instrumentation on Rust code.

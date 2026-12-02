@@ -5,13 +5,14 @@ use super::super::{
     require_file_if_present, sqlite_int, staging_file,
 };
 use super::{RangeSource, load_source_window};
-use crate::{
+use crate::domain::BlobInfo;
+use axum::body::Bytes;
+use azuifer_core::{
     checksum::Hasher,
-    domain::{BlobInfo, BlobKey, ContentLength, Error, Result},
+    domain::{BlobKey, ContentLength, Error, Result},
     extent_readers::{ExtentSlice, Piece, ReadBody},
     ranges::{RangeMap, Segment},
 };
-use axum::body::Bytes;
 use futures_util::stream::BoxStream;
 use rusqlite::{Connection, params};
 use std::{io::Write as _, ops::Range, sync::Arc};

@@ -10,9 +10,9 @@ use crate::{
     blob::immutability::{PolicyRequest, parse_legal_hold},
     blob::lifecycle::{IncrementalCopy, LifecycleOperation},
     conditions::Guard,
-    domain::{BlobKey, ContainerKey, Error, Result},
 };
 use axum::http::Method;
+use azuifer_core::domain::{BlobKey, ContainerKey, Error, Result};
 
 const POLICY_HEADERS: &[&str] = &[
     "x-ms-immutability-policy-until-date",

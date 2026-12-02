@@ -5,14 +5,16 @@
 use super::error::DfsError;
 use crate::blob;
 use crate::{
-    address,
     auth::{Query, header},
     blob::auth::{Credentials, Presented, Target},
     config::{Config, Service},
-    domain::{ApiVersion, BlobKey, BlobPath, Error},
     protocol,
 };
 use axum::http::request::Parts;
+use azuifer_core::{
+    address,
+    domain::{ApiVersion, BlobKey, BlobPath, Error},
+};
 use std::time::SystemTime;
 
 pub(super) struct Authenticated {

@@ -1,24 +1,27 @@
 use crate::{
-    address,
     auth::{Query, header},
     blob::auth::{Credentials, Presented, Target},
     blob::copy::{CopySource, SourceBearer},
     blob::sas::{Need, Public, ScopePolicy},
     blob::snapshot::{Removal, Selector},
     blob::tags::TagFilter,
-    checksum::Checksum,
     compat::Relax,
     conditions::{Conditions, Guard},
     config::{Config, Service},
+    domain::{BlobRead, BlobWrite, ContainerCreate},
+};
+use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::{
+    address,
+    checksum::Checksum,
     domain::{
-        AccessTier, AccountName, ApiVersion, BlobKey, BlobPath, BlobRead, BlobWrite, BlockId,
-        BlockListKind, ByteRange, ContainerCreate, ContainerKey, ContainerName, ContentHeaders,
-        ContentLength, Error, ListRequest, Metadata, PageRequest, PublicAccess, Result,
+        AccessTier, AccountName, ApiVersion, BlobKey, BlobPath, BlockId, BlockListKind, ByteRange,
+        ContainerKey, ContainerName, ContentHeaders, ContentLength, Error, ListRequest, Metadata,
+        PageRequest, PublicAccess, Result,
     },
     lease::{LeaseAction, LeaseId},
     stamp::Ticks,
 };
-use axum::http::{HeaderMap, Method, request::Parts};
 use std::time::SystemTime;
 
 mod lifecycle;
@@ -165,7 +168,7 @@ pub(crate) enum Operation {
     ListContainers(
         AccountName,
         PageRequest,
-        crate::domain::ContainerListOptions,
+        azuifer_core::domain::ContainerListOptions,
     ),
     GetServiceProperties(AccountName),
     SetServiceProperties(AccountName, UploadOptions),

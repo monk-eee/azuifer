@@ -11,10 +11,10 @@ use super::{
     Mode, Store, Uploaded, blob, blob_params, check_memory_quota, db_error, internal, new_entity,
     reclaim, require_blob, sqlite_int,
 };
-use crate::{
-    blob::encryption::BlobEncryption,
+use crate::{blob::encryption::BlobEncryption, domain::BlobWrite};
+use azuifer_core::{
     copy_state::{CopyState, CopyStatus},
-    domain::{BlobKey, BlobWrite, ContentLength, CopyRecord, Entity, Error, Result},
+    domain::{BlobKey, ContentLength, CopyRecord, Entity, Error, Result},
     lease::{LeaseId, LeaseNeed, LeaseOwner},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};

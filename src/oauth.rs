@@ -12,12 +12,10 @@
 //! the Azure data roles it names (see [`Principal::permits`]); a token without one
 //! is allowed everything.
 
-use crate::{
-    config::Service,
-    jwt::{Jwt, JwtError, KeySet},
-};
+use crate::config::Service;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use axum::{http::Method, response::Response};
+use azuifer_core::jwt::{Jwt, JwtError, KeySet};
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use std::{
@@ -236,7 +234,7 @@ impl OAuth {
         token: &str,
         request: &Request<'_>,
     ) -> Result<Principal, Rejected> {
-        let token = crate::privacy::Credential::new(token);
+        let token = azuifer_core::privacy::Credential::new(token);
         let outcome = self.check(token.expose(), request).await;
         if let Err(Rejected(reason)) = &outcome {
             tracing::info!(reason, "bearer token rejected");

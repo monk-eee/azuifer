@@ -39,11 +39,10 @@ use super::{
 };
 use crate::{
     clock::Clock,
-    extent_readers::Readers,
-    runtime_metrics,
     store::guard::{require_database, require_directory, require_file_if_present, sync_directory},
 };
 use anyhow::Context as _;
+use azuifer_core::{extent_readers::Readers, runtime_metrics};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     fs::{File, OpenOptions},
@@ -199,7 +198,7 @@ impl Store {
             require_directory(&extents)?;
             sync_directory(&root)?;
             require_database(&root, "metadata.sqlite3")?;
-            let db = crate::sqlite::open_disk(
+            let db = azuifer_core::sqlite::open_disk(
                 &root.join("metadata.sqlite3"),
                 "could not open file metadata",
                 "storage does not support SQLite WAL",
@@ -214,13 +213,13 @@ impl Store {
             )
         } else {
             (
-                crate::sqlite::open_memory()?,
+                azuifer_core::sqlite::open_memory()?,
                 Mode::Memory {
                     limit: memory_limit,
                 },
             )
         };
-        crate::sqlite::require_known_schema(&db, SCHEMA_VERSION, "Files")?;
+        azuifer_core::sqlite::require_known_schema(&db, SCHEMA_VERSION, "Files")?;
         migrate(&db).context("could not upgrade the file metadata")?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(super::service::SCHEMA)?;

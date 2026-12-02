@@ -2,7 +2,7 @@
 //! readers, and the output writers.
 
 use super::sql::{Row, Value};
-use crate::{
+use azuifer_core::{
     domain::{Error, Result},
     xml_tree::Node,
 };
@@ -283,7 +283,7 @@ fn quote_field(text: &str, config: &Delimited) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::xml_tree;
+    use azuifer_core::xml_tree;
 
     fn rows(input: &Input) -> Vec<Vec<&str>> {
         input

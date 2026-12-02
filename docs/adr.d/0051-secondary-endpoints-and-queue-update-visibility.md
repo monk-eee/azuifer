@@ -12,9 +12,9 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 
 ## Decision and scope
 
-### 1. One shared `-secondary` addressing and signing helper (`src/address.rs`, `src/auth.rs`)
+### 1. One shared `-secondary` addressing and signing helper (`crates/azuifer-core/src/address.rs`, `src/auth.rs`)
 
-- Add `address::Resolved { path, host, secondary }` and `address::resolve_endpoint(service, parts)` in `src/address.rs`:
+- Add `address::Resolved { path, host, secondary }` and `address::resolve_endpoint(service, parts)` in `crates/azuifer-core/src/address.rs`:
   - Host-style `{account}-secondary.{service}.{domain}` strips `-secondary` from the first DNS label, sets `secondary = true`, keeps `host`, and builds `/{account}{uri_path}`.
   - Path-style `/{account}-secondary/...` strips `-secondary` from the first path segment only (never consuming a second segment that may legitimately name a container or queue with the same name as the account) and sets `secondary = true`.
 - Add `address::account_of_or_secondary(service, parts)` and reuse it in `src/account_guard.rs`, `src/server.rs` (Blob CORS), and `src/queue/protocol.rs` (Queue CORS).
@@ -55,7 +55,7 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 
 ## Verification criteria
 
-- Unit tests in `src/address.rs` cover host-style and path-style `-secondary` resolution, `account_of_or_secondary`, and `primary_signing_path`.
+- Unit tests in `crates/azuifer-core/src/address.rs` cover host-style and path-style `-secondary` resolution, `account_of_or_secondary`, and `primary_signing_path`.
 - Failing-first HTTP integration tests in `tests/queue_http.rs` and `tests/blob3_http.rs` verify:
   - Queue host-style and path-style `-secondary` reads (`Get Queue Service Stats`, `Get Queue Service Properties`, `List Queues`, `Get Queue Metadata`, `Get Queue ACL`, `Peek Messages`) with Shared Key, Shared Key Lite, and SAS; refusal of primary `Get Queue Service Stats` and refusal of mutating operations (including `Get Messages`, `Put Message`, `Create Queue`, `Delete Queue`, `Update Message`) on `-secondary` with `403 InsufficientAccountPermissions`.
   - Blob host-style and path-style `-secondary` reads (`Get Blob Service Stats`, `Get Blob`, `HEAD`, `List Blobs`, `List Containers`) with Shared Key and SAS; refusal of primary `Get Blob Service Stats` and refusal of mutating operations (`Put Blob`, `Delete Blob`, `Create Container`, `Set Blob Metadata`) on `-secondary` with `403 InsufficientAccountPermissions`.

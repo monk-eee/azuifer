@@ -18,7 +18,10 @@ use crate::{
     },
     blob::snapshot::Selector,
     conditions::Guard,
-    domain::{BlobInfo, BlobKey, BlobWrite, ContentLength, Entity, Error, Result},
+    domain::{BlobInfo, BlobWrite},
+};
+use azuifer_core::{
+    domain::{BlobKey, ContentLength, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
     ranges::{Mapping, RangeMap},
 };

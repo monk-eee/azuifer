@@ -7,7 +7,6 @@ use crate::blob;
 use crate::{
     blob::auth::Authorization,
     blob::exec::Context,
-    domain::{ContainerKey, Error, Result},
     protocol::{self, BatchRequest, Operation},
     respond::{correlated_error_response, error_response, set},
     server::App,
@@ -17,6 +16,7 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode},
     response::Response,
 };
+use azuifer_core::domain::{ContainerKey, Error, Result};
 use std::time::SystemTime;
 use uuid::Uuid;
 

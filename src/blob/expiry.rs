@@ -1,11 +1,9 @@
 //! Set Blob Expiry: the four expiry options and how each becomes a deadline on the
 //! shared clock (ADR-0012). A blob past its deadline is removed lazily by the store.
 
-use crate::{
-    auth::header,
-    domain::{Error, Result},
-};
+use crate::auth::header;
 use axum::http::HeaderMap;
+use azuifer_core::domain::{Error, Result};
 
 /// `x-ms-expiry-option` with the meaning of `x-ms-expiry-time` for that option.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,6 +1,6 @@
-use crate::domain::{AccountName, ApiVersion};
 use crate::telemetry;
 use anyhow::{Context as _, Result, bail, ensure};
+use azuifer_core::domain::{AccountName, ApiVersion};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::Args;
 use serde::Deserialize;

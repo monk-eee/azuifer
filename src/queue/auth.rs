@@ -9,11 +9,11 @@ use crate::{
     auth::{self, Query, canonical_lite as lite_string, header},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
-    domain::AccountName,
     oauth::{self, Principal},
     sas::Sas,
 };
 use axum::http::request::Parts;
+use azuifer_core::domain::AccountName;
 use std::{net::IpAddr, time::SystemTime};
 
 /// Authenticates a request with Shared Key, Shared Key Lite, an account SAS, a
@@ -149,7 +149,7 @@ fn verify_lite(request: &Request, keys: &[Vec<u8>], parts: &Parts, now: SystemTi
         return Ok(());
     }
     if request.secondary
-        && let Some(primary) = crate::address::primary_signing_path(account, raw_path)
+        && let Some(primary) = azuifer_core::address::primary_signing_path(account, raw_path)
     {
         let message = lite_string(account, &parts.method, &primary, &request.query, headers)?;
         return Ok(auth::verify_signature(keys, &message, signature)?);

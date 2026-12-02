@@ -1,13 +1,11 @@
 //! Extent assembly and single-chunk hard-link adoption for DFS Flush Data.
 
 use super::Rows;
-use crate::{
-    domain::Result,
-    store::{
-        BlobRow, ContentSource, Mode, UploadedData, db_error, extent, internal, io_error,
-        open_extent, read_memory_slice, sqlite_int, staging_file,
-    },
+use crate::store::{
+    BlobRow, ContentSource, Mode, UploadedData, db_error, extent, internal, io_error, open_extent,
+    read_memory_slice, sqlite_int, staging_file,
 };
+use azuifer_core::domain::Result;
 use rusqlite::{Connection, params};
 use std::{
     fs,

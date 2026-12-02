@@ -401,7 +401,7 @@ fn check_stores(location: &Path, report: &mut Report) {
 
 fn check_wal(directory: &Path, report: &mut Report) {
     wal_report(
-        crate::sqlite::journal_mode(&directory.join("probe.sqlite3")),
+        azuifer_core::sqlite::journal_mode(&directory.join("probe.sqlite3")),
         report,
     );
 }

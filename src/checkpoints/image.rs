@@ -1,7 +1,8 @@
 //! A private, immutable set of online SQLite backups and their external content.
 
-use crate::{config::Service, extent_readers::Readers, faults::SavedRules, store::guard};
+use crate::{config::Service, faults::SavedRules, store::guard};
 use anyhow::{Context as _, Result, ensure};
+use azuifer_core::extent_readers::Readers;
 use rusqlite::{
     Connection, OpenFlags,
     backup::{Backup, StepResult},

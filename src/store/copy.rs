@@ -2,11 +2,10 @@ use super::{
     Mode, Store, Uploaded, UploadedData, io_error, open_extent, read_memory_slice, snapshots,
     staging_file,
 };
-use crate::{
-    blob::snapshot::Selector,
+use crate::{blob::snapshot::Selector, conditions::Guard, domain::BlobInfo};
+use azuifer_core::{
     checksum::Hasher,
-    conditions::Guard,
-    domain::{AccessTier, BlobInfo, BlobKey, ByteRange, ContentLength, Error, Result},
+    domain::{AccessTier, BlobKey, ByteRange, ContentLength, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
 };
 use std::io::{Read as _, Write as _};

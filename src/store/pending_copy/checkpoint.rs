@@ -1,10 +1,12 @@
 use super::{Staged, slot};
 use crate::{
     checkpoints::image::{Engine, Held, Image},
-    domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength},
     store::{Mode, Store, UploadedData, snapshots, staging_file},
 };
 use anyhow::{Result, ensure};
+use azuifer_core::domain::{
+    AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength,
+};
 use std::{
     collections::{HashMap, HashSet},
     io,

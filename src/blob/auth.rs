@@ -11,11 +11,11 @@ use crate::{
     blob::sas::{Connection, Need, Overrides, Public, Resource, Token, VerifyRequest},
     config::Service,
     delegation::Keys,
-    domain::{AccountName, BlobKey, ContainerKey, Error, PublicAccess, Result},
     oauth::{self, OAuth, Principal},
     store::Store,
 };
 use axum::http::{HeaderMap, Method};
+use azuifer_core::domain::{AccountName, BlobKey, ContainerKey, Error, PublicAccess, Result};
 use std::time::SystemTime;
 
 /// The resource a request addresses.
@@ -277,7 +277,8 @@ fn verify_lite(request: &Presented<'_>, authorization: &str, secondary: bool) ->
         return Ok(());
     }
     if secondary
-        && let Some(primary) = crate::address::primary_signing_path(account, request.signing_path)
+        && let Some(primary) =
+            azuifer_core::address::primary_signing_path(account, request.signing_path)
     {
         return auth::verify_signature(request.keys, &build(&primary)?, signature);
     }
@@ -485,7 +486,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let policy = |perm: &str| crate::domain::SignedIdentifier {
+        let policy = |perm: &str| azuifer_core::domain::SignedIdentifier {
             id: "pol".into(),
             start: None,
             expiry: Some("2030-01-01T00:00:00Z".into()),

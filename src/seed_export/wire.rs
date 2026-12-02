@@ -1,8 +1,8 @@
 //! The loopback client the exporter reads with: unsigned bearer tokens against a private
 //! `--oauth basic` instance of this binary, so every read goes through the services' own handlers.
 
-use crate::xml_tree::{self, Node};
 use anyhow::{Context as _, Result, bail};
+use azuifer_core::xml_tree::{self, Node};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Response, header::HeaderMap};

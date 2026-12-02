@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum CopyStatus {
+pub enum CopyStatus {
     #[default]
     Success,
     Pending,
@@ -17,7 +17,7 @@ pub(crate) enum CopyStatus {
 
 impl CopyStatus {
     /// The `x-ms-copy-status` value.
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Success => "success",
             Self::Pending => "pending",
@@ -28,18 +28,18 @@ impl CopyStatus {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct CopyState {
-    pub(crate) status: CopyStatus,
+pub struct CopyState {
+    pub status: CopyStatus,
     /// When a pending copy completes, in Unix milliseconds on the injected clock.
-    pub(crate) due: i64,
+    pub due: i64,
     /// The bytes the copy will deliver, for `x-ms-copy-progress`.
-    pub(crate) total: u64,
+    pub total: u64,
     /// The `x-ms-copy-status-description` of a failed copy.
-    pub(crate) description: String,
+    pub description: String,
 }
 
 impl CopyState {
-    pub(crate) fn pending(due: i64, total: u64) -> Self {
+    pub fn pending(due: i64, total: u64) -> Self {
         Self {
             status: CopyStatus::Pending,
             due,
@@ -48,12 +48,12 @@ impl CopyState {
         }
     }
 
-    pub(crate) fn is_pending(&self) -> bool {
+    pub fn is_pending(&self) -> bool {
         self.status == CopyStatus::Pending
     }
 
     /// The same copy after it ended without delivering its bytes.
-    pub(crate) fn ended(&self, status: CopyStatus, description: &str) -> Self {
+    pub fn ended(&self, status: CopyStatus, description: &str) -> Self {
         Self {
             status,
             due: 0,
@@ -62,7 +62,7 @@ impl CopyState {
         }
     }
 
-    pub(crate) fn encode(&self) -> String {
+    pub fn encode(&self) -> String {
         if self.status == CopyStatus::Success {
             return String::new();
         }
@@ -73,7 +73,7 @@ impl CopyState {
 
     /// Reads a stored state; unrecognized text is a completed copy, so a damaged
     /// column never hides a blob.
-    pub(crate) fn decode(text: &str) -> Self {
+    pub fn decode(text: &str) -> Self {
         let mut parts = text.splitn(4, '|');
         let status = match parts.next() {
             Some("pending") => CopyStatus::Pending,
@@ -92,7 +92,7 @@ impl CopyState {
     }
 
     /// `x-ms-copy-progress`: `bytes copied/total`.
-    pub(crate) fn progress(&self, length: u64) -> String {
+    pub fn progress(&self, length: u64) -> String {
         match self.status {
             CopyStatus::Success => format!("{length}/{length}"),
             _ => format!("0/{}", self.total),

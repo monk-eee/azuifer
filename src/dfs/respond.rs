@@ -4,16 +4,19 @@ use super::{error::JSON, request::View};
 use crate::blob;
 use crate::{
     blob::encryption::{ContainerEncryption, read_response_headers},
-    domain::{ContainerInfo, Entity, Metadata, Page, PathEntry, Result},
-    posix::Attributes,
+    domain::ContainerInfo,
     respond::{http_date, lease_headers},
-    stamp::Ticks,
     store::{PathRead, PathView},
     wire::{self, entity_response, json_response, modified, set},
 };
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
+};
+use azuifer_core::{
+    domain::{Entity, Metadata, Page, PathEntry, Result},
+    posix::Attributes,
+    stamp::Ticks,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 

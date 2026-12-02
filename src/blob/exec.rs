@@ -8,11 +8,9 @@ use crate::{
     blob::lifecycle::LifecycleOperation,
     blob::page::PageOperation,
     blob::sas::Connection,
-    checksum::{Checksums, Hasher},
     conditions::Conditions,
     delegation,
-    domain::{AccountName, BlobInfo, BlobWrite, BlockList, ByteRange, CopyRecord, Error, Result},
-    lease::LeaseAction,
+    domain::{BlobInfo, BlobWrite},
     protocol::{self, ContainerView, Operation, SourceRequest, UploadOptions},
     respond::{self, empty, entity_response, set, write_response},
     server::App,
@@ -25,6 +23,11 @@ use axum::{
     body::{Body, to_bytes},
     http::StatusCode,
     response::Response,
+};
+use azuifer_core::{
+    checksum::{Checksums, Hasher},
+    domain::{AccountName, BlockList, ByteRange, CopyRecord, Error, Result},
+    lease::LeaseAction,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::StreamExt as _;

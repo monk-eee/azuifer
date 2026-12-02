@@ -11,8 +11,8 @@ use crate::{
         error::Error,
         model::{Conditions, HttpProperties, Metadata, Posix, Protocol, SmbProperties},
     },
-    runtime_metrics::{Gauges, Probe as _},
 };
+use azuifer_core::runtime_metrics::{Gauges, Probe as _};
 use std::time::Duration;
 
 async fn make_share(store: &Store, name: &str, protocol: Protocol) {

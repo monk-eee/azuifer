@@ -10,11 +10,11 @@ use crate::{
     auth::{self, Query, header, verify_signature},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
-    domain::AccountName,
     oauth::{self, OAuth, Principal},
     sas::Sas,
 };
 use axum::http::{HeaderMap, Method};
+use azuifer_core::domain::AccountName;
 use std::{net::IpAddr, time::SystemTime};
 
 pub(super) use crate::sas::account_string as account_sas_string_to_sign;

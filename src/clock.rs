@@ -1,7 +1,4 @@
-use crate::{
-    domain::{Error, Result},
-    respond::error_response,
-};
+use crate::respond::error_response;
 use axum::{
     Router,
     body::Body,
@@ -10,6 +7,7 @@ use axum::{
     response::Response,
     routing::any,
 };
+use azuifer_core::domain::{Error, Result};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Time source for TTLs, visibility, leases, and SAS validity (ADR-0012).

@@ -13,7 +13,7 @@ use serde::Deserialize;
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) enum JwtError {
+pub enum JwtError {
     Malformed,
     UnsupportedAlgorithm,
     UnknownKey,
@@ -21,7 +21,7 @@ pub(crate) enum JwtError {
 }
 
 impl JwtError {
-    pub(crate) fn reason(&self) -> &'static str {
+    pub fn reason(&self) -> &'static str {
         match self {
             Self::Malformed => "the token is not a well-formed JWT",
             Self::UnsupportedAlgorithm => "the token is not signed with RS256",
@@ -41,7 +41,7 @@ struct Header {
 /// `aud` is a string or an array of strings.
 #[derive(Default, Deserialize)]
 #[serde(untagged)]
-pub(crate) enum Audience {
+pub enum Audience {
     #[default]
     None,
     One(String),
@@ -49,7 +49,7 @@ pub(crate) enum Audience {
 }
 
 impl Audience {
-    pub(crate) fn values(&self) -> &[String] {
+    pub fn values(&self) -> &[String] {
         match self {
             Self::None => &[],
             Self::One(value) => std::slice::from_ref(value),
@@ -59,26 +59,26 @@ impl Audience {
 }
 
 #[derive(Default, Deserialize)]
-pub(crate) struct Claims {
+pub struct Claims {
     #[serde(default)]
-    pub(crate) iss: Option<String>,
+    pub iss: Option<String>,
     #[serde(default)]
-    pub(crate) aud: Audience,
+    pub aud: Audience,
     #[serde(default)]
-    pub(crate) exp: Option<f64>,
+    pub exp: Option<f64>,
     #[serde(default)]
-    pub(crate) nbf: Option<f64>,
+    pub nbf: Option<f64>,
     #[serde(default)]
-    pub(crate) oid: Option<String>,
+    pub oid: Option<String>,
     #[serde(default)]
-    pub(crate) tid: Option<String>,
+    pub tid: Option<String>,
     #[serde(default)]
-    pub(crate) roles: Option<Vec<String>>,
+    pub roles: Option<Vec<String>>,
 }
 
-pub(crate) struct Jwt<'a> {
+pub struct Jwt<'a> {
     header: Header,
-    pub(crate) claims: Claims,
+    pub claims: Claims,
     signing_input: &'a str,
     signature: &'a str,
 }
@@ -86,7 +86,7 @@ pub(crate) struct Jwt<'a> {
 impl<'a> Jwt<'a> {
     /// Splits and decodes a compact token. The signature segment is not decoded
     /// here, so a hand-built unsigned token still parses for reduced validation.
-    pub(crate) fn parse(token: &'a str) -> Result<Self, JwtError> {
+    pub fn parse(token: &'a str) -> Result<Self, JwtError> {
         if token.len() > MAX_TOKEN_BYTES {
             return Err(JwtError::Malformed);
         }
@@ -111,7 +111,7 @@ impl<'a> Jwt<'a> {
 
     /// Verifies the RS256 signature with the key named by `kid`, or with any key
     /// when the token names none.
-    pub(crate) fn verify(&self, keys: &KeySet) -> Result<(), JwtError> {
+    pub fn verify(&self, keys: &KeySet) -> Result<(), JwtError> {
         if self.header.alg != "RS256" {
             return Err(JwtError::UnsupportedAlgorithm);
         }
@@ -154,7 +154,7 @@ struct Jwk {
 
 /// The RSA signing keys of a JWKS document.
 #[derive(Default)]
-pub(crate) struct KeySet {
+pub struct KeySet {
     keys: Vec<Jwk>,
 }
 
@@ -179,7 +179,7 @@ struct RawJwk {
 impl KeySet {
     /// Reads the RSA signature keys of a JWKS document. Other key types and
     /// encryption keys are skipped; a document without a usable key is an error.
-    pub(crate) fn parse(document: &[u8]) -> Result<Self, &'static str> {
+    pub fn parse(document: &[u8]) -> Result<Self, &'static str> {
         let set: JwkSet = serde_json::from_slice(document).map_err(|_| "invalid JWKS document")?;
         let strip = |bytes: Vec<u8>| {
             let start = bytes
@@ -214,8 +214,8 @@ impl KeySet {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_helpers {
     use super::*;
     use ring::{
         rand::SystemRandom,
@@ -224,16 +224,16 @@ pub(crate) mod tests {
 
     // A throwaway 2048-bit key used only by tests; it protects nothing. It is stored
     // as Base64 PKCS#8 DER so that secret scanners do not mistake it for a real key.
-    const TEST_KEY: &str = include_str!("../tests/data/rs256-test-key.pk8.b64");
+    const TEST_KEY: &str = include_str!("../../../tests/data/rs256-test-key.pk8.b64");
 
-    pub(crate) fn test_key() -> RsaKeyPair {
+    pub fn test_key() -> RsaKeyPair {
         let der = base64::engine::general_purpose::STANDARD
             .decode(TEST_KEY.trim())
             .unwrap();
         RsaKeyPair::from_pkcs8(&der).unwrap()
     }
 
-    pub(crate) fn jwks(kid: &str) -> String {
+    pub fn jwks(kid: &str) -> String {
         let public = RsaPublicKeyComponents::<Vec<u8>>::from(test_key().public());
         format!(
             r#"{{"keys":[{{"kty":"RSA","use":"sig","kid":"{kid}","n":"{}","e":"{}"}}]}}"#,
@@ -242,7 +242,7 @@ pub(crate) mod tests {
         )
     }
 
-    pub(crate) fn sign(header: &str, claims: &str) -> String {
+    pub fn sign(header: &str, claims: &str) -> String {
         let input = format!(
             "{}.{}",
             URL_SAFE_NO_PAD.encode(header),
@@ -259,6 +259,12 @@ pub(crate) mod tests {
         .unwrap();
         format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_helpers::{jwks, sign};
+    use super::*;
 
     const HEADER: &str = r#"{"alg":"RS256","typ":"JWT","kid":"k1"}"#;
     const CLAIMS: &str =
@@ -352,14 +358,14 @@ pub(crate) mod tests {
             r#"{"alg":"RS256","kid":"k"}"#,
             r#"{"aud":["a"],"exp":1e30,"roles":["r"]}"#,
         );
-        crate::hostile::sweep(&[token.as_str()], (".", "="), move |text| {
+        crate::hostile_sweep::sweep(&[token.as_str()], (".", "="), move |text| {
             if let Ok(jwt) = Jwt::parse(text) {
                 let _ = jwt.verify(&keys);
                 let _ = jwt.claims.aud.values();
             }
         });
         let document = jwks("k");
-        crate::hostile::sweep(&[document.as_str()], ("[", "]"), |text| {
+        crate::hostile_sweep::sweep(&[document.as_str()], ("[", "]"), |text| {
             let _ = KeySet::parse(text.as_bytes());
         });
         let nested = format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000));

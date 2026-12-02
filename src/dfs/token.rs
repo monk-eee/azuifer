@@ -1,6 +1,6 @@
 //! Continuation tokens of the DFS operations that return `x-ms-continuation`.
 
-use crate::domain::{Error, Result};
+use azuifer_core::domain::{Error, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const VERSION: &str = "v1:";

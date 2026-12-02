@@ -8,28 +8,28 @@ const MAX_DEPTH: usize = 16;
 const MAX_NODES: usize = 4096;
 
 #[derive(Debug, Default)]
-pub(crate) struct Node {
-    pub(crate) name: String,
-    pub(crate) text: String,
+pub struct Node {
+    pub name: String,
+    pub text: String,
     /// The text as written, before trimming, for values such as a tab or newline separator.
-    pub(crate) raw: String,
-    pub(crate) children: Vec<Node>,
+    pub raw: String,
+    pub children: Vec<Node>,
 }
 
 impl Node {
-    pub(crate) fn child(&self, name: &str) -> Option<&Node> {
+    pub fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|child| child.name == name)
     }
 
-    pub(crate) fn named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> {
+    pub fn named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> {
         self.children.iter().filter(move |child| child.name == name)
     }
 
-    pub(crate) fn text_of(&self, name: &str) -> Option<&str> {
+    pub fn text_of(&self, name: &str) -> Option<&str> {
         self.child(name).map(|child| child.text.as_str())
     }
 
-    pub(crate) fn flag(&self, name: &str) -> Result<Option<bool>> {
+    pub fn flag(&self, name: &str) -> Result<Option<bool>> {
         self.text_of(name)
             .map(|text| match text {
                 "true" => Ok(true),
@@ -39,14 +39,14 @@ impl Node {
             .transpose()
     }
 
-    pub(crate) fn number(&self, name: &str) -> Result<Option<u32>> {
+    pub fn number(&self, name: &str) -> Result<Option<u32>> {
         self.text_of(name)
             .map(|text| text.parse().map_err(|_| Error::InvalidXml))
             .transpose()
     }
 }
 
-pub(crate) fn parse(body: &[u8]) -> Result<Node> {
+pub fn parse(body: &[u8]) -> Result<Node> {
     let text = std::str::from_utf8(body).map_err(|_| Error::InvalidXml)?;
     let mut reader = Reader::from_str(text);
     let mut stack: Vec<Node> = Vec::new();
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn hostile_documents_are_refused_or_parsed_within_their_bounds() {
         let seed = "<?xml version=\"1.0\"?><Root a=\"1\"><A>x &amp; y &#65;<![CDATA[z]]></A><!--c--><B/><C><D>1</D></C></Root>";
-        crate::hostile::sweep(&[seed], ("<A>", "</A>"), |text| {
+        crate::hostile_sweep::sweep(&[seed], ("<A>", "</A>"), |text| {
             if let Ok(tree) = parse(text.as_bytes()) {
                 assert!(!tree.name.is_empty());
             }

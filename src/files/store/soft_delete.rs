@@ -5,13 +5,11 @@
 //! before the next action that lists, restores or deletes shares.
 
 use super::{Store, content, db_error, shares::load_share_by_name};
-use crate::{
-    domain::AccountName,
-    files::{
-        error::{Error, Result},
-        model::{DeletedShare, ShareInfo},
-    },
+use crate::files::{
+    error::{Error, Result},
+    model::{DeletedShare, ShareInfo},
 };
+use azuifer_core::domain::AccountName;
 use rusqlite::{Connection, params};
 use std::sync::atomic::Ordering;
 

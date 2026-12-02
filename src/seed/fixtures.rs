@@ -2,7 +2,6 @@ use super::{SeedPlan, validate_metadata};
 use crate::blob;
 use crate::{
     blob::tags::Tags,
-    domain::{AccountName, BlobPath, Metadata},
     files::{EntryPath, Protocol},
     queue::NewMessage,
     store::guard,
@@ -10,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
+use azuifer_core::domain::{AccountName, BlobPath, Metadata};
 use serde::Deserialize;
 use std::{collections::HashSet, fs::File, io::Read as _, path::Path, sync::Arc};
 

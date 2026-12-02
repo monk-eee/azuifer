@@ -12,11 +12,9 @@ use crate::store::{
     Content, Mode, blob, blob_params, blobs::guard_write, container, db_error, namespace, pages,
     remove_staged, save_blob, snapshots, write_lease,
 };
-use crate::{
-    blob::lifecycle::Lifecycle,
-    blob::tags::Tags,
-    conditions::Guard,
-    domain::{BlobKey, BlobWrite, ContentLength, Error},
+use crate::{blob::lifecycle::Lifecycle, blob::tags::Tags, conditions::Guard, domain::BlobWrite};
+use azuifer_core::{
+    domain::{BlobKey, ContentLength, Error},
     lease::LeaseAction,
     posix::{Attributes, Creation, PathKind},
 };

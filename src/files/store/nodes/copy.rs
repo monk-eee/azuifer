@@ -7,16 +7,14 @@ use super::{
     shares::{ShareRef, intern_permission, load_share, permission_sddl},
     touch, writable,
 };
-use crate::{
-    files::{
-        error::{Error, Result},
-        lease::{self, Kind, Use},
-        model::{CopyState, FileKind, Metadata, NodeInfo, Posix, Protocol, SmbProperties},
-        name::EntryPath,
-        time::TICKS_PER_MILLI,
-    },
-    ranges::RangeMap,
+use crate::files::{
+    error::{Error, Result},
+    lease::{self, Kind, Use},
+    model::{CopyState, FileKind, Metadata, NodeInfo, Posix, Protocol, SmbProperties},
+    name::EntryPath,
+    time::TICKS_PER_MILLI,
 };
+use azuifer_core::ranges::RangeMap;
 use rusqlite::params;
 
 /// A same-instance copy source.

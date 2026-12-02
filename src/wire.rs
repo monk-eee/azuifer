@@ -1,7 +1,4 @@
-use crate::{
-    domain::{Entity, Error, Metadata, Result},
-    store::{Download, Payload},
-};
+use crate::store::{Download, Payload};
 use axum::{
     body::{Body, BodyDataStream, Bytes, HttpBody as _},
     extract::Request,
@@ -9,6 +6,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use azuifer_core::domain::{Entity, Error, Metadata, Result};
 use futures_util::{Stream, StreamExt as _, TryStreamExt as _};
 use std::{
     future::Future,

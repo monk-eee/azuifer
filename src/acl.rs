@@ -1,8 +1,8 @@
 //! Parsing of a container ACL request body: up to five stored access policies.
 
-use crate::{
+use crate::sas::parse_time;
+use azuifer_core::{
     domain::{Error, Result, SignedIdentifier},
-    sas::parse_time,
     xml_tree,
 };
 

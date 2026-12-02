@@ -2,7 +2,7 @@
 //! that the HTTP tests reach only through well-formed requests.
 
 use super::*;
-use crate::xml_tree;
+use azuifer_core::xml_tree;
 
 fn node(xml: &str) -> xml_tree::Node {
     xml_tree::parse(xml.as_bytes()).unwrap()

@@ -14,8 +14,8 @@ use super::{
 use crate::{
     blob::encryption::{BlobEncryption, check_existing_write},
     blob::page::{AppendWrite, BlobKind, MAX_APPEND_BLOCKS, PageError},
-    domain::{BlobKey, Entity, Error, Result},
 };
+use azuifer_core::domain::{BlobKey, Entity, Error, Result};
 use rusqlite::params;
 use uuid::Uuid;
 
@@ -139,10 +139,11 @@ mod tests {
         blob::page::{AppendCondition, Creation},
         clock::Clock,
         conditions::Guard,
-        domain::{
-            AccountName, BlobPath, BlobWrite, ContainerCreate, ContainerKey, ContainerName,
-            ContentHeaders, ContentLength, PublicAccess,
-        },
+        domain::{BlobWrite, ContainerCreate},
+    };
+    use azuifer_core::domain::{
+        AccountName, BlobPath, ContainerKey, ContainerName, ContentHeaders, ContentLength,
+        PublicAccess,
     };
     use std::collections::BTreeSet;
 

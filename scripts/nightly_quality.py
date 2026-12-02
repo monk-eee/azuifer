@@ -35,12 +35,12 @@ SEED_CORPORA = {
 }
 MODULES = (
     "src/conditions.rs",
-    "src/ranges.rs",
-    "src/lease.rs",
+    "crates/azuifer-core/src/ranges.rs",
+    "crates/azuifer-core/src/lease.rs",
     "src/files/lease.rs",
     "src/sas.rs",
     "src/auth.rs",
-    "src/posix.rs",
+    "crates/azuifer-core/src/posix.rs",
     "src/table/filter.rs",
     "src/blob/query/sql/eval.rs",
     "src/files/sd.rs",
@@ -346,7 +346,7 @@ def mutants(folder: Path) -> int:
     ))
     code = run(
         [
-            "cargo", "mutants", "--file", module, "--shard", shard,
+            "cargo", "mutants", "--workspace", "--file", module, "--shard", shard,
             "--all-features", "--cargo-arg=--locked",
             "--minimum-test-timeout", "120", "--timeout-multiplier", "3",
             "--build-timeout", "600", "--output", str(output),

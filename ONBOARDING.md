@@ -32,19 +32,19 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | Area | Where to look |
 | --- | --- |
 | Startup, flags, `doctor`, `conformance export` | [main.rs](src/main.rs), [config.rs](src/config.rs), [commands.rs](src/commands.rs), [conformance.rs](src/conformance.rs), [compat.rs](src/compat.rs) (the named compatibility mode) |
-| HTTP edge, wire parsing, addressing | [server.rs](src/server.rs), [protocol/](src/protocol), [respond/](src/respond), [address.rs](src/address.rs), [wire.rs](src/wire.rs), [xml_tree.rs](src/xml_tree.rs) |
-| Authentication | [auth.rs](src/auth.rs), [sas.rs](src/sas.rs), [delegation.rs](src/delegation.rs), [oauth.rs](src/oauth.rs), [jwt.rs](src/jwt.rs), [tls.rs](src/tls.rs) |
+| HTTP edge, wire parsing, addressing | [server.rs](src/server.rs), [protocol/](src/protocol), [respond/](src/respond), [address.rs](crates/azuifer-core/src/address.rs), [wire.rs](src/wire.rs), [xml_tree.rs](crates/azuifer-core/src/xml_tree.rs) |
+| Authentication | [auth.rs](src/auth.rs), [sas.rs](src/sas.rs), [delegation.rs](src/delegation.rs), [oauth.rs](src/oauth.rs), [jwt.rs](crates/azuifer-core/src/jwt.rs), [tls.rs](src/tls.rs) |
 | Blob and DFS (one shared namespace) | [store/](src/store), [dfs/](src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](src/blob/copy.rs) and [blob_lifecycle.rs](src/blob/lifecycle.rs), [blob_query/](src/blob/query) |
-| Content and ranges | [ranges/](src/ranges), [extent_readers.rs](src/extent_readers.rs), [checksum.rs](src/checksum.rs) |
-| Leases and time | [lease/](src/lease), [clock.rs](src/clock.rs), [stamp.rs](src/stamp.rs) |
+| Content and ranges | [ranges/](crates/azuifer-core/src/ranges), [extent_readers.rs](crates/azuifer-core/src/extent_readers.rs), [checksum.rs](crates/azuifer-core/src/checksum.rs) |
+| Leases and time | [lease/](crates/azuifer-core/src/lease), [clock.rs](src/clock.rs), [stamp.rs](crates/azuifer-core/src/stamp.rs) |
 | CORS (all five services) | [cors.rs](src/cors.rs) ([ADR-0048](docs/adr.d/0048-enforce-cors-across-all-five-services.md)); each service's own `cors.rs` or dispatch adds its error shapes |
 | API version policy | [versions.rs](src/versions.rs) and [specs/versions.json](specs/versions.json) ([ADR-0045](docs/adr.d/0045-data-driven-api-version-policy.md)) |
 | Per-account service limits | [account_guard.rs](src/account_guard.rs) (`services` on `[[accounts]]`, [ADR-0043](docs/adr.d/0043-per-account-toml-configuration.md)) |
 | Opt-in admin fault injection | [faults.rs](src/faults.rs) (`--fault-injection`, `/_admin/faults`, [ADR-0042](docs/adr.d/0042-opt-in-admin-fault-injection.md)) |
-| Queue, Table, Azure Files | [queue/](src/queue), [table/](src/table), [files/](src/files), [posix/](src/posix) |
+| Queue, Table, Azure Files | [queue/](src/queue), [table/](src/table), [files/](src/files), [posix/](crates/azuifer-core/src/posix) |
 | Persistence safety | [store/schema.rs](src/store/schema.rs) and [store/guard.rs](src/store/guard.rs) refuse newer schemas and linked storage ([ADR-0034](docs/adr.d/0034-refuse-newer-schemas-and-linked-storage.md)) |
-| Telemetry and metrics | [telemetry.rs](src/telemetry.rs), [metrics.rs](src/metrics.rs), [runtime_metrics.rs](src/runtime_metrics.rs), [redact.rs](src/redact.rs) |
-| Test helpers | [hostile.rs](src/hostile.rs) for hostile-input parser tests, [prng.rs](src/prng.rs) for the seeded model tests |
+| Telemetry and metrics | [telemetry.rs](src/telemetry.rs), [metrics.rs](crates/azuifer-core/src/metrics.rs), [runtime_metrics.rs](crates/azuifer-core/src/runtime_metrics.rs), [redact.rs](crates/azuifer-core/src/redact.rs) |
+| Test helpers | [hostile.rs](src/hostile.rs) for hostile-input parser tests, [prng.rs](crates/azuifer-core/src/prng.rs) for the seeded model tests |
 
 Integration tests under [tests/](tests) start the built binary. The [Python audit and benchmark scripts](scripts) are stdlib-only; [audit-docs.py](scripts/audit-docs.py) checks that these docs resolve and agree with the conformance manifests.
 

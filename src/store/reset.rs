@@ -1,7 +1,7 @@
 //! Live reset of the shared Blob and DFS namespace store (ADR-0063).
 
 use super::{Mode, Store, db_error, extent};
-use crate::domain::Result;
+use azuifer_core::domain::Result;
 use serde::Serialize;
 use std::{collections::HashSet, sync::PoisonError};
 use uuid::Uuid;

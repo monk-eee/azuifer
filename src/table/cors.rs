@@ -10,12 +10,12 @@ use super::{
 use crate::{
     cors as shared,
     service_props::{self, CorsRule},
-    xml_tree,
 };
 use axum::{
     http::{HeaderMap, request::Parts},
     response::Response,
 };
+use azuifer_core::xml_tree;
 use std::time::SystemTime;
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

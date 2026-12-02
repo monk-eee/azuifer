@@ -10,12 +10,12 @@ use crate::{
     auth::header,
     blob::tags::TagFilter,
     conditions::{Guard, lease_id},
-    domain::{
-        AccountName, ContainerCreate, ContainerKey, ContainerListOptions, Error, ListRequest,
-        Result,
-    },
+    domain::ContainerCreate,
 };
 use axum::http::Method;
+use azuifer_core::domain::{
+    AccountName, ContainerKey, ContainerListOptions, Error, ListRequest, Result,
+};
 
 impl Request<'_> {
     pub(super) fn account_operation(&self, account: AccountName) -> Result<Operation> {

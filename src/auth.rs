@@ -1,5 +1,5 @@
-use crate::domain::{AccountName, Error, Result};
 use axum::http::{HeaderMap, Method};
+use azuifer_core::domain::{AccountName, Error, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
@@ -89,7 +89,7 @@ pub(crate) fn verify_secondary(
     headers: &HeaderMap,
     now: SystemTime,
 ) -> Result<()> {
-    if let Some(primary) = crate::address::primary_signing_path(account, raw_path) {
+    if let Some(primary) = azuifer_core::address::primary_signing_path(account, raw_path) {
         verify_paths(
             account,
             keys,

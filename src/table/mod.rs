@@ -20,7 +20,6 @@ use crate::{
     auth::header,
     clock::Clock,
     config::{Config, Service},
-    domain::ApiVersion,
     telemetry,
 };
 use anyhow::Context as _;
@@ -31,6 +30,7 @@ use axum::{
     http::{HeaderValue, header::HOST, request::Parts},
     response::Response,
 };
+use azuifer_core::domain::ApiVersion;
 use error::{Kind, Result, TableError};
 use std::{net::SocketAddr, sync::Arc, time::SystemTime};
 use tracing::Instrument as _;

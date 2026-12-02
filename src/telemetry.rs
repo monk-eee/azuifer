@@ -5,10 +5,7 @@
 
 use crate::{
     config::{Config, Service},
-    metrics::{LATENCY_BUCKETS, Metrics},
-    redact::Redactor,
     request_log::{RequestLog, Seen},
-    runtime_metrics::{self, Kind},
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::{
@@ -18,6 +15,11 @@ use axum::{
     http::{HeaderMap, Method, header},
     middleware::Next,
     response::Response,
+};
+use azuifer_core::{
+    metrics::{LATENCY_BUCKETS, Metrics},
+    redact::Redactor,
+    runtime_metrics::{self, Kind},
 };
 use clap::{Args, ValueEnum};
 use futures_util::StreamExt as _;

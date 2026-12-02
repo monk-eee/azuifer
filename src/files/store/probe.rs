@@ -1,10 +1,8 @@
 //! The Files store's view for the lease gauge.
 
 use super::Inner;
-use crate::{
-    files::lease::{self, Lease, State},
-    runtime_metrics::{Gauges, Probe},
-};
+use crate::files::lease::{self, Lease, State};
+use azuifer_core::runtime_metrics::{Gauges, Probe};
 
 impl Probe for Inner {
     fn sample(&self, gauges: &mut Gauges) {

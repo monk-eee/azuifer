@@ -8,13 +8,11 @@
 
 use super::tests::{extent_files, path, share_ref, stage};
 use super::*;
-use crate::{
-    files::{
-        error::Error,
-        model::{Conditions, FileKind, Metadata, Protocol, SmbProperties, TimeSpec},
-    },
-    prng::Rng,
+use crate::files::{
+    error::Error,
+    model::{Conditions, FileKind, Metadata, Protocol, SmbProperties, TimeSpec},
 };
+use azuifer_core::prng::Rng;
 use futures_util::TryStreamExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 

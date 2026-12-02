@@ -1,5 +1,5 @@
-use crate::domain::AccountName;
 use anyhow::{Context as _, Result, ensure};
+use azuifer_core::domain::AccountName;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Data Lake runs on the hierarchical namespace, so an account cannot be limited to it

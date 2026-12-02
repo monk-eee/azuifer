@@ -56,7 +56,7 @@ impl MessageId {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PopReceipt(crate::privacy::Credential<String>);
+pub(super) struct PopReceipt(azuifer_core::privacy::Credential<String>);
 
 impl PopReceipt {
     pub(super) fn parse(value: &str) -> Result<Self> {
@@ -68,7 +68,9 @@ impl PopReceipt {
                 "Invalid pop receipt format",
             ));
         }
-        Ok(Self(crate::privacy::Credential::new(value.to_owned())))
+        Ok(Self(azuifer_core::privacy::Credential::new(
+            value.to_owned(),
+        )))
     }
 
     pub(super) fn as_str(&self) -> &str {
@@ -99,7 +101,7 @@ impl std::fmt::Debug for Message {
             .field("dequeue_count", &self.dequeue_count)
             .field(
                 "pop_receipt",
-                &crate::privacy::Credential::new(&self.pop_receipt),
+                &azuifer_core::privacy::Credential::new(&self.pop_receipt),
             )
             .field("text", &self.text)
             .finish()

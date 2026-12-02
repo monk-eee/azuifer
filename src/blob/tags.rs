@@ -3,16 +3,14 @@
 
 use crate::blob;
 use crate::{
-    blob::exec::Context,
-    domain::{Error, PageRequest, Result},
-    protocol::Operation,
-    respond::empty,
-    server::App,
-    store::TaggedBlob,
+    blob::exec::Context, protocol::Operation, respond::empty, server::App, store::TaggedBlob,
     wire::Xml,
-    xml_tree,
 };
 use axum::{body::Body, http::StatusCode, response::Response};
+use azuifer_core::{
+    domain::{Error, PageRequest, Result},
+    xml_tree,
+};
 use percent_encoding::percent_decode_str;
 use std::collections::BTreeMap;
 

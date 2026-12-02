@@ -16,9 +16,12 @@ use crate::{
     blob::snapshot::Selector,
     blob::tags::Tags,
     conditions::Guard,
+    domain::BlobRead,
+};
+use azuifer_core::{
     domain::{
-        AccountName, BlobKey, BlobRead, BlockList, BlockListKind, ContentLength, Entity, Error,
-        Metadata, Result,
+        AccountName, BlobKey, BlockList, BlockListKind, ContentLength, Entity, Error, Metadata,
+        Result,
     },
     lease::{LeaseNeed, LeaseOwner},
     stamp::Ticks,

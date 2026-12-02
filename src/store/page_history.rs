@@ -21,7 +21,10 @@ use crate::{
     blob::lifecycle::{Incremental, LifecycleError},
     blob::page::{BlobKind, RangeQuery},
     blob::snapshot::Selector,
-    domain::{BlobKey, BlobWrite, ContentLength, Error, Result},
+    domain::BlobWrite,
+};
+use azuifer_core::{
+    domain::{BlobKey, ContentLength, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
     ranges::RangeMap,
     stamp::Ticks,
@@ -328,7 +331,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ranges::RangeMap, store::pages::RangeSource};
+    use crate::store::pages::RangeSource;
+    use azuifer_core::ranges::RangeMap;
 
     fn map(length: u64, writes: &[(u64, u64, u32)]) -> RangeMap<Uuid> {
         let mut map = RangeMap::new(length);

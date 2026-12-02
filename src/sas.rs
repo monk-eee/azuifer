@@ -1,12 +1,12 @@
-use crate::{
-    auth::{self, Query},
-    domain::{AccountName, Error, Result},
-    privacy::Credential,
-};
+use crate::auth::{self, Query};
 use axum::{
     extract::{ConnectInfo, connect_info::Connected},
     http::request::Parts,
     serve::IncomingStream,
+};
+use azuifer_core::{
+    domain::{AccountName, Error, Result},
+    privacy::Credential,
 };
 use std::{
     net::{IpAddr, SocketAddr},
