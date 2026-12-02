@@ -254,3 +254,5 @@ jobs:
           python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer
       - name: Upgrade v0.2.0 state and rehearse checkpoints and seed export
         run: python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer --from-version v0.2.0
+      - name: Open v0.3.0 state with this build
+        run: python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer --from-version v0.3.0

@@ -548,7 +548,7 @@ class ActionDefinitionTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^    - id: setup$")
 
 
-PUBLISHED_VERSIONS = ("0.1.0", "0.2.0")
+PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0")
 PLATFORMS = [
     ("Linux", "x86_64"),
     ("Linux", "aarch64"),
@@ -560,7 +560,7 @@ PLATFORMS = [
 
 
 class PublishedReleaseTests(unittest.TestCase):
-    """Verify both published checksum fixtures offline without downloading archives."""
+    """Verify published checksum fixtures offline without downloading archives."""
 
     def checksums(self, version):
         return Path(__file__).parent / "fixtures" / f"v{version}" / "SHA256SUMS"
