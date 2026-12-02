@@ -24,7 +24,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderValue, Method, StatusCode, request::Parts},
+    http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
 use futures_util::StreamExt as _;
