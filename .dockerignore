@@ -4,6 +4,8 @@
 !rust-toolchain.toml
 !LICENSE-MIT
 !LICENSE-APACHE
+!crates/
+!crates/**
 !src/
 !src/**
 src/hostile/__fuzz__/
