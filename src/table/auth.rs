@@ -479,4 +479,6 @@ fn account_sas(request: &Presented<'_>) -> Result<Credential> {
 }
 
 #[cfg(test)]
+mod edge_tests;
+#[cfg(test)]
 mod tests;
