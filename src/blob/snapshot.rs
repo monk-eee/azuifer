@@ -2,10 +2,10 @@
 //! (ADR-0018): which retained state a request addresses, how a delete is
 //! scoped, and the responses of the operations that read or change them.
 
+use crate::blob;
 use crate::{
     auth::{Query, header},
-    blob_exec::{self, Context},
-    blob_tags,
+    blob::exec::Context,
     domain::{ContainerKey, Error, Include, ListRequest, Result},
     lease::LeaseId,
     protocol::Operation,
@@ -125,7 +125,7 @@ pub(crate) async fn list(
     if request.include.contains(&Include::Uncommitted) {
         return Err(Error::Unsupported);
     }
-    let endpoint = blob_exec::storage_endpoint(app, key.account.as_str());
+    let endpoint = blob::exec::storage_endpoint(app, key.account.as_str());
     let xml = respond::blob_list_xml(&endpoint, key.name.as_str(), &request);
     let include = request.include.clone();
     let listing = app.store.list_extended(key, request, lease).await?;
@@ -176,7 +176,7 @@ fn list_response(mut xml: Xml, listing: ExtendedListing, include: &[Include]) ->
                 }
                 if include.contains(&Include::Tags) && !blob.tags.is_empty() {
                     xml.open("Tags");
-                    blob_tags::write_tag_set(&mut xml, &blob.tags);
+                    blob::tags::write_tag_set(&mut xml, &blob.tags);
                     xml.close("Tags");
                 }
                 xml.element("OrMetadata", "");
@@ -233,7 +233,7 @@ pub(crate) async fn execute(
                 "x-ms-snapshot",
                 &snapshot.time.text(),
             )?;
-            crate::blob_encryption::write_response_headers(
+            crate::blob::encryption::write_response_headers(
                 response.headers_mut(),
                 &snapshot.encryption,
             );
@@ -247,9 +247,9 @@ pub(crate) async fn execute(
             let selected = store.read_selected(key, selector, options).await?;
             read_selected_response(selected, selector, metadata_only, ctx)
         }
-        Operation::BlocksSelected(key, selector, kind, guard) => {
-            blob_exec::block_list_response(store.blocks_selected(key, selector, kind, guard).await?)
-        }
-        other => blob_tags::execute(app, other, body, ctx).await,
+        Operation::BlocksSelected(key, selector, kind, guard) => blob::exec::block_list_response(
+            store.blocks_selected(key, selector, kind, guard).await?,
+        ),
+        other => blob::tags::execute(app, other, body, ctx).await,
     }
 }

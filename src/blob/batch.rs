@@ -3,9 +3,10 @@
 //! on its own through the normal operation path, so an unauthorized item fails
 //! alone; the response is `multipart/mixed` with one part per item.
 
+use crate::blob;
 use crate::{
-    blob_auth::{self, Authorization},
-    blob_exec::{self, Context},
+    blob::auth::Authorization,
+    blob::exec::Context,
     domain::{ContainerKey, Error, Result},
     protocol::{self, BatchRequest, Operation},
     respond::{correlated_error_response, error_response, set},
@@ -231,7 +232,7 @@ async fn run_one(
     {
         return Err(Error::InvalidInput);
     }
-    blob_auth::authorize(
+    blob::auth::authorize(
         &app.store,
         Authorization {
             credentials: &parsed.credentials,
@@ -255,7 +256,7 @@ async fn run_one(
         request_id: ctx.request_id,
         secondary: false,
     };
-    Box::pin(blob_exec::execute(
+    Box::pin(blob::exec::execute(
         app,
         parsed.operation,
         Body::empty(),
@@ -318,7 +319,7 @@ pub(crate) async fn execute(
         return Err(Error::Internal);
     };
     let BatchRequest { boundary, upload } = batch;
-    let (bytes, _) = blob_exec::read_bounded(app, body, &upload).await?;
+    let (bytes, _) = blob::exec::read_bounded(app, body, &upload).await?;
     let version = app.config.api_version.as_str();
     let reply = format!("batchresponse_{}", Uuid::new_v4());
     let mut text = String::new();

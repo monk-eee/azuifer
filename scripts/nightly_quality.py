@@ -42,7 +42,7 @@ MODULES = (
     "src/auth.rs",
     "src/posix.rs",
     "src/table/filter.rs",
-    "src/blob_query/sql/eval.rs",
+    "src/blob/query/sql/eval.rs",
     "src/files/sd.rs",
 )
 

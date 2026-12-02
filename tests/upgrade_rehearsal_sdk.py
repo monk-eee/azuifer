@@ -5,7 +5,7 @@
     target/sdkenv/bin/pip install azure-storage-blob azure-storage-queue azure-storage-file-share \
         azure-storage-file-datalake azure-data-tables
     target/sdkenv/bin/python tests/upgrade_rehearsal_sdk.py [--binary target/debug/azuifer]
-                                                         [--from-version v0.1.0|v0.2.0]
+                                                         [--from-version v0.1.0|v0.2.0|v0.3.0]
                                                          [--old-binary PATH] [--cache-dir DIR]
 
 Without `--old-binary` the script downloads the selected release (default v0.1.0) from GitHub
@@ -27,7 +27,7 @@ What it does:
    `Undelete Path` of a file and a subtree, the version-level immutability flag reported as
    absent, the held lease, and new writes beside the old ones.
 
-With `--from-version v0.2.0`, it also persists encryption scopes, CPK blobs and a deleted DFS
+With `--from-version v0.2.0` or `v0.3.0`, it also persists encryption scopes, CPK blobs and a deleted DFS
 path over verified TLS; checkpoints and restores mutations in all five services on the upgraded
 directory, then exports and validates a seed bundle. Export exclusions are checked explicitly.
 
@@ -593,13 +593,13 @@ def check_new_features(server, fingerprint, release):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / ("azuifer.exe" if os.name == "nt" else "azuifer")))
-    parser.add_argument("--from-version", choices=("v0.1.0", "v0.2.0"), default="v0.1.0")
+    parser.add_argument("--from-version", choices=("v0.1.0", "v0.2.0", "v0.3.0"), default="v0.1.0")
     parser.add_argument("--old-binary", help="a source release binary; downloaded and verified when omitted")
     parser.add_argument("--cache-dir", default=str(ROOT / "target" / "upgrade-rehearsal"))
     options = parser.parse_args()
     binary = options.binary
     release = options.from_version
-    modern = release == "v0.2.0"
+    modern = release != "v0.1.0"
     old_binary = options.old_binary or fetch_old_binary(Path(options.cache_dir), release)
 
     scratch_dir = tempfile.TemporaryDirectory(prefix="azuifer-upgrade-")
@@ -655,9 +655,9 @@ def main():
         server = Server(binary, data, tls=modern, checkpoints=modern)
         if modern:
             features.checkpoint(server)
-            same_fingerprint("checkpoint restores every service and v0.2.0 feature", baseline, observe(server, snapshots))
+            same_fingerprint("checkpoint restores every service and source-release feature", baseline, observe(server, snapshots))
             features.undelete(server, snapshots["v020"])
-            check("the v0.2.0 deleted path survives upgrade and checkpoint restore", True)
+            check(f"the {release} deleted path survives upgrade and checkpoint restore", True)
         check_new_features(server, baseline, release)
         server.stop()
         if modern:

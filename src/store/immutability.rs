@@ -9,9 +9,9 @@ use super::{
     require_blob, snapshots,
 };
 use crate::{
-    blob_immutability::{PolicyMode, PolicyRequest, Protection},
-    blob_lifecycle::LifecycleError,
-    blob_snapshot::Selector,
+    blob::immutability::{PolicyMode, PolicyRequest, Protection},
+    blob::lifecycle::LifecycleError,
+    blob::snapshot::Selector,
     conditions::Guard,
     domain::{BlobKey, ContainerKey, Entity, Error, Result},
     stamp::Ticks,

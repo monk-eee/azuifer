@@ -18,9 +18,9 @@ use super::{
     require_blob, save_row, snapshots,
 };
 use crate::{
-    blob_lifecycle::{Incremental, LifecycleError},
-    blob_page::{BlobKind, RangeQuery},
-    blob_snapshot::Selector,
+    blob::lifecycle::{Incremental, LifecycleError},
+    blob::page::{BlobKind, RangeQuery},
+    blob::snapshot::Selector,
     domain::{BlobKey, BlobWrite, ContentLength, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
     ranges::RangeMap,
@@ -247,7 +247,7 @@ impl Store {
             }
             let container_enc = super::container_encryption(&tx, &dest.container)?;
             let encryption =
-                crate::blob_encryption::resolve_create(&container_enc, &options.encryption)?;
+                crate::blob::encryption::resolve_create(&container_enc, &options.encryption)?;
             let old = blob(&tx, &dest, now)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), false, now)?;

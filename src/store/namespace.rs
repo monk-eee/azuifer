@@ -3,7 +3,7 @@ use super::{
     entity_row, new_entity, row_uint, sqlite_int,
 };
 use crate::{
-    blob_encryption::BlobEncryption,
+    blob::encryption::BlobEncryption,
     domain::{
         AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength, Entity, Error,
         Page, PageRequest, PathEntry, Result,

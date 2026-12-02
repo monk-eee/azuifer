@@ -9,9 +9,9 @@
 
 use super::{Caller, Need, PathResult, check_access, located};
 use crate::{
-    blob_encryption::BlobEncryption,
-    blob_lifecycle::LifecycleError,
-    blob_page::BlobKind,
+    blob::encryption::BlobEncryption,
+    blob::lifecycle::LifecycleError,
+    blob::page::BlobKind,
     conditions::Guard,
     domain::{
         AccessTier, BlobKey, ContainerKey, ContentHeaders, ContentLength, Entity, Error, Result,

@@ -1,8 +1,8 @@
 //! HNS deleted-path listing and restore on the Blob endpoint (D-21).
 use crate::{
     auth::header,
-    blob_encryption::insert_encryption_identity,
-    blob_lifecycle::LifecycleError,
+    blob::encryption::insert_encryption_identity,
+    blob::lifecycle::LifecycleError,
     domain::{BlobKey, Error, PageRequest, Result},
     posix::PathKind,
     respond::{content_elements, http_date, tier_elements},
@@ -98,7 +98,7 @@ pub(crate) fn listing(mut xml: Xml, page: DeletedPathsPage) -> Result<Response> 
         xml.element("Last-Modified", &http_date(item.entity.modified)?);
         xml.element(
             "Expiry-Time",
-            &crate::blob_expiry::http_time(item.expires_at)?,
+            &crate::blob::expiry::http_time(item.expires_at)?,
         );
         xml.element("Etag", item.entity.etag().as_str().trim_matches('"'));
         xml.element(

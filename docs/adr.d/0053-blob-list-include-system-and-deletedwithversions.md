@@ -21,18 +21,18 @@ Two standard Azure Blob Storage listing `include=` options (introduced in REST A
 
 ## Decision and scope
 
-### 1. Support `include=system` on `List Containers` (`src/domain.rs`, `src/protocol/service.rs`, `src/protocol.rs`, `src/blob_exec.rs`, `src/store/containers.rs`, `src/store/deleted_containers.rs`)
+### 1. Support `include=system` on `List Containers` (`src/domain.rs`, `src/protocol/service.rs`, `src/protocol.rs`, `src/blob/exec.rs`, `src/store/containers.rs`, `src/store/deleted_containers.rs`)
 
 - Add `ContainerListOptions { metadata: bool, deleted: bool, system: bool }` (used by `Operation::ListContainers(AccountName, PageRequest, ContainerListOptions)`), accepting `metadata`, `deleted`, and `system` case-insensitively in any comma-separated combination.
 - Filter `$logs` out of both `Store::list_containers_filtered` (with `Store::list_containers` forwarding `include_system = false`, which also keeps `$logs` out of DFS `List Filesystems`) and `Store::list_containers_with_deleted` (both live and soft-deleted halves) unless `options.system` is true, so `prefix`, `marker`, and `maxresults` paging never count or emit system containers unless requested.
 - Replace the control-character `char(1)` version separator in `Store::list_containers_with_deleted`'s continuation key with XML-safe `'!'` (ASCII `0x21`, strictly below `$`, `-`, `0-9`, `a-z`) so `NextMarker` tokens produced after a soft-deleted container pass `PageRequest::parse`'s `xml_safe` check when resuming a paged `include=deleted` or `include=deleted,system` listing.
 
-### 2. Support `include=deletedwithversions` on `List Blobs` (`src/domain.rs`, `src/protocol/headers.rs`, `src/blob_snapshot.rs`, `src/store/snapshots/listing.rs`)
+### 2. Support `include=deletedwithversions` on `List Blobs` (`src/domain.rs`, `src/protocol/headers.rs`, `src/blob/snapshot.rs`, `src/store/snapshots/listing.rs`)
 
 - Add `Include::DeletedWithVersions` to `src/domain.rs`, parse `"deletedwithversions"` in `src/protocol/headers.rs`, and route it through `blob_snapshot::is_extended` -> `Store::list_extended`.
 - In `Store::list_extended`, when `Include::DeletedWithVersions` is present, add a `UNION ALL` branch (`kind = 4`, `sort = i64::MAX`) selecting the newest active (`h.kind = 2 AND h.deleted_at IS NULL`) `blob_history` row for every blob name that has no live row in `blobs`. Soft-deleting or permanently deleting all active versions removes the `<HasVersionsOnly>true</HasVersionsOnly>` root entry.
 - Because `kind = 4` participates in the same ordered query as live blobs and history rows, `prefix`, `delimiter` (`<BlobPrefix>` collapsing), `maxresults` / `NextMarker` pagination, and combinations with `versions`, `deleted`, `snapshots`, and `metadata` all work uniformly with zero SQLite schema changes (`SCHEMA_VERSION` unchanged).
-- Emit `<HasVersionsOnly>true</HasVersionsOnly>` as a direct child of `<Blob>` in `src/blob_snapshot.rs` when `blob.has_versions_only` is true, omitting `<VersionId>`, `<IsCurrentVersion>`, and `<Deleted>` on the synthetic root entry while keeping valid `<Properties>` from the newest retained version.
+- Emit `<HasVersionsOnly>true</HasVersionsOnly>` as a direct child of `<Blob>` in `src/blob/snapshot.rs` when `blob.has_versions_only` is true, omitting `<VersionId>`, `<IsCurrentVersion>`, and `<Deleted>` on the synthetic root entry while keeping valid `<Properties>` from the newest retained version.
 
 ## Unverified until live Azure recording
 

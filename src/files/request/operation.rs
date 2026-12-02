@@ -1,8 +1,8 @@
 //! The operations FileREST routes to, and what each needs from the caller.
 
 use super::Query;
+use crate::blob;
 use crate::{
-    blob_sas,
     compat::{self, Relax},
     files::{
         auth::{Level, Needs},
@@ -522,7 +522,7 @@ impl Operation {
             Self::ListShares | Self::GetFileServiceProperties | Self::SetFileServiceProperties
         );
         let query_keys = query.keys().filter(|key| {
-            !(is_sas && blob_sas::is_sas_param(key)) && (is_service || *key != "sharesnapshot")
+            !(is_sas && blob::sas::is_sas_param(key)) && (is_service || *key != "sharesnapshot")
         });
         let extra = if metadata {
             COMMON_FILE_METADATA_HEADERS

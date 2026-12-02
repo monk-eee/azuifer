@@ -1,11 +1,12 @@
 //! Lifecycle state of a blob (expiry, immutability, legal hold, incremental copy),
 //! the typed operations that change it, and its Azure errors and response fields.
 
+use crate::blob;
 use crate::{
-    blob_expiry::{self, ExpiryOption},
-    blob_immutability::{PolicyRequest, Protection},
-    blob_sas::{Need, Public, ScopePolicy},
-    blob_snapshot::Selector,
+    blob::expiry::ExpiryOption,
+    blob::immutability::{PolicyRequest, Protection},
+    blob::sas::{Need, Public, ScopePolicy},
+    blob::snapshot::Selector,
     conditions::Guard,
     domain::{BlobKey, BlobWrite, ContainerKey, Result},
     protocol::SourceRequest,
@@ -254,7 +255,7 @@ pub(crate) fn lifecycle_headers(headers: &mut HeaderMap, lifecycle: &Lifecycle) 
         set(
             headers,
             "x-ms-expiry-time",
-            &blob_expiry::http_time(expires)?,
+            &blob::expiry::http_time(expires)?,
         )?;
     }
     let protection = &lifecycle.protection;
@@ -262,7 +263,7 @@ pub(crate) fn lifecycle_headers(headers: &mut HeaderMap, lifecycle: &Lifecycle) 
         set(
             headers,
             "x-ms-immutability-policy-until-date",
-            &blob_expiry::http_time(until)?,
+            &blob::expiry::http_time(until)?,
         )?;
         set(headers, "x-ms-immutability-policy-mode", mode.name())?;
     }
@@ -295,13 +296,13 @@ pub(crate) fn lifecycle_elements(
     force_legal_hold: bool,
 ) -> Result<()> {
     if let Some(expires) = lifecycle.expires {
-        xml.element("Expiry-Time", &blob_expiry::http_time(expires)?);
+        xml.element("Expiry-Time", &blob::expiry::http_time(expires)?);
     }
     let protection = &lifecycle.protection;
     if let (Some(until), Some(mode)) = (protection.until, protection.mode) {
         xml.element(
             "ImmutabilityPolicyUntilDate",
-            &blob_expiry::http_time(until)?,
+            &blob::expiry::http_time(until)?,
         );
         xml.element("ImmutabilityPolicyMode", mode.name());
     }

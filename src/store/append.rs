@@ -12,8 +12,8 @@ use super::{
     require_blob, snapshots, sqlite_int,
 };
 use crate::{
-    blob_encryption::{BlobEncryption, check_existing_write},
-    blob_page::{AppendWrite, BlobKind, MAX_APPEND_BLOCKS, PageError},
+    blob::encryption::{BlobEncryption, check_existing_write},
+    blob::page::{AppendWrite, BlobKind, MAX_APPEND_BLOCKS, PageError},
     domain::{BlobKey, Entity, Error, Result},
 };
 use rusqlite::params;
@@ -136,7 +136,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{
-        blob_page::{AppendCondition, Creation},
+        blob::page::{AppendCondition, Creation},
         clock::Clock,
         conditions::Guard,
         domain::{

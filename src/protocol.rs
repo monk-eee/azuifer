@@ -1,11 +1,11 @@
 use crate::{
     address,
     auth::{Query, header},
-    blob_auth::{self, Credentials, Presented, Target},
-    blob_copy::{CopySource, SourceBearer},
-    blob_sas::{self, Need, Public, ScopePolicy},
-    blob_snapshot::{Removal, Selector},
-    blob_tags::TagFilter,
+    blob::auth::{Credentials, Presented, Target},
+    blob::copy::{CopySource, SourceBearer},
+    blob::sas::{Need, Public, ScopePolicy},
+    blob::snapshot::{Removal, Selector},
+    blob::tags::TagFilter,
     checksum::Checksum,
     compat::Relax,
     conditions::{Conditions, Guard},
@@ -180,7 +180,7 @@ pub(crate) enum Operation {
     LeaseContainer(ContainerKey, LeaseAction, Guard),
     DeleteContainer(ContainerKey, Guard),
     ListBlobs(ContainerKey, ListRequest, Option<LeaseId>),
-    ListDeletedPaths(ContainerKey, crate::blob_hns::DeletedList),
+    ListDeletedPaths(ContainerKey, crate::blob::hns::DeletedList),
     PutBlob(BlobKey, UploadOptions, BlobWrite),
     PutBlobFromUrl(BlobKey, BlobWrite, SourceRequest),
     PutBlock(
@@ -188,14 +188,14 @@ pub(crate) enum Operation {
         BlockId,
         UploadOptions,
         Option<LeaseId>,
-        crate::blob_encryption::EncryptionRequest,
+        crate::blob::encryption::EncryptionRequest,
     ),
     PutBlockFromUrl(
         BlobKey,
         BlockId,
         Option<LeaseId>,
         SourceRequest,
-        crate::blob_encryption::EncryptionRequest,
+        crate::blob::encryption::EncryptionRequest,
     ),
     PutBlockList(BlobKey, UploadOptions, BlobWrite),
     GetBlockList(BlobKey, BlockListKind, Guard),
@@ -209,7 +209,7 @@ pub(crate) enum Operation {
         BlobKey,
         Option<Metadata>,
         Guard,
-        crate::blob_encryption::EncryptionRequest,
+        crate::blob::encryption::EncryptionRequest,
     ),
     UndeleteBlob(BlobKey),
     UndeletePath(BlobKey, String),
@@ -217,28 +217,28 @@ pub(crate) enum Operation {
     GetBlobTags(BlobKey, Option<Ticks>, Guard),
     FindBlobs(AccountName, Option<ContainerKey>, TagFilter, PageRequest),
     SubmitBatch(Option<ContainerKey>, BatchRequest),
-    BlobMetadata(BlobKey, Guard, Option<crate::blob_encryption::CustomerKey>),
+    BlobMetadata(BlobKey, Guard, Option<crate::blob::encryption::CustomerKey>),
     SetBlobProperties(
         BlobKey,
         ContentHeaders,
         Option<[u8; 16]>,
         bool,
         Guard,
-        crate::blob_page::PropertyChange,
+        crate::blob::page::PropertyChange,
     ),
     SetBlobMetadata(
         BlobKey,
         Metadata,
         Guard,
-        crate::blob_encryption::EncryptionRequest,
+        crate::blob::encryption::EncryptionRequest,
     ),
     SetBlobTier(BlobKey, Option<Selector>, AccessTier, Guard),
     LeaseBlob(BlobKey, LeaseAction, Conditions),
     CopyBlob(BlobKey, BlobWrite, SourceRequest),
     AbortCopy(BlobKey, String, Option<LeaseId>),
-    DeleteBlob(BlobKey, Guard, Removal, crate::blob_snapshot::DeleteType),
-    Page(crate::blob_page::PageOperation),
-    Lifecycle(crate::blob_lifecycle::LifecycleOperation),
+    DeleteBlob(BlobKey, Guard, Removal, crate::blob::snapshot::DeleteType),
+    Page(crate::blob::page::PageOperation),
+    Lifecycle(crate::blob::lifecycle::LifecycleOperation),
 }
 
 pub(crate) struct UploadOptions {
@@ -381,7 +381,7 @@ async fn parse_with(
         .accounts
         .get(target.account())
         .ok_or(Error::AuthenticationFailed)?;
-    let credentials = blob_auth::credentials_for_endpoint(
+    let credentials = crate::blob::auth::credentials_for_endpoint(
         &Presented {
             keys,
             oauth: &config.oauth,
@@ -399,8 +399,9 @@ async fn parse_with(
     .await?;
     check_hns_path(&target, config)?;
     if let Credentials::Sas(ref token) = credentials {
-        query
-            .retain(|name, _| !blob_sas::is_sas_param(name) && !token.is_custom_signed_query(name));
+        query.retain(|name, _| {
+            !crate::blob::sas::is_sas_param(name) && !token.is_custom_signed_query(name)
+        });
     }
     let relax = Relax::new(&config.compat, "blob", request_id);
     let request = Request {
@@ -452,7 +453,7 @@ impl Operation {
                 | Self::GetBlobTags(..)
                 | Self::FindBlobs(..)
                 | Self::BlobMetadata(..)
-                | Self::Page(crate::blob_page::PageOperation::PageRanges(..))
+                | Self::Page(crate::blob::page::PageOperation::PageRanges(..))
         )
     }
 
@@ -501,10 +502,10 @@ impl Operation {
             | Self::SetBlobMetadata(..)
             | Self::LeaseBlob(..)
             | Self::AbortCopy(..) => WRITE_BLOB,
-            Self::DeleteBlob(_, _, removal, crate::blob_snapshot::DeleteType::Permanent) => {
+            Self::DeleteBlob(_, _, removal, crate::blob::snapshot::DeleteType::Permanent) => {
                 PERMANENT_DELETE_BLOB.for_selector(removal.selector)
             }
-            Self::DeleteBlob(_, _, removal, crate::blob_snapshot::DeleteType::Standard) => {
+            Self::DeleteBlob(_, _, removal, crate::blob::snapshot::DeleteType::Standard) => {
                 match removal.selector {
                     Some(Selector::Version(_)) => DELETE_BLOB_VERSION,
                     other => DELETE_BLOB.for_selector(other),

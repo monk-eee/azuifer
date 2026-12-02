@@ -147,7 +147,7 @@ pub(crate) enum PathRead {
     Directory(
         Entity,
         crate::domain::Metadata,
-        crate::blob_encryption::BlobEncryption,
+        crate::blob::encryption::BlobEncryption,
     ),
 }
 
@@ -461,7 +461,7 @@ struct Content {
 /// Inputs to [`save_row`] that describe the blob metadata and content to publish.
 struct RowWrite<'a> {
     options: &'a crate::domain::BlobWrite,
-    encryption: &'a crate::blob_encryption::BlobEncryption,
+    encryption: &'a crate::blob::encryption::BlobEncryption,
     length: ContentLength,
     bytes: Option<&'a [u8]>,
     computed_md5: Option<[u8; 16]>,
@@ -472,7 +472,7 @@ fn save_blob(
     mode: &Mode,
     key: &BlobKey,
     options: &crate::domain::BlobWrite,
-    encryption: &crate::blob_encryption::BlobEncryption,
+    encryption: &crate::blob::encryption::BlobEncryption,
     content: Content,
     now: i64,
 ) -> Result<Entity> {
@@ -481,7 +481,7 @@ fn save_blob(
         data,
         computed_md5,
     } = content;
-    crate::blob_page::check_tier(crate::blob_page::BlobKind::Block, options.tier)?;
+    crate::blob::page::check_tier(crate::blob::page::BlobKind::Block, options.tier)?;
     let entity = save_row(
         db,
         key,

@@ -2,7 +2,7 @@
 
 use super::{BlobRow, entity_row, metadata_column, row_uint};
 use crate::{
-    blob_tags::Tags,
+    blob::tags::Tags,
     domain::{BlobInfo, ContentHeaders, ContentLength, CopyInfo},
     lease::{LeaseId, LeaseKind, StoredLease},
 };
@@ -74,7 +74,7 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
                 })
             },
             uncommitted: false,
-            kind: crate::blob_page::BlobKind::from_stored(
+            kind: crate::blob::page::BlobKind::from_stored(
                 row.get(21)?,
                 row.get(22)?,
                 row.get(23)?,
@@ -82,7 +82,7 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
             ),
             tags: Tags::new(),
             lifecycle: Default::default(),
-            encryption: crate::blob_encryption::BlobEncryption::from_stored(
+            encryption: crate::blob::encryption::BlobEncryption::from_stored(
                 row.get(25)?,
                 row.get(26)?,
             ),

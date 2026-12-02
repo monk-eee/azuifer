@@ -14,7 +14,7 @@ mod worm;
 
 use super::{Caller, PathError, PathResult};
 use crate::{
-    blob_snapshot::DeleteSnapshots,
+    blob::snapshot::DeleteSnapshots,
     domain::Error,
     posix::{Attributes, Creation, Entry, Mode as Permissions, PathKind, Perms, Subject},
     stamp::Ticks,
@@ -352,7 +352,7 @@ impl World {
         self.check_access(caller, Some(path), Perms::WRITE)?;
         match self.nodes.get_mut(path) {
             Some(Node::Dir { .. }) => Err(Error::Ext(
-                crate::blob_lifecycle::LifecycleError::ExpiryNotSupportedForDirectory,
+                crate::blob::lifecycle::LifecycleError::ExpiryNotSupportedForDirectory,
             )),
             Some(Node::File(file)) => {
                 file.expires = delta_ms.map(|delta| self.now + delta);

@@ -13,8 +13,8 @@ use crate::store::{
     remove_staged, save_blob, snapshots, write_lease,
 };
 use crate::{
-    blob_lifecycle::Lifecycle,
-    blob_tags::Tags,
+    blob::lifecycle::Lifecycle,
+    blob::tags::Tags,
     conditions::Guard,
     domain::{BlobKey, BlobWrite, ContentLength, Error},
     lease::LeaseAction,
@@ -75,7 +75,8 @@ pub(super) fn create_directory(
     } = request;
     container(tx, &key.container)?;
     let container_enc = crate::store::container_encryption(tx, &key.container)?;
-    let encryption = crate::blob_encryption::resolve_create(&container_enc, &requested_encryption)?;
+    let encryption =
+        crate::blob::encryption::resolve_create(&container_enc, &requested_encryption)?;
     let name = key.path.as_str();
     if blob(tx, &key, now)?.is_some() {
         return Err(Error::PathConflict.into());
@@ -174,7 +175,8 @@ pub(in crate::store) fn create_file(
         .flatten();
     container(tx, &key.container)?;
     let container_enc = crate::store::container_encryption(tx, &key.container)?;
-    let encryption = crate::blob_encryption::resolve_create(&container_enc, &requested_encryption)?;
+    let encryption =
+        crate::blob::encryption::resolve_create(&container_enc, &requested_encryption)?;
     let name = key.path.as_str();
     if namespace::directory(tx, &key.container, name)?.is_some() {
         return Err(Error::PathConflict.into());

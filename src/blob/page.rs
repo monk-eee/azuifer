@@ -3,8 +3,8 @@
 
 use crate::{
     auth::header,
-    blob_encryption::EncryptionRequest,
-    blob_sas::{Need, Public, ScopePolicy},
+    blob::encryption::EncryptionRequest,
+    blob::sas::{Need, Public, ScopePolicy},
     conditions::Guard,
     domain::{AccessTier, BlobKey, BlobWrite, ByteRange, Error, Result},
     protocol::{SourceRequest, UploadOptions},

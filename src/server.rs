@@ -1,8 +1,9 @@
+use crate::blob;
 use crate::{
     account_guard, address,
-    blob_auth::{self, Authorization},
-    blob_exec::{self, Context},
-    blob_sas::Connection,
+    blob::auth::Authorization,
+    blob::exec::Context,
+    blob::sas::Connection,
     clock::{self, Clock},
     config::{Config, PERMIT_WAIT, Service},
     cors, dfs,
@@ -384,7 +385,8 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
                     response
                 }
                 Err(
-                    error @ Error::Ext(crate::blob_lifecycle::LifecycleError::ImmutableDueToPolicy),
+                    error
+                    @ Error::Ext(crate::blob::lifecycle::LifecycleError::ImmutableDueToPolicy),
                 ) => respond::correlated_error_response(error, &request_id, app.clock.now()),
                 Err(error) => respond::request_error_response(
                     error,
@@ -430,10 +432,10 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
 /// Authenticates, authorizes, and runs one request.
 async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
     if !app.config.disable_product_style_url
-        && let Some(account) = crate::blob_web::account_of(parts)
+        && let Some(account) = crate::blob::web::account_of(parts)
     {
         return telemetry::storage(
-            crate::blob_web::serve(app, parts, account, request_id),
+            crate::blob::web::serve(app, parts, account, request_id),
             None,
         )
         .await;
@@ -446,7 +448,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     };
     let parsed = async {
         let parsed = protocol::parse(parts, &app.config, now, request_id).await?;
-        blob_auth::authorize(
+        blob::auth::authorize(
             &app.store,
             Authorization {
                 credentials: &parsed.credentials,
@@ -468,9 +470,9 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
         request_id,
         secondary: parsed.secondary,
     };
-    let copy = blob_exec::copy_trace(app, &parsed.operation, &context);
+    let copy = blob::exec::copy_trace(app, &parsed.operation, &context);
     telemetry::storage(
-        blob_exec::execute(app, parsed.operation, body, &context),
+        blob::exec::execute(app, parsed.operation, body, &context),
         copy,
     )
     .await

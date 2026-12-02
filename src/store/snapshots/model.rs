@@ -10,7 +10,7 @@
 mod run;
 
 use super::*;
-use crate::blob_snapshot::DeleteSnapshots;
+use crate::blob::snapshot::DeleteSnapshots;
 use std::collections::{BTreeMap, BTreeSet};
 
 const HOUR: i64 = 3_600_000;
@@ -243,23 +243,23 @@ impl World {
         self.purging(|w| {
             if w.config != Config::SoftPermanent {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::PermanentDeleteIsOff,
+                    crate::blob::lifecycle::LifecycleError::PermanentDeleteIsOff,
                 ));
             }
             let container = w.container()?;
             let Some(blob) = container.blobs.get_mut(name) else {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                    crate::blob::lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
                 ));
             };
             let Some(pos) = blob.snaps.iter().position(|snap| snap.time == Some(time)) else {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                    crate::blob::lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
                 ));
             };
             if blob.snaps[pos].expires.is_none() {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                    crate::blob::lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
                 ));
             }
             blob.snaps.remove(pos);

@@ -1,14 +1,13 @@
 //! Runs a parsed, authorized Blob operation against the store and maps the
 //! outcome to its Azure response.
 
+use crate::blob;
 use crate::{
     acl,
-    blob_auth::Credentials,
-    blob_copy, blob_external,
-    blob_lifecycle::LifecycleOperation,
-    blob_page::PageOperation,
-    blob_sas::Connection,
-    blob_snapshot,
+    blob::auth::Credentials,
+    blob::lifecycle::LifecycleOperation,
+    blob::page::PageOperation,
+    blob::sas::Connection,
     checksum::{Checksums, Hasher},
     conditions::Conditions,
     delegation,
@@ -75,7 +74,7 @@ pub(crate) async fn execute(
 ) -> Result<Response> {
     if ctx.secondary && !op.is_read_only() {
         return Err(Error::Ext(
-            crate::blob_lifecycle::LifecycleError::InsufficientAccountPermissions,
+            crate::blob::lifecycle::LifecycleError::InsufficientAccountPermissions,
         ));
     }
     let store = &app.store;
@@ -125,7 +124,7 @@ pub(crate) async fn execute(
             // Azure serves replication statistics only from the read-only secondary endpoint.
             if !ctx.secondary {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::StatsOnPrimary,
+                    crate::blob::lifecycle::LifecycleError::StatsOnPrimary,
                 ));
             }
             let mut xml = Xml::root("StorageServiceStats", &[]);
@@ -185,8 +184,8 @@ pub(crate) async fn execute(
             Ok(empty(StatusCode::ACCEPTED))
         }
         Operation::ListBlobs(key, request, lease) => {
-            if blob_snapshot::is_extended(&request.include) {
-                return blob_snapshot::list(app, key, request, lease).await;
+            if blob::snapshot::is_extended(&request.include) {
+                return blob::snapshot::list(app, key, request, lease).await;
             }
             let endpoint = storage_endpoint(app, key.account.as_str());
             let xml = respond::blob_list_xml(&endpoint, key.name.as_str(), &request);
@@ -197,7 +196,7 @@ pub(crate) async fn execute(
         }
         Operation::ListDeletedPaths(key, request) => {
             let endpoint = storage_endpoint(app, key.account.as_str());
-            let xml = crate::blob_hns::list_xml(&endpoint, key.name.as_str(), &request);
+            let xml = crate::blob::hns::list_xml(&endpoint, key.name.as_str(), &request);
             let page = store
                 .list_deleted_paths(
                     key,
@@ -207,9 +206,9 @@ pub(crate) async fn execute(
                     ctx.credentials.dfs_caller(),
                 )
                 .await?;
-            crate::blob_hns::listing(xml, page)
+            crate::blob::hns::listing(xml, page)
         }
-        Operation::UndeletePath(key, id) => crate::blob_hns::undeleted(
+        Operation::UndeletePath(key, id) => crate::blob::hns::undeleted(
             store
                 .undelete_path(key, id, ctx.credentials.dfs_caller())
                 .await?,
@@ -297,7 +296,7 @@ pub(crate) async fn execute(
                 PathRead::File(download)
                     if with_body && download.info.lifecycle.incremental.is_some() =>
                 {
-                    Err(Error::Ext(crate::blob_lifecycle::LifecycleError::OperationNotAllowedOnIncrementalCopyBlob))
+                    Err(Error::Ext(crate::blob::lifecycle::LifecycleError::OperationNotAllowedOnIncrementalCopyBlob))
                 }
                 PathRead::File(download) => {
                     // A Blob read of a file on an HNS account names the resource type (D-21).
@@ -357,7 +356,7 @@ pub(crate) async fn execute(
                 .set_blob_metadata(key, metadata, guard, encryption)
                 .await?;
             let mut response = entity_response(StatusCode::OK, entity)?;
-            crate::blob_encryption::write_response_headers(response.headers_mut(), &effective);
+            crate::blob::encryption::write_response_headers(response.headers_mut(), &effective);
             Ok(response)
         }
         Operation::SetBlobTier(key, selector, tier, guard) => {
@@ -409,27 +408,33 @@ pub(crate) async fn execute(
             set(response.headers_mut(), "x-ms-copy-id", &id)?;
             let status = if hold.is_some() { "pending" } else { "success" };
             set(response.headers_mut(), "x-ms-copy-status", status)?;
-            crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &encryption);
+            crate::blob::encryption::insert_encryption_identity(
+                response.headers_mut(),
+                &encryption,
+            );
             Ok(response)
         }
         Operation::AbortCopy(key, copy_id, lease) => {
             store.abort_copy(key, copy_id, lease).await?;
             Ok(empty(StatusCode::NO_CONTENT))
         }
-        Operation::DeleteBlob(key, guard, removal, crate::blob_snapshot::DeleteType::Permanent) => {
-            blob_snapshot::delete_response(
-                store
-                    .permanent_delete_blob(key, guard, removal.selector)
-                    .await?,
-            )
-        }
-        Operation::DeleteBlob(key, guard, removal, crate::blob_snapshot::DeleteType::Standard) => {
-            blob_snapshot::delete_response(store.delete_path(key, guard, removal).await?)
+        Operation::DeleteBlob(
+            key,
+            guard,
+            removal,
+            crate::blob::snapshot::DeleteType::Permanent,
+        ) => blob::snapshot::delete_response(
+            store
+                .permanent_delete_blob(key, guard, removal.selector)
+                .await?,
+        ),
+        Operation::DeleteBlob(key, guard, removal, crate::blob::snapshot::DeleteType::Standard) => {
+            blob::snapshot::delete_response(store.delete_path(key, guard, removal).await?)
         }
         Operation::Page(operation) => page::execute(app, operation, body, ctx).await,
         Operation::Lifecycle(operation) => lifecycle::execute(app, operation, ctx).await,
-        Operation::QueryBlob(..) => crate::blob_query::execute(app, op, body, ctx).await,
-        other => blob_snapshot::execute(app, other, body, ctx).await,
+        Operation::QueryBlob(..) => crate::blob::query::execute(app, op, body, ctx).await,
+        other => blob::snapshot::execute(app, other, body, ctx).await,
     }
 }
 
@@ -497,9 +502,9 @@ async fn read_external(app: &App, request: SourceRequest) -> Result<(SourceBytes
     {
         return Err(Error::Unsupported);
     }
-    let target = blob_external::Target::new(&request.url);
+    let target = blob::external::Target::new(&request.url);
     let range = request.range.as_ref().map(ByteRange::header_value);
-    let remote = blob_external::open(
+    let remote = blob::external::open(
         &app.config.external_copy_sources,
         &target,
         range.as_deref(),
@@ -508,7 +513,7 @@ async fn read_external(app: &App, request: SourceRequest) -> Result<(SourceBytes
     )
     .await?;
     let now = u64::try_from(app.clock.now_millis() / 1000).unwrap_or_default();
-    let source = blob_external::read(&app.store, remote, now).await?;
+    let source = blob::external::read(&app.store, remote, now).await?;
     Ok((source, target.display().to_owned()))
 }
 
@@ -517,9 +522,9 @@ async fn resolve_source(
     app: &App,
     ctx: &Context<'_>,
     request: &SourceRequest,
-) -> Result<blob_copy::Resolved> {
+) -> Result<blob::copy::Resolved> {
     let resolved = request.url.resolve(app.address.port(), ctx.host)?;
-    blob_copy::authorize_source(
+    blob::copy::authorize_source(
         &app.store,
         &app.config,
         ctx.credentials,
@@ -534,7 +539,7 @@ async fn resolve_source(
 
 async fn read_resolved(
     app: &App,
-    resolved: blob_copy::Resolved,
+    resolved: blob::copy::Resolved,
     request: SourceRequest,
 ) -> Result<(SourceBytes, String)> {
     let source = app

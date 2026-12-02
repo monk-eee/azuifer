@@ -2,9 +2,9 @@
 
 use super::{Context, resolve_source};
 use crate::{
-    blob_immutability::Protection,
-    blob_lifecycle::{IncrementalCopy, LifecycleError, LifecycleOperation},
-    blob_snapshot::Selector,
+    blob::immutability::Protection,
+    blob::lifecycle::{IncrementalCopy, LifecycleError, LifecycleOperation},
+    blob::snapshot::Selector,
     domain::{CopyRecord, Error, Page, Result},
     respond::{empty, entity_response, http_date, lease_elements, set},
     server::App,
@@ -92,7 +92,7 @@ fn policy_response(protection: &Protection) -> Result<Response> {
         set(
             response.headers_mut(),
             "x-ms-immutability-policy-until-date",
-            &crate::blob_expiry::http_time(until)?,
+            &crate::blob::expiry::http_time(until)?,
         )?;
         set(
             response.headers_mut(),

@@ -5,8 +5,8 @@ use super::{
     is_versioned, missing, move_tags, move_tags_to, release, retention, unique_ticks,
 };
 use crate::{
-    blob_immutability::Protection,
-    blob_snapshot::{DeleteSnapshots, Removal, Selector},
+    blob::immutability::Protection,
+    blob::snapshot::{DeleteSnapshots, Removal, Selector},
     conditions::Guard,
     domain::{BlobKey, Error, Result},
     stamp::Ticks,
@@ -545,13 +545,13 @@ impl Store {
             let mut released = purge_expired(&tx, mode, now)?;
             if !allows_permanent_delete(&tx, &key.container.account)? {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::PermanentDeleteIsOff,
+                    crate::blob::lifecycle::LifecycleError::PermanentDeleteIsOff,
                 ));
             }
             let (kind, state) = match selector {
                 None => {
                     return Err(Error::Ext(
-                        crate::blob_lifecycle::LifecycleError::PermanentDeleteNotSupportedOnRootBlob,
+                        crate::blob::lifecycle::LifecycleError::PermanentDeleteNotSupportedOnRootBlob,
                     ));
                 }
                 Some(Selector::Snapshot(time)) => (Kind::Snapshot, time),
@@ -560,7 +560,7 @@ impl Store {
                         .is_some_and(|row| row.info.entity.version == Some(version))
                     {
                         return Err(Error::Ext(
-                            crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                            crate::blob::lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
                         ));
                     }
                     (Kind::Version, version)
@@ -569,12 +569,12 @@ impl Store {
             container(&tx, &key.container)?;
             let Some(kept) = find(&tx, &key, kind, state, now)? else {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                    crate::blob::lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
                 ));
             };
             if kept.tombstone.is_none() {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
+                    crate::blob::lifecycle::LifecycleError::BlobSnapshotNotSoftDeleted,
                 ));
             }
             kept.row.info.lifecycle.protection.check_delete(now)?;

@@ -13,7 +13,7 @@
 //! asynchronous copy from an external URL.
 
 use crate::{
-    blob_copy::CopySource,
+    blob::copy::CopySource,
     domain::{BlobInfo, ContentHeaders, ContentLength, Entity, Error, Result},
     lease::StoredLease,
     store::{SourceBytes, Store},
@@ -370,7 +370,7 @@ pub(crate) async fn read(store: &Store, mut remote: Remote, now: u64) -> Result<
             lease: StoredLease::default().view(0),
             copy: None,
             uncommitted: false,
-            kind: crate::blob_page::BlobKind::Block,
+            kind: crate::blob::page::BlobKind::Block,
             tags: Default::default(),
             lifecycle: Default::default(),
             encryption: Default::default(),

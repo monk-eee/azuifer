@@ -1,6 +1,6 @@
 use crate::{
-    blob_encryption::{BlobEncryption, ContainerEncryption, CustomerKey, EncryptionRequest},
-    blob_tags::Tags,
+    blob::encryption::{BlobEncryption, ContainerEncryption, CustomerKey, EncryptionRequest},
+    blob::tags::Tags,
     conditions::Guard,
     lease::LeaseView,
     stamp::Ticks,
@@ -104,8 +104,8 @@ pub(crate) enum Error {
     CorsPreflight,
     CorsHeaderMissing,
     SourceConditionNotMet,
-    Page(crate::blob_page::PageError),
-    Ext(crate::blob_lifecycle::LifecycleError),
+    Page(crate::blob::page::PageError),
+    Ext(crate::blob::lifecycle::LifecycleError),
     SnapshotsPresent,
     InvalidTag,
     TagsTooLarge,
@@ -553,7 +553,7 @@ pub(crate) struct BlobWrite {
     pub(crate) tags: Tags,
     /// The policy and legal hold the new blob is created with; none for every writer
     /// that does not define the headers.
-    pub(crate) protection: crate::blob_immutability::Requested,
+    pub(crate) protection: crate::blob::immutability::Requested,
     /// When true (create-only SAS `sp=c` without `w`), overwriting an existing live
     /// blob is refused atomically with `403 AuthorizationPermissionMismatch` (ADR-0044).
     pub(crate) create_only: bool,
@@ -574,11 +574,11 @@ pub(crate) struct BlobInfo {
     pub(crate) copy: Option<CopyInfo>,
     /// True for a blob that exists only as uncommitted blocks (listings only).
     pub(crate) uncommitted: bool,
-    pub(crate) kind: crate::blob_page::BlobKind,
+    pub(crate) kind: crate::blob::page::BlobKind,
     /// Blob index tags of a blob read for a single-blob operation; empty in listings.
     pub(crate) tags: Tags,
     /// Expiry, immutability, and incremental copy state; loaded with the blob and by listings.
-    pub(crate) lifecycle: crate::blob_lifecycle::Lifecycle,
+    pub(crate) lifecycle: crate::blob::lifecycle::Lifecycle,
     /// Effective encryption scope and/or CPK SHA-256 digest (ADR-0064).
     pub(crate) encryption: BlobEncryption,
 }

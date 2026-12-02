@@ -12,10 +12,11 @@ mod request;
 mod respond;
 mod token;
 
+use crate::blob;
 use crate::{
-    blob_auth::{self, Authorization, Credentials},
-    blob_encryption::{EncryptionRequest, write_response_headers},
-    blob_sas::Connection,
+    blob::auth::{Authorization, Credentials},
+    blob::encryption::{EncryptionRequest, write_response_headers},
+    blob::sas::Connection,
     clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
     cors,
@@ -239,7 +240,7 @@ async fn handle(
             client_ip: crate::sas::peer_ip(parts),
             https: app.config.tls.is_some(),
         };
-        blob_auth::authorize(
+        blob::auth::authorize(
             &app.store,
             Authorization {
                 credentials: &authenticated.credentials,
@@ -567,7 +568,7 @@ pub(crate) fn fuzz_params_and_continuation(input: &[u8]) {
         headers.insert("x-ms-rename-source", value.clone());
         headers.insert("x-ms-undelete-source", value);
         let _ = params::rename_source(&headers, &container);
-        let _ = crate::blob_hns::undelete_source(&headers, &target);
+        let _ = crate::blob::hns::undelete_source(&headers, &target);
     }
 }
 

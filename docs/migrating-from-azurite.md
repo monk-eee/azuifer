@@ -92,7 +92,7 @@ Do not assume other Azurite environment variables or newer flags are translated.
 2. Set `AZUIFER_RELEASE` in your repository variables to the published binary tag you want to test, then add the setup action before your tests:
 
    ```yaml
-   - uses: monk-eee/azuifer/.github/actions/setup@v0.2.0
+   - uses: monk-eee/azuifer/.github/actions/setup@v0.3.0
      with:
        version: ${{ vars.AZUIFER_RELEASE }}
        start: true
@@ -104,7 +104,7 @@ Do not assume other Azurite environment variables or newer flags are translated.
 
 3. Keep your language setup and test command. The action verifies the release checksum, starts `serve` on loopback and waits for readiness; the runner owns its lifetime.
 
-The action ref and downloaded `version` are separate pins. See the [complete workflow and input contract](integrations.md#github-actions-native-binary), including download-retry differences between the immutable v0.2.0 action and current source. Use a reviewed current action commit and a current binary build when adopting unreleased controls.
+The action ref and downloaded `version` are separate pins. See the [complete workflow and input contract](integrations.md#github-actions-native-binary), including bounded download retries in the published v0.3.0 action.
 
 ### GitHub Actions: service container
 
@@ -212,7 +212,7 @@ Keep your application references to those child resources. Setting only `WithIma
 
 ## Replace setup scripts with repeatable state
 
-Use a **current checkout binary** for this section. These controls are local test infrastructure, not Azure APIs.
+The published **v0.3.0 binary** also supports this fixture, checkpoint and export workflow. Use a current checkout binary for the strict GA client defaults. These controls are local test infrastructure, not Azure APIs.
 
 1. **Generate configuration in a fresh project directory.**
 

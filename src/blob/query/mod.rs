@@ -5,9 +5,10 @@ mod avro;
 mod format;
 mod sql;
 
+use crate::blob;
 use crate::{
-    blob_exec::{self, Context},
-    blob_snapshot::Selector,
+    blob::exec::Context,
+    blob::snapshot::Selector,
     domain::{BlobRead, Error, Result, xml_safe},
     protocol::Operation,
     respond,
@@ -176,7 +177,7 @@ pub(crate) async fn execute(
     let Operation::QueryBlob(key, selector, options, guard) = op else {
         return Err(Error::Unsupported);
     };
-    let (bytes, _) = blob_exec::read_bounded(app, body, &options).await?;
+    let (bytes, _) = blob::exec::read_bounded(app, body, &options).await?;
     let root = match xml_tree::parse(&bytes) {
         Ok(root) => root,
         Err(Error::InvalidXml) => {

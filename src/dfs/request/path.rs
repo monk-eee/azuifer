@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     auth::header,
-    blob_encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
+    blob::encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
     conditions::{self, Conditions, Guard, STANDARD as CONDITION_HEADERS},
     dfs::{
         error::DfsError,

@@ -7,7 +7,7 @@
 //! `src/lib.rs` facade.
 
 use crate::{
-    address, auth, blob_batch, blob_encryption, blob_query, checkpoints,
+    address, auth, blob, checkpoints,
     conditions::{Conditions, Guard, STANDARD},
     delegation::{self, IssueRequest, Keys, SignedService},
     dfs,
@@ -47,9 +47,9 @@ fn fuzz_blob_batch_multipart() {
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
             if let Ok(text) = std::str::from_utf8(input) {
-                let _ = blob_batch::boundary(text);
+                let _ = blob::batch::boundary(text);
             }
-            let _ = blob_batch::parse_body(input, "batch_fuzz");
+            let _ = blob::batch::parse_body(input, "batch_fuzz");
         });
 }
 
@@ -165,7 +165,7 @@ fn fuzz_blob_query_sql() {
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
             if let Ok(text) = std::str::from_utf8(input) {
-                blob_query::fuzz_sql(text);
+                blob::query::fuzz_sql(text);
             }
         });
 }
@@ -406,9 +406,9 @@ fn fuzz_dfs_params_continuation_and_encryption() {
                     headers.append(hname, hval);
                 }
             }
-            let _ = blob_encryption::ContainerEncryption::parse(&headers);
-            let _ = blob_encryption::EncryptionRequest::parse(&headers);
-            let _ = blob_encryption::CustomerKey::parse(&headers);
+            let _ = blob::encryption::ContainerEncryption::parse(&headers);
+            let _ = blob::encryption::EncryptionRequest::parse(&headers);
+            let _ = blob::encryption::CustomerKey::parse(&headers);
         });
 }
 

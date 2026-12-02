@@ -10,15 +10,15 @@ use std::cmp::Ordering;
 // ------------------------------------------------------------------ rows and evaluation
 
 /// One input record.
-pub(in crate::blob_query) enum Row {
+pub(in crate::blob::query) enum Row {
     Csv(Vec<String>),
     Json(Json),
 }
 
 /// What a query needs to know about its input besides the row.
-pub(in crate::blob_query) struct Scope<'a> {
-    pub(in crate::blob_query) headers: Option<&'a [String]>,
-    pub(in crate::blob_query) now_ms: i64,
+pub(in crate::blob::query) struct Scope<'a> {
+    pub(in crate::blob::query) headers: Option<&'a [String]>,
+    pub(in crate::blob::query) now_ms: i64,
 }
 
 fn strip_alias(path: &[Part]) -> &[Part] {
@@ -556,7 +556,7 @@ impl Eval<'_> {
 
 impl Query {
     /// Whether the row passes `WHERE`.
-    pub(in crate::blob_query) fn matches(
+    pub(in crate::blob::query) fn matches(
         &self,
         row: &Row,
         scope: &Scope<'_>,
@@ -568,12 +568,12 @@ impl Query {
         Ok(truth(&eval.expr(filter)?) == Some(true))
     }
 
-    pub(in crate::blob_query) fn is_aggregate(&self) -> bool {
+    pub(in crate::blob::query) fn is_aggregate(&self) -> bool {
         self.aggregate
     }
 
     /// The output columns of one row, as `(name, value)`.
-    pub(in crate::blob_query) fn project(
+    pub(in crate::blob::query) fn project(
         &self,
         row: &Row,
         scope: &Scope<'_>,
@@ -618,7 +618,7 @@ impl Query {
         Ok(out)
     }
 
-    pub(in crate::blob_query) fn accumulators(&self) -> Vec<Accumulator> {
+    pub(in crate::blob::query) fn accumulators(&self) -> Vec<Accumulator> {
         self.items
             .iter()
             .filter_map(|item| match item {
@@ -629,7 +629,7 @@ impl Query {
     }
 
     /// Feeds one matching row to every aggregate.
-    pub(in crate::blob_query) fn accumulate(
+    pub(in crate::blob::query) fn accumulate(
         &self,
         accumulators: &mut [Accumulator],
         row: &Row,
@@ -649,7 +649,7 @@ impl Query {
     }
 
     /// The names of the aggregate output columns.
-    pub(in crate::blob_query) fn aggregate_names(&self) -> Vec<String> {
+    pub(in crate::blob::query) fn aggregate_names(&self) -> Vec<String> {
         self.items
             .iter()
             .enumerate()
@@ -661,7 +661,7 @@ impl Query {
     }
 }
 
-pub(in crate::blob_query) struct Accumulator {
+pub(in crate::blob::query) struct Accumulator {
     kind: Agg,
     count: i64,
     int_sum: i64,
@@ -727,7 +727,7 @@ impl Accumulator {
         Ok(())
     }
 
-    pub(in crate::blob_query) fn finish(self) -> Value {
+    pub(in crate::blob::query) fn finish(self) -> Value {
         match self.kind {
             Agg::Count => Value::Int(self.count),
             Agg::Sum if self.count == 0 => Value::Null,
