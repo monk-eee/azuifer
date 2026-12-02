@@ -1,6 +1,6 @@
 use crate::{
     auth::{self, Query},
-    domain::{Error, Result},
+    domain::{AccountName, Error, Result},
     privacy::Credential,
 };
 use axum::{
@@ -114,10 +114,36 @@ impl Sas {
         self.signature.expose()
     }
 
+    pub(crate) fn account_string(&self, account: &AccountName) -> String {
+        account_string(account.as_str(), &self.fields)
+    }
+
     /// Checks the signature against any configured key.
     pub(crate) fn verify(&self, keys: &[Vec<u8>], string_to_sign: &str) -> Result<()> {
         auth::verify_signature(keys, string_to_sign, self.signature())
     }
+}
+
+/// Account SAS signing is shared across services; encryption scope joined the
+/// signed fields in version 2020-12-06, including its trailing newline.
+pub(crate) fn account_string(account: &str, query: &Query) -> String {
+    let field = |name| query.get(name).map_or("", String::as_str);
+    let mut text = format!(
+        "{account}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+        field("sp"),
+        field("ss"),
+        field("srt"),
+        field("st"),
+        field("se"),
+        field("sip"),
+        field("spr"),
+        field("sv"),
+    );
+    if field("sv") >= "2020-12-06" {
+        text.push_str(field("ses"));
+        text.push('\n');
+    }
+    text
 }
 
 /// A token is valid from `start` (inclusive) until `expiry` (exclusive); an expiry is required.

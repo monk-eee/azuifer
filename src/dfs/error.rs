@@ -397,16 +397,8 @@ fn range_error(length: u64, request_id: &str, now: SystemTime) -> Response {
         request_id,
         now,
     );
-    let mut response = json_response(
-        StatusCode::RANGE_NOT_SATISFIABLE,
-        serde_json::json!({ "error": {
-            "code": "InvalidRange",
-            "message": message,
-        } }),
-        JSON,
-    );
+    let mut response = coded(StatusCode::RANGE_NOT_SATISFIABLE, "InvalidRange", &message);
     let headers = response.headers_mut();
-    headers.insert("x-ms-error-code", HeaderValue::from_static("InvalidRange"));
     if wire::unsatisfied_range(headers, length).is_err() {
         return error_response(DfsError::Request(Error::Internal), request_id, now);
     }

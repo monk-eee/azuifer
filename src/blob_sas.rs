@@ -218,7 +218,7 @@ impl Token {
             {
                 return Err(Error::AuthenticationFailed);
             }
-            (Kind::Account, account_string(&sas, resource.account))
+            (Kind::Account, sas.account_string(resource.account))
         } else {
             let snapshot_min_ver = if delegated {
                 "2020-02-10"
@@ -475,27 +475,6 @@ fn signed_directory(path: &str, depth: &str) -> Result<String> {
         return Err(Error::AuthenticationFailed);
     }
     Ok(parts.join("/"))
-}
-
-/// Account SAS string-to-sign. Version 2020-12-06 added the encryption scope.
-fn account_string(sas: &Sas, account: &AccountName) -> String {
-    let mut fields = vec![
-        account.as_str(),
-        sas.field("sp"),
-        sas.field("ss"),
-        sas.field("srt"),
-        sas.field("st"),
-        sas.field("se"),
-        sas.field("sip"),
-        sas.field("spr"),
-        sas.field("sv"),
-    ];
-    if sas.field("sv") >= "2020-12-06" {
-        fields.push(sas.field("ses"));
-    }
-    let mut text = fields.join("\n");
-    text.push('\n');
-    text
 }
 
 /// Service SAS string-to-sign. Version 2018-11-09 added the resource and

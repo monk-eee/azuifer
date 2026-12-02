@@ -6,14 +6,14 @@ use super::{
     time,
 };
 use crate::{
-    auth::{self, Query, header},
+    auth::{self, Query, canonical_lite as lite_string, header},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
     domain::AccountName,
     oauth::{self, Principal},
     sas::Sas,
 };
-use axum::http::{HeaderMap, Method, request::Parts};
+use axum::http::request::Parts;
 use std::{net::IpAddr, time::SystemTime};
 
 /// Authenticates a request with Shared Key, Shared Key Lite, an account SAS, a
@@ -128,11 +128,7 @@ async fn authenticate_bearer(
         .oauth
         .authenticate(
             token,
-            &oauth::Request {
-                account: request.account.as_str(),
-                host: header(&parts.headers, "host")?,
-                now,
-            },
+            &auth::oauth_request(&request.account, &parts.headers, now)?,
         )
         .await
         .map_err(|_| QueueError::InvalidBearer)
@@ -147,16 +143,7 @@ fn verify_lite(request: &Request, keys: &[Vec<u8>], parts: &Parts, now: SystemTi
     let (_, credentials) = authorization
         .split_once(' ')
         .ok_or(QueueError::AuthenticationFailed)?;
-    let (name, signature) = credentials
-        .split_once(':')
-        .ok_or(QueueError::AuthenticationFailed)?;
-    if name != account.as_str() {
-        return Err(QueueError::AuthenticationFailed);
-    }
-    let date = header(headers, "x-ms-date")?
-        .or(header(headers, "date")?)
-        .ok_or(QueueError::AuthenticationFailed)?;
-    auth::check_skew(date, now)?;
+    let (_, signature) = auth::key_credentials(account, credentials, headers, now)?;
     let message = lite_string(account, &parts.method, raw_path, &request.query, headers)?;
     if auth::verify_signature(keys, &message, signature).is_ok() {
         return Ok(());
@@ -168,39 +155,6 @@ fn verify_lite(request: &Request, keys: &[Vec<u8>], parts: &Parts, now: SystemTi
         return Ok(auth::verify_signature(keys, &message, signature)?);
     }
     Err(QueueError::AuthenticationFailed)
-}
-
-/// `VERB, Content-MD5, Content-Type, Date, CanonicalizedHeaders` followed by a
-/// resource that only carries the `comp` query parameter.
-fn lite_string(
-    account: &AccountName,
-    method: &Method,
-    raw_path: &str,
-    query: &Query,
-    headers: &HeaderMap,
-) -> Result<String> {
-    let value = |name| header(headers, name).map(Option::unwrap_or_default);
-    let date = if headers.contains_key("x-ms-date") {
-        ""
-    } else {
-        value("date")?
-    };
-    let mut text = format!(
-        "{}\n{}\n{}\n{}\n{}",
-        method.as_str(),
-        value("content-md5")?,
-        value("content-type")?,
-        date,
-        auth::canonical_headers(headers)?
-    );
-    text.push('/');
-    text.push_str(account.as_str());
-    text.push_str(raw_path);
-    if let Some(comp) = query.get("comp") {
-        text.push_str("?comp=");
-        text.push_str(comp);
-    }
-    Ok(text)
 }
 
 async fn authorize_sas(
@@ -253,7 +207,7 @@ async fn authorize_sas(
         .ok_or(QueueError::PermissionMismatch)?;
     if query.contains_key("ss") || query.contains_key("srt") {
         let sas = Sas::from_query(query)?.ok_or(QueueError::AuthenticationFailed)?;
-        sas.verify(keys, &account_string(&request.account, &sas))?;
+        sas.verify(keys, &sas.account_string(&request.account))?;
         sas.check_window(now)?;
         sas.check_ip(client_ip)?;
         check_protocol(&sas, app.config.tls.is_some())?;
@@ -330,26 +284,6 @@ fn check_protocol(sas: &Sas, https: bool) -> Result<()> {
     Ok(())
 }
 
-fn account_string(account: &AccountName, sas: &Sas) -> String {
-    let mut text = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
-        account.as_str(),
-        sas.field("sp"),
-        sas.field("ss"),
-        sas.field("srt"),
-        sas.field("st"),
-        sas.field("se"),
-        sas.field("sip"),
-        sas.field("spr"),
-        sas.field("sv"),
-    );
-    if sas.field("sv") >= "2020-12-06" {
-        text.push_str(sas.field("ses"));
-        text.push('\n');
-    }
-    text
-}
-
 /// String-to-sign for a Queue service SAS; later signed versions add the
 /// service-prefixed resource (2015-02-21), IP and protocol (2015-04-05).
 fn service_string(query: &Query, account: &AccountName, queue: &QueueName) -> String {
@@ -380,7 +314,7 @@ fn service_string(query: &Query, account: &AccountName, queue: &QueueName) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
+    use axum::http::{HeaderMap, HeaderValue, Method};
 
     fn query(pairs: &[(&str, &str)]) -> Query {
         pairs
@@ -488,7 +422,10 @@ mod tests {
                 ("ses", "scope1"),
                 ("sig", "x"),
             ]);
-            account_string(&account(), &Sas::from_query(&q).unwrap().unwrap())
+            Sas::from_query(&q)
+                .unwrap()
+                .unwrap()
+                .account_string(&account())
         };
         assert_eq!(
             sas("2023-11-03"),

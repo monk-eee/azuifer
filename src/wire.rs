@@ -41,6 +41,15 @@ pub(crate) fn set(headers: &mut HeaderMap, name: &'static str, value: &str) -> R
     Ok(())
 }
 
+pub(crate) fn request_headers(
+    headers: &mut HeaderMap,
+    request_id: &str,
+    now: SystemTime,
+) -> Result<()> {
+    set(headers, "x-ms-request-id", request_id)?;
+    set(headers, "date", &httpdate::fmt_http_date(now))
+}
+
 pub(crate) fn modified(entity: Entity) -> Result<String> {
     if entity.modified >= 253_402_300_800 {
         tracing::error!("metadata timestamp is outside the HTTP date range");

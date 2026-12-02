@@ -9,7 +9,7 @@ use crate::{
     domain::{AccountName, Error, Result},
     faults::{self, Faults},
     files, oauth, protocol, queue,
-    respond::{self, error_response, set},
+    respond::{self, error_response},
     store::Store,
     table,
     tls::{self, TlsListener},
@@ -24,7 +24,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderValue, Method, StatusCode, request::Parts},
+    http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
 use futures_util::StreamExt as _;
@@ -410,16 +410,7 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
     if let Some(id) = client_request_id {
         response.headers_mut().insert("x-ms-client-request-id", id);
     }
-    if set(response.headers_mut(), "x-ms-request-id", &request_id)
-        .and_then(|_| {
-            set(
-                response.headers_mut(),
-                "date",
-                &httpdate::fmt_http_date(app.clock.now()),
-            )
-        })
-        .is_err()
-    {
+    if crate::wire::request_headers(response.headers_mut(), &request_id, app.clock.now()).is_err() {
         return error_response(Error::Internal);
     }
     // After the standard headers, so an exposed `x-ms-*` pattern covers them.
@@ -499,12 +490,8 @@ async fn cors_rules(app: &App, parts: &Parts) -> Option<Vec<crate::service_props
 /// Answers a browser preflight from the account's stored CORS rules.
 async fn preflight(app: &App, parts: &Parts) -> Response {
     let rules = cors_rules(app, parts).await.unwrap_or_default();
-    match cors::answer(&parts.headers, &rules) {
-        Ok(headers) => {
-            let mut response = respond::empty(StatusCode::OK);
-            response.headers_mut().extend(headers);
-            response
-        }
+    match cors::respond(&parts.headers, &rules) {
+        Ok(response) => response,
         Err(cors::Refusal::Malformed(_)) => error_response(Error::CorsHeaderMissing),
         Err(cors::Refusal::NoRule) => error_response(Error::CorsPreflight),
     }

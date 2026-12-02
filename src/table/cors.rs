@@ -13,7 +13,7 @@ use crate::{
     xml_tree,
 };
 use axum::{
-    http::{HeaderMap, StatusCode, request::Parts},
+    http::{HeaderMap, request::Parts},
     response::Response,
 };
 use std::time::SystemTime;
@@ -51,10 +51,7 @@ pub(super) async fn preflight(
 ) -> Response {
     let headers = &parts.headers;
     let json_level = header_text(headers, "accept").and_then(protocol::explicit_json_level);
-    let (Some(origin), Some(method)) = (
-        header_text(headers, "origin"),
-        header_text(headers, "access-control-request-method"),
-    ) else {
+    let Ok(ask) = shared::Preflight::parse(headers) else {
         return handlers::cors_error_response(
             &TableError::with(
                 Kind::InvalidHeaderValue,
@@ -65,17 +62,9 @@ pub(super) async fn preflight(
             now,
         );
     };
-    let requested = header_text(headers, "access-control-request-headers");
     let rules = rules(app, parts).await;
-    match shared::find(&rules, origin, method, requested) {
-        Some(rule) => {
-            let mut response = Response::new(axum::body::Body::empty());
-            *response.status_mut() = StatusCode::OK;
-            response
-                .headers_mut()
-                .extend(shared::preflight(rule, origin, method, requested));
-            response
-        }
+    match ask.response(&rules) {
+        Some(response) => response,
         None => handlers::cors_error_response(
             &TableError::new(Kind::CorsPreflightFailure),
             json_level,

@@ -35,6 +35,37 @@ pub(crate) fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'
         .transpose()
 }
 
+pub(crate) fn key_credentials<'a>(
+    account: &AccountName,
+    credentials: &'a str,
+    headers: &'a HeaderMap,
+    now: SystemTime,
+) -> Result<(&'a str, &'a str)> {
+    let (name, signature) = credentials
+        .split_once(':')
+        .ok_or(Error::AuthenticationFailed)?;
+    if name != account.as_str() {
+        return Err(Error::AuthenticationFailed);
+    }
+    let date = header(headers, "x-ms-date")?
+        .or(header(headers, "date")?)
+        .ok_or(Error::AuthenticationFailed)?;
+    check_skew(date, now)?;
+    Ok((date, signature))
+}
+
+pub(crate) fn oauth_request<'a>(
+    account: &'a AccountName,
+    headers: &'a HeaderMap,
+    now: SystemTime,
+) -> Result<crate::oauth::Request<'a>> {
+    Ok(crate::oauth::Request {
+        account: account.as_str(),
+        host: header(headers, "host")?,
+        now,
+    })
+}
+
 pub(crate) fn verify(
     account: &AccountName,
     keys: &[Vec<u8>],
@@ -89,16 +120,7 @@ fn verify_paths(
     if scheme != "SharedKey" {
         return Err(Error::Unsupported);
     }
-    let (name, signature) = credentials
-        .split_once(':')
-        .ok_or(Error::AuthenticationFailed)?;
-    if name != account.as_str() {
-        return Err(Error::AuthenticationFailed);
-    }
-    let date = header(headers, "x-ms-date")?
-        .or(header(headers, "date")?)
-        .ok_or(Error::AuthenticationFailed)?;
-    check_skew(date, now)?;
+    let (_, signature) = key_credentials(account, credentials, headers, now)?;
     for path in paths {
         let message = canonical(account, method, path, query, headers)?;
         if verify_signature(keys, &message, signature).is_ok() {
@@ -171,6 +193,37 @@ pub(crate) fn canonical(
     Ok(text)
 }
 
+/// Blob and Queue Shared Key Lite sign only `comp` from the query; Table uses
+/// a different date and header layout and keeps its own canonicalization.
+pub(crate) fn canonical_lite(
+    account: &AccountName,
+    method: &Method,
+    raw_path: &str,
+    query: &Query,
+    headers: &HeaderMap,
+) -> Result<String> {
+    let value = |name| header(headers, name).map(Option::unwrap_or_default);
+    let date = if headers.contains_key("x-ms-date") {
+        ""
+    } else {
+        value("date")?
+    };
+    let mut text = format!(
+        "{}\n{}\n{}\n{}\n{}/{}{raw_path}",
+        method.as_str(),
+        value("content-md5")?,
+        value("content-type")?,
+        date,
+        canonical_headers(headers)?,
+        account.as_str(),
+    );
+    if let Some(comp) = query.get("comp") {
+        text.push_str("?comp=");
+        text.push_str(comp);
+    }
+    Ok(text)
+}
+
 /// The canonicalized `x-ms-*` header block shared by Shared Key and Shared Key
 /// Lite: lowercase names in order, folded values, one line each.
 pub(crate) fn canonical_headers(headers: &HeaderMap) -> Result<String> {
@@ -224,6 +277,45 @@ pub(crate) fn fold_whitespace(value: &str) -> String {
 mod tests {
     use super::*;
     use axum::http::HeaderValue;
+
+    #[test]
+    fn shared_key_credentials_preserve_account_and_date_validation_order() {
+        let account = AccountName::parse("testaccount").unwrap();
+        let date = "Fri, 26 Jun 2015 23:39:12 GMT";
+        let now = httpdate::parse_http_date(date).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ms-date", HeaderValue::from_static(date));
+        headers.append("date", HeaderValue::from_static("ignored"));
+        headers.append("date", HeaderValue::from_static("duplicate"));
+        assert_eq!(
+            key_credentials(&account, "other:signature", &headers, now),
+            Err(Error::AuthenticationFailed)
+        );
+        assert_eq!(
+            key_credentials(&account, "testaccount:signature", &headers, now),
+            Err(Error::InvalidHeader)
+        );
+        headers.remove("date");
+        assert_eq!(
+            key_credentials(&account, "testaccount:signature", &headers, now),
+            Ok((date, "signature"))
+        );
+        headers.remove("x-ms-date");
+        headers.insert("date", HeaderValue::from_static(date));
+        assert_eq!(
+            key_credentials(&account, "testaccount:signature", &headers, now),
+            Ok((date, "signature"))
+        );
+        assert_eq!(
+            key_credentials(
+                &account,
+                "testaccount:signature",
+                &headers,
+                now + Duration::from_secs(901),
+            ),
+            Err(Error::AuthenticationFailed)
+        );
+    }
 
     #[test]
     fn canonical_request_preserves_path_and_orders_headers_and_query() {

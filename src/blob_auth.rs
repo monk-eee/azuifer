@@ -141,11 +141,7 @@ pub(crate) async fn credentials_for_endpoint(
                 .oauth
                 .authenticate(
                     bearer,
-                    &oauth::Request {
-                        account: account.as_str(),
-                        host: header(request.headers, "host")?,
-                        now: request.now,
-                    },
+                    &auth::oauth_request(account, request.headers, request.now)?,
                 )
                 .await
                 .map_err(|_| Error::AuthenticationFailed)?;
@@ -223,11 +219,7 @@ pub(crate) async fn credentials_for_endpoint(
 async fn verify_bearer(request: &Presented<'_>, authorization: &str) -> Result<Credentials> {
     let token = oauth::bearer(authorization).ok_or(Error::InvalidAuthenticationInfo)?;
     let delegation_key = request.query.get("comp").map(String::as_str) == Some("userdelegationkey");
-    let oauth_req = oauth::Request {
-        account: request.target.account().as_str(),
-        host: header(request.headers, "host")?,
-        now: request.now,
-    };
+    let oauth_req = auth::oauth_request(request.target.account(), request.headers, request.now)?;
     if delegation_key {
         let principal = request
             .oauth
@@ -271,35 +263,15 @@ fn verify_lite(request: &Presented<'_>, authorization: &str, secondary: bool) ->
     let (_, credentials) = authorization
         .split_once(' ')
         .ok_or(Error::AuthenticationFailed)?;
-    let (name, signature) = credentials
-        .split_once(':')
-        .ok_or(Error::AuthenticationFailed)?;
-    if name != account.as_str() {
-        return Err(Error::AuthenticationFailed);
-    }
-    let date = header(request.headers, "x-ms-date")?
-        .or(header(request.headers, "date")?)
-        .ok_or(Error::AuthenticationFailed)?;
-    auth::check_skew(date, request.now)?;
-    let own_date = if request.headers.contains_key("x-ms-date") {
-        ""
-    } else {
-        date
-    };
-    let build = |path: &str| -> Result<String> {
-        let mut text = format!(
-            "{}\n{}\n{}\n{own_date}\n{}/{}{path}",
-            request.method.as_str(),
-            header(request.headers, "content-md5")?.unwrap_or_default(),
-            header(request.headers, "content-type")?.unwrap_or_default(),
-            auth::canonical_headers(request.headers)?,
-            account.as_str(),
-        );
-        if let Some(comp) = request.query.get("comp") {
-            text.push_str("?comp=");
-            text.push_str(comp);
-        }
-        Ok(text)
+    let (_, signature) = auth::key_credentials(account, credentials, request.headers, request.now)?;
+    let build = |path| {
+        auth::canonical_lite(
+            account,
+            request.method,
+            path,
+            request.query,
+            request.headers,
+        )
     };
     if auth::verify_signature(request.keys, &build(request.signing_path)?, signature).is_ok() {
         return Ok(());

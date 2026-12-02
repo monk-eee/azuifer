@@ -5,7 +5,6 @@
 //! transaction, and `xml`/`error` map the outcome back to the Azure wire shape.
 
 mod auth;
-mod cors;
 mod error;
 mod model;
 pub(crate) use model::QueueName;
@@ -19,6 +18,7 @@ use crate::{
     auth::header,
     clock::Clock,
     config::{Config, Service},
+    cors,
     domain::{ApiVersion, Page},
     telemetry,
 };
@@ -182,11 +182,8 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
     };
     let headers = response.headers_mut();
     headers.insert("x-ms-version", app.version.clone());
-    let date = httpdate::fmt_http_date(app.clock.now());
-    for (name, value) in [("x-ms-request-id", request_id.as_str()), ("date", &date)] {
-        if let Ok(value) = HeaderValue::from_str(value) {
-            headers.insert(HeaderName::from_static(name), value);
-        }
+    if crate::wire::request_headers(headers, &request_id, app.clock.now()).is_err() {
+        return QueueError::Internal.into_response(&request_id, app.clock.now_millis());
     }
     if let Some(client_id) = parts
         .headers
@@ -205,7 +202,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
             &properties.cors,
             &parts.headers,
             parts.method.as_str(),
-            &mut response,
+            response.headers_mut(),
         );
     }
     if parts.method == Method::HEAD {
@@ -226,7 +223,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
             .store
             .service_properties(request.account.clone())
             .await?;
-        return cors::preflight(&properties.cors, preflight);
+        return cors_preflight(&properties.cors, preflight);
     }
     let principal = auth::authorize(app, parts, &request)
         .instrument(telemetry::authenticate_span())
@@ -234,6 +231,16 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     let relax = crate::compat::Relax::new(&app.config.compat, "queue", request_id);
     protocol::check(&request, &parts.headers, &relax)?;
     telemetry::storage(execute(app, request, body, principal, request_id), None).await
+}
+
+fn cors_preflight(rules: &[model::CorsRule], request: &protocol::Preflight) -> Result<Response> {
+    cors::Preflight {
+        origin: &request.origin,
+        method: &request.method,
+        headers: request.headers.as_deref(),
+    }
+    .response(rules)
+    .ok_or(QueueError::CorsPreflightFailure)
 }
 
 fn check_version(app: &App, parts: &Parts) -> Result<()> {
