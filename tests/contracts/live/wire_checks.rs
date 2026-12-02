@@ -304,3 +304,9 @@ fn check_live_files_binary_permission_headers() -> Result<()> {
 fn check_live_files_range_crc64_errors() -> Result<()> {
     live_wire(wire::Case::FilesRangeCrc64Errors)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_link_operations() -> Result<()> {
+    live_wire(wire::Case::FilesNfsLinkOperations)
+}

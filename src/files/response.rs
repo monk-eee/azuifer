@@ -112,6 +112,21 @@ pub(super) fn correlated_error_response(
                 ],
             )
         }
+        // Azure reports what the source read answered at 2025-07-05 and not at 2023-11-03; the
+        // cassette pins the three fields' presence, so the values here are the refusal itself.
+        Error::CopySourceTokenRefused if newer_than_2023(request) => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[
+                ("CopySourceStatusCode", "401"),
+                ("CopySourceErrorCode", "InvalidAuthenticationInfo"),
+                (
+                    "CopySourceErrorMessage",
+                    "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+                ),
+            ],
+        ),
         Error::SasKeyTargetService => xml_error_with_details(
             status,
             code,
@@ -665,4 +680,12 @@ pub(super) fn json(status: StatusCode, body: &serde_json::Value) -> Response {
         .headers_mut()
         .insert("content-type", HeaderValue::from_static("application/json"));
     response
+}
+
+/// The first version recorded with the source-read details is 2025-07-05; 2023-11-03 has none.
+fn newer_than_2023(request: &HeaderMap) -> bool {
+    request
+        .get("x-ms-version")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|version| version >= "2025-05-05")
 }

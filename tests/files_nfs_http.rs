@@ -912,7 +912,7 @@ fn hard_links_are_names_of_one_file() {
     expect_error(
         hard_link(&emulator, "links", "b/x.txt", "a"),
         400,
-        "InvalidHeaderValue",
+        "XNfs4OperationNotSupportedForDirectoryException",
     );
     expect_error(
         emulator.send(
@@ -1248,15 +1248,15 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
         400,
         refused,
     );
-    expect_error(
+    // Live Azure lists a link as a file with no ranges, and takes a hard link to it (F-17).
+    expect(
         emulator.send(
             "GET",
             &format!("/{ACCOUNT}/sym/dir/link?comp=rangelist"),
             &[],
             b"",
         ),
-        400,
-        refused,
+        200,
     );
     expect_error(
         emulator.send(
@@ -1266,7 +1266,7 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
             b"",
         ),
         400,
-        refused,
+        "SymLinkSetUnsupportedPropException",
     );
     expect_error(
         emulator.send(
@@ -1275,14 +1275,10 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
             &[("x-ms-type", "file"), ("x-ms-content-length", "1")],
             b"",
         ),
-        400,
-        refused,
+        409,
+        "ResourceTypeMismatch",
     );
-    expect_error(
-        hard_link(&emulator, "sym", "dir/hard", "dir/link"),
-        400,
-        refused,
-    );
+    expect(hard_link(&emulator, "sym", "dir/hard", "dir/link"), 201);
     // Setting the mode or metadata is a change to the link itself.
     let chmod = expect(
         emulator.send(
@@ -1366,7 +1362,8 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
         emulator.send("DELETE", &format!("/{ACCOUNT}/sym/dir/link"), &[], b""),
         202,
     );
-    assert_eq!(removed.header("x-ms-link-count"), "0");
+    // The hard link made to the symbolic link above keeps the node alive.
+    assert_eq!(removed.header("x-ms-link-count"), "1");
     assert_eq!(read(&emulator, "sym", "dir/target.txt"), b"abc");
 }
 
