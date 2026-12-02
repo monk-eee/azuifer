@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import time
@@ -65,7 +66,7 @@ def server(binary, root, *options):
 
 @contextlib.contextmanager
 def running_server(args, root, env):
-    """Wait for advertised listeners and stop the native process by closing stdin."""
+    """Wait for this child's listeners; stop it via stdin when supported, otherwise terminate it."""
     listeners = root / "listeners.txt"
     with listeners.open("wb") as out, subprocess.Popen(
         args, stdin=subprocess.PIPE, stdout=out, env=env, cwd=root
@@ -84,6 +85,10 @@ def running_server(args, root, env):
                 raise TimeoutError("Azuifer did not report its listeners within 30 seconds")
             yield urls
         finally:
+            expected_exit = {0}
+            if "--shutdown-on-stdin-eof" not in args and process.poll() is None:
+                process.terminate()
+                expected_exit.add(1 if os.name == "nt" else -signal.SIGTERM)
             process.stdin.close()
             try:
                 process.wait(timeout=15)
@@ -91,7 +96,7 @@ def running_server(args, root, env):
                 process.kill()
                 process.wait()
                 raise
-        if process.returncode:
+        if process.returncode not in expected_exit:
             raise RuntimeError(f"Azuifer exited with code {process.returncode}")
 
 
