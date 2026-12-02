@@ -49,7 +49,7 @@ impl Engine {
     }
 
     pub(super) fn layout(self, root: &Path) -> guard::Layout {
-        let [ns, file, queue, table] = guard::layouts(root);
+        let [ns, file, queue, table] = guard::layouts(root, crate::checkpoints::schema_versions());
         match self {
             Self::Namespace => ns,
             Self::Files => file,

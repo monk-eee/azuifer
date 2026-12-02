@@ -4,10 +4,10 @@
 
 use crate::blob;
 use crate::{
+    blob::app::App,
     blob::exec::Context,
     protocol::Operation,
     respond::{self, blob_properties, empty, entity_response, http_date, set},
-    server::App,
     store::{Deletion, ExtendedListing, Listed, Selected},
 };
 use axum::{body::Body, http::HeaderMap, http::StatusCode, response::Response};

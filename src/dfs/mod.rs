@@ -52,7 +52,7 @@ struct App {
     clock: Clock,
     version: HeaderValue,
     /// Serves requests addressed to the account's `blob` host on this listener.
-    blob: Arc<crate::server::App>,
+    blob: Arc<crate::blob::app::App>,
 }
 
 pub(crate) fn router(
@@ -60,7 +60,7 @@ pub(crate) fn router(
     store: Store,
     permits: Arc<Semaphore>,
     clock: Clock,
-    blob: Arc<crate::server::App>,
+    blob: Arc<crate::blob::app::App>,
 ) -> anyhow::Result<Router> {
     let version = HeaderValue::from_str(config.versions.baseline(Service::Dfs).as_str())
         .context("invalid HTTP version in the protocol manifest")?;
@@ -129,13 +129,13 @@ fn rewrite_host(request: &mut Request, from: &str, to: &str) {
 
 async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response {
     if is_blob_host(&request) {
-        return crate::server::dispatch(State(app.blob.clone()), request).await;
+        return crate::blob::app::dispatch(State(app.blob.clone()), request).await;
     }
     if is_blob_query(&request) {
         // The JS Data Lake SDK sends Blob calls to the `dfs` host; the Blob service
         // resolves the account from a `blob` host.
         rewrite_host(&mut request, "dfs", "blob");
-        return crate::server::dispatch(State(app.blob.clone()), request).await;
+        return crate::blob::app::dispatch(State(app.blob.clone()), request).await;
     }
     let request_id = Uuid::new_v4().to_string();
     let now = app.clock.now();

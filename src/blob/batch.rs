@@ -5,11 +5,11 @@
 
 use crate::blob;
 use crate::{
+    blob::app::App,
     blob::auth::Authorization,
     blob::exec::Context,
     protocol::{self, BatchRequest, Operation},
     respond::{correlated_error_response, error_response, set},
-    server::App,
 };
 use axum::{
     body::{Body, to_bytes},

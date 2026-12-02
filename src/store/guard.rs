@@ -38,7 +38,16 @@ pub(crate) struct Layout {
     pub(crate) supported: i64,
 }
 
-pub(crate) fn layouts(location: &Path) -> [Layout; 4] {
+/// The newest schema each service store reads, supplied by the caller so this module does not
+/// depend on the Files, Queue or Table stores. The Blob and DFS schema is this crate's own.
+#[derive(Clone, Copy)]
+pub(crate) struct SchemaVersions {
+    pub(crate) files: i64,
+    pub(crate) queue: i64,
+    pub(crate) table: i64,
+}
+
+pub(crate) fn layouts(location: &Path, versions: SchemaVersions) -> [Layout; 4] {
     let at = |name: &str| location.join(name);
     [
         Layout {
@@ -55,7 +64,7 @@ pub(crate) fn layouts(location: &Path) -> [Layout; 4] {
             database: "metadata.sqlite3",
             lock: "azuifer.lock",
             content: Some(at("file").join("content")),
-            supported: crate::files::SCHEMA_VERSION,
+            supported: versions.files,
         },
         Layout {
             store: "Queue",
@@ -63,7 +72,7 @@ pub(crate) fn layouts(location: &Path) -> [Layout; 4] {
             database: "queue.sqlite3",
             lock: "queue.lock",
             content: None,
-            supported: azuifer_queue::SCHEMA_VERSION,
+            supported: versions.queue,
         },
         Layout {
             store: "Table",
@@ -71,7 +80,7 @@ pub(crate) fn layouts(location: &Path) -> [Layout; 4] {
             database: "table.sqlite3",
             lock: "table.lock",
             content: None,
-            supported: azuifer_table::SCHEMA_VERSION,
+            supported: versions.table,
         },
     ]
 }

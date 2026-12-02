@@ -2,11 +2,11 @@
 
 use super::{Context, resolve_source};
 use crate::{
+    blob::app::App,
     blob::immutability::Protection,
     blob::lifecycle::{IncrementalCopy, LifecycleError, LifecycleOperation},
     blob::snapshot::Selector,
     respond::{empty, entity_response, http_date, lease_elements, set},
-    server::App,
     store::ListedContainer,
 };
 use axum::{http::StatusCode, response::Response};

@@ -2,12 +2,12 @@
 
 use super::{Context, copy_write, read_source, receive_upload};
 use crate::{
+    blob::app::App,
     blob::copy::Resolved,
     blob::page::{MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES, PageOperation},
     domain::{BlobInfo, BlobWrite},
     protocol::SourceRequest,
     respond::{entity_headers, entity_response, set, write_response},
-    server::App,
     store::{Appended, PageRanges, PageWritten},
 };
 use axum::{body::Body, http::StatusCode, response::Response};
