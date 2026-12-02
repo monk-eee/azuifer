@@ -176,7 +176,7 @@ impl Store {
                 if let ListEntry::Blob(name, info) = entry
                     && let Some(version) = versions.get(name.as_str())
                 {
-                    info.entity.version = Some(crate::stamp::Ticks(*version));
+                    info.entity.version = Some(azuifer_core::stamp::Ticks(*version));
                 }
             }
             Ok(BlobListing { entries, next })
