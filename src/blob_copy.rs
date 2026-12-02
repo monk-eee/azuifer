@@ -198,6 +198,7 @@ pub(crate) async fn authorize_source(
                 },
                 false,
             )
+            .await
             .map_err(denied)?
         }
         (Some(_), _) => return Err(Error::CopySourceDenied),

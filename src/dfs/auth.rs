@@ -22,7 +22,7 @@ pub(super) struct Authenticated {
     pub(super) credentials: Credentials,
 }
 
-pub(super) fn authenticate(
+pub(super) async fn authenticate(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
@@ -77,7 +77,8 @@ pub(super) fn authenticate(
         headers,
         target: signed_target.as_ref().unwrap_or(&target),
         now,
-    })?;
+    })
+    .await?;
     if let Credentials::Sas(ref token) = credentials {
         query
             .retain(|name, _| !blob_sas::is_sas_param(name) && !token.is_custom_signed_query(name));

@@ -116,13 +116,13 @@ pub(crate) struct Presented<'a> {
 }
 
 /// Verifies whichever credential the request carries.
-pub(crate) fn credentials(request: &Presented<'_>) -> Result<Credentials> {
-    credentials_for_endpoint(request, false)
+pub(crate) async fn credentials(request: &Presented<'_>) -> Result<Credentials> {
+    credentials_for_endpoint(request, false).await
 }
 
 /// Like [`credentials`], accepting either raw or primary-account Shared Key
 /// signing paths when `secondary` is true (ADR-0051).
-pub(crate) fn credentials_for_endpoint(
+pub(crate) async fn credentials_for_endpoint(
     request: &Presented<'_>,
     secondary: bool,
 ) -> Result<Credentials> {
@@ -147,6 +147,7 @@ pub(crate) fn credentials_for_endpoint(
                         now: request.now,
                     },
                 )
+                .await
                 .map_err(|_| Error::AuthenticationFailed)?;
             let token = Token::verify(
                 &VerifyRequest {
@@ -191,7 +192,9 @@ pub(crate) fn credentials_for_endpoint(
                 verify_lite(request, value, secondary)?;
                 Ok(Credentials::Key)
             }
-            Some(scheme) if scheme.eq_ignore_ascii_case("bearer") => verify_bearer(request, value),
+            Some(scheme) if scheme.eq_ignore_ascii_case("bearer") => {
+                verify_bearer(request, value).await
+            }
             Some(_) => Err(Error::Unsupported),
             None => Err(Error::AuthenticationFailed),
         },
@@ -217,7 +220,7 @@ pub(crate) fn credentials_for_endpoint(
 /// Validates an OAuth bearer token. Reader roles may not change data; Get User
 /// Delegation Key checks [`Principal::permits_delegation`] (delegator, account
 /// contributor, or Blob data roles, ADR-0066).
-fn verify_bearer(request: &Presented<'_>, authorization: &str) -> Result<Credentials> {
+async fn verify_bearer(request: &Presented<'_>, authorization: &str) -> Result<Credentials> {
     let token = oauth::bearer(authorization).ok_or(Error::InvalidAuthenticationInfo)?;
     let delegation_key = request.query.get("comp").map(String::as_str) == Some("userdelegationkey");
     let oauth_req = oauth::Request {
@@ -229,6 +232,7 @@ fn verify_bearer(request: &Presented<'_>, authorization: &str) -> Result<Credent
         let principal = request
             .oauth
             .authenticate(token, &oauth_req)
+            .await
             .map_err(|_| Error::InvalidAuthenticationInfo)?;
         if !principal.permits_delegation(Service::Blob) {
             return Err(Error::PermissionMismatch);
@@ -241,9 +245,10 @@ fn verify_bearer(request: &Presented<'_>, authorization: &str) -> Result<Credent
         &oauth_req,
         oauth::is_write(request.method),
     )
+    .await
 }
 
-pub(crate) fn authenticate_bearer(
+pub(crate) async fn authenticate_bearer(
     oauth: &OAuth,
     token: &str,
     request: &oauth::Request<'_>,
@@ -251,6 +256,7 @@ pub(crate) fn authenticate_bearer(
 ) -> Result<Credentials> {
     let principal = oauth
         .authenticate(token, request)
+        .await
         .map_err(|_| Error::InvalidAuthenticationInfo)?;
     if !principal.permits(Service::Blob, write) {
         return Err(Error::PermissionMismatch);
@@ -377,7 +383,7 @@ mod tests {
 
     const KEY: [u8; 32] = [3; 32];
 
-    fn lite(date: &str, path: &str, signed: &str) -> Result<Credentials> {
+    async fn lite(date: &str, path: &str, signed: &str) -> Result<Credentials> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
         mac.update(signed.as_bytes());
         let signature = STANDARD.encode(mac.finalize().into_bytes());
@@ -409,24 +415,25 @@ mod tests {
             target: &target,
             now: SystemTime::now(),
         })
+        .await
     }
 
-    #[test]
-    fn shared_key_lite_signs_only_the_comp_parameter() {
+    #[tokio::test]
+    async fn shared_key_lite_signs_only_the_comp_parameter() {
         let date = httpdate::fmt_http_date(SystemTime::now());
         let signed = format!(
             "GET\n\n\n\nx-ms-date:{date}\nx-ms-version:2023-11-03\n/testaccount/testaccount/?comp=list"
         );
         assert!(matches!(
-            lite(&date, "/testaccount/", &signed),
+            lite(&date, "/testaccount/", &signed).await,
             Ok(Credentials::Key)
         ));
         let other = signed.replace("?comp=list", "?comp=list&prefix=unsigned");
-        assert!(lite(&date, "/testaccount/", &other).is_err());
-        assert!(lite(&date, "/testaccount/other", &signed).is_err());
+        assert!(lite(&date, "/testaccount/", &other).await.is_err());
+        assert!(lite(&date, "/testaccount/other", &signed).await.is_err());
         let stale = "Fri, 26 Jun 2015 23:39:12 GMT";
         let stale_signed = signed.replace(&date, stale);
-        assert!(lite(stale, "/testaccount/", &stale_signed).is_err());
+        assert!(lite(stale, "/testaccount/", &stale_signed).await.is_err());
     }
 
     #[test]

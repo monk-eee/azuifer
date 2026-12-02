@@ -159,7 +159,7 @@ pub(super) fn verify_header(credentials: &Credentials, request: &Signed<'_>) -> 
 }
 
 /// Validates an OAuth bearer token and returns the authenticated principal.
-pub(super) fn authenticate_bearer(
+pub(super) async fn authenticate_bearer(
     oauth: &OAuth,
     token: &str,
     request: &Signed<'_>,
@@ -174,12 +174,17 @@ pub(super) fn authenticate_bearer(
                 now: request.now,
             },
         )
+        .await
         .map_err(|_| Error::InvalidAuthenticationInfo)
 }
 
 /// Validates an OAuth bearer token; Reader roles may only read.
-pub(super) fn verify_bearer(oauth: &OAuth, token: &str, request: &Signed<'_>) -> Result<Principal> {
-    let principal = authenticate_bearer(oauth, token, request)?;
+pub(super) async fn verify_bearer(
+    oauth: &OAuth,
+    token: &str,
+    request: &Signed<'_>,
+) -> Result<Principal> {
+    let principal = authenticate_bearer(oauth, token, request).await?;
     if principal.permits(Service::File, oauth::is_write(request.method)) {
         Ok(principal)
     } else {

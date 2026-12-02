@@ -454,7 +454,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
         https: app.config.tls.is_some(),
     };
     let parsed = async {
-        let parsed = protocol::parse(parts, &app.config, now, request_id)?;
+        let parsed = protocol::parse(parts, &app.config, now, request_id).await?;
         blob_auth::authorize(
             &app.store,
             Authorization {

@@ -26,7 +26,7 @@ by leases, expiry, pending copies, deterministic tests, and checkpoints
 
 ## Decision and scope
 
-### Phase 1: implement in this change
+### Phase 1: implemented
 
 - Add `data_privacy` 0.13 from crates.io with default features disabled. Use
   classified credential containers and a replacement redactor at the existing
@@ -37,7 +37,7 @@ by leases, expiry, pending copies, deterministic tests, and checkpoints
   Use the safe `Sensitive` container behind a private-field credential type:
   the crate's classification macro emits unsafe code, so do not expand it into
   Azuifer or weaken the unsafe-code prohibition.
-- Add `tick` 0.10 from crates.io without optional production features. Back
+- Add `tick` 0.10 from crates.io, initially without optional production features. Back
   Azuifer's clock with its time-only `SimpleClock` facade: unlike a timer-capable
   `tick::Clock`, this needs neither a Tokio runtime nor a timer-driver task when
   constructed. Enable `test-util` only in dev-dependencies and use `ClockControl`
@@ -54,17 +54,46 @@ Classification is not memory encryption or zeroization. Authentication decisions
 Azure error enums, SDK behavior, storage formats, and checkpoint formats remain
 outside this refactor.
 
-### Phase 2: evaluate in separate changes
+### Phase 2: implemented for remote JWKS
 
-- `uniflight`: coalesce concurrent JWKS retrieval without changing validation,
-  refresh, cancellation, or error semantics.
-- `seatbelt` and `recoverable`: bounded outbound From-URL and JWKS timeout/retry
-  policies, preserving host restrictions, body limits, and cancellation.
-- `ohno`: enrich internal and CLI errors while keeping Azure wire error enums,
-  statuses, headers, and bodies exact.
+- Add crates.io `uniflight` 0.10 to merge concurrent startup, periodic, and
+  unknown-key refreshes for one OAuth configuration. Publish a parsed key set
+  before completing the shared operation; a changed cache generation avoids a
+  redundant fetch. Cancelling a leader lets a waiting caller take over instead
+  of abandoning the remaining requests. No local single-flight state machine is
+  needed.
+- A well-formed RS256 token with an unknown key can now request a refresh.
+  Bearer validation and its immediate callers are asynchronous; parse the token
+  once and retain each service's error mapping. Invalid signatures for known
+  keys, malformed tokens, and unsupported algorithms do not trigger retrieval.
+  Limit completed on-demand refresh attempts to one per 30 real-time monotonic
+  seconds per configuration, including failed refreshes. Further unknown keys
+  wait for that interval or the existing hourly refresh; this bounds upstream
+  traffic without caching arbitrary token-supplied key IDs. Cancelling an
+  unfinished attempt does not consume that interval.
+- Add `seatbelt` 0.13 with only `retry` and `timeout`, plus `recoverable` 0.3 for
+  structured classification. Retry connection failures, timeouts, HTTP 429 and
+  5xx at most twice (three total attempts), with jittered exponential backoff
+  starting at 100 ms and capped at one second. Bound each attempt to three
+  seconds and the complete operation, including backoff, to ten seconds.
+  Permanent HTTP errors such as 403/404, invalid documents, and oversized
+  documents are not retried. Preserve the last valid cache on every failure
+  and bound streamed documents to one MiB before parsing.
+- The small `layered` 0.3 adapter builds only this outbound middleware stack;
+  it does not replace Axum or any HTTP router. Enable `tick/tokio` to drive its
+  retry and timeout timers. The shared storage `SimpleClock`, test-clock
+  offsets, and checkpoint formats remain unchanged. No hand-written retry,
+  backoff, or timeout orchestration is added.
 
-These are follow-up evaluations, not implemented features or permission to add
-dependencies without a demonstrated boundary and focused verification.
+Pre-flight dependency checks accepted all three requested crates without policy
+exceptions. Their adapter and coalescing dependencies add fourteen lockfile
+packages without unrelated version updates. Normal tests use loopback HTTP
+servers and controlled clocks, not Azure credentials or wall-clock sleeps.
+
+From-URL downloads, allowlists, limits, and permanent source-error behavior are
+unchanged. Applying the policy there requires a separate protocol-specific
+evaluation, not a blanket reuse of JWKS classification. `ohno` remains an
+evaluation for a later change; Azure wire errors must remain exact.
 
 ## Alternatives and consequences
 
@@ -99,6 +128,12 @@ runtime coupling.
   implicit serialization. Runtime tests cover the formatting boundary and shared
   redaction, including encoded query names, CPK headers, signatures, pop receipts,
   and Bearer credentials. Test credentials are synthetic or public fixtures.
+- Phase 2 tests prove sixteen concurrent cold/rotating-key authentications
+  share one upstream HTTP fetch, cancellation hands leadership to a follower,
+  transient failures recover within the attempt limit, permanent 403/404
+  failures stop immediately, and failures retain usable cached keys. Controlled
+  time proves per-attempt retry and the complete ten-second budget. Chunked
+  oversized bodies are rejected without installing keys.
 - `cargo fmt --check`, strict workspace/all-target/all-feature Clippy,
   `cargo test --workspace --all-features`, and `python scripts/audit-docs.py` pass.
   No new Azure compatibility claim follows from adopting these utilities.

@@ -42,7 +42,7 @@ pub(super) async fn authorize(
         if !scheme.eq_ignore_ascii_case("bearer") {
             return Err(QueueError::AuthenticationFailed);
         }
-        let principal = authenticate_bearer(app, parts, request, value, now)?;
+        let principal = authenticate_bearer(app, parts, request, value, now).await?;
         return if principal.permits_delegation(Service::Queue) {
             Ok(Some(principal))
         } else {
@@ -55,6 +55,7 @@ pub(super) async fn authorize(
                 return Err(QueueError::InvalidAuthenticationInfo);
             }
             let principal = authenticate_bearer(app, parts, request, value, now)
+                .await
                 .map_err(|_| QueueError::AuthenticationFailed)?;
             authorize_sas(
                 app,
@@ -98,7 +99,7 @@ pub(super) async fn authorize(
                 Ok(None)
             }
             scheme if scheme.eq_ignore_ascii_case("bearer") => {
-                let principal = authenticate_bearer(app, parts, request, value, now)?;
+                let principal = authenticate_bearer(app, parts, request, value, now).await?;
                 if principal.permits(Service::Queue, oauth::is_write(&parts.method)) {
                     Ok(Some(principal))
                 } else {
@@ -115,7 +116,7 @@ pub(super) async fn authorize(
 }
 
 /// Validates an OAuth bearer token and returns the authenticated principal.
-fn authenticate_bearer(
+async fn authenticate_bearer(
     app: &App,
     parts: &Parts,
     request: &Request,
@@ -133,6 +134,7 @@ fn authenticate_bearer(
                 now,
             },
         )
+        .await
         .map_err(|_| QueueError::InvalidBearer)
 }
 
