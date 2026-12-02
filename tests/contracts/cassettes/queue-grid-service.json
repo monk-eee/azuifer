@@ -1,0 +1,467 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "queue_grid_service",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Queue Service Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Queue Service Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Queue Service Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Queue Service Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Queue Service Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Queue Service Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Queues with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Queues/Queue/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Queues with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Queues/Queue/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Queues with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Queues/Queue/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Create Queue with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Queue with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Queue with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Queue with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Queue with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Queue with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

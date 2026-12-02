@@ -36,6 +36,7 @@ mod journeys;
 mod key_sas_blob;
 mod probe;
 mod projection;
+mod queue_grid;
 mod queue_keys;
 mod table_keys;
 
@@ -110,6 +111,10 @@ pub(super) enum Case {
     FilesSharedKeyIntent,
     FilesShareAcl,
     QueueAclAndSas,
+    QueueGridService,
+    QueueGridMetadataAcl,
+    QueueGridRead,
+    QueueGridWrite,
     TableAclAndSas,
     DfsPathSoftDelete,
     DfsPathDelete,
@@ -149,7 +154,12 @@ pub(super) enum Case {
 impl Case {
     pub(super) fn service(self) -> Service {
         match self {
-            Self::QueueAclAndSas | Self::QueueDelegation => Service::Queue,
+            Self::QueueAclAndSas
+            | Self::QueueGridService
+            | Self::QueueGridMetadataAcl
+            | Self::QueueGridRead
+            | Self::QueueGridWrite
+            | Self::QueueDelegation => Service::Queue,
             Self::TableAclAndSas | Self::TableDelegation | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas => Service::Blob,
             Self::DfsPathSoftDelete
@@ -216,6 +226,10 @@ impl Case {
             Self::FilesSharedKeyIntent => "files-shared-key-intent",
             Self::FilesShareAcl => "files-share-acl-policy-sas",
             Self::QueueAclAndSas => "queue-acl-and-service-sas",
+            Self::QueueGridService => "queue-grid-service",
+            Self::QueueGridMetadataAcl => "queue-grid-metadata-acl",
+            Self::QueueGridRead => "queue-grid-read",
+            Self::QueueGridWrite => "queue-grid-write",
             Self::TableAclAndSas => "table-acl-and-service-sas",
             Self::DfsPathSoftDelete => "dfs-path-soft-delete",
             Self::DfsPathDelete => "dfs-path-delete",
@@ -458,6 +472,10 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::FilesSharedKeyIntent => probe.shared_key_intent()?,
         Case::FilesShareAcl => probe.share_acl()?,
         Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
+        Case::QueueGridService => probe.queue_grid_service()?,
+        Case::QueueGridMetadataAcl => probe.queue_grid_metadata_acl()?,
+        Case::QueueGridRead => probe.queue_grid_read()?,
+        Case::QueueGridWrite => probe.queue_grid_write()?,
         Case::TableAclAndSas => probe.table_acl_and_sas()?,
         Case::DfsPathSoftDelete
         | Case::DfsPathDelete
@@ -512,6 +530,10 @@ pub(super) fn observe(
             Case::FilesSharedKeyIntent
                 | Case::FilesShareAcl
                 | Case::QueueAclAndSas
+                | Case::QueueGridService
+                | Case::QueueGridMetadataAcl
+                | Case::QueueGridRead
+                | Case::QueueGridWrite
                 | Case::TableAclAndSas
                 | Case::BlobCreateOnlySas
                 | Case::FilesCopySourceSas
@@ -613,6 +635,10 @@ macro_rules! wire_case_tests {
             FilesSharedKeyIntent: replay_files_shared_key_intent, check_live_files_shared_key_intent;
             FilesShareAcl: replay_files_share_acl, check_live_files_share_acl;
             QueueAclAndSas: replay_queue_acl_and_sas, check_live_queue_acl_and_sas;
+            QueueGridService: replay_queue_grid_service, check_live_queue_grid_service;
+            QueueGridMetadataAcl: replay_queue_grid_metadata_acl, check_live_queue_grid_metadata_acl;
+            QueueGridRead: replay_queue_grid_read, check_live_queue_grid_read;
+            QueueGridWrite: replay_queue_grid_write, check_live_queue_grid_write;
             TableAclAndSas: replay_table_acl_and_sas, check_live_table_acl_and_sas;
             FilesNfsLinks: replay_files_nfs_links, check_live_files_nfs_links;
             FilesNfsSymlinkDefaults: replay_files_nfs_symlink_defaults, check_live_files_nfs_symlink_defaults;
@@ -696,6 +722,10 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesSharedKeyIntent,
         Case::FilesShareAcl,
         Case::QueueAclAndSas,
+        Case::QueueGridService,
+        Case::QueueGridMetadataAcl,
+        Case::QueueGridRead,
+        Case::QueueGridWrite,
         Case::TableAclAndSas,
         Case::FilesNfsLinks,
         Case::FilesNfsSymlinkDefaults,

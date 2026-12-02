@@ -370,7 +370,7 @@ async fn execute(
                 endpoint: &endpoint,
                 prefix: &options.page.prefix,
                 marker: &options.marker,
-                limit,
+                limit: options.echo_limit.then_some(limit),
                 queues: page.items,
                 next: &page.next,
                 metadata: options.metadata,

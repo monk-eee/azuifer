@@ -1,6 +1,6 @@
 # Queue wire compatibility
 
-Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 18 implemented operations at `2023-11-03`. Twelve reviewed cassettes match 62 of 114 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue, message, configured CORS, and RA-GRS secondary workflows and scoped anonymous preflight failures. SAS policy writes and user delegation SAS are not recorded; no operation is rated `exact`.
+Azuifer serves Azure Queue Storage on its own listener (default port `10001`, `--queue-port` to change it; `--port 0` makes it ephemeral). The [manifest](../../specs/conformance/queue.json) lists 18 implemented operations at `2023-11-03`. Sixteen reviewed cassettes match 111 of 114 planned [exchanges](azure-recording-plan.md#queue), covering Bearer queue, message, configured CORS, and RA-GRS secondary workflows, scoped anonymous preflight failures, and an authorization grid that runs each operation once with Shared Key, Shared Key Lite, an Account SAS and a service SAS where the manifest advertises them. The three `Get Queue Service Stats` pairs are not recorded because they need a geo-replicated secondary; no operation is rated `exact`.
 
 Start it with `azuifer serve --services queue --in-memory`. Current Azure SDKs and `az` request API versions newer than the baseline, so add `--skip-api-version-check`. Connect with a connection string such as:
 
@@ -35,7 +35,7 @@ Both styles work: `http://127.0.0.1:10001/{account}/{queue}/messages` and `http:
 
 Every response carries `x-ms-request-id`, `x-ms-version` and `date`; `x-ms-client-request-id` is echoed. Errors use Azure's XML shape with `x-ms-error-code`, and the message includes `RequestId:` and `Time:` lines. Message and ACL times in XML bodies use RFC 1123 and ISO 8601 respectively; a message that never expires reports `Fri, 31 Dec 9999 23:59:59 GMT`.
 
-With `include=metadata`, List Queues includes a `Metadata` element even for queues without metadata. The [Azure Queue lifecycle cassette](../../tests/contracts/cassettes/queue-lifecycle.json) replays the populated and empty cases across an opaque continuation.
+List Queues repeats `MaxResults` only when the request sent `maxresults`, as Azure does. With `include=metadata`, List Queues includes a `Metadata` element even for queues without metadata. The [Azure Queue lifecycle cassette](../../tests/contracts/cassettes/queue-lifecycle.json) replays the populated and empty cases across an opaque continuation.
 
 The [read-only settings cassette](../../tests/contracts/cassettes/queue-read-only-settings.json) checks service properties with analytics and CORS disabled and an empty ACL on a fresh queue. On that profile, anonymous preflight returns `403 CorsPreflightFailure` for a rule miss or `400 InvalidHeaderValue` when `Origin` or `Access-Control-Request-Method` is missing. Both errors include `MessageDetails`; configured CORS rules and SAS policy writes were not recorded.
 
@@ -45,7 +45,7 @@ The [read-only settings cassette](../../tests/contracts/cassettes/queue-read-onl
 | --- | --- |
 | Shared Key | Queue canonicalization: the Blob string-to-sign with the resource `/{account}{path}` plus sorted `name:value` query lines. Because the URL path already holds the account, it appears twice, as the Azure emulator contract expects. Either of two account keys validates. |
 | Shared Key Lite | `VERB, Content-MD5, Content-Type, Date, CanonicalizedHeaders` and a resource carrying only `comp`. |
-| Account SAS | Checks signature (including the encryption scope line from `2020-12-06`), validity window, `spr`, service `q`, resource type `s`/`c`/`o` and permission per the [account SAS table](https://learn.microsoft.com/rest/api/storageservices/create-account-sas). |
+| Account SAS | Never grants `Get Queue ACL` or `Set Queue ACL`: Azure answers `403 AuthorizationPermissionMismatch` whatever the SAS permits (`queue-grid-metadata-acl`). Otherwise checks signature (including the encryption scope line from `2020-12-06`), validity window, `spr`, service `q`, resource type `s`/`c`/`o` and permission per the [account SAS table](https://learn.microsoft.com/rest/api/storageservices/create-account-sas). |
 | Service SAS | Resource `/queue/{account}/{queue}` with the field set of the signed version (legacy through `2023-11-03`); permissions `r a u p` only; `si` resolves a stored access policy for missing `sp`/`st`/`se`. |
 | User Delegation SAS | Signed with an in-memory key from `Get User Delegation Key` (`sks=q`, 15-field `2025-07-05` layout over `/queue/{account}/{queue}`, permissions `r a u p`, optional user-bound `sduoid`/`skdutid` paired with Bearer for `sv >= 2025-07-05`; [ADR-0066](../adr.d/0066-user-delegation-sas-queue-table-files.md), live verification pending in Q-12). Rejects `si` and cross-service `sks` tokens. |
 | Anonymous | Rejected with 403 `AuthenticationFailed`. |

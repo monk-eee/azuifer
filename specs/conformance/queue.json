@@ -67,10 +67,9 @@
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
-        "AccountSAS",
         "Bearer"
       ],
-      "notes": "GET /{account}/{queue}?comp=acl returns the stored SignedIdentifiers with times normalized to seven fractional digits. The 2023-11-03 recording checks an empty ACL on a fresh queue using bearer authorization. A service SAS cannot grant this operation."
+      "notes": "GET /{account}/{queue}?comp=acl returns the stored SignedIdentifiers with times normalized to seven fractional digits. The 2023-11-03 recording checks an empty ACL on a fresh queue using bearer authorization. A service SAS cannot grant this operation. An Account SAS is refused 403 AuthorizationPermissionMismatch whatever it permits (queue-grid-metadata-acl)."
     },
     {
       "name": "Get Queue Metadata",
@@ -167,10 +166,9 @@
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
-        "AccountSAS",
         "Bearer"
       ],
-      "notes": "PUT /{account}/{queue}?comp=acl stores up to 5 unique signed identifiers (id up to 64 chars, permissions a subset of raup in order, ISO 8601 UTC times) and returns 204; an empty body clears them. Stored policies are honoured by service SAS tokens that carry si."
+      "notes": "PUT /{account}/{queue}?comp=acl stores up to 5 unique signed identifiers (id up to 64 chars, permissions a subset of raup in order, ISO 8601 UTC times) and returns 204; an empty body clears them. Stored policies are honoured by service SAS tokens that carry si. An Account SAS is refused 403 AuthorizationPermissionMismatch whatever it permits (queue-grid-metadata-acl)."
     },
     {
       "name": "Set Queue Metadata",
@@ -209,76 +207,123 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 12,
+    "cassettes": 16,
     "target_exchanges": 114,
-    "recorded_exchanges": 62,
-    "matched_exchanges": 62,
+    "recorded_exchanges": 111,
+    "matched_exchanges": 111,
     "matched_operation_auth": {
       "Create Queue": {
-        "Bearer": "Q-01"
+        "Bearer": "Q-01",
+        "SharedKey": "Q-13",
+        "SharedKeyLite": "Q-13",
+        "AccountSAS": "Q-13"
       },
       "Set Queue Metadata": {
-        "Bearer": "Q-01"
+        "Bearer": "Q-01",
+        "SharedKey": "Q-14",
+        "SharedKeyLite": "Q-14",
+        "AccountSAS": "Q-14"
       },
       "Get Queue Metadata": {
         "Bearer": "Q-01",
-        "UserDelegationSAS": "Q-12"
+        "UserDelegationSAS": "Q-12",
+        "SharedKey": "Q-14",
+        "SharedKeyLite": "Q-14",
+        "AccountSAS": "Q-14",
+        "ServiceSAS": "Q-14"
       },
       "List Queues": {
-        "Bearer": "Q-01"
+        "Bearer": "Q-01",
+        "SharedKey": "Q-13",
+        "SharedKeyLite": "Q-13",
+        "AccountSAS": "Q-13"
       },
       "Delete Queue": {
-        "Bearer": "Q-01"
+        "Bearer": "Q-01",
+        "SharedKey": "Q-13",
+        "SharedKeyLite": "Q-13",
+        "AccountSAS": "Q-13"
       },
       "Put Message": {
         "Bearer": "Q-02",
         "ServiceSAS": "Q-05",
-        "UserDelegationSAS": "Q-12"
+        "UserDelegationSAS": "Q-12",
+        "SharedKey": "Q-15",
+        "SharedKeyLite": "Q-15",
+        "AccountSAS": "Q-15"
       },
       "Peek Messages": {
         "Bearer": "Q-02",
         "ServiceSAS": "Q-05",
-        "UserDelegationSAS": "Q-12"
+        "UserDelegationSAS": "Q-12",
+        "SharedKey": "Q-15",
+        "SharedKeyLite": "Q-15",
+        "AccountSAS": "Q-15"
       },
       "Get Messages": {
         "Bearer": "Q-02",
-        "UserDelegationSAS": "Q-12"
+        "UserDelegationSAS": "Q-12",
+        "SharedKey": "Q-15",
+        "SharedKeyLite": "Q-15",
+        "AccountSAS": "Q-15",
+        "ServiceSAS": "Q-15"
       },
       "Update Message": {
         "Bearer": "Q-02",
-        "UserDelegationSAS": "Q-12"
+        "UserDelegationSAS": "Q-12",
+        "SharedKey": "Q-16",
+        "SharedKeyLite": "Q-16",
+        "AccountSAS": "Q-16",
+        "ServiceSAS": "Q-16"
       },
       "Delete Message": {
         "Bearer": "Q-02",
-        "UserDelegationSAS": "Q-12"
+        "UserDelegationSAS": "Q-12",
+        "SharedKey": "Q-16",
+        "SharedKeyLite": "Q-16",
+        "AccountSAS": "Q-16",
+        "ServiceSAS": "Q-16"
       },
       "Clear Messages": {
-        "Bearer": "Q-04"
+        "Bearer": "Q-04",
+        "SharedKey": "Q-16",
+        "SharedKeyLite": "Q-16",
+        "AccountSAS": "Q-16"
       },
       "Set Queue ACL": {
-        "SharedKey": "Q-05"
+        "SharedKey": "Q-05",
+        "SharedKeyLite": "Q-14",
+        "Bearer": "Q-14"
       },
       "Get Queue ACL": {
         "SharedKey": "Q-05",
-        "Bearer": "Q-10"
+        "Bearer": "Q-10",
+        "SharedKeyLite": "Q-14"
       },
       "Set Queue Service Properties": {
-        "Bearer": "Q-06"
+        "Bearer": "Q-06",
+        "SharedKey": "Q-13",
+        "SharedKeyLite": "Q-13",
+        "AccountSAS": "Q-13"
       },
       "Get Queue Service Stats": {
         "Bearer": "Q-07"
       },
       "Get Queue Service Properties": {
-        "Bearer": "Q-10"
+        "Bearer": "Q-10",
+        "SharedKey": "Q-13",
+        "SharedKeyLite": "Q-13",
+        "AccountSAS": "Q-13"
       },
       "Preflight Queue Request": {
-        "Anonymous": "Q-10"
+        "Anonymous": "Q-10",
+        "Bearer": "Q-14"
       },
       "Get User Delegation Key": {
         "Bearer": "Q-12"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 8
+    "wire_discrepancies": 10
   }
 }

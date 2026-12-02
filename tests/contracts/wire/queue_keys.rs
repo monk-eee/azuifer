@@ -16,9 +16,9 @@ const POST: Method = Method::POST;
 
 const ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>reader</Id><AccessPolicy><Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry><Permission>r</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
 const NO_ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers />";
-const MESSAGE: &str = "<QueueMessage><MessageText>AZUIFER-</MessageText></QueueMessage>";
+pub(super) const MESSAGE: &str = "<QueueMessage><MessageText>AZUIFER-</MessageText></QueueMessage>";
 
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.replace('+', "%2B")
         .replace('/', "%2F")
         .replace('=', "%3D")
@@ -26,7 +26,11 @@ fn escape(text: &str) -> String {
 
 impl Probe<'_> {
     /// A service SAS for the queue: `permission` and a far expiry, or a stored policy `si`.
-    fn queue_sas(&self, permission: Option<&str>, policy: Option<&str>) -> Result<String> {
+    pub(super) fn queue_sas(
+        &self,
+        permission: Option<&str>,
+        policy: Option<&str>,
+    ) -> Result<String> {
         let key = self.account_key().context("no account key to sign a SAS")?;
         let account = super::probe::signing_account(self.endpoint());
         let version = super::probe::BASELINE;
