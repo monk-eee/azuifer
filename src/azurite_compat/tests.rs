@@ -275,6 +275,34 @@ fn azurite_cli_enforces_flag_conflicts_tls_pairs_and_security_boundaries() {
 }
 
 #[test]
+fn drop_in_prometheus_env_overrides_toml_and_rejects_invalid_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("azuifer.toml");
+    std::fs::write(&config, "prometheus = true\n").unwrap();
+    let resolve = |value: &str| {
+        let (options, _) = parse(&[]).into_options_with_env(AzuriteMode::All, |name| {
+            Ok(match name {
+                "AZUIFER_CONFIG" => Some(config.to_str().unwrap().to_owned()),
+                "AZUIFER_PROMETHEUS" => Some(value.to_owned()),
+                _ => None,
+            })
+        })?;
+        Config::load_without_env_accounts(options).map(|config| config.telemetry.prometheus)
+    };
+    assert!(
+        resolve("   ").unwrap(),
+        "blank env must preserve the TOML setting"
+    );
+    assert!(!resolve("false").unwrap());
+    assert!(
+        resolve("invalid")
+            .unwrap_err()
+            .to_string()
+            .contains("AZUIFER_PROMETHEUS")
+    );
+}
+
+#[test]
 fn azurite_cli_maps_debug_log_ipv6_admin_port_and_short_flags() {
     let dir = tempfile::tempdir().unwrap();
     let log_path = dir.path().join("debug.log");

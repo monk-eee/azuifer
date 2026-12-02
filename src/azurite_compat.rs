@@ -210,6 +210,20 @@ where
     Ok(get_env(name)?.filter(|value| !value.trim().is_empty()))
 }
 
+fn bool_env<F>(get_env: &mut F, name: &str) -> Result<Option<bool>>
+where
+    F: FnMut(&str) -> Result<Option<String>>,
+{
+    non_empty_env(get_env, name)?
+        .map(|value| {
+            value
+                .trim()
+                .parse()
+                .with_context(|| format!("{name} must be `true` or `false`"))
+        })
+        .transpose()
+}
+
 impl AzuriteCli {
     /// Translates Azurite CLI flags into Azuifer [`Options`] and validates
     /// Azurite-specific flag constraints for `mode`.
@@ -327,20 +341,14 @@ impl AzuriteCli {
         options.compatibility_allow = non_empty_env(&mut get_env, "AZUIFER_COMPATIBILITY_ALLOW")?;
         options.hns_accounts = non_empty_env(&mut get_env, "AZUIFER_HNS_ACCOUNTS")?;
         options.versioning_accounts = non_empty_env(&mut get_env, "AZUIFER_VERSIONING_ACCOUNTS")?;
-        options.admin_reset = match non_empty_env(&mut get_env, "AZUIFER_ADMIN_RESET")? {
-            Some(raw) => Some(
-                raw.trim()
-                    .parse::<bool>()
-                    .context("AZUIFER_ADMIN_RESET must be `true` or `false`")?,
-            ),
-            None => None,
-        };
+        options.admin_reset = bool_env(&mut get_env, "AZUIFER_ADMIN_RESET")?;
         options.disable_product_style_url = self.disable_product_style_url;
         // Explicit `azuifer azurite` drop-in invocation opts into the public dev key on
         // container bridges (`0.0.0.0`), emitting a startup warning log (ADR-0061).
         options.allow_dev_key_on_bind = Some(true);
 
         options.telemetry.silent = self.silent;
+        options.telemetry.prometheus = bool_env(&mut get_env, "AZUIFER_PROMETHEUS")?;
         if let Some(debug_path) = self.debug {
             options.telemetry.debug = true;
             if !debug_path.is_empty() {
