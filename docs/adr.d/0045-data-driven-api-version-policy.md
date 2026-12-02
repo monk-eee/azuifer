@@ -46,7 +46,7 @@ Consequently strict mode admits published dates through **2026-12-06 for Blob** 
 ## Unverified
 
 - **Not recorded against Azure.** What Azure answers for a calendar-valid date it never published is assumed to be the refusal Azuifer already gave for a malformed one. No recording-plan row is added and the conformance states are unchanged.
-- **One list for all five services.** Learn publishes a single list and does not say which services accept which version; the Files service, for example, did not exist before the 2014 versions. Every service therefore accepts the same set. That is unchanged from before for the lower bound, and a version a service never took may still be served.
+- **One list for all five services.** Learn publishes a single list and does not say which services accept which version; the Files service, for example, did not exist before the 2014 versions. Each service uses that list up to its own strict maximum. The shared lower bound is unchanged, so Azuifer may accept an early version a particular service never supported.
 - **Admission is not wire equivalence.** A passing GA SDK workflow does not establish that every operation introduced by its request version is implemented. Nothing here changes the API version of the live-Azure recordings or promotes a conformance claim.
 - **SAS versions are separate.** The `sv` and `api-version` parameters and the signing-string thresholds in `sas.rs`, `blob_sas.rs` and `delegation.rs` describe SAS formats, not request versions, and are not read from this file.
 
