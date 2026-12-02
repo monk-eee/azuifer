@@ -246,3 +246,15 @@ fn check_live_files_copy_source_sas() -> Result<()> {
 fn check_live_files_range_checksums() -> Result<()> {
     live_wire(wire::Case::FilesRangeChecksums)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_header_models() -> Result<()> {
+    live_wire(wire::Case::FilesNfsHeaderModels)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_copy_posix() -> Result<()> {
+    live_wire(wire::Case::FilesNfsCopyPosix)
+}

@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_header_models",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create File with SMB attribute and permission headers on NFS",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvalidHeaderValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidHeaderValue",
+        "message": "The value for one of the HTTP headers is not in the correct format.",
+        "correlation": "matches",
+        "extras": {
+          "HeaderName": "x-ms-file-permission",
+          "HeaderValue": "inherit"
+        }
+      }
+    },
+    {
+      "step": "Get File Properties of the NFS file",
+      "version": "2025-07-05",
+      "status": 404,
+      "headers": {
+        "content-length": "missing",
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "ResourceNotFound"
+        },
+        "x-ms-file-change-time": "missing",
+        "x-ms-file-creation-time": "missing",
+        "x-ms-file-file-type": "missing",
+        "x-ms-file-id": "missing",
+        "x-ms-file-last-write-time": "missing",
+        "x-ms-file-parent-id": "missing",
+        "x-ms-group": "missing",
+        "x-ms-mode": "missing",
+        "x-ms-owner": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create File with POSIX headers on SMB",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvalidHeaderValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidHeaderValue",
+        "message": "The value for one of the HTTP headers is not in the correct format.",
+        "correlation": "matches",
+        "extras": {
+          "HeaderName": "x-ms-mode",
+          "HeaderValue": "0640"
+        }
+      }
+    },
+    {
+      "step": "Get File Properties of the SMB file",
+      "version": "2025-07-05",
+      "status": 404,
+      "headers": {
+        "content-length": "missing",
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "ResourceNotFound"
+        },
+        "x-ms-file-attributes": "missing",
+        "x-ms-file-change-time": "missing",
+        "x-ms-file-creation-time": "missing",
+        "x-ms-file-id": "missing",
+        "x-ms-file-last-write-time": "missing",
+        "x-ms-file-parent-id": "missing",
+        "x-ms-group": "missing",
+        "x-ms-mode": "missing",
+        "x-ms-owner": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

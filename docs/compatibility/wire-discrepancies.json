@@ -2542,6 +2542,97 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-091",
+      "service": "file",
+      "operation": "Create File (protocol-specific headers)",
+      "category": "undocumented_live",
+      "summary": "Create File refuses x-ms-file-permission on an NFS share and x-ms-mode on an SMB share with 400 InvalidHeaderValue, naming the header and echoing its value.",
+      "expected_by_docs_or_sdk": "Azuifer ignored the SMB headers on NFS and the POSIX headers on SMB and created the file.",
+      "observed_behavior": "On a Premium NFS share, Create File with x-ms-file-permission returned 400 InvalidHeaderValue with HeaderName x-ms-file-permission and HeaderValue inherit; on an SMB share, Create File with x-ms-mode returned 400 InvalidHeaderValue naming x-ms-mode. No file existed afterwards. Azuifer now refuses exactly these two headers; x-ms-file-attributes on NFS and x-ms-owner or x-ms-group on SMB are unrecorded and unchanged.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-file",
+          "detail": "Lists the SMB-only and NFS-only headers without saying that the other protocol refuses them."
+        },
+        {
+          "kind": "live",
+          "reference": "fd338fd1a4fde25a5848e9b5ad569dd84e10e6bd:tests/contracts/cassettes/files-nfs-header-models.json#Create%20File%20with%20SMB%20attribute%20and%20permission%20headers%20on%20NFS",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=400; InvalidHeaderValue."
+        },
+        {
+          "kind": "live",
+          "reference": "fd338fd1a4fde25a5848e9b5ad569dd84e10e6bd:tests/contracts/cassettes/files-nfs-header-models.json#Create%20File%20with%20POSIX%20headers%20on%20SMB",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=400; InvalidHeaderValue."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-092",
+      "service": "file",
+      "operation": "Copy File (NFS destination defaults)",
+      "category": "undocumented_live",
+      "summary": "An NFS Copy File that names neither copy-mode header gives the destination mode 0664 and owner and group 0, not the source properties.",
+      "expected_by_docs_or_sdk": "Azuifer copied the source mode, owner and group when no copy-mode header was sent.",
+      "observed_behavior": "Copying a file with mode 0640, owner 1001 and group 1002 without either copy-mode header produced a destination with mode 0664, owner 0 and group 0. Azuifer now treats an unnamed copy mode as override with those defaults; naming source still copies the source properties.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/copy-file",
+          "detail": "Names the two copy-mode headers; the unnamed default is not stated."
+        },
+        {
+          "kind": "live",
+          "reference": "fd338fd1a4fde25a5848e9b5ad569dd84e10e6bd:tests/contracts/cassettes/files-nfs-copy-posix.json#Get%20File%20Properties%20of%20the%20copy",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=200; x-ms-mode 0664, owner and group 0."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-093",
+      "service": "file",
+      "operation": "Get File Properties (failed HEAD)",
+      "category": "undocumented_live",
+      "summary": "A HEAD that fails with 404 carries no Content-Length header.",
+      "expected_by_docs_or_sdk": "Azuifer sent content-length: 0 on a failed HEAD.",
+      "observed_behavior": "Get File Properties of a file that was never created returned 404 with no Content-Length on both an NFS and an SMB share. Azuifer now sends an unknown-length empty body so the server adds no header.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-file-properties",
+          "detail": "Describes the success headers of a HEAD and says nothing about a failed one."
+        },
+        {
+          "kind": "live",
+          "reference": "fd338fd1a4fde25a5848e9b5ad569dd84e10e6bd:tests/contracts/cassettes/files-nfs-header-models.json#Get%20File%20Properties%20of%20the%20NFS%20file",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=404; content-length absent."
+        },
+        {
+          "kind": "live",
+          "reference": "fd338fd1a4fde25a5848e9b5ad569dd84e10e6bd:tests/contracts/cassettes/files-nfs-header-models.json#Get%20File%20Properties%20of%20the%20SMB%20file",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=404; content-length absent."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

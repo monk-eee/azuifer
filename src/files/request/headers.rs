@@ -221,26 +221,33 @@ impl Headers<'_> {
             .transpose()
     }
 
-    /// `x-ms-file-mode-copy-mode` and `x-ms-file-owner-copy-mode`, each `source` (the
-    /// default) or `override`, which requires the headers that carry the new values.
+    /// `x-ms-file-mode-copy-mode` and `x-ms-file-owner-copy-mode`, each `source` or
+    /// `override`, which requires the headers that carry the new values. Azure gives the
+    /// destination the share defaults when neither is named (F-20).
     pub(in crate::files) fn nfs_copy(&self) -> Result<NfsCopy> {
-        let by = |name: &str| -> Result<CopyBy> {
+        // Azure gives the destination the share defaults when a copy mode is not named.
+        let by = |name: &str| -> Result<(CopyBy, bool)> {
             match self.get(name)? {
-                None => Ok(CopyBy::Source),
-                Some(value) if value.eq_ignore_ascii_case("source") => Ok(CopyBy::Source),
-                Some(value) if value.eq_ignore_ascii_case("override") => Ok(CopyBy::Override),
+                None => Ok((CopyBy::Override, false)),
+                Some(value) if value.eq_ignore_ascii_case("source") => Ok((CopyBy::Source, true)),
+                Some(value) if value.eq_ignore_ascii_case("override") => {
+                    Ok((CopyBy::Override, true))
+                }
                 Some(_) => Err(Error::InvalidHeaderValue),
             }
         };
+        let (mode, mode_named) = by("x-ms-file-mode-copy-mode")?;
+        let (owner, owner_named) = by("x-ms-file-owner-copy-mode")?;
         let copy = NfsCopy {
-            mode: by("x-ms-file-mode-copy-mode")?,
-            owner: by("x-ms-file-owner-copy-mode")?,
+            mode,
+            owner,
             posix: self.posix()?,
         };
-        if copy.mode == CopyBy::Override && copy.posix.mode.is_none() {
+        if mode_named && mode == CopyBy::Override && copy.posix.mode.is_none() {
             return Err(Error::MissingRequiredHeader);
         }
-        if copy.owner == CopyBy::Override
+        if owner_named
+            && owner == CopyBy::Override
             && (copy.posix.owner.is_none() || copy.posix.group.is_none())
         {
             return Err(Error::MissingRequiredHeader);

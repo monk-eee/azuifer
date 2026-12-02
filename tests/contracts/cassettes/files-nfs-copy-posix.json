@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_copy_posix",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Copy File without a copy-mode header",
+      "version": "2025-07-05",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Properties of the copy",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-file-type": {
+          "is": "Regular"
+        },
+        "x-ms-group": {
+          "is": "0"
+        },
+        "x-ms-mode": {
+          "is": "0664"
+        },
+        "x-ms-owner": {
+          "is": "0"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

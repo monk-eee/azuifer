@@ -218,7 +218,17 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
         cors::decorate(&app, &parts, &mut response).await;
     }
     if head {
-        *response.body_mut() = Body::empty();
+        // Azure sends no Content-Length on a failed HEAD; an unknown-length empty body keeps the
+        // server from adding `content-length: 0`.
+        *response.body_mut() = if response.status().as_u16() >= 400
+            && !response.headers().contains_key("content-length")
+        {
+            Body::from_stream(futures_util::stream::empty::<
+                std::result::Result<axum::body::Bytes, std::io::Error>,
+            >())
+        } else {
+            Body::empty()
+        };
     }
     tracing::info!(%request_id, status = response.status().as_u16(), "file request");
     response

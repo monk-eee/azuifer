@@ -34,6 +34,8 @@ errors! {
     CorsPreflightFailure(StatusCode::FORBIDDEN, "CorsPreflightFailure", "CORS not enabled or no matching rule found for this request."),
     MissingCorsHeader(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "A required CORS header is not present."),
     InvalidHeaderValue(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
+    PermissionHeaderOnNfs(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
+    PosixHeaderOnSmb(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
     OAuthManagementRestricted(StatusCode::CONFLICT, "FileOAuthManagementApiRestrictedToSrp", "This API does not support bearer tokens. For OAuth, use the Storage Resource Provider APIs instead. Learn more: https://aka.ms/azurefiles/restapi."),
     MissingRequestIntent(StatusCode::BAD_REQUEST, "MissingRequiredHeader", "An HTTP header that's mandatory for this request is not specified."),
     InvalidRenameSource(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
