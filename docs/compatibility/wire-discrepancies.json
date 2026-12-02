@@ -3095,7 +3095,7 @@
         },
         {
           "kind": "live",
-          "reference": "a0ee4357ee866c92d142efacddd0afb67962bb9f:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Get%20Share%20ACL%20on%20NFS",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Get%20Share%20ACL%20on%20NFS",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
@@ -3120,7 +3120,7 @@
         },
         {
           "kind": "live",
-          "reference": "a0ee4357ee866c92d142efacddd0afb67962bb9f:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Rename%20File%20on%20NFS",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Rename%20File%20on%20NFS",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
@@ -3145,7 +3145,7 @@
         },
         {
           "kind": "live",
-          "reference": "a0ee4357ee866c92d142efacddd0afb67962bb9f:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Set%20Share%20Properties%20with%20x-ms-root-squash%20on%20SMB",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Set%20Share%20Properties%20with%20x-ms-root-squash%20on%20SMB",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
@@ -3153,7 +3153,7 @@
         },
         {
           "kind": "live",
-          "reference": "a0ee4357ee866c92d142efacddd0afb67962bb9f:tests/contracts/cassettes/files-nfs-protocol-gate.json#Get%20Share%20Properties%20of%20the%20SMB%20share",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Get%20Share%20Properties%20of%20the%20SMB%20share",
           "source": "azure",
           "api_version": "2025-07-05",
           "auth_mode": "bearer",
@@ -3178,7 +3178,7 @@
         },
         {
           "kind": "live",
-          "reference": "a0ee4357ee866c92d142efacddd0afb67962bb9f:tests/contracts/cassettes/files-nfs-version-gate.json#Try%20Create%20Symbolic%20Link%20at%202025-05-05",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-version-gate.json#Try%20Create%20Symbolic%20Link%20at%202025-05-05",
           "source": "azure",
           "api_version": "2025-05-05",
           "auth_mode": "bearer",
@@ -3186,7 +3186,7 @@
         },
         {
           "kind": "live",
-          "reference": "a0ee4357ee866c92d142efacddd0afb67962bb9f:tests/contracts/cassettes/files-nfs-version-gate.json#Read%20Symbolic%20Link%20at%202025-05-05",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-version-gate.json#Read%20Symbolic%20Link%20at%202025-05-05",
           "source": "azure",
           "api_version": "2025-05-05",
           "auth_mode": "bearer",
