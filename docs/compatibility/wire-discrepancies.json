@@ -2187,7 +2187,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#List%20deleted%20paths%20on%20the%20Data%20Lake%20endpoint",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#List%20deleted%20paths%20on%20the%20Data%20Lake%20endpoint",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -2212,7 +2212,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20comp%3Dundelete%20on%20the%20Data%20Lake%20endpoint",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20comp%3Dundelete%20on%20the%20Data%20Lake%20endpoint",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -2220,7 +2220,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20action%3Dundelete%20on%20the%20Data%20Lake%20endpoint",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20action%3Dundelete%20on%20the%20Data%20Lake%20endpoint",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -2245,7 +2245,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#List%20deleted%20blobs%20on%20the%20Blob%20endpoint",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#List%20deleted%20blobs%20on%20the%20Blob%20endpoint",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -2270,7 +2270,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20of%20the%20file%20while%20its%20parent%20is%20deleted",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20of%20the%20file%20while%20its%20parent%20is%20deleted",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -2278,7 +2278,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20an%20unknown%20deletion%20ID",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#Undelete%20Path%20with%20an%20unknown%20deletion%20ID",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -2286,7 +2286,7 @@
         },
         {
           "kind": "live",
-          "reference": "2281848a1ebbd1f2667b476d834d1b1144bb2098:tests/contracts/cassettes/dfs-path-soft-delete.json#Read%20the%20restored%20file%20through%20the%20Blob%20endpoint",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-soft-delete.json#Read%20the%20restored%20file%20through%20the%20Blob%20endpoint",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "bearer",
@@ -3191,6 +3191,89 @@
           "api_version": "2025-05-05",
           "auth_mode": "bearer",
           "detail": "status=200."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-111",
+      "service": "dfs",
+      "operation": "Path - Create (encryption scope header)",
+      "category": "undocumented_live",
+      "summary": "Create Path with x-ms-encryption-scope naming a scope other than the filesystem default, on a deny-override filesystem, is refused 400 UnsupportedHeader.",
+      "expected_by_docs_or_sdk": "Azuifer answered 403 RequestForbiddenByContainerEncryptionPolicy.",
+      "observed_behavior": "On an HNS account Create Path with x-ms-encryption-scope otherscope on a filesystem whose default scope is testscope with overrides denied returned 400 UnsupportedHeader (\"One of the headers specified in the request is not supported.\"). Create Path with only the default scope inherited, and with CPK headers (403 RequestForbiddenByContainerEncryptionPolicy), behave as before. Whether the header is refused on a filesystem without deny-override is unrecorded, so Azuifer maps only the policy refusal.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/create",
+          "detail": "Does not list x-ms-encryption-scope among the Create Path headers."
+        },
+        {
+          "kind": "live",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-encryption.json#Create%20Path%20with%20a%20different%20scope%20on%20the%20deny-override%20filesystem",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; UnsupportedHeader."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-112",
+      "service": "dfs",
+      "operation": "Path - Create (customer-provided key on a deny-override filesystem)",
+      "category": "undocumented_live",
+      "summary": "The policy refusal reads \"The request is forbidden by the container encryption policy.\"",
+      "expected_by_docs_or_sdk": "Azuifer used \"The encryption scope specified is not allowed by the container's encryption policy.\"",
+      "observed_behavior": "Create Path with CPK headers on a deny-override filesystem returned 403 RequestForbiddenByContainerEncryptionPolicy with the message \"The request is forbidden by the container encryption policy.\"",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/create",
+          "detail": "Does not give the message."
+        },
+        {
+          "kind": "live",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-encryption.json#Create%20Path%20with%20CPK%20headers%20on%20the%20deny-override%20filesystem",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403; policy message."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-113",
+      "service": "dfs",
+      "operation": "Path - Read (wrong customer-provided key)",
+      "category": "undocumented_live",
+      "summary": "Reading a CPK-encrypted path with a different key is 409 BlobCustomerSpecifiedEncryptionMismatch, not BlobUsesCustomerSpecifiedEncryption.",
+      "expected_by_docs_or_sdk": "Azuifer answered BlobUsesCustomerSpecifiedEncryption for a wrong key on every Data Lake operation.",
+      "observed_behavior": "Read File with a mismatched key returned 409 BlobCustomerSpecifiedEncryptionMismatch; Read File with no key returned 409 BlobUsesCustomerSpecifiedEncryption; Get Path Properties without a key returned 409. Azuifer now uses the Blob mismatch code for a wrong key on every Data Lake operation; only Read File is recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/read",
+          "detail": "Does not list the error codes."
+        },
+        {
+          "kind": "live",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-encryption.json#Read%20File%20with%20a%20mismatched%20key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; BlobCustomerSpecifiedEncryptionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "27ab2455a7f2b0b61f757875cf5e25a90fbcf712:tests/contracts/cassettes/dfs-path-encryption.json#Read%20File%20without%20CPK%20headers",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=409; BlobUsesCustomerSpecifiedEncryption."
         }
       ],
       "status": "observed"
