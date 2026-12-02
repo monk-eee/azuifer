@@ -4,7 +4,7 @@
 >
 > Reuse implementations when semantics are shared. Keep them separate when semantics differ. Introduce an abstraction only once its boundary is understood and it removes more complexity than it adds. Every compatibility behavior must be testable.
 
-Start with the [specification](docs/specs/azuifer.md) and [ADR index](docs/adr.d/README.md). The [local Blob guide](docs/compatibility/blob.md) describes the runnable slice. Treat other proposed behavior as a target, never as an implemented endpoint or a passing test.
+Start with the [specification](docs/specs/azuifer.md) and [ADR index](docs/adr.d/README.md). Azuifer is a single Rust binary that runs five services: Blob, DFS (ADLS Gen2 with hierarchical namespace), FileREST (SMB and NFS), Queue, and Table. It also provides local-development features: a drop-in `azurite` command, declarative fixtures and seeding, `seed export`, named checkpoints, a request inspector, and opt-in fault injection and test clock. The per-service guides ([Blob](docs/compatibility/blob.md), [DFS](docs/compatibility/dfs.md), [Files](docs/compatibility/files.md), [Queue](docs/compatibility/queue.md), [Table](docs/compatibility/table.md)) and the [Azure contracts](docs/compatibility/azure-contracts.md) record what is implemented and what evidence backs it. Treat behavior marked proposed in an ADR as a target, never as an implemented endpoint or a passing test. [ADR-0076](docs/adr.d/0076-lean-six-crate-workspace.md) and [ADR-0077](docs/adr.d/0077-modular-in-process-test-harness.md) propose a six-crate workspace and an in-process test harness; until they are accepted and implemented, the code is one crate.
 
 ## Before writing
 
@@ -15,7 +15,7 @@ Start with the [specification](docs/specs/azuifer.md) and [ADR index](docs/adr.d
 
 - **One concept, one implementation.** Share Shared Key canonicalization, ETag and range parsing, XML error writing, continuation tokens, HTTP header handling, and SAS validation where the protocol semantics agree. Abstract duplicated knowledge, not duplicated syntax. Compare the Azure contract before sharing code across services; similar-looking Blob and FileREST checks may need different behavior.
 - **Start concrete.** Prefer a function, then a module, concrete type, generic type, trait, or macro/code generation. Justify each step toward more abstraction. Use the rule of three with judgment: implement the first case concretely, compare the second, and extract when the third confirms the same behavior. Known cross-cutting concepts such as authentication, ETags, and leases need not wait for three copies.
-- **Traits and crates need real boundaries.** Use traits for actual substitution (metadata, content storage, time, or identity validation), not hypothetical mocking. Prefer modules inside a crate. A new crate should justify its dependency direction, ownership, compilation isolation, or value as an independent library. See the [proposed workspace boundaries](docs/adr.d/0002-build-an-independent-rust-binary.md).
+- **Traits and crates need real boundaries.** Use traits for actual substitution (metadata, content storage, time, or identity validation), not hypothetical mocking. Prefer modules inside a crate. A new crate should justify its dependency direction, ownership, compilation isolation, or value as an independent library. See [ADR-0002](docs/adr.d/0002-build-an-independent-rust-binary.md) and the proposed [six-crate workspace](docs/adr.d/0076-lean-six-crate-workspace.md).
 - **Dependencies point down.** Service crates use shared core, protocol, auth, and storage foundations, not each other's implementation. Move genuinely shared code below the services. Keep Blob and DFS on one object identity and FileREST in its own namespace. Service code uses the metadata transaction interface.
 - Keep each function focused on one operation at one abstraction level. Separate parsing, authorization, domain changes, persistence, and response mapping by responsibility. Don't split clear code merely to satisfy a line count.
 
@@ -28,9 +28,10 @@ Start with the [specification](docs/specs/azuifer.md) and [ADR index](docs/adr.d
 
 ## Rust safety and dependencies
 
-- No `unwrap()`, `expect()`, `panic!()`, or `todo!()` on normal request paths. Bound streaming and keep blocking database and filesystem work off async executor threads.
-- Explain and narrowly scope any `#[allow(...)]`. No `unsafe` Rust without an ADR explaining why safe Rust cannot reasonably satisfy the requirement and documenting the safety invariants.
-- Use the standard library or an existing workspace dependency when it meets the need. Keep builds reproducible with portable tooling and public inputs. Don't add private dependencies or publish credentials, internal links, or real datasets.
+- No `unwrap()`, `expect()`, `panic!()`, or `todo!()` on normal request paths (tests may use them). Bound streaming and keep blocking database and filesystem work off async executor threads.
+- Keep source files under 800 lines; split by responsibility into a submodule instead of growing one file.
+- Explain and narrowly scope any `#[allow(...)]`. `Cargo.toml` sets `unsafe_code = "forbid"`; no `unsafe` Rust without an ADR explaining why safe Rust cannot reasonably satisfy the requirement and documenting the safety invariants.
+- Use the standard library or an existing workspace dependency when it meets the need. Microsoft Oxidizer crates are adopted selectively for privacy classification, the shared clock, JWKS refresh coalescing and test assertions ([ADR-0075](docs/adr.d/0075-adopt-microsoft-oxidizer-crates.md)); do not widen that use without a record. Keep builds reproducible with portable tooling and public inputs. Don't add private dependencies or publish credentials, internal links, or real datasets.
 
 ## Tests
 
@@ -41,7 +42,7 @@ Start with the [specification](docs/specs/azuifer.md) and [ADR index](docs/adr.d
 | Azure operation | Protocol tests covering status, headers, body, and resulting state. |
 | Important workflow | Integration tests with a running Azuifer server and a real client. |
 | CLI flag or command | Drive the built binary, then verify its exit, persisted state, or wire behavior. For Azure CLI, run the real `az storage` workflow against Azuifer. |
-| Compatibility claim | Differential tests against Azuifer and real Azure Storage for the operation, API version, auth mode, and feature. Normalize only inherently variable fields the protocol permits to differ. |
+| Compatibility claim | Differential tests against Azuifer and real Azure Storage for the operation, API version, auth mode, and feature. Normalize only inherently variable fields the protocol permits to differ. Evidence is scrubbed recorded Azure traffic (146 cassettes, 950 exchanges) replayed offline against Azuifer; known differences are logged in [wire-discrepancies.json](docs/compatibility/wire-discrepancies.json) and the [recording plan](docs/compatibility/azure-recording-plan.md). Never commit real account names, keys, SAS signatures, tokens, or subscription and tenant identifiers. |
 | Blob/DFS invariant | Cross-service tests: Blob write then DFS read, DFS write then Blob read, and DFS rename then Blob listing, as applicable to the invariant. |
 
 Test outcomes, not implementation details. For a conditional write, assert the stored content, properties, and ETag, not the number of repository calls. Reserve mocks for external boundaries or difficult-to-induce conditions, not core workflow tests. Cover meaningful behavior and failure paths, such as a lease conflict during an HNS rename; don't optimize for an arbitrary line-coverage percentage. Keep wire behavior, tests, and conformance records in sync. Keep ordinary tests independent of Azure credentials.
@@ -56,6 +57,10 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-Warnings fail the gate. The [CI workflow](.github/workflows/rust.yml) runs the HTTP protocol suite on macOS, Linux, and Windows, drives the Azure Linux container with the real Azure CLI, records Rust coverage, and checks dependencies, vulnerabilities, and licenses. Inspect uncovered behavior and failure paths rather than adding tests just to raise the total. Add cross-service tests when an invariant is touched and fuzz and protected differential suites on an appropriate cadence; a new compatibility claim still needs differential evidence before publication.
+Warnings fail the gate. The [CI workflow](.github/workflows/rust.yml) runs the HTTP protocol suite on macOS, Linux, and Windows, drives the Azure Linux container with the real Azure CLI and AzCopy, runs the official Python, .NET, JavaScript, Java, and Go SDK suites, runs a real-binary upgrade rehearsal, records Rust coverage, and checks dependencies, vulnerabilities, and licenses. [quality.yml](.github/workflows/quality.yml) runs Bolero fuzzing and scoped mutation testing ([ADR-0069](docs/adr.d/0069-bolero-fuzzing-and-scoped-mutation-testing.md)). When an SDK job fails after a behavior change, check whether its probe (`tests/files_sdk.py`, `tests/js_sdk/probe.js`, `tests/dotnet_sdk/Program.cs`) encodes the old behavior. Inspect uncovered behavior and failure paths rather than adding tests just to raise the total. Add cross-service tests when an invariant is touched and fuzz and protected differential suites on an appropriate cadence; a new compatibility claim still needs differential evidence before publication.
 
 Before finishing, inspect your diff for duplication, unnecessary complexity, and unrelated changes. For docs-only changes, check links and consistency across the spec, decision records, and contributor docs. Report what you validated and what you could not run.
+
+## Audits and multi-agent work
+
+Repository audit checks are defined in [.github/governor.json](.github/governor.json) and explained in [.github/governor.md](.github/governor.md); run `python scripts/audit-docs.py` for documentation and the other `scripts/audit-*.py` scripts for the recording plan and wire-discrepancy ledger when you change those records. When several agents work in parallel worktrees, orchestration (overlap, branch and worktree hygiene, CI health) is handled outside this repository by the read-only `multi-agent-governor` skill and agent. Stay inside your assigned files, and rebase on `origin/main` before pushing because other workers merge often.
