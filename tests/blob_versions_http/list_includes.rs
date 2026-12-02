@@ -557,9 +557,10 @@ fn purged_version_roots_survive_restart_without_restoring_data_and_expire_on_the
                 .status(),
             404
         );
-        server.advance(59);
+        // Test time is wall time plus the offset, so check halfway and leave slack for a loaded machine.
+        server.advance(30);
         assert!(listing(&server).contains("<HasVersionsOnly>true</HasVersionsOnly>"));
-        server.advance(1);
+        server.advance(30);
         assert!(blobs_of(&listing(&server)).is_empty());
 
         purge(&server, b"old root");

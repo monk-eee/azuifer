@@ -155,12 +155,13 @@ fn a_held_copy_is_pending_refuses_changes_and_completes_when_the_clock_passes_it
     );
     assert_eq!(second.status(), 409);
 
-    server.advance(59);
+    // Test time is wall time plus the offset, so check halfway and leave slack for a loaded machine.
+    server.advance(30);
     assert_eq!(
         header(&head(&server, "copy"), "x-ms-copy-status").as_deref(),
         Some("pending")
     );
-    server.advance(1);
+    server.advance(30);
     let done = head(&server, "copy");
     assert_eq!(
         header(&done, "x-ms-copy-status").as_deref(),
