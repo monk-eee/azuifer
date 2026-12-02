@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_grid_read",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Query Entities with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Entity Group Transactions with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Entity Group Transactions with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Entity Group Transactions with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Entity Group Transactions with Service SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Get Table ACL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "SignedIdentifiers",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Table ACL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Table ACL with a bearer token",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

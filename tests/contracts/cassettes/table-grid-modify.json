@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_grid_modify",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Merge Entity with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Merge Entity with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Merge Entity with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Merge Entity with Service SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Update Entity with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Update Entity with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Update Entity with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Update Entity with Service SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Entity with Shared Key",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Entity with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Entity with Account SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Entity with Service SAS",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

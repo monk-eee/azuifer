@@ -128,6 +128,13 @@ impl Call {
         self
     }
 
+    /// Signed in the Table service's Shared Key Lite scheme: the date and the resource.
+    pub(super) fn table_key_lite(mut self) -> Self {
+        self.lite = true;
+        self.table_key = true;
+        self
+    }
+
     /// Signed for the Table service, which uses a shorter string to sign.
     pub(super) fn table_key(mut self) -> Self {
         self.shared_key = true;
@@ -522,6 +529,19 @@ fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<S
 /// the canonicalized `x-ms-*` headers (which carry the date) and the resource with only `comp`.
 fn shared_key_lite_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<String> {
     let account = signing_account(url);
+    if call.table_key {
+        let mut resource = format!("/{account}{}", url.path());
+        if let Some((_, comp)) = url.query_pairs().find(|(name, _)| name == "comp") {
+            resource.push_str(&format!("?comp={comp}"));
+        }
+        let mut mac = Hmac::<Sha256>::new_from_slice(key)
+            .map_err(|_| anyhow::anyhow!("invalid account key"))?;
+        mac.update(format!("{date}\n{resource}").as_bytes());
+        return Ok(format!(
+            "SharedKeyLite {account}:{}",
+            STANDARD.encode(mac.finalize().into_bytes())
+        ));
+    }
     let mut named: Vec<(String, String)> = vec![
         ("x-ms-date".into(), date.to_owned()),
         ("x-ms-version".into(), call.version.to_owned()),
