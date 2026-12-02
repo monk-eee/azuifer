@@ -1,6 +1,7 @@
 //! Blob Permanent Delete (`DELETE ?deletetype=permanent`) HTTP protocol tests (ADR-0055).
 
 use super::*;
+use crate::common::{sas, signing::SharedKey};
 use std::time::UNIX_EPOCH;
 
 fn set_retention_policy(
@@ -43,12 +44,6 @@ fn extent_count(root: &Path) -> usize {
         .count()
 }
 
-fn sign_bytes(key: &[u8], text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
 fn iso_future(offset_secs: i64) -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -72,45 +67,18 @@ fn iso_future(offset_secs: i64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
-fn encode_query(params: &[(&str, &str)]) -> String {
-    let mut url = Url::parse("http://localhost/").unwrap();
-    {
-        let mut pairs = url.query_pairs_mut();
-        for (k, v) in params {
-            pairs.append_pair(k, v);
-        }
-    }
-    url.query().unwrap().to_owned()
-}
-
-fn account_sas(sp: &str, srt: &str, expiry: &str) -> String {
-    let to_sign = format!("{ACCOUNT}\n{sp}\nb\n{srt}\n\n{expiry}\n\n\n{VERSION}\n\n");
-    let sig = sign_bytes(&KEY, &to_sign);
-    encode_query(&[
-        ("sv", VERSION),
-        ("ss", "b"),
-        ("srt", srt),
-        ("sp", sp),
-        ("se", expiry),
-        ("sig", &sig),
-    ])
-}
-
 fn service_sas(blob_name: Option<&str>, sp: &str, expiry: &str) -> String {
     let sr = if blob_name.is_some() { "b" } else { "c" };
     let canonical = match blob_name {
         Some(name) => format!("/blob/{ACCOUNT}/container/{name}"),
         None => format!("/blob/{ACCOUNT}/container"),
     };
-    let to_sign = format!("{sp}\n\n{expiry}\n{canonical}\n\n\n\n{VERSION}\n{sr}\n\n\n\n\n\n\n");
-    let sig = sign_bytes(&KEY, &to_sign);
-    encode_query(&[
-        ("sv", VERSION),
-        ("sr", sr),
-        ("sp", sp),
-        ("se", expiry),
-        ("sig", &sig),
-    ])
+    sas::form_query(&sas::service_sas(
+        sas::Service::Blob { selector: "" },
+        &canonical,
+        &KEY,
+        &[("sv", VERSION), ("sr", sr), ("sp", sp), ("se", expiry)],
+    ))
 }
 
 fn delete_with_sas(server: &Emulator, path_and_query: &str, sas: &str) -> Response {
@@ -490,7 +458,7 @@ fn permanent_delete_on_soft_deleted_versions_and_sas_y_permission() {
     );
 
     // SAS with sp=d (no y) -> 403 AuthorizationPermissionMismatch on BOTH Account SAS and Service SAS!
-    let acct_d = account_sas("d", "o", &expiry);
+    let acct_d = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "d", "b", "o", &expiry);
     let resp = delete_with_sas(&server, &v1_path, &acct_d);
     assert_eq!(resp.status(), 403);
     assert_eq!(error_code(resp), "AuthorizationPermissionMismatch");
@@ -501,7 +469,7 @@ fn permanent_delete_on_soft_deleted_versions_and_sas_y_permission() {
     assert_eq!(error_code(resp), "AuthorizationPermissionMismatch");
 
     // Account SAS with sp=y -> 202 Accepted on soft-deleted v1!
-    let acct_y = account_sas("y", "o", &expiry);
+    let acct_y = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "y", "b", "o", &expiry);
     let resp = delete_with_sas(&server, &v1_path, &acct_y);
     assert_eq!(resp.status(), 202);
     assert_eq!(header(&resp, "x-ms-delete-type-permanent"), "true");

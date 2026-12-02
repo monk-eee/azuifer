@@ -3,7 +3,6 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Method, blocking::RequestBuilder};
 use std::{
     collections::BTreeSet,
@@ -136,9 +135,15 @@ fn bearer() -> String {
 
 fn source_signature(key: &str) -> (String, String) {
     const EXPIRY: &str = "2100-01-01T00:00:00Z";
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(key).unwrap()).unwrap();
-    mac.update(format!("{ACCOUNT}\nr\nbf\no\n\n{EXPIRY}\n\n\n{VERSION}\n\n").as_bytes());
-    let signature = STANDARD.encode(mac.finalize().into_bytes());
+    let fields = [
+        ("sv", VERSION),
+        ("ss", "bf"),
+        ("srt", "o"),
+        ("sp", "r"),
+        ("se", EXPIRY),
+    ];
+    let signature =
+        crate::common::sas::account_signature(ACCOUNT, &STANDARD.decode(key).unwrap(), &fields);
     let encoded =
         percent_encoding::utf8_percent_encode(&signature, percent_encoding::NON_ALPHANUMERIC)
             .to_string();

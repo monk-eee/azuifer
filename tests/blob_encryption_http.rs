@@ -1,18 +1,22 @@
 //! Integration tests for ADR-0064: Blob container encryption scopes, blob encryption scopes,
 //! and customer-provided encryption keys (CPK).
 
+mod common;
+
+use crate::common::{
+    server,
+    signing::{self, KeyScheme, SharedKey},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -26,64 +30,19 @@ const VERSION: &str = "2023-11-03";
 const KEY: [u8; 32] = [64; 32];
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     blob: String,
     client: Client,
 }
 
 impl Emulator {
     fn start(location: Option<&Path>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--services",
-                "blob",
-                "--shutdown-on-stdin-eof",
-            ]);
-        match location {
-            Some(path) => {
-                command.arg("--location").arg(path);
-            }
-            None => {
-                command.arg("--in-memory");
-            }
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
-        let mut blob = None;
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            if let Some(url) = line.strip_prefix("blob_url=") {
-                blob = Some(url.to_owned());
-            } else if line.starts_with("admin_url=") {
-                break;
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("blob"), location);
+        command.stderr(Stdio::null());
+        let (child, listeners) = server::spawn(&mut command);
         Self {
-            child,
-            blob: blob.expect("blob_url"),
+            _child: child,
+            blob: listeners.url("blob").into(),
             client: Client::builder().no_proxy().build().expect("client"),
         }
     }
@@ -130,71 +89,35 @@ impl Emulator {
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        let _ = self.child.stdin.take();
-        let _ = self.child.wait();
-    }
-}
-
 fn shared_key(
     method: &str,
     parsed: &Url,
     headers: &[(String, String)],
     content_length: &str,
 ) -> String {
-    let find = |target: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == target)
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("")
-    };
-    let mut xms: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (k, v) in headers {
-        if k.starts_with("x-ms-") {
-            xms.entry(k.clone()).or_default().push(v.trim().to_owned());
+    let mut canonical = signing::Headers::new();
+    for (name, value) in headers {
+        if name.starts_with("x-ms-") {
+            canonical
+                .entry(name.clone())
+                .and_modify(|v| {
+                    v.push(',');
+                    v.push_str(value.trim());
+                })
+                .or_insert_with(|| value.trim().to_owned());
+        } else {
+            canonical
+                .entry(name.clone())
+                .or_insert_with(|| value.clone());
         }
     }
-    let mut canon_headers = String::new();
-    for (k, vs) in xms {
-        canon_headers.push_str(&k);
-        canon_headers.push(':');
-        canon_headers.push_str(&vs.join(","));
-        canon_headers.push('\n');
-    }
-    let mut canon_resource = format!("/{ACCOUNT}{}", parsed.path());
-    let mut params: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (k, v) in parsed.query_pairs() {
-        params
-            .entry(k.to_ascii_lowercase())
-            .or_default()
-            .push(v.into_owned());
-    }
-    for (k, mut vs) in params {
-        vs.sort();
-        canon_resource.push('\n');
-        canon_resource.push_str(&k);
-        canon_resource.push(':');
-        canon_resource.push_str(&vs.join(","));
-    }
-    let string_to_sign = format!(
-        "{method}\n{}\n{}\n{content_length}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{canon_headers}{canon_resource}",
-        find("content-encoding"),
-        find("content-language"),
-        find("content-md5"),
-        find("content-type"),
-        "",
-        find("if-modified-since"),
-        find("if-match"),
-        find("if-none-match"),
-        find("if-unmodified-since"),
-        find("range"),
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).expect("hmac key");
-    mac.update(string_to_sign.as_bytes());
-    let sig = STANDARD.encode(mac.finalize().into_bytes());
-    format!("SharedKey {ACCOUNT}:{sig}")
+    SharedKey(ACCOUNT, &KEY).authorization(
+        KeyScheme::Full,
+        method,
+        parsed,
+        &canonical,
+        content_length,
+    )
 }
 
 fn cpk_pair(seed: u8) -> (String, String) {

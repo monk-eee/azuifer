@@ -3,7 +3,10 @@
 //! key rotation across restarts of a persistent instance.
 
 use super::*;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::{
+    sas,
+    signing::{KeyScheme, SharedKey},
+};
 use reqwest::{Method, blocking::Response};
 use std::{collections::BTreeMap, path::Path};
 
@@ -62,40 +65,24 @@ impl<'a> Signer<'a> {
         } else {
             body.len().to_string()
         };
-        let signed = if table {
-            // Shared Key Lite signs the `comp` parameter, and no other, with the resource.
+        let bytes = STANDARD.decode(key).unwrap();
+        let signer = SharedKey(account, &bytes);
+        let auth = if table {
             let comp = url
                 .query_pairs()
-                .find(|(name, _)| name == "comp")
-                .map(|(_, value)| format!("?comp={value}"))
-                .unwrap_or_default();
-            format!("{}\n/{account}{}{comp}", headers["x-ms-date"], url.path())
-        } else {
-            let canonical: String = headers
-                .iter()
-                .filter(|(name, _)| name.starts_with("x-ms-"))
-                .map(|(name, value)| format!("{name}:{value}\n"))
-                .collect();
-            let query: BTreeMap<_, _> = url.query_pairs().collect();
-            let params: String = query
-                .iter()
-                .map(|(name, value)| format!("\n{name}:{value}"))
-                .collect();
-            format!(
-                "{method}\n\n\n{length}\n\n{content_type}\n\n\n\n\n\n\n{canonical}/{account}{}{params}",
-                url.path()
+                .find(|(k, _)| k == "comp")
+                .map_or_else(String::new, |(_, v)| format!("?comp={v}"));
+            signer.table(
+                KeyScheme::Lite,
+                method.as_str(),
+                &content_type,
+                &headers["x-ms-date"],
+                &format!("/{account}{}{comp}", url.path()),
             )
+        } else {
+            signer.authorization(KeyScheme::Full, method.as_str(), &url, &headers, &length)
         };
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(key).unwrap()).unwrap();
-        mac.update(signed.as_bytes());
-        let scheme = if table { "SharedKeyLite" } else { "SharedKey" };
-        headers.insert(
-            "authorization".into(),
-            format!(
-                "{scheme} {account}:{}",
-                STANDARD.encode(mac.finalize().into_bytes())
-            ),
-        );
+        headers.insert("authorization".into(), auth);
         let mut request = self.http.request(method, url);
         for (name, value) in headers {
             request = request.header(name, value);
@@ -528,21 +515,17 @@ fn rotating_keys_across_restarts_keeps_every_service_s_data() {
 
 /// A read-only account SAS for Blob, signed with `key`.
 fn blob_read_sas(account: &str, key: &str) -> String {
-    let expiry = "2099-01-01T00:00:00Z";
-    let signed = format!("{account}\nr\nb\no\n\n{expiry}\n\n\n{VERSION}\n\n");
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(key).unwrap()).unwrap();
-    mac.update(signed.as_bytes());
-    let signature = STANDARD.encode(mac.finalize().into_bytes());
-    let signature: String = signature
-        .bytes()
-        .map(|byte| match byte {
-            b'+' => "%2B".to_owned(),
-            b'/' => "%2F".to_owned(),
-            b'=' => "%3D".to_owned(),
-            other => (other as char).to_string(),
-        })
-        .collect();
-    format!("sv={VERSION}&ss=b&srt=o&sp=r&se={expiry}&sig={signature}")
+    sas::literal_query(&sas::account_sas(
+        account,
+        &STANDARD.decode(key).unwrap(),
+        &[
+            ("sv", VERSION),
+            ("ss", "b"),
+            ("srt", "o"),
+            ("sp", "r"),
+            ("se", "2099-01-01T00:00:00Z"),
+        ],
+    ))
 }
 
 #[test]

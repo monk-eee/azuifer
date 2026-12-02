@@ -1,22 +1,22 @@
 //! HTTP protocol tests for page blobs and append blobs against the built binary.
 
+mod common;
+
+use crate::common::{sas, server, signing::SharedKey};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crc::{CRC_64_NVME, Crc};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use md5::{Digest as _, Md5};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{Read as _, Write as _},
     net::TcpStream,
     path::Path,
-    process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -30,40 +30,8 @@ const APPEND: &str = "/testaccount/container/log.txt";
 const BLOCK: &str = "/testaccount/container/plain.txt";
 const TIB: u64 = 1024 * 1024 * 1024 * 1024;
 
-struct TestProcess(Child);
-
-impl TestProcess {
-    fn shutdown(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        drop(self.0.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(status) = self.0.try_wait()? {
-                return Ok(Some(status));
-            }
-            if Instant::now() >= deadline {
-                return Ok(None);
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn crash(&mut self) {
-        self.0.kill().expect("terminate the running emulator");
-        self.0.wait().expect("reap the crashed emulator");
-    }
-}
-
-impl Drop for TestProcess {
-    fn drop(&mut self) {
-        if !matches!(self.shutdown(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
-
 struct Emulator {
-    process: TestProcess,
+    process: server::Process,
     blob: String,
     admin: String,
     client: Client,
@@ -71,71 +39,13 @@ struct Emulator {
 
 impl Emulator {
     fn start(location: Option<&Path>, extra: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--services",
-                "blob",
-            ]);
-        if let Some(location) = location {
-            command.arg("--location").arg(location);
-        } else {
-            command.arg("--in-memory");
-        }
-        command
-            .args(extra)
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut process = TestProcess(command.spawn().expect("start Azuifer"));
-        let stdout = process.0.stdout.take().expect("piped startup addresses");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let addresses = || {
-                let mut lines = BTreeMap::new();
-                for line in BufReader::new(stdout).lines().take(6) {
-                    let line = line?;
-                    let (name, url) = line
-                        .split_once("_url=")
-                        .ok_or_else(|| std::io::Error::other("expected a listener URL"))?;
-                    lines.insert(name.to_owned(), url.to_owned());
-                    if name == "admin" {
-                        break;
-                    }
-                }
-                Ok::<_, std::io::Error>(lines)
-            };
-            sender.send(addresses()).ok();
-        });
-        let mut lines = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("server bound its ports")
-            .expect("read startup addresses");
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap();
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("blob"), location);
+        let (process, listeners) = server::spawn(command.args(extra));
+        let client = server::client(20);
         let started = Self {
             process,
-            blob: lines.remove("blob").expect("Blob listener URL"),
-            admin: lines.remove("admin").expect("admin listener URL"),
+            blob: listeners.url("blob").into(),
+            admin: listeners.url("admin").into(),
             client,
         };
         assert_eq!(
@@ -328,86 +238,13 @@ fn signed(
     extra: &[(&str, &str)],
     length: Option<usize>,
 ) -> BTreeMap<String, String> {
-    let mut headers: BTreeMap<String, String> = BTreeMap::from([
-        (
-            "x-ms-date".into(),
-            httpdate::fmt_http_date(SystemTime::now()),
-        ),
-        ("x-ms-version".into(), VERSION.into()),
-    ]);
-    if let Some(length) = length {
-        headers.insert("content-length".into(), length.to_string());
-    }
-    for (name, value) in extra {
-        headers.insert((*name).into(), (*value).into());
-    }
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let lines = [
+    SharedKey(ACCOUNT, &KEY).headers(
         method.as_str(),
-        value("content-encoding"),
-        value("content-language"),
-        if length.is_none_or(|length| length == 0) {
-            ""
-        } else {
-            value("content-length")
-        },
-        value("content-md5"),
-        value("content-type"),
-        "",
-        value("if-modified-since"),
-        value("if-match"),
-        value("if-none-match"),
-        value("if-unmodified-since"),
-        value("range"),
-    ];
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url.query_pairs().collect();
-    let query: String = query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "SharedKey {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
-    headers
-}
-
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (byte as char).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
-}
-
-fn account_sas(permissions: &str, types: &str) -> String {
-    let expiry = "2099-01-01T00:00:00Z";
-    let signed = format!("{ACCOUNT}\n{permissions}\nb\n{types}\n\n{expiry}\n\n\n{VERSION}\n\n");
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(signed.as_bytes());
-    format!(
-        "sv={VERSION}&ss=b&srt={types}&sp={permissions}&se={}&sig={}",
-        encode(expiry),
-        encode(&STANDARD.encode(mac.finalize().into_bytes()))
+        url,
+        extra,
+        length,
+        Some(VERSION),
+        SystemTime::now(),
     )
 }
 
@@ -1896,7 +1733,14 @@ fn a_sas_with_add_permission_can_append_but_not_write_pages() {
     server.create_container();
     assert_eq!(server.create_append(APPEND, &[]).status(), 201);
     assert_eq!(server.create_page(PAGE, 512, &[]).status(), 201);
-    let add = account_sas("a", "o");
+    let add = sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "a",
+        "b",
+        "o",
+        "2099-01-01T00:00:00Z",
+    );
     let appended = server.anonymous(
         Method::PUT,
         &format!("{APPEND}?comp=appendblock&{add}"),
@@ -1914,7 +1758,14 @@ fn a_sas_with_add_permission_can_append_but_not_write_pages() {
         403,
         "AuthorizationPermissionMismatch",
     );
-    let write = account_sas("w", "o");
+    let write = sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "w",
+        "b",
+        "o",
+        "2099-01-01T00:00:00Z",
+    );
     assert_eq!(
         server
             .anonymous(
@@ -1926,7 +1777,14 @@ fn a_sas_with_add_permission_can_append_but_not_write_pages() {
             .status(),
         201
     );
-    let read = account_sas("r", "o");
+    let read = sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "r",
+        "b",
+        "o",
+        "2099-01-01T00:00:00Z",
+    );
     assert_eq!(
         server
             .anonymous(

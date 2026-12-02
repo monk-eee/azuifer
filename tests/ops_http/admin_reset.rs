@@ -4,7 +4,7 @@
 //! configuration preservation (versioning), and persistence across restarts.
 
 use super::*;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::signing::{KeyScheme, SharedKey};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -38,54 +38,40 @@ pub(super) fn send_signed(
     for (name, value) in extra {
         headers.insert((*name).into(), (*value).into());
     }
-    let (scheme, message) = if service == "table" {
-        let comp = query
-            .split('&')
-            .filter_map(|p| p.split_once('='))
-            .find(|(k, _)| *k == "comp")
-            .map(|(_, v)| format!("?comp={v}"))
-            .unwrap_or_default();
-        ("SharedKeyLite", format!("{date}\n/{ACCOUNT}{path}{comp}"))
-    } else {
-        let canonical_headers: String = headers
-            .iter()
-            .filter(|(name, _)| name.starts_with("x-ms-"))
-            .map(|(name, value)| format!("{name}:{value}\n"))
-            .collect();
-        let canonical_query: BTreeMap<&str, &str> = query
-            .split('&')
-            .filter(|p| !p.is_empty())
-            .filter_map(|p| p.split_once('='))
-            .collect();
-        let canonical_query: String = canonical_query
-            .iter()
-            .map(|(k, v)| format!("\n{k}:{v}"))
-            .collect();
-        let len = if body.is_empty() {
-            String::new()
-        } else {
-            body.len().to_string()
-        };
-        let ct = content_type.unwrap_or("");
-        (
-            "SharedKey",
-            format!(
-                "{method}\n\n\n{len}\n\n{ct}\n\n\n\n\n\n\n{canonical_headers}/{ACCOUNT}{path}{canonical_query}"
-            ),
-        )
-    };
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(DEV_KEY).unwrap()).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "{scheme} {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
+    let query: Vec<_> = query.split('&').filter_map(|p| p.split_once('=')).collect();
     if let Some(ct) = content_type {
         headers.insert("content-type".into(), ct.into());
     }
+    let len = if body.is_empty() {
+        String::new()
+    } else {
+        body.len().to_string()
+    };
+    let bytes = STANDARD.decode(DEV_KEY).unwrap();
+    let key = SharedKey(ACCOUNT, &bytes);
+    let auth = if service == "table" {
+        let comp = query
+            .iter()
+            .find(|(k, _)| *k == "comp")
+            .map_or_else(String::new, |(_, v)| format!("?comp={v}"));
+        key.table(
+            KeyScheme::Lite,
+            method,
+            "",
+            &date,
+            &format!("/{ACCOUNT}{path}{comp}"),
+        )
+    } else {
+        key.storage(
+            KeyScheme::Full,
+            method,
+            path,
+            query.iter().copied(),
+            &headers,
+            &len,
+        )
+    };
+    headers.insert("authorization".into(), auth);
     let mut req = client().request(
         reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
         format!("{}{target}", server.url(service)),

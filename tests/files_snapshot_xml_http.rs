@@ -6,18 +6,22 @@
 //! - XML 1.0 illegal-character (`U+FFFE`, `U+FFFF`) percent-encoding with `Encoded="true"` on
 //!   `List Directories and Files` (`<Name>`, `<Prefix>`, and `<EnumerationResults DirectoryPath>`).
 
+mod common;
+
+use crate::common::{
+    sas, server,
+    signing::{KeyScheme, SharedKey},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use quick_xml::{Reader, events::Event};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader},
-    process::{Child, Command, Stdio},
+    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -28,23 +32,14 @@ const KEY_ONE: [u8; 32] = [51; 32];
 const KEY_TWO: [u8; 32] = [52; 32];
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     file: String,
     client: Client,
 }
 
 impl Emulator {
     fn start(config_toml: Option<&str>) -> (Self, Option<tempfile::TempDir>) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
+        let mut command = server::command(&[]);
         let dir = config_toml.map(|text| {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("azuifer.toml");
@@ -57,40 +52,15 @@ impl Emulator {
                 .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
                 .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY_ONE));
         }
-        command.args([
-            "serve",
-            "--in-memory",
-            "--port",
-            "0",
-            "--file-port",
-            "0",
-            "--admin-port",
-            "0",
-            "--services",
-            "file",
-            "--shutdown-on-stdin-eof",
-        ]);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
-        let mut file = None;
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            if let Some(url) = line.strip_prefix("file_url=") {
-                file = Some(url.to_owned());
-            } else if line.starts_with("admin_url=") {
-                break;
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let (child, listeners) = server::spawn(
+            server::serve(command, Some("file"), None)
+                .args(["--file-port", "0"])
+                .stderr(Stdio::null()),
+        );
         (
             Self {
-                child,
-                file: file.expect("file_url"),
+                _child: child,
+                file: listeners.url("file").into(),
                 client: Client::builder().no_proxy().build().unwrap(),
             },
             dir,
@@ -115,40 +85,24 @@ impl Emulator {
         for (name, value) in extra {
             headers.insert((*name).to_ascii_lowercase(), (*value).into());
         }
-        let canonical_headers: String = headers
-            .iter()
-            .filter(|(name, _)| name.starts_with("x-ms-"))
-            .map(|(name, value)| format!("{name}:{value}\n"))
-            .collect();
-        let mut query_pairs: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (name, value) in url.query_pairs() {
-            query_pairs
-                .entry(name.to_ascii_lowercase())
-                .or_default()
-                .push(value.into_owned());
-        }
-        let mut canonical_query = String::new();
-        for (name, mut values) in query_pairs {
-            values.sort();
-            canonical_query.push_str(&format!("\n{name}:{}", values.join(",")));
-        }
         let length = if body.is_empty() {
             String::new()
         } else {
             body.len().to_string()
         };
-        let to_sign = format!(
-            "{}\n\n\n{length}\n\n\n\n\n\n\n\n\n{canonical_headers}/{account}{}{canonical_query}",
+        let auth = SharedKey(account, key).authorization(
+            KeyScheme::Full,
             method.as_str(),
-            url.path()
+            &url,
+            &headers,
+            &length,
         );
-        let sig = sign(key, &to_sign);
         let mut request = self.client.request(method, url);
         for (name, value) in &headers {
             request = request.header(name, value);
         }
         request
-            .header("authorization", format!("SharedKey {account}:{sig}"))
+            .header("authorization", auth)
             .body(body.to_vec())
             .send()
             .unwrap()
@@ -228,19 +182,6 @@ impl Emulator {
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
-fn sign(key: &[u8], text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
 fn iso(offset_secs: i64) -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -263,17 +204,6 @@ fn iso(offset_secs: i64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
-fn encode_query(params: &[(&str, &str)]) -> String {
-    let mut url = Url::parse("http://localhost/").unwrap();
-    {
-        let mut pairs = url.query_pairs_mut();
-        for (k, v) in params {
-            pairs.append_pair(k, v);
-        }
-    }
-    url.query().unwrap().to_owned()
-}
-
 fn file_sas(
     account: &str,
     key: &[u8],
@@ -286,15 +216,12 @@ fn file_sas(
         Some(path) => ("f", format!("/file/{account}/{share}/{path}")),
         None => ("s", format!("/file/{account}/{share}")),
     };
-    let to_sign = format!("{sp}\n\n{se}\n{canonical}\n\n\n\n{VERSION}\n\n\n\n\n");
-    let sig = sign(key, &to_sign);
-    encode_query(&[
-        ("sv", VERSION),
-        ("sr", sr),
-        ("sp", sp),
-        ("se", se),
-        ("sig", &sig),
-    ])
+    sas::form_query(&sas::service_sas(
+        sas::Service::File,
+        &canonical,
+        key,
+        &[("sv", VERSION), ("sr", sr), ("sp", sp), ("se", se)],
+    ))
 }
 
 fn assert_error(resp: Response, status: u16, code: &str, label: &str) {

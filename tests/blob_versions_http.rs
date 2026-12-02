@@ -2,6 +2,10 @@
 //! and Submit Batch (ADR-0018, ADR-0019). The server is the built binary; the
 //! helpers mirror `blob_http.rs` so the two files merge independently.
 
+mod common;
+
+use crate::common::{sas::encode, server, signing::SharedKey};
+
 #[path = "blob_versions_http/copy_edges.rs"]
 mod copy_edges;
 #[path = "blob_versions_http/creation_immutability.rs"]
@@ -24,22 +28,17 @@ mod tier_history;
 mod worm_versioning_and_async_copy;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use sha2::Sha256;
 use std::{
     cell::Cell,
     collections::BTreeMap,
     fs,
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant, SystemTime},
+    process::{Command, Stdio},
+    time::{Duration, SystemTime},
 };
 
 const ACCOUNT: &str = "testaccount";
@@ -53,92 +52,26 @@ thread_local! {
 }
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     blob: String,
     client: Client,
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 fn command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-        .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY));
-    command
+    server::account(ACCOUNT, &KEY)
 }
 
 impl Emulator {
     fn start(location: Option<&Path>, extra: &[&str]) -> Self {
         CLOCK_OFFSET.set(0);
-        let mut command = command();
-        command.args([
-            "serve",
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--services",
-            "blob",
-        ]);
-        match location {
-            Some(location) => command.arg("--location").arg(location),
-            None => command.arg("--in-memory"),
-        };
-        command
-            .args(extra)
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = command.spawn().expect("start Azuifer");
-        let stdout = child.stdout.take().expect("piped startup addresses");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut urls = BTreeMap::new();
-            for line in BufReader::new(stdout).lines().take(6).map_while(Result::ok) {
-                if let Some((name, url)) = line.split_once("_url=") {
-                    urls.insert(name.to_owned(), url.to_owned());
-                    if name == "admin" {
-                        break;
-                    }
-                }
-            }
-            sender.send(urls).ok();
-        });
-        let mut urls = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("server bound its ports");
+        let mut command = server::serve(command(), Some("blob"), location);
+        command.args(extra);
+        command.stderr(Stdio::null());
+        let (child, listeners) = server::spawn(&mut command);
         Self {
-            child,
-            blob: urls.remove("blob").expect("Blob listener URL"),
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap(),
+            _child: child,
+            blob: listeners.url("blob").into(),
+            client: server::client(10),
         }
     }
 
@@ -259,18 +192,6 @@ fn header(response: &Response, name: &str) -> String {
     response.headers()[name].to_str().unwrap().to_owned()
 }
 
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (byte as char).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
-}
-
 fn server_now() -> SystemTime {
     SystemTime::now() + Duration::from_secs(CLOCK_OFFSET.get())
 }
@@ -284,61 +205,14 @@ fn signed(
     length: Option<usize>,
     version: bool,
 ) -> BTreeMap<String, String> {
-    let mut headers: BTreeMap<String, String> =
-        BTreeMap::from([("x-ms-date".into(), httpdate::fmt_http_date(server_now()))]);
-    if version {
-        headers.insert("x-ms-version".into(), VERSION.into());
-    }
-    if let Some(length) = length {
-        headers.insert("content-length".into(), length.to_string());
-    }
-    for (name, value) in extra {
-        headers.insert((*name).into(), (*value).into());
-    }
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let lines = [
+    SharedKey(ACCOUNT, &KEY).headers(
         method.as_str(),
-        value("content-encoding"),
-        value("content-language"),
-        if length.is_none_or(|length| length == 0) {
-            ""
-        } else {
-            value("content-length")
-        },
-        value("content-md5"),
-        value("content-type"),
-        "",
-        value("if-modified-since"),
-        value("if-match"),
-        value("if-none-match"),
-        value("if-unmodified-since"),
-        value("range"),
-    ];
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url.query_pairs().collect();
-    let query: String = query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "SharedKey {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
-    headers
+        url,
+        extra,
+        length,
+        version.then_some(VERSION),
+        server_now(),
+    )
 }
 
 /// The text between each `open` and the next `close`.

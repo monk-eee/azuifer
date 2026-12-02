@@ -1,17 +1,21 @@
+mod common;
+
+use crate::common::{
+    server,
+    signing::{KeyScheme, SharedKey},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::Sha256;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
-    sync::{Barrier, mpsc},
+    process::Command,
+    sync::Barrier,
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 #[path = "service_concurrency_auth_http/admin.rs"]
@@ -82,7 +86,7 @@ impl From<reqwest::blocking::Response> for Reply {
 }
 
 struct Server {
-    child: Child,
+    child: server::Process,
     service: &'static str,
     base: String,
     admin: String,
@@ -110,15 +114,7 @@ impl Server {
                 .no_proxy()
                 .timeout(Duration::from_secs(20))
         };
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
+        server::clear_env(&mut command, &[]);
         if let Some(path) = location {
             command.arg("--location").arg(path);
         } else {
@@ -127,7 +123,7 @@ impl Server {
         if service == "file" {
             command.arg("--skip-api-version-check");
         }
-        let child = command
+        command
             .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
             .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
             .env("TOKIO_WORKER_THREADS", "2")
@@ -140,41 +136,17 @@ impl Server {
                 "--services",
                 service,
             ])
-            .args(flags)
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
+            .args(flags);
+        let (child, listeners) = server::spawn(&mut command);
         let mut server = Self {
             child,
             service,
-            base: String::new(),
-            admin: String::new(),
+            base: listeners.url(service).into(),
+            admin: listeners.url("admin").into(),
             client: client().build().unwrap(),
         };
-        let (send, receive) = mpsc::channel();
-        let stdout = server.child.stdout.take().expect("piped startup addresses");
-        let tls = flags.contains(&"--tls-generate");
-        thread::spawn(move || {
-            let mut lines = BufReader::new(stdout).lines();
-            let _ = send.send(
-                lines
-                    .by_ref()
-                    .take(if tls { 3 } else { 2 })
-                    .collect::<std::io::Result<Vec<_>>>(),
-            );
-            lines.for_each(drop);
-        });
-        let lines = receive
-            .recv_timeout(Duration::from_secs(20))
-            .expect("running emulator")
-            .expect("read listener URLs");
-        let at = |key: &str| lines.iter().find_map(|line| line.strip_prefix(key));
-        server.base = at(format!("{service}_url=").as_str()).unwrap().into();
-        server.admin = at("admin_url=").unwrap().into();
-        if tls {
-            let pem = std::fs::read(at("tls_cert=").expect("generated certificate path")).unwrap();
+        if flags.contains(&"--tls-generate") {
+            let pem = std::fs::read(&listeners.other["tls_cert"]).unwrap();
             server.client = client()
                 .add_root_certificate(reqwest::Certificate::from_pem(&pem).unwrap())
                 .build()
@@ -185,8 +157,7 @@ impl Server {
     }
 
     fn crash(&mut self) {
-        self.child.kill().expect("kill this test's server");
-        self.child.wait().expect("reap this test's server");
+        self.child.crash();
     }
 
     fn admin(&self, method: Method, path: &str) -> Reply {
@@ -227,45 +198,36 @@ impl Server {
             "2023-11-03"
         };
         let date = httpdate::fmt_http_date(SystemTime::now());
-        let len = body.len().to_string();
-        let mut headers = BTreeMap::from([("x-ms-date", date.as_str()), ("x-ms-version", version)]);
+        let mut headers = BTreeMap::from([
+            ("x-ms-date".into(), date.clone()),
+            ("x-ms-version".into(), version.into()),
+        ]);
         if !body.is_empty() {
-            headers.insert("content-length", len.as_str());
+            headers.insert("content-length".into(), body.len().to_string());
         }
-        headers.extend(extra.iter().copied());
-        let value = |name| headers.get(name).copied().unwrap_or("");
-        let message = if self.service == "table" {
-            format!(
-                "{method}\n\n{}\n{date}\n/{ACCOUNT}{}",
-                value("content-type"),
-                url.path()
+        headers.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        let key = SharedKey(ACCOUNT, &KEY);
+        let auth = if self.service == "table" {
+            key.table(
+                KeyScheme::Full,
+                method.as_str(),
+                headers.get("content-type").map_or("", String::as_str),
+                &date,
+                &format!("/{ACCOUNT}{}", url.path()),
             )
         } else {
-            let extensions: String = headers
-                .iter()
-                .filter(|(name, _)| name.starts_with("x-ms-"))
-                .map(|(name, value)| format!("{name}:{value}\n"))
-                .collect();
-            let query: String = url
-                .query_pairs()
-                .collect::<BTreeMap<_, _>>()
-                .into_iter()
-                .map(|(name, value)| format!("\n{name}:{value}"))
-                .collect();
-            format!(
-                "{method}\n\n\n{}\n\n{}\n\n\n\n\n\n\n{extensions}/{ACCOUNT}{}{query}",
-                value("content-length"),
-                value("content-type"),
-                url.path(),
+            key.authorization(
+                KeyScheme::Full,
+                method.as_str(),
+                &url,
+                &headers,
+                headers.get("content-length").map_or("", String::as_str),
             )
         };
-        let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-        mac.update(message.as_bytes());
-        let signature = STANDARD.encode(mac.finalize().into_bytes());
         let mut request = self
             .client
             .request(method, url)
-            .header("authorization", format!("SharedKey {ACCOUNT}:{signature}"));
+            .header("authorization", auth);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -273,21 +235,6 @@ impl Server {
             request = request.body(body.to_vec());
         }
         request.send().expect("data request completed")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while let Ok(None) = self.child.try_wait() {
-            if Instant::now() >= deadline {
-                let _ = self.child.kill();
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let _ = self.child.wait();
     }
 }
 

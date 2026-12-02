@@ -2,16 +2,15 @@
 //! against the real binary. Requests connect to the loopback listener and name the account in
 //! the `Host` header, so the tests do not depend on the platform resolving `*.localhost`.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
-use reqwest::{Method, Url, blocking::Client};
-use sha2::Sha256;
-use std::{
-    collections::BTreeMap,
-    io::{BufRead as _, BufReader},
-    process::{Child, Command, Stdio},
-    time::{Duration, SystemTime},
+mod common;
+
+use crate::common::{
+    sas, server,
+    signing::{self, KeyScheme, SharedKey},
 };
+
+use reqwest::{Method, Url, blocking::Client};
+use std::{collections::BTreeMap, time::SystemTime};
 
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";
@@ -19,60 +18,21 @@ const KEY: [u8; 32] = [41; 32];
 const FAR_FUTURE: &str = "2100-01-01T00:00:00Z";
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     urls: BTreeMap<String, String>,
     client: Client,
 }
 
 impl Emulator {
     fn start() -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        let mut child = command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--in-memory",
-                "--hns-accounts",
-                ACCOUNT,
-                "--shutdown-on-stdin-eof",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut urls = BTreeMap::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            let (name, url) = line.split_once("_url=").expect("a listener URL line");
-            urls.insert(name.to_owned(), url.to_owned());
-            if name == "admin" {
-                break;
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let (child, listeners) = server::spawn(
+            server::serve(server::account(ACCOUNT, &KEY), None, None)
+                .args(["--hns-accounts", ACCOUNT]),
+        );
         Self {
-            child,
-            urls,
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap(),
+            _child: child,
+            urls: listeners.urls.into_iter().collect(),
+            client: server::client(10),
         }
     }
 
@@ -132,7 +92,7 @@ impl Emulator {
         let authorization = if service == "table" {
             sign_table(&method, &url, &all)
         } else {
-            sign(&method, &url, &all)
+            authorize(&method, &url, &all)
         };
         all.insert("authorization".into(), authorization);
         self.dispatch(method, url, host, &all, body)
@@ -182,13 +142,6 @@ impl Emulator {
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Style {
     Path,
@@ -225,34 +178,16 @@ fn expect_auth_failure(reply: Reply) {
     );
 }
 
-fn hmac(message: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
 /// Shared Key for Queue, Files and DFS (the Blob scheme): the account name followed by the
 /// path exactly as sent.
-fn sign(method: &Method, url: &Url, headers: &BTreeMap<String, String>) -> String {
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url.query_pairs().collect();
-    let query: String = query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{}\n\n\n{}\n\n{}\n\n\n\n\n\n\n{extensions}/{ACCOUNT}{}{query}",
+fn authorize(method: &Method, url: &Url, headers: &BTreeMap<String, String>) -> String {
+    SharedKey(ACCOUNT, &KEY).authorization(
+        KeyScheme::Full,
         method.as_str(),
-        value("content-length"),
-        value("content-type"),
-        url.path()
-    );
-    format!("SharedKey {ACCOUNT}:{}", hmac(&message))
+        url,
+        headers,
+        headers.get("content-length").map_or("", String::as_str),
+    )
 }
 
 /// Shared Key for Table: `Date` is the `x-ms-date` value and only `comp` is signed.
@@ -262,31 +197,28 @@ fn sign_table(method: &Method, url: &Url, headers: &BTreeMap<String, String>) ->
         .query_pairs()
         .find(|(name, _)| name == "comp")
         .map_or_else(String::new, |(_, value)| format!("?comp={value}"));
-    let message = format!(
-        "{}\n\n{}\n{}\n/{ACCOUNT}{}{comp}",
+    SharedKey(ACCOUNT, &KEY).table(
+        KeyScheme::Full,
         method.as_str(),
         value("content-type"),
         value("x-ms-date"),
-        url.path()
-    );
-    format!("SharedKey {ACCOUNT}:{}", hmac(&message))
+        &format!("/{ACCOUNT}{}{comp}", url.path()),
+    )
 }
 
 /// A SAS for a whole account that covers the service, container and object levels.
 fn account_sas(services: &str) -> Vec<(String, String)> {
-    let message =
-        format!("{ACCOUNT}\nrwdlacup\n{services}\nsco\n\n{FAR_FUTURE}\n\n\n{VERSION}\n\n");
-    [
-        ("sv", VERSION),
-        ("ss", services),
-        ("srt", "sco"),
-        ("sp", "rwdlacup"),
-        ("se", FAR_FUTURE),
-    ]
-    .into_iter()
-    .map(|(name, value)| (name.to_owned(), value.to_owned()))
-    .chain([("sig".to_owned(), hmac(&message))])
-    .collect()
+    sas::account_sas(
+        ACCOUNT,
+        &KEY,
+        &[
+            ("sv", VERSION),
+            ("ss", services),
+            ("srt", "sco"),
+            ("sp", "rwdlacup"),
+            ("se", FAR_FUTURE),
+        ],
+    )
 }
 
 const MESSAGE: &str = "<QueueMessage><MessageText>hello</MessageText></QueueMessage>";
@@ -346,7 +278,7 @@ fn queue_host_style_rejects_a_signature_over_the_wrong_path() {
         ),
         ("x-ms-version".to_owned(), VERSION.to_owned()),
     ]);
-    let path_style_signature = sign(&Method::GET, &url, &headers);
+    let path_style_signature = authorize(&Method::GET, &url, &headers);
     let mut request = server
         .client
         .get(format!("{}/hosted?comp=metadata", server.urls["queue"]))
@@ -378,22 +310,19 @@ fn queue_sas_validates_on_a_host_style_url() {
     );
     assert!(listing.body.contains("<Name>sassy</Name>"));
 
-    let message = format!("r\n\n{FAR_FUTURE}\n/queue/{ACCOUNT}/sassy\n\n\n\n{VERSION}");
-    let service = [
-        ("sv", VERSION.to_owned()),
-        ("sp", "r".to_owned()),
-        ("se", FAR_FUTURE.to_owned()),
-        ("sig", hmac(&message)),
-    ]
-    .map(|(name, value)| (name.to_owned(), value))
-    .to_vec();
+    let service = sas::service_sas(
+        sas::Service::Queue,
+        &format!("/queue/{ACCOUNT}/sassy"),
+        &KEY,
+        &[("sv", VERSION), ("sp", "r"), ("se", FAR_FUTURE)],
+    );
     let peek = expect(
         server.send_sas("queue", HOSTED, "/sassy/messages?peekonly=true", &service),
         200,
     );
     assert!(peek.body.contains("<MessageText>hello</MessageText>"));
     let mut forged = service;
-    forged.last_mut().unwrap().1 = hmac("forged");
+    forged.last_mut().unwrap().1 = signing::sign(&KEY, "forged");
     expect_auth_failure(server.send_sas("queue", HOSTED, "/sassy/messages?peekonly=true", &forged));
 }
 
