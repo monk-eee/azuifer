@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import nightly_quality as quality
 
@@ -23,6 +23,10 @@ class QualityTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)
+        self.fuzz = self.folder / "src" / "hostile" / "__fuzz__"
+        fuzz_root = patch.object(quality, "FUZZ_ROOT", self.fuzz)
+        fuzz_root.start()
+        self.addCleanup(fuzz_root.stop)
         self.env = patch.dict(os.environ, {}, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -67,28 +71,166 @@ class QualityTests(unittest.TestCase):
 
     def test_fuzz_failure_is_reported_without_retrying_without_asan(self) -> None:
         calls = []
+        crashes = self.fuzz / "hostile__bolero__first" / "crashes"
+        crashes.mkdir(parents=True)
+        (crashes / "stale").write_bytes(b"old example")
 
         def fake_run(command: list[str], log: Path) -> int:
             calls.append(command)
             if "list" in command:
                 log.write_text(
                     '{"test":"hostile::bolero::fuzz_first"}\n'
+                    '{"test":"hostile::bolero::fuzz_build_error"}\n'
+                    '{"test":"hostile::bolero::fuzz_interrupted"}\n'
                     '{"test":"hostile::bolero::prop_second"}\n', encoding="utf-8"
                 )
                 return 0
             log.write_text("native fuzz output\n", encoding="utf-8")
-            return 1 if "hostile::bolero::fuzz_first" in command else 0
+            if "hostile::bolero::fuzz_first" in command:
+                (crashes / "new").write_bytes(b"synthetic regression")
+                return 1
+            if "hostile::bolero::fuzz_interrupted" in command:
+                log.write_text("INFO: Seed: 42\n", encoding="utf-8")
+                return 1
+            return 101 if "hostile::bolero::fuzz_build_error" in command else 0
 
         os.environ["FUZZ_SECONDS"] = "5"
         os.environ["GITHUB_STEP_SUMMARY"] = str(self.folder / "github.md")
         with patch.object(quality, "run", side_effect=fake_run):
             self.assertEqual(quality.bolero(self.folder), 1)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 5)
         self.assertTrue(all("address" in command and "NONE" not in command for command in calls[1:]))
         self.assertTrue(all("5s" in command for command in calls[1:]))
         report = json.loads((self.folder / "summary.json").read_text())
-        self.assertEqual([row["exit_code"] for row in report["outcomes"]], [1, 0])
+        self.assertEqual([row["exit_code"] for row in report["outcomes"]], [101, 1, 1, 0])
+        self.assertEqual([row["crash_artifacts"] for row in report["outcomes"]], [0, 1, 0, 0])
+        self.assertEqual(quality.crash_targets(self.folder), [
+            "hostile::bolero::fuzz_first", "hostile::bolero::fuzz_interrupted",
+        ])
         self.assertIn("fuzz_first", (self.folder / "github.md").read_text())
+
+    def test_completed_crash_is_not_lost_if_a_later_target_cannot_start(self) -> None:
+        def fake_run(command, log):
+            if "list" in command:
+                log.write_text('{"test":"hostile::bolero::a"}\n{"test":"hostile::bolero::b"}\n', encoding="utf-8")
+                return 0
+            if "hostile::bolero::a" in command:
+                log.write_text("INFO: Seed: 42\n", encoding="utf-8")
+                return 1
+            raise OSError("later command unavailable")
+
+        with patch.object(quality, "run", side_effect=fake_run):
+            self.assertEqual(quality.bolero(self.folder), 1)
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertIn("later command unavailable", report["error"])
+        self.assertEqual(quality.crash_targets(self.folder), ["hostile::bolero::a"])
+
+    def test_cache_preparation_preserves_old_and_new_seeds_but_not_crash_copies(self) -> None:
+        self.assertFalse(quality.prepare_fuzz_cache(self.fuzz))
+        files = {
+            "first/corpus/old": b"restored from last night", "first/corpus/new": b"new coverage",
+            "first/crashes/repro": b"example", "first/corpus/old-name-for-repro": b"example",
+            "first/corpus/nested/crashes/repro": b"nested example", "second/corpus/keep": b"example",
+        }
+        for name, payload in files.items():
+            path = self.fuzz / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(payload)
+        output = self.folder / "outputs"
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch("sys.argv", ["nightly_quality.py", "prepare-fuzz-cache"]):
+            self.assertEqual(quality.main(), 0)
+        self.assertEqual(output.read_text().splitlines(), ["has_corpus=true"])
+        self.assertFalse(any(self.fuzz.rglob("crashes")))
+        self.assertEqual({p.relative_to(self.fuzz).as_posix(): p.read_bytes()
+                          for p in self.fuzz.rglob("*") if p.is_file()},
+                         {k: files[k] for k in ("first/corpus/old", "first/corpus/new", "second/corpus/keep")})
+        only_crash = self.folder / "empty" / "target" / "crashes"
+        only_crash.mkdir(parents=True)
+        (only_crash / "example").touch()
+        self.assertFalse(quality.prepare_fuzz_cache(self.folder / "empty"))
+        # If the only restored seed now crashes, a clean empty cache must replace it.
+        bad_seed = self.folder / "empty" / "target" / "corpus" / "seed"
+        bad_seed.parent.mkdir()
+        bad_seed.write_bytes(b"example")
+        only_crash.mkdir()
+        (only_crash / "repro").write_bytes(b"example")
+        self.assertTrue(quality.prepare_fuzz_cache(self.folder / "empty"))
+        self.assertEqual(list(bad_seed.parent.iterdir()), [])
+
+    def test_report_skips_setup_and_non_crash_failures_but_rejects_bad_summaries(self) -> None:
+        gh = Mock()
+        summary = self.folder / "summary.json"
+        quality.report_fuzz_issue(self.folder, gh)  # No campaign started.
+        for data in ({"error": "discovery failed"}, {"outcomes": []}, {"outcomes": [
+            {"target": "hostile::bolero::fuzz_a", "exit_code": 101, "crash_artifacts": 0, "tool_failure": True},
+            {"target": "hostile::bolero::prop_ok", "exit_code": 0},
+        ]}):
+            summary.write_text(json.dumps(data), encoding="utf-8")
+            quality.report_fuzz_issue(self.folder, gh)
+        for data in ({"outcomes": {}}, {"outcomes": [
+            {"target": "not a target\n", "exit_code": 1, "crash_artifacts": 1}
+        ]}):
+            summary.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                quality.report_fuzz_issue(self.folder, gh)
+        gh.assert_not_called()
+
+    def test_issue_created_then_commented_once_per_run_for_the_same_target_set(self) -> None:
+        repo, sha = "owner/repo", "a" * 40
+        os.environ.update(GITHUB_REPOSITORY=repo, GITHUB_RUN_ID="123", GITHUB_SHA=sha,
+                          GITHUB_SERVER_URL="https://github.com")
+        targets = ["hostile::bolero::prop_b", "hostile::bolero::fuzz_a"]
+        rows = [{"target": t, "exit_code": 1, "crash_artifacts": 1} for t in targets]
+        summary = self.folder / "summary.json"
+        summary.write_text(json.dumps({"outcomes": rows}), encoding="utf-8")
+        gh = Mock(side_effect=["[[]]", "[[]]", "", "issue URL"])
+        quality.report_fuzz_issue(self.folder, gh)
+        self.assertEqual([c.args[:2] for c in gh.call_args_list],
+                         [("api", "--paginate"), ("api", "--paginate"), ("label", "create"), ("issue", "create")])
+        self.assertIn("state=open&labels=fuzz-crash", gh.call_args_list[0].args[-1])
+        self.assertIn("fuzz-crash", gh.call_args.args)
+        body = gh.call_args.kwargs["body"]
+        for text in (*targets, sha, "/owner/repo/actions/runs/123", "gh run download 123 -n bolero-fuzz",
+                     "fuzz/corpus/", "open a PR"):
+            self.assertIn(text, body)
+
+        pages = json.dumps([[{"number": 7, "body": body, "pull_request": {}}], [
+            {"number": 42, "title": "renamed by a maintainer", "body": body}
+        ]])
+        # A retry of the creating run needs neither an issue nor a comment.
+        gh = Mock(side_effect=[pages])
+        quality.report_fuzz_issue(self.folder, gh)
+        self.assertEqual(gh.call_count, 1)
+
+        os.environ["GITHUB_RUN_ID"] = "456"
+        summary.write_text(json.dumps({"outcomes": list(reversed(rows))}), encoding="utf-8")
+        gh = Mock(side_effect=[pages, "[[]]", "comment URL"])
+        quality.report_fuzz_issue(self.folder, gh)
+        comment = gh.call_args.kwargs["body"]
+        self.assertIn("gh run download 456 -n bolero-fuzz", comment)
+        self.assertEqual(gh.call_args, call("issue", "comment", "42", "--repo", repo, "--body-file", "-", body=comment))
+        # Even if the matching comment isn't on the first page, don't post a second one.
+        gh = Mock(side_effect=[pages, json.dumps([[], [{"body": comment}]])])
+        quality.report_fuzz_issue(self.folder, gh)
+        self.assertEqual([c.args[0] for c in gh.call_args_list], ["api", "api"])
+
+        # A different crash set opens a new issue without changing the existing label.
+        summary.write_text(json.dumps({"outcomes": rows[1:]}), encoding="utf-8")
+        gh = Mock(side_effect=[pages, json.dumps([[{"name": "fuzz-crash"}]]), "new URL"])
+        quality.report_fuzz_issue(self.folder, gh)
+        self.assertEqual([c.args[0] for c in gh.call_args_list], ["api", "api", "issue"])
+        self.assertEqual(gh.call_args.args[:2], ("issue", "create"))
+
+    def test_issue_lookup_failure_never_falls_through_to_creation(self) -> None:
+        os.environ.update(GITHUB_REPOSITORY="owner/repo", GITHUB_RUN_ID="123", GITHUB_SHA="a" * 40,
+                          GITHUB_SERVER_URL="https://github.com")
+        (self.folder / "summary.json").write_text(json.dumps({"outcomes": [
+            {"target": "hostile::bolero::fuzz_a", "exit_code": 1}
+        ]}), encoding="utf-8")
+        gh = Mock(side_effect=RuntimeError("GitHub unavailable"))
+        with self.assertRaisesRegex(RuntimeError, "GitHub unavailable"):
+            quality.report_fuzz_issue(self.folder, gh)
+        self.assertEqual([c.args[0] for c in gh.call_args_list], ["api"])
 
     def test_mutation_native_counts_and_failure_exit_are_preserved(self) -> None:
         def fake_run(command: list[str], log: Path) -> int:

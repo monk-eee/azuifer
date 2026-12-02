@@ -17,6 +17,10 @@ on:
         type: choice
         options: [address, NONE]
         default: address
+      file_issue_on_failure:
+        description: 'File or update an issue for a failing fuzz target'
+        type: boolean
+        default: false
       mutation_module:
         description: 'ADR-0069 source path (blank rotates one module per UTC day)'
         type: string
@@ -36,13 +40,28 @@ jobs:
   bolero-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    # Opted-in runs on different refs must not race the issue lookup and creation.
+    concurrency:
+      group: bolero-${{ (github.event_name == 'schedule' || inputs.file_issue_on_failure == true) && 'reporting' || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Restore the latest Bolero corpus
+        id: corpus
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: src/hostile/__fuzz__/*/corpus/
+          key: bolero-corpus-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: bolero-corpus-${{ runner.os }}-
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo +nightly install cargo-bolero --version 0.13.5 --locked
       - name: Run coverage-guided fuzz targets
+        id: fuzz
         timeout-minutes: 80
         env:
           FUZZ_TARGET: ${{ inputs.fuzz_target }}
@@ -50,6 +69,7 @@ jobs:
           FUZZ_SANITIZER: ${{ inputs.fuzz_sanitizer || 'address' }}
         run: python3 scripts/nightly_quality.py bolero
       - name: Preserve fuzz results, corpus and crashes
+        id: artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -60,6 +80,21 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
+      - name: Report a recurring or new fuzz crash
+        if: failure() && (github.event_name == 'schedule' || inputs.file_issue_on_failure == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/nightly_quality.py report-fuzz-issue
+      - name: Prepare corpus inputs for the next run
+        id: prep
+        if: ${{ !cancelled() && steps.fuzz.outcome != 'skipped' && steps.artifact.outcome == 'success' && steps.corpus.outputs.cache-hit != 'true' }}
+        run: python3 scripts/nightly_quality.py prepare-fuzz-cache
+      - name: Save the updated Bolero corpus
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && steps.prep.outputs.has_corpus == 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: src/hostile/__fuzz__/*/corpus/
+          key: ${{ steps.corpus.outputs.cache-primary-key }}
 
   scoped-mutants:
     runs-on: ubuntu-latest

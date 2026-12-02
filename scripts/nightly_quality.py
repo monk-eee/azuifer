@@ -8,14 +8,20 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+FUZZ_ROOT = ROOT / "src" / "hostile" / "__fuzz__"
+TARGET = re.compile(r"hostile::bolero::[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+CRASH_LABEL = "fuzz-crash"
 MODULES = (
     "src/conditions.rs",
     "src/ranges.rs",
@@ -63,11 +69,89 @@ def bolero_targets(text: str, selected: str) -> list[str]:
     )
     if not targets:
         raise ValueError("cargo bolero list discovered no hostile::bolero targets")
+    if not all(TARGET.fullmatch(target) for target in targets):
+        raise ValueError("Invalid Bolero target name in discovery output")
     if selected:
         if selected not in targets:
             raise ValueError(f"Unknown Bolero target: {selected!r}")
         return [selected]
     return targets
+
+
+def crash_files(root: Path) -> dict[Path, tuple[int, int]]:
+    # Bolero runs targets sequentially. Compare metadata rather than guessing its
+    # work_dir name (e.g. Bolero strips `fuzz_`) or reading potentially sensitive bytes.
+    return {
+        path: (info.st_mtime_ns, info.st_size)
+        for path in root.glob("*/crashes/*")
+        if stat.S_ISREG((info := path.lstat()).st_mode)
+    }
+
+
+def fuzzer_started(log: Path) -> bool:
+    # libFuzzer prints its seed at startup, before running inputs. Some runtime
+    # failures (e.g. a killed process) can't finish writing a reproducer.
+    with log.open(encoding="utf-8", errors="replace") as stream:
+        return any(line.startswith("INFO: Seed: ") for line in stream)
+
+
+def prepare_fuzz_cache(root: Path) -> bool:
+    """Run after artifact upload. Only target/corpus directories are passed to cache/save."""
+    def on_error(error: OSError) -> None:
+        raise error
+
+    def checked(path: Path) -> os.stat_result:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or (
+            os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValueError("Refusing to cache links in the Bolero working directory")
+        return info
+
+    def fingerprint(path: Path) -> bytes:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(65536), b""):
+                digest.update(block)
+        return digest.digest()
+
+    try:
+        if not stat.S_ISDIR(checked(root).st_mode):
+            raise ValueError("Expected a Bolero working directory")
+    except FileNotFoundError:
+        return False
+    crash_dirs, corpus, crash_hashes = [], [], {}
+    has_corpus_dir = False
+    for parent, dirs, files in os.walk(root, onerror=on_error):
+        directory = Path(parent)
+        parts = directory.relative_to(root).parts
+        if len(parts) == 2 and parts[1] == "corpus":
+            has_corpus_dir = True
+        for name in dirs:
+            checked(directory / name)  # Reject linked directories before descending.
+        if parts and parts[-1] == "crashes" and "crashes" not in parts[:-1]:
+            crash_dirs.append(directory)
+        for name in files:
+            path = directory / name
+            if not stat.S_ISREG(checked(path).st_mode):
+                raise ValueError("Expected regular files in the Bolero working directory")
+            if "crashes" in parts:
+                crash_hashes.setdefault(parts[0], set()).add(fingerprint(path))
+            elif len(parts) >= 2 and parts[1] == "corpus":
+                corpus.append((parts[0], path))
+    for directory in crash_dirs:
+        shutil.rmtree(directory)
+    kept = 0
+    for target, path in corpus:
+        # A previously useful seed may itself trigger a new regression.
+        if target in crash_hashes and fingerprint(path) in crash_hashes[target]:
+            path.unlink()
+        else:
+            kept += 1
+    print(f"Prepared {kept} corpus inputs; removed {len(crash_dirs)} crash directories.")
+    # Publish even an emptied corpus directory: otherwise a prefix restore would
+    # fall back to yesterday's cache containing the quarantined seed.
+    return has_corpus_dir
 
 
 def bolero(folder: Path) -> int:
@@ -87,8 +171,11 @@ def bolero(folder: Path) -> int:
         listing.read_text(encoding="utf-8"), os.environ.get("FUZZ_TARGET", "")
     )
     outcomes = []
+    error = None
     try:
         for target in targets:
+            before = crash_files(FUZZ_ROOT)
+            log = folder / f"{target.rsplit('::', 1)[-1]}.log"
             code = run(
                 [
                     "cargo", "+nightly", "bolero", "test", target,
@@ -96,21 +183,111 @@ def bolero(folder: Path) -> int:
                     "-T", f"{seconds}s", "--timeout", "10s",
                     "--max-input-length", "4096",
                 ],
-                folder / f"{target.rsplit('::', 1)[-1]}.log",
+                log,
             )
-            outcomes.append({"target": target, "exit_code": code})
+            crashes = sum(before.get(path) != stamp for path, stamp in crash_files(FUZZ_ROOT).items()) if code else 0
+            outcomes.append({
+                "target": target, "exit_code": code, "crash_artifacts": crashes,
+                "tool_failure": bool(code and not crashes and not fuzzer_started(log)),
+            })
+    except (OSError, RuntimeError) as exc:
+        error = str(exc)  # Preserve earlier confirmed crashes if a later target cannot run.
     finally:
-        rows = "\n".join(f"| `{row['target']}` | {row['exit_code']} |" for row in outcomes)
+        rows = "\n".join(f"| `{row['target']}` | {row['exit_code']} | {row['crash_artifacts']} |" for row in outcomes)
+        result = {"sanitizer": sanitizer, "seconds_per_target": seconds, "outcomes": outcomes}
+        if error is not None:
+            result["error"] = error
         publish(
-            folder, {"sanitizer": sanitizer, "seconds_per_target": seconds, "outcomes": outcomes},
+            folder, result,
             f"## Bolero fuzzing\n\nSanitizer: `{sanitizer}`; budget: {seconds}s per target.\n\n"
-            "| Target | Exit code |\n| --- | ---: |\n" + rows
+            "| Target | Exit code | New crash inputs |\n| --- | ---: | ---: |\n" + rows
+            + (f"\n\nCampaign error: {error}\n" if error is not None else "")
             + "\n\nA nonzero exit is a failure, not a sanitizer retry. "
             "For a confirmed native-dependency ASan build/link conflict, dispatch again "
             "with `fuzz_sanitizer=NONE`; LLVM coverage guidance remains enabled. "
             "Inspect logs and crash/corpus artifacts before triage. These results do not prove Azure parity.\n",
         )
-    return int(any(row["exit_code"] for row in outcomes))
+    return int(error is not None or any(row["exit_code"] for row in outcomes))
+
+
+def crash_targets(folder: Path) -> list[str]:
+    try:
+        report = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []  # Setup can fail before the campaign starts.
+    if not isinstance(report, dict):
+        raise ValueError("Expected a Bolero summary object")
+    if isinstance(report.get("error"), str) and "outcomes" not in report:
+        return []
+    if not isinstance(report.get("outcomes"), list):
+        raise ValueError("Expected a list of Bolero target outcomes")
+    targets = set()
+    for row in report["outcomes"]:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid target outcome in Bolero summary")
+        # Older summaries have only the target and exit code; report the named
+        # failure without claiming it produced a reproducer.
+        target, code, tool_failure = row.get("target"), row.get("exit_code"), row.get("tool_failure", False)
+        if (not isinstance(target, str) or not TARGET.fullmatch(target)
+                or type(code) is not int or type(tool_failure) is not bool):
+            raise ValueError("Invalid target outcome in Bolero summary")
+        if code != 0 and not tool_failure:
+            targets.add(target)
+    return sorted(targets)
+
+
+def run_gh(*args: str, body: str | None = None) -> str:
+    return subprocess.run(["gh", *args], cwd=ROOT, input=body, stdout=subprocess.PIPE,
+                          encoding="utf-8", check=True).stdout
+
+
+def report_fuzz_issue(folder: Path, gh=run_gh) -> None:
+    targets = crash_targets(folder)
+    if not targets:
+        print("No failed fuzz target to report; no issue filed.")
+        return
+    repo, run_id, sha = (os.environ[k] for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_SHA"))
+    if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+            or not re.fullmatch(r"[1-9][0-9]*", run_id) or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+        raise ValueError("Invalid GitHub repository, run ID or commit SHA")
+    url = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/{run_id}"
+    digest = hashlib.sha256("\n".join(targets).encode()).hexdigest()
+    group = f"<!-- azuifer:bolero-targets:{digest} -->"
+    run_marker = f"<!-- azuifer:bolero-run:{run_id} -->"
+    target_list = "\n".join(f"- `{t}`" for t in targets)
+    update = (
+        f"{run_marker}\n[Bolero run {run_id}]({url}) at `{sha}` failed for:\n\n{target_list}\n\n"
+        f"Download the 14-day artifact from a checkout of `{repo}`:\n\n"
+        f"```sh\ngh run download {run_id} -n bolero-fuzz\n```\n\n"
+        "Inspect the target log and any saved input locally. Promote the minimized synthetic case to "
+        "the matching `.ok` or `.err` fixture in `fuzz/corpus/` (or a named test for a structured property). "
+        "Run `cargo test --locked --workspace --all-features`, then open a PR linking this issue. "
+        "Keep raw inputs and logs out of public issues; use SECURITY.md for suspected vulnerabilities."
+    )
+
+    def records(endpoint: str):
+        pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/{endpoint}"))
+        return (row for page in pages for row in page)
+
+    existing = next((i for i in records(f"issues?state=open&labels={CRASH_LABEL}&per_page=100")
+                     if "pull_request" not in i and group in (i["body"] or "").splitlines()), None)
+    if existing is not None:
+        number = str(existing["number"])
+        if (run_marker in existing["body"].splitlines() or any(
+            run_marker in (c["body"] or "").splitlines()
+            for c in records(f"issues/{number}/comments?per_page=100")
+        )):
+            print(f"Run {run_id} is already recorded on issue #{number}.")
+            return
+        print(gh("issue", "comment", number, "--repo", repo, "--body-file", "-", body=update).strip())
+        return
+
+    if not any(label["name"].casefold() == CRASH_LABEL for label in records("labels?per_page=100")):
+        gh("label", "create", CRASH_LABEL, "--repo", repo, "--color", "d73a4a",
+           "--description", "A target failed during nightly Bolero fuzzing")
+    title = f"Nightly Bolero failure: {targets[0]}" + (f" (+{len(targets) - 1} more)" if len(targets) > 1 else "")
+    print(gh("issue", "create", "--repo", repo, "--label", CRASH_LABEL, "--title", title,
+             "--body-file", "-", body=f"{group}\n{update}").strip())
 
 
 def mutation_scope(selected: str, shard: str, day: int) -> str:
@@ -182,8 +359,17 @@ def mutants(folder: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("campaign", choices=("bolero", "mutants"))
+    parser.add_argument("campaign", choices=("bolero", "mutants", "prepare-fuzz-cache", "report-fuzz-issue"))
     args = parser.parse_args()
+    if args.campaign == "report-fuzz-issue":
+        report_fuzz_issue(ROOT / "dist" / "quality" / "bolero")
+        return 0
+    if args.campaign == "prepare-fuzz-cache":
+        ready = prepare_fuzz_cache(FUZZ_ROOT)
+        if output := os.environ.get("GITHUB_OUTPUT"):
+            with Path(output).open("a", encoding="utf-8") as handle:
+                handle.write(f"has_corpus={'true' if ready else 'false'}\n")
+        return 0
     folder = ROOT / "dist" / "quality" / args.campaign
     folder.mkdir(parents=True, exist_ok=True)
     try:
