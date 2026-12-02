@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_encoded_names",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Directory with U-FFFE in its name",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create File with U-FFFF in its name",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create File with an ASCII name",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Directories and Files of the share root",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/DirectoryId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/Directory/Name@Encoded",
+            "true"
+          ],
+          [
+            "EnumerationResults/Entries/Directory/Name",
+            "d%EF%BF%BE"
+          ],
+          [
+            "EnumerationResults/Entries/Directory/FileId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/Directory/Properties",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Directories and Files of the directory with a U-FFFF prefix",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults@Encoded",
+            "true"
+          ],
+          [
+            "EnumerationResults/Prefix@Encoded",
+            "true"
+          ],
+          [
+            "EnumerationResults/Prefix",
+            "f%EF%BF%BF"
+          ],
+          [
+            "EnumerationResults/DirectoryId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/File/Name@Encoded",
+            "true"
+          ],
+          [
+            "EnumerationResults/Entries/File/Name",
+            "f%EF%BF%BF"
+          ],
+          [
+            "EnumerationResults/Entries/File/FileId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/File/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Directories and Files of the directory",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults@Encoded",
+            "true"
+          ],
+          [
+            "EnumerationResults/DirectoryId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/File/Name@Encoded",
+            "true"
+          ],
+          [
+            "EnumerationResults/Entries/File/Name",
+            "f%EF%BF%BF"
+          ],
+          [
+            "EnumerationResults/Entries/File/FileId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/File/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/Entries/File/Name",
+            "plain.txt"
+          ],
+          [
+            "EnumerationResults/Entries/File/FileId",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Entries/File/Properties/Content-Length",
+            "8"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    }
+  ]
+}

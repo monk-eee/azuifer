@@ -336,7 +336,7 @@ def source_checksum_and_cross_account_flows(server):
     copy.start_copy_from_url(f"{source.url}?{read}")
     check("copy from another account with its SAS", copy.download_file().readall() == b"0123456789")
     expect_error(lambda: share.get_file_client("refused.bin").start_copy_from_url(source.url),
-                 403, "CannotVerifyCopySource")
+                 401, "CannotVerifyCopySource")
     expect_error(lambda: share.get_file_client("refused.bin").start_copy_from_url(
         f"{source.url}?{local}"), 403, "CannotVerifyCopySource")
 

@@ -188,6 +188,22 @@ pub(super) fn correlated_error_response(
     }
 }
 
+/// An error with the request ID and time in its message and the given detail elements.
+pub(super) fn correlated_error_with(
+    error: Error,
+    request_id: &str,
+    now: SystemTime,
+    details: &[(&str, &str)],
+) -> Response {
+    let (status, code, message) = error.info();
+    xml_error_with_details(
+        status,
+        code,
+        &correlated_error_message(message, request_id, now),
+        details,
+    )
+}
+
 /// A source CRC64 check of Put Range From URL that failed, naming both values.
 pub(super) fn crc_error(
     error: Error,
@@ -196,11 +212,10 @@ pub(super) fn crc_error(
     server: &str,
     user: &str,
 ) -> Response {
-    let (status, code, message) = error.info();
-    xml_error_with_details(
-        status,
-        code,
-        &correlated_error_message(message, request_id, now),
+    correlated_error_with(
+        error,
+        request_id,
+        now,
         &[("ServerCalculatedCrc", server), ("UserSpecifiedCrc", user)],
     )
 }

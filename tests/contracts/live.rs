@@ -18,6 +18,7 @@ use uuid::Uuid;
 const SUBSCRIPTION: &str = "AZUIFER_LIVE_STORAGE_SUBSCRIPTION";
 const RESOURCE_GROUP: &str = "AZUIFER_LIVE_STORAGE_RESOURCE_GROUP";
 const ACCOUNT: &str = "AZUIFER_LIVE_STORAGE_ACCOUNT";
+const SECOND_ACCOUNT: &str = "AZUIFER_LIVE_STORAGE_ACCOUNT2";
 const OPT_IN_TAG: &str = "azuifer-contract-tests";
 const CAPTURE: &str = "AZUIFER_CONTRACT_CAPTURE";
 
@@ -855,4 +856,4 @@ mod tests;
 mod dfs_checks;
 mod share;
 mod wire_checks;
-pub(super) use share::{account_key, share_rm};
+pub(super) use share::{SecondAccount, account_key, share_rm};

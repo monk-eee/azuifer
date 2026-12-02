@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_service_cors",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set File Service Properties with one CORS rule",
+      "version": "2024-11-04",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Preflight File Request that matches the rule",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "access-control-allow-credentials": {
+          "is": "true"
+        },
+        "access-control-allow-headers": {
+          "is": "x-ms-meta-trace"
+        },
+        "access-control-allow-methods": {
+          "is": "GET"
+        },
+        "access-control-allow-origin": {
+          "is": "https://azuifer-cors.example.test"
+        },
+        "access-control-expose-headers": "missing",
+        "access-control-max-age": {
+          "is": "60"
+        },
+        "date": "present",
+        "vary": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Preflight File Request from a denied origin",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "access-control-allow-credentials": "missing",
+        "access-control-allow-headers": "missing",
+        "access-control-allow-methods": "missing",
+        "access-control-allow-origin": "missing",
+        "access-control-expose-headers": "missing",
+        "access-control-max-age": "missing",
+        "date": "present",
+        "vary": "missing",
+        "x-ms-error-code": {
+          "is": "CorsPreflightFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CorsPreflightFailure",
+        "message": "CORS not enabled or no matching rule found for this request.",
+        "correlation": "matches",
+        "extras": {
+          "MessageDetails": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Preflight File Request for a denied method",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "access-control-allow-credentials": "missing",
+        "access-control-allow-headers": "missing",
+        "access-control-allow-methods": "missing",
+        "access-control-allow-origin": "missing",
+        "access-control-expose-headers": "missing",
+        "access-control-max-age": "missing",
+        "date": "present",
+        "vary": "missing",
+        "x-ms-error-code": {
+          "is": "CorsPreflightFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CorsPreflightFailure",
+        "message": "CORS not enabled or no matching rule found for this request.",
+        "correlation": "matches",
+        "extras": {
+          "MessageDetails": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Preflight File Request with a denied request header",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "access-control-allow-credentials": "missing",
+        "access-control-allow-headers": "missing",
+        "access-control-allow-methods": "missing",
+        "access-control-allow-origin": "missing",
+        "access-control-expose-headers": "missing",
+        "access-control-max-age": "missing",
+        "date": "present",
+        "vary": "missing",
+        "x-ms-error-code": {
+          "is": "CorsPreflightFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CorsPreflightFailure",
+        "message": "CORS not enabled or no matching rule found for this request.",
+        "correlation": "matches",
+        "extras": {
+          "MessageDetails": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Preflight File Request without an Origin",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "access-control-allow-credentials": "missing",
+        "access-control-allow-headers": "missing",
+        "access-control-allow-methods": "missing",
+        "access-control-allow-origin": "missing",
+        "access-control-expose-headers": "missing",
+        "access-control-max-age": "missing",
+        "date": "present",
+        "vary": "missing",
+        "x-ms-error-code": {
+          "is": "InvalidHeaderValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidHeaderValue",
+        "message": "A required CORS header is not present.",
+        "correlation": "matches",
+        "extras": {
+          "MessageDetails": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Preflight File Request without a request method",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "access-control-allow-credentials": "missing",
+        "access-control-allow-headers": "missing",
+        "access-control-allow-methods": "missing",
+        "access-control-allow-origin": "missing",
+        "access-control-expose-headers": "missing",
+        "access-control-max-age": "missing",
+        "date": "present",
+        "vary": "missing",
+        "x-ms-error-code": {
+          "is": "InvalidHeaderValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidHeaderValue",
+        "message": "A required CORS header is not present.",
+        "correlation": "matches",
+        "extras": {
+          "MessageDetails": "(present)"
+        }
+      }
+    },
+    {
+      "step": "List Shares with an Origin",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "access-control-allow-credentials": {
+          "is": "true"
+        },
+        "access-control-allow-origin": {
+          "is": "https://azuifer-cors.example.test"
+        },
+        "access-control-expose-headers": "missing",
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "vary": {
+          "is": "Origin"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "Set File Service Properties restores the empty rules",
+      "version": "2024-11-04",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Service Properties shows no rules",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "1.0"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "1.0"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ],
+          [
+            "StorageServiceProperties/ProtocolSettings/SMB/Multichannel/Enabled",
+            "false"
+          ]
+        ]
+      }
+    }
+  ]
+}

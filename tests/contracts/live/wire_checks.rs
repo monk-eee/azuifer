@@ -307,6 +307,36 @@ fn check_live_files_range_crc64_errors() -> Result<()> {
 
 #[test]
 #[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_cross_account_copy() -> Result<()> {
+    live_wire(wire::Case::FilesCrossAccountCopy)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_snapshot_copies() -> Result<()> {
+    live_wire(wire::Case::FilesSnapshotCopies)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_encoded_names() -> Result<()> {
+    live_wire(wire::Case::FilesEncodedNames)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_service_cors() -> Result<()> {
+    live_wire(wire::Case::FilesServiceCors)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_trailing_dot_headers() -> Result<()> {
+    live_wire(wire::Case::FilesTrailingDotHeaders)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
 fn check_live_files_nfs_link_operations() -> Result<()> {
     live_wire(wire::Case::FilesNfsLinkOperations)
 }
