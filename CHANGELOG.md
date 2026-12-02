@@ -2,9 +2,13 @@
 
 All notable changes to Azuifer are documented in this file.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is `0`, releases are published as prereleases (`0.x`).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the major version is `0`, plain `0.x` versions are published as stable releases; only a version with a hyphen suffix (such as `0.4.0-rc.1`) is marked a prerelease.
 
 ## [Unreleased]
+
+## [0.3.0] - 2026-12-02
+
+Highlights: Microsoft Oxidizer adoption (ADR-0075, phases 1 and 2), declarative disk fixtures (ADR-0071), named local checkpoints (ADR-0072), `azuifer seed export` (ADR-0073), the [Azurite migration guide](docs/migrating-from-azurite.md), a second wave of Bolero fuzzing with nightly corpus caching, wall-clock flake fixes in the test suite, a net reduction of 2,393 lines of code through consolidation, and live Azure recordings that now match 950 of 1,610 planned exchanges with 104 empirical wire discrepancies tracked in the ledger.
 
 ### Added
 
@@ -23,7 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **FileREST wire differences found by the copy and CORS recordings**: a copy source in another account with no SAS is `401`, a source SAS is checked against the name the request resolves (a trailing dot it did not keep is not signed), and a refused Files preflight carries the request ID, time and `MessageDetails` while an allowed one sends no `Vary`.
 - **Deleted version roots and NFS Premium properties** ([ADR-0074](docs/adr.d/0074-close-live-azure-version-and-nfs-share-gaps.md)): List Blobs preserves a metadata-only root briefly after the final version is purged, and NFS share reads report Premium provisioning metadata in the recorded order, matching B-55 and F-22 without claiming Azure cleanup timing or exact provisioning values.
 - The request inspector and request telemetry now mask Queue `popreceipt` query values on message updates and deletes; other query fields remain visible.
-- Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.### Changed
+- Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.
 
 ### Changed
 
