@@ -1,9 +1,9 @@
 //! Blob index tags (ADR-0019): the tag set, its header and XML forms, and the
 //! filter expression behind `x-ms-if-tags` and Find Blobs by Tags.
 
+use crate::blob;
 use crate::{
-    blob_batch,
-    blob_exec::{self, Context},
+    blob::exec::Context,
     domain::{Error, PageRequest, Result},
     protocol::Operation,
     respond::empty,
@@ -312,7 +312,7 @@ pub(crate) async fn execute(
 ) -> Result<Response> {
     match op {
         Operation::SetBlobTags(key, version, options, guard) => {
-            let (bytes, _) = blob_exec::read_bounded(app, body, &options).await?;
+            let (bytes, _) = blob::exec::read_bounded(app, body, &options).await?;
             let tags = from_xml(&bytes)?;
             app.store.set_blob_tags(key, version, tags, guard).await?;
             Ok(empty(StatusCode::NO_CONTENT))
@@ -322,7 +322,7 @@ pub(crate) async fn execute(
             Ok(tags_response(&tags))
         }
         Operation::FindBlobs(account, scope, filter, page) => {
-            let endpoint = blob_exec::storage_endpoint(app, account.as_str());
+            let endpoint = blob::exec::storage_endpoint(app, account.as_str());
             let found = app
                 .store
                 .find_blobs_by_tags(account, scope, filter.clone(), page.clone())
@@ -335,7 +335,7 @@ pub(crate) async fn execute(
                 &found.next,
             ))
         }
-        other => blob_batch::execute(app, other, body, ctx).await,
+        other => blob::batch::execute(app, other, body, ctx).await,
     }
 }
 

@@ -14,7 +14,7 @@ The SQL subset is `SELECT * | expression [AS alias], … FROM BlobStorage [alias
 
 At `2023-11-03` the recorded response is `200 avro/binary` without `Content-Length`. The Avro union in namespace `com.microsoft.azure.storage.queryBlobContents` orders its branches `resultData`, `error`, `progress`, `end`. Each record occupies its own block, using the default null codec. A `resultData` record comes first even if empty; the Python SDK decodes it before installing its error handler. Data chunks are about 1 MiB at record boundaries. For the recorded inputs, a final `progress` and `end` carry the scanned byte count and source size. Invalid SQL returns `400 ErrorProcessingQueryExpression` with request correlation. Bad row conversions in the recorded projection emit nonfatal `InvalidTypeConversion` records with source byte offsets. Other runtime errors can still be fatal.
 
-The code lives in `src/blob_query/`: `avro.rs` (writer), `sql.rs` (parser and evaluator), `format.rs` (serializations), and `mod.rs` (request and response).
+The code lives in `src/blob/query/`: `avro.rs` (writer), `sql.rs` (parser and evaluator), `format.rs` (serializations), and `mod.rs` (request and response).
 
 ## Alternatives and consequences
 

@@ -4,7 +4,7 @@ use super::super::tests::{extents, key, options, removal};
 use super::super::*;
 use super::*;
 use crate::{
-    blob_snapshot::DeleteSnapshots,
+    blob::snapshot::DeleteSnapshots,
     checksum::Hasher,
     clock::Clock,
     domain::{

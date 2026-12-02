@@ -37,7 +37,7 @@ pub(super) fn container_row(row: &Row<'_>, now: i64) -> rusqlite::Result<Contain
     })?;
     let lease = lease_row(row, 6)?;
     let encryption =
-        crate::blob_encryption::ContainerEncryption::from_stored(row.get(10)?, row.get(11)?);
+        crate::blob::encryption::ContainerEncryption::from_stored(row.get(10)?, row.get(11)?);
     Ok(ContainerRow {
         info: ContainerInfo {
             entity: entity_row(row)?,
@@ -70,13 +70,13 @@ pub(super) fn require_container(
 pub(super) fn container_encryption(
     db: &Connection,
     key: &ContainerKey,
-) -> Result<crate::blob_encryption::ContainerEncryption> {
+) -> Result<crate::blob::encryption::ContainerEncryption> {
     db.query_row(
         "SELECT default_encryption_scope, deny_encryption_scope_override
          FROM containers WHERE account=?1 AND name=?2",
         params![key.account.as_str(), key.name.as_str()],
         |row| {
-            Ok(crate::blob_encryption::ContainerEncryption::from_stored(
+            Ok(crate::blob::encryption::ContainerEncryption::from_stored(
                 row.get(0)?,
                 row.get(1)?,
             ))
@@ -336,7 +336,7 @@ impl Store {
             lease_guard(&row, &guard, LeaseNeed::Required, now)?;
             if super::immutability::has_container_policy(&tx, &key)? {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::ImmutableDueToPolicy,
+                    crate::blob::lifecycle::LifecycleError::ImmutableDueToPolicy,
                 ));
             }
             super::immutability::check_container(&tx, &key, now)?;

@@ -5,11 +5,11 @@ use super::{
     save_blob, snapshots, sqlite_int, write_lease,
 };
 use crate::{
-    blob_encryption::{
+    blob::encryption::{
         BlobEncryption, EncryptionRequest, check_existing_write, check_read, resolve_create,
     },
-    blob_page::PropertyChange,
-    blob_snapshot::Removal,
+    blob::page::PropertyChange,
+    blob::snapshot::Removal,
     checksum::Hasher,
     conditions::{Conditions, Guard},
     domain::{
@@ -460,11 +460,11 @@ impl Store {
     pub(crate) async fn set_blob_tier(
         &self,
         key: BlobKey,
-        selector: Option<crate::blob_snapshot::Selector>,
+        selector: Option<crate::blob::snapshot::Selector>,
         tier: AccessTier,
         guard: Guard,
     ) -> Result<bool> {
-        use crate::blob_snapshot::Selector;
+        use crate::blob::snapshot::Selector;
         self.run(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             let (old, history) = match selector {
@@ -488,9 +488,9 @@ impl Store {
                 }
             };
             if history.is_some() && !old.info.kind.is_block() {
-                return Err(Error::Page(crate::blob_page::PageError::InvalidBlobType));
+                return Err(Error::Page(crate::blob::page::PageError::InvalidBlobType));
             }
-            crate::blob_page::check_tier(old.info.kind, Some(tier)).map_err(
+            crate::blob::page::check_tier(old.info.kind, Some(tier)).map_err(
                 |error| match error {
                     Error::InvalidHeader => Error::IncompatibleBlobTier,
                     other => other,
@@ -504,7 +504,7 @@ impl Store {
             let was_archived = matches!(old.info.tier, Some((AccessTier::Archive, _)));
             if history.is_some() && was_archived && tier != AccessTier::Archive {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::BlobOperationNotSupported,
+                    crate::blob::lifecycle::LifecycleError::BlobOperationNotSupported,
                 ));
             }
             let [account, container, name] = blob_params(&key);

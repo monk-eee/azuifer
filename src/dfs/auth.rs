@@ -3,11 +3,11 @@
 //! and the shared clock (ADR-0011, ADR-0012).
 
 use super::error::DfsError;
+use crate::blob;
 use crate::{
     address,
     auth::{Query, header},
-    blob_auth::{self, Credentials, Presented, Target},
-    blob_sas,
+    blob::auth::{Credentials, Presented, Target},
     config::{Config, Service},
     domain::{ApiVersion, BlobKey, BlobPath, Error},
     protocol,
@@ -66,7 +66,7 @@ pub(super) async fn authenticate(
         .get(target.account())
         .ok_or(DfsError::AuthorizationFailure)?;
     let signed_target = sas_target(&target, &query);
-    let credentials = blob_auth::credentials(&Presented {
+    let credentials = blob::auth::credentials(&Presented {
         keys,
         oauth: &config.oauth,
         delegation: &config.delegation,
@@ -80,8 +80,9 @@ pub(super) async fn authenticate(
     })
     .await?;
     if let Credentials::Sas(ref token) = credentials {
-        query
-            .retain(|name, _| !blob_sas::is_sas_param(name) && !token.is_custom_signed_query(name));
+        query.retain(|name, _| {
+            !blob::sas::is_sas_param(name) && !token.is_custom_signed_query(name)
+        });
     }
     protocol::check_hns_path(&target, config)?;
     Ok(Authenticated {

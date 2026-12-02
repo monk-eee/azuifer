@@ -1,8 +1,8 @@
 //! Maps typed Blob outcomes to Azure responses: headers, XML bodies, and errors.
 
 use crate::{
-    blob_page::BlobKind,
-    blob_sas::Overrides,
+    blob::page::BlobKind,
+    blob::sas::Overrides,
     domain::{
         AccessTier, BlobInfo, BlobListing, ContainerInfo, ContentHeaders, ContentLength, Entity,
         Error, Include, ListEntry, ListRequest, Metadata, Page, PageRequest, PublicAccess, Result,
@@ -74,10 +74,10 @@ pub(crate) fn entity_headers(headers: &mut HeaderMap, entity: Entity) -> Result<
 pub(crate) fn write_response(
     mut response: Response,
     (name, value): (&'static str, String),
-    encryption: &crate::blob_encryption::BlobEncryption,
+    encryption: &crate::blob::encryption::BlobEncryption,
 ) -> Result<Response> {
     set(response.headers_mut(), name, &value)?;
-    crate::blob_encryption::write_response_headers(response.headers_mut(), encryption);
+    crate::blob::encryption::write_response_headers(response.headers_mut(), encryption);
     Ok(response)
 }
 
@@ -153,7 +153,7 @@ fn blob_headers(
     set(headers, "x-ms-creation-time", &http_date(info.created)?)?;
     set(headers, "x-ms-blob-type", info.kind.name())?;
     kind_headers(headers, info.kind)?;
-    crate::blob_encryption::read_response_headers(headers, &info.encryption);
+    crate::blob::encryption::read_response_headers(headers, &info.encryption);
     if !info.tags.is_empty() {
         set(headers, "x-ms-tag-count", &info.tags.len().to_string())?;
     }
@@ -201,7 +201,7 @@ fn blob_headers(
             )?;
         }
     }
-    crate::blob_lifecycle::lifecycle_headers(headers, &info.lifecycle)?;
+    crate::blob::lifecycle::lifecycle_headers(headers, &info.lifecycle)?;
     Ok(())
 }
 
@@ -284,7 +284,7 @@ pub(crate) fn blob_metadata_response(download: Download) -> Result<Response> {
     let info = download.info;
     let mut response = entity_response(StatusCode::OK, info.entity)?;
     lease_headers(response.headers_mut(), info.lease)?;
-    crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &info.encryption);
+    crate::blob::encryption::insert_encryption_identity(response.headers_mut(), &info.encryption);
     metadata_headers(response.headers_mut(), info.metadata)?;
     Ok(response)
 }
@@ -544,7 +544,7 @@ pub(crate) fn blob_properties(
     if let Some(scope) = &info.encryption.scope {
         xml.element("EncryptionScope", scope);
     }
-    crate::blob_lifecycle::lifecycle_elements(xml, &info.lifecycle, force_legal_hold)?;
+    crate::blob::lifecycle::lifecycle_elements(xml, &info.lifecycle, force_legal_hold)?;
     for (name, value) in extra {
         xml.element(name, value);
     }

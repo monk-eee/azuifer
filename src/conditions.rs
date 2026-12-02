@@ -2,7 +2,7 @@
 
 use crate::{
     auth::header,
-    blob_tags::{TagFilter, Tags},
+    blob::tags::{TagFilter, Tags},
     domain::{ETag, Entity, Error, Result},
     lease::LeaseId,
 };

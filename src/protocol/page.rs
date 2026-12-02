@@ -8,8 +8,8 @@ use super::{
 };
 use crate::{
     auth::header,
-    blob_encryption::{BLOB_WRITE_HEADERS, EncryptionRequest},
-    blob_page::{
+    blob::encryption::{BLOB_WRITE_HEADERS, EncryptionRequest},
+    blob::page::{
         AppendCondition, AppendWrite, Creation, MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES,
         PageOperation, PageWrite, RangeQuery, SequenceConditions, page_blob_length, page_range,
         sequence_number,

@@ -8,7 +8,7 @@
 
 use crate::{
     auth::{self, Query, header},
-    blob_sas::{Connection, Need, Overrides, Public, Resource, Token, VerifyRequest},
+    blob::sas::{Connection, Need, Overrides, Public, Resource, Token, VerifyRequest},
     config::Service,
     delegation::Keys,
     domain::{AccountName, BlobKey, ContainerKey, Error, PublicAccess, Result},
@@ -422,7 +422,7 @@ mod tests {
             service: Some("wc"),
             account: Some(('o', "wc")),
             public: Public::Never,
-            scope: crate::blob_sas::ScopePolicy::Standard,
+            scope: crate::blob::sas::ScopePolicy::Standard,
         };
         let conn = Connection {
             now: crate::sas::parse_time("2029-01-01T00:00:00Z").unwrap(),

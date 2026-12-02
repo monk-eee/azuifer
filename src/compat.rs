@@ -136,11 +136,11 @@ const RESERVED_QUERY: &[&str] = &[
     "where",
 ];
 
-/// Table service SAS query parameters beyond the common SAS set in [`crate::blob_sas`].
+/// Table service SAS query parameters beyond the common SAS set in [`crate::blob::sas`].
 const TABLE_SAS_PARAMS: &[&str] = &["tn", "spk", "srk", "epk", "erk"];
 
 pub(crate) fn is_table_sas_param(name: &str) -> bool {
-    crate::blob_sas::is_sas_param(name) || TABLE_SAS_PARAMS.contains(&name)
+    crate::blob::sas::is_sas_param(name) || TABLE_SAS_PARAMS.contains(&name)
 }
 
 /// Whether `name` is a known protocol query parameter across the storage services.

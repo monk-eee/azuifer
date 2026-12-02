@@ -12,7 +12,7 @@ use super::{
     reclaim, require_blob, sqlite_int,
 };
 use crate::{
-    blob_encryption::BlobEncryption,
+    blob::encryption::BlobEncryption,
     copy_state::{CopyState, CopyStatus},
     domain::{BlobKey, BlobWrite, ContentLength, CopyRecord, Entity, Error, Result},
     lease::{LeaseId, LeaseNeed, LeaseOwner},

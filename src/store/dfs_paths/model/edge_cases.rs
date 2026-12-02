@@ -4,9 +4,9 @@
 use super::run::{blob_key, blob_read, container_key, open_hns, payload_bytes};
 use super::*;
 use crate::{
-    blob_expiry::ExpiryOption,
-    blob_lifecycle::LifecycleError,
-    blob_snapshot::{DeleteSnapshots, Removal},
+    blob::expiry::ExpiryOption,
+    blob::lifecycle::LifecycleError,
+    blob::snapshot::{DeleteSnapshots, Removal},
     clock::Clock,
     conditions::{Conditions, Guard},
     domain::{

@@ -1,12 +1,13 @@
 //! Same-instance copy sources (ADR-0018). A source URL is accepted only when it
 //! addresses this listener; fetching from other hosts is a documented gap.
 
+use crate::blob;
 use crate::{
     address,
     auth::Query,
-    blob_auth::{self, Authorization, Credentials, Target},
-    blob_sas::{Connection, Need, Public, Resource, ScopePolicy, Token, VerifyRequest},
-    blob_snapshot::{self, Selector},
+    blob::auth::{Authorization, Credentials, Target},
+    blob::sas::{Connection, Need, Public, Resource, ScopePolicy, Token, VerifyRequest},
+    blob::snapshot::Selector,
     config::{Config, Service},
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Error, Result},
     oauth,
@@ -144,7 +145,7 @@ impl CopySource {
             .transpose()?;
         let selector = query
             .as_ref()
-            .map(blob_snapshot::selector)
+            .map(blob::snapshot::selector)
             .transpose()?
             .flatten();
         let sas = query.filter(|query| query.contains_key("sig"));
@@ -188,7 +189,7 @@ pub(crate) async fn authorize_source(
     let target = Target::Blob(source.key.clone());
     let credentials = match (bearer, &source.sas) {
         (Some(bearer), None) if source.https && connection.https && account == destination => {
-            blob_auth::authenticate_bearer(
+            blob::auth::authenticate_bearer(
                 &config.oauth,
                 &bearer.0,
                 &oauth::Request {
@@ -233,7 +234,7 @@ pub(crate) async fn authorize_source(
         (None, None) => Credentials::Anonymous,
     };
     let read = READ.for_selector(source.selector);
-    blob_auth::authorize(
+    blob::auth::authorize(
         store,
         Authorization {
             credentials: &credentials,

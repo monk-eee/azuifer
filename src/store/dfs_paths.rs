@@ -13,8 +13,8 @@ use super::{
     snapshots, staging_file,
 };
 use crate::{
-    blob_encryption::{BlobEncryption, EncryptionRequest, check_existing_write, check_read},
-    blob_expiry::ExpiryOption,
+    blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write, check_read},
+    blob::expiry::ExpiryOption,
     checksum::Hasher,
     conditions::Guard,
     domain::{

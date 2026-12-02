@@ -12,11 +12,11 @@ use super::{
     row_uint, save_row, snapshots, sqlite_int,
 };
 use crate::{
-    blob_encryption::{BlobEncryption, check_existing_write, resolve_create},
-    blob_page::{
+    blob::encryption::{BlobEncryption, check_existing_write, resolve_create},
+    blob::page::{
         BlobKind, Creation, PageError, PageWrite, PropertyChange, check_tier, check_within,
     },
-    blob_snapshot::Selector,
+    blob::snapshot::Selector,
     conditions::Guard,
     domain::{BlobInfo, BlobKey, BlobWrite, ContentLength, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
@@ -463,7 +463,7 @@ impl Store {
             guard_write(&write.guard, Some(&old), false, now)?;
             if old.info.lifecycle.incremental.is_some() {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::OperationNotAllowedOnIncrementalCopyBlob,
+                    crate::blob::lifecycle::LifecycleError::OperationNotAllowedOnIncrementalCopyBlob,
                 ));
             }
             write.sequence.check(sequence)?;

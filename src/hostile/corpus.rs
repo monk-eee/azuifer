@@ -1,5 +1,5 @@
 use crate::{
-    address, auth, blob_batch, checkpoints, conditions::Guard, cors, delegation, domain,
+    address, auth, blob, checkpoints, conditions::Guard, cors, delegation, domain,
     oauth::Principal, protocol, sas, seed, service_props, table,
 };
 use axum::http::{HeaderMap, Request, request::Parts};
@@ -186,7 +186,7 @@ fn replay_blob_xml_and_batch_corpus() {
         service_props::ServiceProperties::parse(input).is_ok()
     });
     replay("xml_bodies/blob_batch", |input| {
-        blob_batch::parse_body(input, "fixture").is_ok()
+        blob::batch::parse_body(input, "fixture").is_ok()
     });
 }
 

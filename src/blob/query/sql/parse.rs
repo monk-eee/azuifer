@@ -587,7 +587,7 @@ impl Parser {
 }
 
 impl Query {
-    pub(in crate::blob_query) fn parse(sql: &str) -> Result<Self, SqlError> {
+    pub(in crate::blob::query) fn parse(sql: &str) -> Result<Self, SqlError> {
         let mut parser = Parser {
             tokens: tokens(sql)?,
             at: 0,

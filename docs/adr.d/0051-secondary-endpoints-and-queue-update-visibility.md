@@ -22,7 +22,7 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 
 ### 2. Enforce read-only `-secondary` semantics on Blob and Queue
 
-- **Blob (`src/protocol.rs`, `src/blob_auth.rs`, `src/blob_exec.rs`, `src/server.rs`):**
+- **Blob (`src/protocol.rs`, `src/blob/auth.rs`, `src/blob/exec.rs`, `src/server.rs`):**
   - Parse both host-style `{account}-secondary.blob.{domain}` and path-style `/{account}-secondary/...` via `address::resolve_endpoint("blob", parts)`.
   - Classify read-only Blob operations in `Operation::is_read_only()` (`ListContainers`, `GetServiceProperties`, `ServiceStats`, `AccountInfo`, `ContainerProperties`, `GetContainerAcl`, `ListBlobs`, `GetBlockList`, `BlocksSelected`, `ReadBlob`, `ReadSelected`, `QueryBlob`, `GetBlobTags`, `FindBlobs`, `BlobMetadata`, and `PageOperation::PageRanges`).
   - Reject any non-read-only Blob operation on `-secondary`, and reject `ServiceStats` on primary, with `403 InsufficientAccountPermissions`.

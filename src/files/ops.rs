@@ -4,8 +4,8 @@ use super::{
     App,
     auth::Overrides,
     error::{Error, Result},
-    lease::{self, Kind, Outcome},
-    model::{AccessPolicy, Protocol},
+    lease::{self, Outcome},
+    model::Protocol,
     request::{Headers, Operation, Query, RawTarget, Target, file_length},
     resolve_target,
     response::{
@@ -24,7 +24,7 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use std::{net::IpAddr, ops::Range, sync::Arc, time::Duration};
+use std::{net::IpAddr, sync::Arc};
 
 const MAX_XML_BYTES: u64 = 1024 * 1024;
 
@@ -770,5 +770,3 @@ async fn get_file(ctx: &Context<'_>) -> Result<Response> {
     Ok(reply)
 }
 
-#[allow(dead_code)]
-fn _types(_: Range<u64>, _: Duration, _: Kind, _: AccessPolicy) {}

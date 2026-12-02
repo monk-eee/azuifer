@@ -9,11 +9,12 @@ use super::{
     MAX_XML_BODY_BYTES, Operation, PLAIN_PROPERTIES, PROTECTION, Request, SOURCE, SOURCE_BEARER,
     SOURCE_CHECKSUMS, SOURCE_MD5, SourceRequest, TAG_CONDITION, TAGS,
 };
+use crate::blob;
 use crate::{
     auth::header,
-    blob_copy::CopySource,
-    blob_encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
-    blob_snapshot::{self, Selector},
+    blob::copy::CopySource,
+    blob::encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
+    blob::snapshot::Selector,
     conditions::{self, Conditions, Guard, lease_id},
     domain::{AccessTier, BlobKey, BlobRead, BlockId, BlockListKind, ByteRange, Error, Result},
     stamp::Ticks,
@@ -56,7 +57,7 @@ impl Request<'_> {
         if let Some(operation) = self.lifecycle_operation(&key)? {
             return Ok(Operation::Lifecycle(operation));
         }
-        let selector = blob_snapshot::selector(self.query)?;
+        let selector = blob::snapshot::selector(self.query)?;
         Ok(match (self.method, comp) {
             (&Method::PUT, None) if self.headers.contains_key("x-ms-copy-source") => {
                 if header(self.headers, "x-ms-blob-type")?.is_some() {
@@ -285,8 +286,8 @@ impl Request<'_> {
                     &[CONDITIONS, LEASE, &["x-ms-delete-snapshots"]],
                     false,
                 )?;
-                let removal = blob_snapshot::removal(self.headers, self.query)?;
-                let delete_type = blob_snapshot::delete_type(self.query)?;
+                let removal = blob::snapshot::removal(self.headers, self.query)?;
+                let delete_type = blob::snapshot::delete_type(self.query)?;
                 Operation::DeleteBlob(key, guard()?, removal, delete_type)
             }
             (&Method::PUT, Some("properties")) => {
@@ -296,7 +297,7 @@ impl Request<'_> {
                         CONDITIONS,
                         LEASE,
                         BLOB_PROPERTIES,
-                        crate::blob_page::PROPERTY_HEADERS,
+                        crate::blob::page::PROPERTY_HEADERS,
                     ],
                     false,
                 )?;
@@ -307,7 +308,7 @@ impl Request<'_> {
                     blob_content_md5(self.headers)?,
                     replace,
                     guard()?,
-                    crate::blob_page::PropertyChange::parse(self.headers)?,
+                    crate::blob::page::PropertyChange::parse(self.headers)?,
                 )
             }
             (&Method::PUT, Some("metadata")) => {
@@ -334,10 +335,10 @@ impl Request<'_> {
                     self.check(&["comp"], &[&["x-ms-undelete-source"]], false)?;
                     if !self.config.hns_accounts.contains(&key.container.account) {
                         return Err(Error::Ext(
-                            crate::blob_lifecycle::LifecycleError::HnsRequired,
+                            crate::blob::lifecycle::LifecycleError::HnsRequired,
                         ));
                     }
-                    let id = crate::blob_hns::undelete_source(self.headers, &key)?;
+                    let id = crate::blob::hns::undelete_source(self.headers, &key)?;
                     return Ok(Operation::UndeletePath(key, id));
                 }
                 self.check(&["comp"], &[], false)?;
@@ -413,7 +414,7 @@ impl Request<'_> {
             None | Some("REPLACE") => false,
             Some("COPY") if self.headers.contains_key("x-ms-tags") => {
                 return Err(Error::Ext(
-                    crate::blob_lifecycle::LifecycleError::ConflictingTagOptions,
+                    crate::blob::lifecycle::LifecycleError::ConflictingTagOptions,
                 ));
             }
             Some("COPY") => true,
@@ -422,7 +423,7 @@ impl Request<'_> {
         Ok(SourceRequest {
             url: CopySource::parse(url)?,
             bearer: header(self.headers, "x-ms-copy-source-authorization")?
-                .map(crate::blob_copy::SourceBearer::parse)
+                .map(crate::blob::copy::SourceBearer::parse)
                 .transpose()?,
             guard: Guard {
                 conditions: Conditions::parse(self.headers, &conditions::SOURCE)?,

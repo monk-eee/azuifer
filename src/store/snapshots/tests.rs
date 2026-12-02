@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    blob_snapshot::{DeleteSnapshots, Removal},
+    blob::snapshot::{DeleteSnapshots, Removal},
     domain::{Include, ListRequest},
 };
 use crate::{
@@ -108,7 +108,7 @@ async fn write_page(store: &Store, name: &str, start: u64, bytes: &[u8]) {
         .unwrap();
     upload.append(bytes).await.unwrap();
     let upload = upload.finish(None).await.unwrap();
-    let write = crate::blob_page::PageWrite {
+    let write = crate::blob::page::PageWrite {
         range: start..start + bytes.len() as u64,
         sequence: Default::default(),
         guard: Guard::default(),
@@ -146,7 +146,7 @@ async fn a_page_blob_snapshot_shares_extents_and_outlives_later_writes_and_delet
         .create_paged(
             key("disk"),
             options(),
-            crate::blob_page::Creation::Page {
+            crate::blob::page::Creation::Page {
                 length: 1024,
                 sequence: 0,
             },
@@ -203,7 +203,7 @@ async fn history_ranges_keep_extents_across_restart_until_the_last_reference_goe
     let time = {
         let store = open(dir.path()).await;
         store
-            .create_paged(key("log"), options(), crate::blob_page::Creation::Append)
+            .create_paged(key("log"), options(), crate::blob::page::Creation::Append)
             .await
             .unwrap();
         let mut upload = store.begin_upload(ContentLength(3)).await.unwrap();
@@ -212,7 +212,7 @@ async fn history_ranges_keep_extents_across_restart_until_the_last_reference_goe
         store
             .append_block(
                 key("log"),
-                crate::blob_page::AppendWrite {
+                crate::blob::page::AppendWrite {
                     condition: Default::default(),
                     guard: Guard::default(),
                     encryption: Default::default(),
@@ -243,7 +243,7 @@ async fn history_ranges_keep_extents_across_restart_until_the_last_reference_goe
     assert_eq!(selected.download.info.length.0, 3);
     assert!(matches!(
         selected.download.info.kind,
-        crate::blob_page::BlobKind::Append { committed: 1, .. }
+        crate::blob::page::BlobKind::Append { committed: 1, .. }
     ));
 }
 #[tokio::test]

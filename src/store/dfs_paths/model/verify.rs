@@ -6,9 +6,9 @@ use super::run::{
 };
 use super::*;
 use crate::{
-    blob_expiry::ExpiryOption,
-    blob_snapshot::{DeleteSnapshots, Removal, Selector},
-    blob_tags::Tags,
+    blob::expiry::ExpiryOption,
+    blob::snapshot::{DeleteSnapshots, Removal, Selector},
+    blob::tags::Tags,
     clock::Clock,
     conditions::Guard,
     domain::{
@@ -518,7 +518,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
                 create_only: false,
                 encryption: Default::default(),
             },
-            crate::blob_page::Creation::Append,
+            crate::blob::page::Creation::Append,
         )
         .await
         .unwrap();
@@ -526,7 +526,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
     store
         .append_block(
             blob_key("a/log"),
-            crate::blob_page::AppendWrite {
+            crate::blob::page::AppendWrite {
                 condition: Default::default(),
                 guard: Guard::default(),
                 encryption: Default::default(),
@@ -548,7 +548,7 @@ async fn rename_directory_containing_snapshotted_append_blob_preserves_history_r
     store
         .append_block(
             blob_key("a/log"),
-            crate::blob_page::AppendWrite {
+            crate::blob::page::AppendWrite {
                 condition: Default::default(),
                 guard: Guard::default(),
                 encryption: Default::default(),

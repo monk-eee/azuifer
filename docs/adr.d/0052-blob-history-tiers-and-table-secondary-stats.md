@@ -17,7 +17,7 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
 
 ## Decision and scope
 
-### 1. Support `snapshot=` and `versionid=` on `Set Blob Tier` and `Submit Batch` (`src/protocol.rs`, `src/protocol/blob.rs`, `src/blob_exec.rs`, `src/store/blobs.rs`)
+### 1. Support `snapshot=` and `versionid=` on `Set Blob Tier` and `Submit Batch` (`src/protocol.rs`, `src/protocol/blob.rs`, `src/blob/exec.rs`, `src/store/blobs.rs`)
 
 - Extend `Operation::SetBlobTier` to `SetBlobTier(BlobKey, Option<Selector>, AccessTier, Guard)` and allow the exact `Azure/azure-rest-api-specs` `setTier` parameters (`snapshot`, `versionid`, `x-ms-lease-id`, `x-ms-if-tags`, `x-ms-access-tier`, and `x-ms-rehydrate-priority` `High`/`Standard`, without `If-Match`/`If-None-Match`) in `src/protocol/blob.rs`. Sending both `snapshot` and `versionid` continues to fail with `400 InvalidQueryParameterValue`.
 - In `Store::set_blob_tier`, resolve `Option<Selector>` inside one SQLite transaction with zero schema changes (`SCHEMA_VERSION` unchanged):
@@ -27,7 +27,7 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
     - Checks `row.lease` (`Lease::default()` on history rows -> `412 LeaseNotPresentWithBlobOperation` if `x-ms-lease-id` is sent), conditional headers, and `x-ms-if-tags` (loading historical version tags from `blob_tags`, empty for snapshots).
     - Enforces Microsoft Learn's archive rule: rehydrating an `Archive`-tiered snapshot or non-current version to an online tier (`Hot`/`Cool`/`Cold`) fails with `409 BlobArchived` without mutating state; setting `Archive` on an already-archived snapshot/version returns `200 OK`.
     - Updates `blob_history.access_tier` and `blob_history.access_tier_changed` without modifying the current blob's tier, ETag, or `last_modified`, and returns `200 OK`.
-- `Submit Batch` (`src/blob_batch.rs`) already accepts `Operation::SetBlobTier(..)` and routes each subrequest through `protocol::parse_batched`, so batch `Set Blob Tier` subrequests targeting `?snapshot=` or `?versionid=` work automatically (with individual authorization and per-part status).
+- `Submit Batch` (`src/blob/batch.rs`) already accepts `Operation::SetBlobTier(..)` and routes each subrequest through `protocol::parse_batched`, so batch `Set Blob Tier` subrequests targeting `?snapshot=` or `?versionid=` work automatically (with individual authorization and per-part status).
 
 ### 2. Align Table `Get Table Service Stats` with Blob and Queue (`src/table/error.rs`, `src/table/handlers.rs`, `src/table/mod.rs`)
 

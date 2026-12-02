@@ -19,7 +19,7 @@ use super::{
     write_lease,
 };
 use crate::{
-    blob_encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
+    blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     conditions::Guard,
     domain::{BlobKey, BlobWrite, ContentLength, Entity, Error, Result},
     lease::{LeaseAction, LeaseDuration, LeaseId, LeaseNeed, LeaseOwner, StoredLease},

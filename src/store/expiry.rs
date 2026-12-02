@@ -7,9 +7,9 @@ use super::{
     require_blob, snapshots,
 };
 use crate::{
-    blob_expiry::ExpiryOption,
-    blob_immutability::{PolicyMode, Protection},
-    blob_lifecycle::{Incremental, Lifecycle, LifecycleError},
+    blob::expiry::ExpiryOption,
+    blob::immutability::{PolicyMode, Protection},
+    blob::lifecycle::{Incremental, Lifecycle, LifecycleError},
     conditions::Guard,
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},

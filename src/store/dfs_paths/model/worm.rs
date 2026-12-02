@@ -4,7 +4,7 @@
 //! no versions, so a write is refused exactly as a delete is.
 
 use super::*;
-use crate::blob_lifecycle::LifecycleError;
+use crate::blob::lifecycle::LifecycleError;
 
 /// A file's legal hold and its policy's retain-until time (model milliseconds).
 #[derive(Clone, Copy, Debug, Default)]

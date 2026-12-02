@@ -5,7 +5,7 @@
 
 use crate::{
     auth::Query,
-    blob_snapshot::Selector,
+    blob::snapshot::Selector,
     delegation::{self, Keys},
     domain::{AccountName, Error, Result, SignedIdentifier},
     oauth::Principal,

@@ -34,7 +34,7 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | Startup, flags, `doctor`, `conformance export` | [main.rs](src/main.rs), [config.rs](src/config.rs), [commands.rs](src/commands.rs), [conformance.rs](src/conformance.rs), [compat.rs](src/compat.rs) (the named compatibility mode) |
 | HTTP edge, wire parsing, addressing | [server.rs](src/server.rs), [protocol/](src/protocol), [respond/](src/respond), [address.rs](src/address.rs), [wire.rs](src/wire.rs), [xml_tree.rs](src/xml_tree.rs) |
 | Authentication | [auth.rs](src/auth.rs), [sas.rs](src/sas.rs), [delegation.rs](src/delegation.rs), [oauth.rs](src/oauth.rs), [jwt.rs](src/jwt.rs), [tls.rs](src/tls.rs) |
-| Blob and DFS (one shared namespace) | [store/](src/store), [dfs/](src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](src/blob_copy.rs) and [blob_lifecycle.rs](src/blob_lifecycle.rs), [blob_query/](src/blob_query) |
+| Blob and DFS (one shared namespace) | [store/](src/store), [dfs/](src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](src/blob/copy.rs) and [blob_lifecycle.rs](src/blob/lifecycle.rs), [blob_query/](src/blob/query) |
 | Content and ranges | [ranges/](src/ranges), [extent_readers.rs](src/extent_readers.rs), [checksum.rs](src/checksum.rs) |
 | Leases and time | [lease/](src/lease), [clock.rs](src/clock.rs), [stamp.rs](src/stamp.rs) |
 | CORS (all five services) | [cors.rs](src/cors.rs) ([ADR-0048](docs/adr.d/0048-enforce-cors-across-all-five-services.md)); each service's own `cors.rs` or dispatch adds its error shapes |

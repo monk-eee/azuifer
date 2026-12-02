@@ -16,7 +16,7 @@ Previously in Azuifer:
 
 ### 1. One shared `sip` validator in `src/sas.rs`
 
-- Add `sas::check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()>` and `Sas::check_ip(&self, client_ip: Option<IpAddr>) -> Result<()>` in `src/sas.rs`, removing the Blob-only `ip_in_range` helper from `src/blob_sas.rs`.
+- Add `sas::check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()>` and `Sas::check_ip(&self, client_ip: Option<IpAddr>) -> Result<()>` in `src/sas.rs`, removing the Blob-only `ip_in_range` helper from `src/blob/sas.rs`.
 - Behavior:
   - Empty `sip` returns `Ok(())`.
   - Parse `sip` as either a single IP address or `start-end` (split on one `-`), canonicalizing IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d` -> `a.b.c.d`) via `IpAddr::to_canonical()`.
@@ -30,7 +30,7 @@ Previously in Azuifer:
 
 ### 3. Enforce `sip` consistently across all five services
 
-- **Blob and DFS (`src/blob_sas.rs`, `src/server.rs`, `src/dfs/mod.rs`):** call `self.sas.check_ip(connection.client_ip)?` in `Token::check_connection` (covering Account SAS, Service SAS, Stored Access Policy SAS, User Delegation SAS, and Blob copy-source SAS; `server.rs` and `dfs/mod.rs` extract `sas::peer_ip(parts)` and map `Error::SourceIpMismatch` to `403 AuthorizationSourceIPMismatch`, while `Error::AuthenticationFailed` maps to `403 AuthenticationFailed` on Blob and `403 AuthorizationFailure` on DFS).
+- **Blob and DFS (`src/blob/sas.rs`, `src/server.rs`, `src/dfs/mod.rs`):** call `self.sas.check_ip(connection.client_ip)?` in `Token::check_connection` (covering Account SAS, Service SAS, Stored Access Policy SAS, User Delegation SAS, and Blob copy-source SAS; `server.rs` and `dfs/mod.rs` extract `sas::peer_ip(parts)` and map `Error::SourceIpMismatch` to `403 AuthorizationSourceIPMismatch`, while `Error::AuthenticationFailed` maps to `403 AuthenticationFailed` on Blob and `403 AuthorizationFailure` on DFS).
 - **Queue (`src/queue/auth.rs`, `src/queue/error.rs`):** extract `sas::peer_ip(parts)` in `queue::auth::authorize`, call `sas.check_ip(client_ip)?` on both Account SAS and Service SAS, and add `QueueError::SourceIpMismatch` (`403 AuthorizationSourceIPMismatch`).
 - **Table (`src/table/mod.rs`, `src/table/auth.rs`, `src/table/error.rs`):** extract `sas::peer_ip(parts)` into `table::auth::Presented`, call `token.check_ip(request.client_ip)?` on both Account SAS and Service SAS, and add `Kind::AuthorizationSourceIPMismatch` (`403 AuthorizationSourceIPMismatch`).
 - **FileREST (`src/files/mod.rs`, `src/files/auth.rs`, `src/files/ops.rs`, `src/files/ops/content.rs`, `src/files/error.rs`):** extract `sas::peer_ip(parts)` into `files::auth::Signed` and `files::ops::Context`, call `sas.check_ip(request.client_ip)` in `verify_sas` (for both Account SAS and Service SAS, and copy-source SAS verification), and add `Error::AuthorizationSourceIPMismatch` (`403 AuthorizationSourceIPMismatch`).

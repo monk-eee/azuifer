@@ -4,7 +4,7 @@
 
 use crate::{
     auth::header,
-    blob_expiry::ExpiryOption,
+    blob::expiry::ExpiryOption,
     conditions,
     domain::{ByteRange, Error, Metadata, RangeChecksum, Result, xml_safe},
     lease::LeaseDuration,
@@ -207,7 +207,7 @@ pub(super) fn expiry(headers: &HeaderMap, kind: PathKind) -> Result<Option<Expir
     }
     if kind == PathKind::Directory {
         return Err(Error::Ext(
-            crate::blob_lifecycle::LifecycleError::ExpiryNotSupportedForDirectory,
+            crate::blob::lifecycle::LifecycleError::ExpiryNotSupportedForDirectory,
         ));
     }
     match ExpiryOption::parse(headers)? {

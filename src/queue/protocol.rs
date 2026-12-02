@@ -4,10 +4,10 @@ use super::{
         MAX_METADATA_BYTES, MAX_VISIBILITY_SECONDS, MessageId, Metadata, PopReceipt, QueueName,
     },
 };
+use crate::blob;
 use crate::{
     address,
     auth::Query,
-    blob_sas,
     compat::{self, Relax},
     domain::{AccountName, PageRequest, xml_safe},
 };
@@ -212,7 +212,7 @@ pub(super) fn check(request: &Request, headers: &HeaderMap, relax: &Relax<'_>) -
         .query
         .keys()
         .map(String::as_str)
-        .filter(|key| !(is_sas && blob_sas::is_sas_param(key)));
+        .filter(|key| !(is_sas && blob::sas::is_sas_param(key)));
     // The TypeSpec-generated Python Queue SDK emits a bare `x-ms-meta` header alongside
     // `x-ms-meta-<key>` on metadata-bearing operations (ADR-0040).
     let extra: &[&str] = if metadata { &["x-ms-meta"] } else { &[] };
