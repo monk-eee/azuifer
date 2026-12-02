@@ -6,13 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-03
+
+Highlights: default `strict` compatibility with browser JS SDKs (`x-ms-useragent`) and current GA Azure SDK API versions without `--skip-api-version-check`, reliable macOS `seed export` startup diagnostics, live-verified Queue/Table/Blob wire fixes bringing recorded Azure coverage to 1,066 of 1,610 planned exchanges (111 empirical wire discrepancies tracked), and the first workspace crate extractions (`azuifer-core` and `azuifer-queue`).
+
 ### Changed
 
+- **Current GA Azure SDK versions accepted by default** ([ADR-0045](docs/adr.d/0045-data-driven-api-version-policy.md)): the published request ceiling is separated from recorded behavior and response stamps so current GA Python, .NET, JavaScript, Java, Go, Azure CLI, and AzCopy clients work out of the box without `--skip-api-version-check` (including path-style Go Data Lake file reads at `2026-12-06`).
 - **Pending copies and the version-level immutability flag match Azure** (rows B-45 and B-60): Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob and Delete Blob succeed on a destination that is still being copied, aborting a pending copy with the nil ID answers `InvalidInput`, a list of a versioned account carries `VersionId` and `IsCurrentVersion`, a pending destination lists no `Content-MD5` and `CopySource` before `CopyStatus`, every container reports `x-ms-immutable-storage-with-versioning-enabled` (`false` unless Resource Manager set it), and Create Container ignores that request header.
+- **Workspace crates extracted** ([ADR-0076](docs/adr.d/0076-lean-six-crate-workspace.md)): stood up the Cargo workspace and extracted shared foundations into `crates/azuifer-core` and the Queue service into `crates/azuifer-queue` with no change to the single-binary CLI or wire contract.
 
 ### Fixed
 
 - **Browser SDK requests work in the default `strict` mode** ([ADR-0040](docs/adr.d/0040-strict-unknown-headers-across-all-services.md)): `x-ms-useragent`, which the browser and React Native builds of the Azure JavaScript SDK send on every request, is accepted by Blob, Data Lake, Queue, Table and Files without `--compatibility-mode lenient`. Any other unknown `x-ms-*` header is still refused with `501 NotImplemented`, even beside it. `lenient` now ignores only the names you list, so `/status`, `azuifer status` and `conformance export` no longer report `x-ms-useragent` as an ignored header.
+- **macOS `seed export` startup diagnostics**: wait for the loopback reader process's `stderr` copier thread to finish before reporting why the child exited, eliminating truncated or missing failure messages on macOS.
 - **Table accepts a service SAS on `$batch`**: a service SAS that names its table in `tn` and permits the operations in the change set now authorizes Entity Group Transactions, as a live Azure recording shows; before, only an Account SAS or a user delegation SAS could drive a batch. Twenty-one Table cassettes now match 127 of 136 planned exchanges.
 - **Queue answers match a live Azure recording of the authorization grid**: List Queues repeats `MaxResults` only when the request sent `maxresults`, and an Account SAS no longer authorizes Get Queue ACL or Set Queue ACL; Azure refuses both with `403 AuthorizationPermissionMismatch` whatever the SAS permits, so the Queue manifest no longer lists Account SAS for them. Sixteen Queue cassettes now match 111 of 114 planned exchanges.
 
