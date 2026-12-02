@@ -1,4 +1,6 @@
-use super::{Service, cassette::Source, read_bounded, with_local_service_env};
+use super::{
+    Service, cassette::Source, read_bounded, with_local_service_args, with_local_service_env,
+};
 use anyhow::{Result, anyhow, ensure};
 use reqwest::{Url, blocking::Client};
 use serde::de::DeserializeOwned;
@@ -55,4 +57,17 @@ pub(super) fn compare_exchanges<T: Debug + PartialEq>(
         drifted.join("\n")
     );
     Ok(())
+}
+
+/// The same with extra command-line arguments for the server.
+pub(super) fn local_case_args<C, T>(
+    service: Service,
+    extra: &[&str],
+    env: &[(&str, &str)],
+    case: C,
+    observe: impl FnOnce(&Client, &Url, &str, Source, C) -> Result<T>,
+) -> Result<T> {
+    with_local_service_args(service, extra, env, |client, endpoint, bearer| {
+        observe(client, endpoint, bearer, Source::Synthetic, case)
+    })
 }

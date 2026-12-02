@@ -13,7 +13,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Copies complete synchronously unless --async-copy-delay-seconds holds one pending (ADR-0068). Aborting a pending copy answers 204, leaves an empty destination with x-ms-copy-status: aborted and its metadata, and discards the bytes (unverified until B-60 is recorded). Aborting a completed copy with its matching ID returns 409 NoPendingCopyOperation with request correlation; a different ID returns CopyIdMismatch."
+      "notes": "Copies complete synchronously unless --async-copy-delay-seconds holds one pending (ADR-0068). Aborting a pending copy answers 204, leaves an empty destination with x-ms-copy-status: aborted and its metadata, and discards the bytes; the 204, the aborted status, the empty length and the completion time are recorded in B-45 and B-60, keeping the metadata is not. Aborting a completed copy with its matching ID returns 409 NoPendingCopyOperation with request correlation; a different ID returns CopyIdMismatch."
     },
     {
       "name": "Append Block",
@@ -52,7 +52,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Sources on this listener (path-style or host-style URLs); other hosts answer NotImplemented unless the operator allowlists them with --allow-external-copy-sources (ADR-0024), in which case the source is fetched synchronously with SSRF guards. Completes synchronously with x-ms-copy-status: success and a copy id, unless the operator sets --async-copy-delay-seconds (ADR-0068): then a copy of a block blob without x-ms-requires-sync: true answers 202 with x-ms-copy-status: pending, the destination is empty with x-ms-copy-progress 0/total until the shared clock passes the delay, and every change to it, including Snapshot Blob and Delete Blob, answers 409 PendingCopyOperation (Azure's behavior for each is unverified until B-60 is recorded). Page and append blob copies stay synchronous, and a pending copy fails if the process restarts. The source may name a snapshot or version of a block blob and can be read with same-account Shared Key or bearer credentials, a read SAS on the source URL, or public access. Copy properties preserve the source scheme and omit the query. Source and destination conditions and leases apply. Block blob bytes are copied rather than shared; page and append blob copies keep their type and share extents, and a copied append blob is unsealed unless x-ms-seal-blob: true seals it (ADR-0036); that header on a page or block blob source answers 400 InvalidHeaderValue and copies nothing. Whether Azure seals a copy of a sealed source by default, and the code for the refusal, are unverified until B-48 is recorded. The immutability policy and legal-hold headers protect the destination only (ADR-0041; unverified until B-50 is recorded). Incremental copy is a separate operation."
+      "notes": "Sources on this listener (path-style or host-style URLs); other hosts answer NotImplemented unless the operator allowlists them with --allow-external-copy-sources (ADR-0024), in which case the source is fetched synchronously with SSRF guards. Completes synchronously with x-ms-copy-status: success and a copy id, unless the operator sets --async-copy-delay-seconds (ADR-0068): then a copy of a block blob without x-ms-requires-sync: true answers 202 with x-ms-copy-status: pending, the destination is empty with x-ms-copy-progress 0/total until the shared clock passes the delay, and Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob and Delete Blob succeed on it as they do in Azure (B-60), while a second copy and the other writers answer 409 PendingCopyOperation, which no recording covers. Page and append blob copies stay synchronous, and a pending copy fails if the process restarts. The source may name a snapshot or version of a block blob and can be read with same-account Shared Key or bearer credentials, a read SAS on the source URL, or public access. Copy properties preserve the source scheme and omit the query. Source and destination conditions and leases apply. Block blob bytes are copied rather than shared; page and append blob copies keep their type and share extents, and a copied append blob is unsealed unless x-ms-seal-blob: true seals it (ADR-0036); that header on a page or block blob source answers 400 InvalidHeaderValue and copies nothing. Whether Azure seals a copy of a sealed source by default, and the code for the refusal, are unverified until B-48 is recorded. The immutability policy and legal-hold headers protect the destination only (ADR-0041; unverified until B-50 is recorded). Incremental copy is a separate operation."
     },
     {
       "name": "Create Container",
@@ -63,7 +63,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Accepts x-ms-meta-*, x-ms-blob-public-access, x-ms-default-encryption-scope, and x-ms-deny-encryption-scope-override (ADR-0064; container encryption scope behavior is unverified against live Azure until B-59 is recorded). $web, $root, and $logs can be created like any container; Azuifer writes nothing into $logs. A service SAS cannot create containers. Azure documents no request header for version-level immutability (Azure Resource Manager sets it), so x-ms-immutable-storage-with-versioning-enabled is refused by strict mode like any unknown header (ADR-0068; Azure's own answer is unverified until B-60 is recorded)."
+      "notes": "Accepts x-ms-meta-*, x-ms-blob-public-access, x-ms-default-encryption-scope, and x-ms-deny-encryption-scope-override (ADR-0064; container encryption scope behavior is unverified against live Azure until B-59 is recorded). $web, $root, and $logs can be created like any container; Azuifer writes nothing into $logs. A service SAS cannot create containers. Azure documents no request header for version-level immutability (Azure Resource Manager sets it), and accepts and ignores x-ms-immutable-storage-with-versioning-enabled, as Azure does (ADR-0068, B-60)."
     },
     {
       "name": "Delete Blob",
@@ -258,7 +258,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "Returns ETag, Last-Modified, metadata, lease headers, public access, and stored x-ms-default-encryption-scope / x-ms-deny-encryption-scope-override headers (ADR-0064; pending live recording in B-59). Anonymous access requires container-level public access. Immutability headers carry fixed values. A container seeded with immutable_storage_with_versioning = true also returns x-ms-immutable-storage-with-versioning-enabled: true; the header is omitted otherwise, and whether Azure sends false is unverified until B-60 is recorded (ADR-0068)."
+      "notes": "Returns ETag, Last-Modified, metadata, lease headers, public access, and stored x-ms-default-encryption-scope / x-ms-deny-encryption-scope-override headers (ADR-0064; pending live recording in B-59). Anonymous access requires container-level public access. Immutability headers carry fixed values. A container seeded with immutable_storage_with_versioning = true also returns x-ms-immutable-storage-with-versioning-enabled: true; every other container reports false, as Azure does (B-60) (ADR-0068)."
     },
     {
       "name": "Get Page Ranges",
@@ -343,7 +343,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Supports prefix, marker, maxresults, and include=metadata,deleted,system; the listing carries lease state and public access. $root and $web appear in plain listings, while the system container $logs is omitted unless include=system is requested (ADR-0053; live verification pending in B-54). A container seeded with immutable_storage_with_versioning = true lists ImmutableStorageWithVersioningEnabled (ADR-0068; unverified until B-60 is recorded). Markers are opaque local tokens, and a nonempty request marker is echoed in the response."
+      "notes": "Supports prefix, marker, maxresults, and include=metadata,deleted,system; the listing carries lease state and public access. $root and $web appear in plain listings, while the system container $logs is omitted unless include=system is requested (ADR-0053; live verification pending in B-54). A container seeded with immutable_storage_with_versioning = true lists ImmutableStorageWithVersioningEnabled (ADR-0068, B-60). Markers are opaque local tokens, and a nonempty request marker is echoed in the response."
     },
     {
       "name": "Preflight Blob Request",
@@ -691,10 +691,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 58,
+    "cassettes": 60,
     "target_exchanges": 640,
-    "recorded_exchanges": 378,
-    "matched_exchanges": 378,
+    "recorded_exchanges": 396,
+    "matched_exchanges": 396,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"

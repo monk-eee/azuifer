@@ -635,7 +635,6 @@ impl Store {
             let released = purge_expired(&tx, mode, now)?;
             let container_enc = super::container_encryption(&tx, &key.container)?;
             let row = require_blob(&tx, &key, now)?;
-            super::blobs::check_copy_idle(&row)?;
             let effective = crate::blob::encryption::check_existing_write(
                 &container_enc,
                 &row.info.encryption,

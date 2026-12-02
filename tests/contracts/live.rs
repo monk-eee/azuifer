@@ -853,7 +853,9 @@ fn check_live_catalog_table_lifecycle() -> Result<()> {
 #[cfg(test)]
 mod tests;
 
+mod blob_rm;
 mod dfs_checks;
 mod share;
 mod wire_checks;
+pub(super) use blob_rm::{VLW_CONTAINER, container_rm, second_blob_endpoint};
 pub(super) use share::{SecondAccount, account_key, share_rm};

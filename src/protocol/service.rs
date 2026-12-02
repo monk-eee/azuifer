@@ -104,6 +104,8 @@ impl Request<'_> {
                         &["restype"],
                         &[
                             &["x-ms-blob-public-access"],
+                            // Azure accepts and ignores it: only Resource Manager sets the flag (B-60).
+                            &["x-ms-immutable-storage-with-versioning-enabled"],
                             crate::blob::encryption::CONTAINER_HEADERS,
                             LEASE,
                             DATE_CONDITIONS,

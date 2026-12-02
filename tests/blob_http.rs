@@ -4335,7 +4335,7 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
         )
         .text()
         .unwrap();
-    assert!(listing.contains(&format!("<CopyId>{copy_id}</CopyId><CopyStatus>success</CopyStatus><CopySource>{source_url}</CopySource><CopyProgress>7/7</CopyProgress>")), "{listing}");
+    assert!(listing.contains(&format!("<CopyId>{copy_id}</CopyId><CopySource>{source_url}</CopySource><CopyStatus>success</CopyStatus><CopyProgress>7/7</CopyProgress>")), "{listing}");
 
     // Source and destination are independent afterwards; supplied metadata replaces the source's.
     assert_eq!(server.put(source, &[], b"changed").status(), 201);

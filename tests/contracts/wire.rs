@@ -22,6 +22,7 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 
 mod blob;
 mod blob_config;
+mod blob_pending;
 mod delegated;
 mod dfs_deletes;
 mod dfs_encryption;
@@ -52,6 +53,7 @@ const EXACT: &[&str] = &[
     "x-ms-blob-committed-block-count",
     "x-ms-blob-sealed",
     "x-ms-blob-public-access",
+    "x-ms-immutable-storage-with-versioning-enabled",
     "x-ms-default-encryption-scope",
     "x-ms-deny-encryption-scope-override",
     "x-ms-encryption-scope",
@@ -135,6 +137,8 @@ pub(super) enum Case {
     TableDelegation,
     FilesDelegation,
     BlobCreateOnlySas,
+    BlobPendingCopyAbort,
+    BlobPendingCopyVersioning,
     TableKeyOrder,
     FilesShareLifecycle,
     FilesCopySourceSas,
@@ -161,7 +165,9 @@ impl Case {
             | Self::QueueGridWrite
             | Self::QueueDelegation => Service::Queue,
             Self::TableAclAndSas | Self::TableDelegation | Self::TableKeyOrder => Service::Table,
-            Self::BlobCreateOnlySas => Service::Blob,
+            Self::BlobCreateOnlySas
+            | Self::BlobPendingCopyAbort
+            | Self::BlobPendingCopyVersioning => Service::Blob,
             Self::DfsPathSoftDelete
             | Self::DfsPathDelete
             | Self::DfsPathExpiry
@@ -250,6 +256,8 @@ impl Case {
             Self::TableDelegation => "table-user-delegation-sas",
             Self::FilesDelegation => "files-user-delegation-sas",
             Self::BlobCreateOnlySas => "blob-create-only-sas",
+            Self::BlobPendingCopyAbort => "blob-pending-copy-abort",
+            Self::BlobPendingCopyVersioning => "blob-pending-copy-versioning",
             Self::TableKeyOrder => "table-key-order",
             Self::FilesShareLifecycle => "files-share-lifecycle",
             Self::FilesCopySourceSas => "files-copy-source-sas",
@@ -498,6 +506,8 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::TableDelegation => probe.table_delegation()?,
         Case::FilesDelegation => probe.files_delegation()?,
         Case::BlobCreateOnlySas => probe.create_only_sas()?,
+        Case::BlobPendingCopyAbort => probe.pending_copy_abort()?,
+        Case::BlobPendingCopyVersioning => probe.pending_copy_versioning()?,
         Case::TableKeyOrder => probe.table_key_order()?,
         Case::FilesShareLifecycle => probe.share_lifecycle()?,
         Case::FilesCopySourceSas => probe.copy_with_source_sas()?,
@@ -551,6 +561,9 @@ pub(super) fn observe(
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
+        if let Some(second) = blob_pending::second(case, endpoint, source)? {
+            probe = probe.with_second(second);
+        }
         let teardown = match files_cross::second_share(case, (client, endpoint, bearer, source))? {
             Some((second, teardown)) => {
                 probe = probe.with_second(second);
@@ -590,6 +603,9 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
         .iter()
         .map(|accounts| ("AZURITE_ACCOUNTS", accounts.as_str()))
         .collect();
+    if case == Case::BlobPendingCopyVersioning || case == Case::BlobPendingCopyAbort {
+        return blob_pending::local(case, &env, observe);
+    }
     super::replay::local_case(case.service(), &env, case, observe)
 }
 
@@ -650,6 +666,8 @@ macro_rules! wire_case_tests {
             TableDelegation: replay_table_delegation, check_live_table_delegation;
             FilesDelegation: replay_files_delegation, check_live_files_delegation;
             BlobCreateOnlySas: replay_blob_create_only_sas, check_live_blob_create_only_sas;
+            BlobPendingCopyAbort: replay_blob_pending_copy_abort, check_live_blob_pending_copy_abort;
+            BlobPendingCopyVersioning: replay_blob_pending_copy_versioning, check_live_blob_pending_copy_versioning;
             TableKeyOrder: replay_table_key_order, check_live_table_key_order;
             FilesShareLifecycle: replay_files_share_lifecycle, check_live_files_share_lifecycle;
             FilesCopySourceSas: replay_files_copy_source_sas, check_live_files_copy_source_sas;
@@ -742,6 +760,8 @@ fn dump_local_files_observations() -> Result<()> {
         Case::TableDelegation,
         Case::FilesDelegation,
         Case::BlobCreateOnlySas,
+        Case::BlobPendingCopyAbort,
+        Case::BlobPendingCopyVersioning,
         Case::TableKeyOrder,
         Case::FilesShareLifecycle,
         Case::FilesCopySourceSas,
