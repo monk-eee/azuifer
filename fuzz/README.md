@@ -70,3 +70,11 @@ Output is under `dist/quality/`. Missed mutants, timeouts, tool failures and emp
 campaigns fail the nightly run; they do not add a PR gate or establish Azure
 compatibility. Inspect the native per-module outcomes and promote real findings
 into deterministic regression tests rather than optimizing an aggregate score.
+
+## Nightly crash triage & corpus cache
+
+Each Bolero run restores the latest available `bolero-corpus-<OS>-` cache and adds new inputs to it. The job uploads the full Bolero working tree, logs and summary as the **`bolero-fuzz` artifact (14 days)** before preparing the cache. Only per-target `corpus/` directories are saved under the new run ID. `crashes/` directories and byte-identical copies in that target's corpus stay out of the cache. A cleaned-out corpus directory is still saved so the next run doesn't fall back to a known-bad seed. An exact cache hit on a rerun is not overwritten.
+
+A scheduled failure opens one `fuzz-crash` issue for the set of failing targets. A later run with the same set comments on the open issue; retrying the same run does not post again. Manual dispatch does not file by default; set `file_issue_on_failure=true` to opt in. Failures before libFuzzer starts remain visible in Actions, not as crash issues. A target that started and failed is reported even if it could not finish writing a reproducer.
+
+From a repository checkout, run `gh run download <run-id> -n bolero-fuzz`. Inspect the target log and crash input locally. Reduce it to a small, synthetic `.ok` or `.err` case in the matching `fuzz/corpus/` directory, or use a named unit test for a structured property. Verify the regression with `cargo test --locked --workspace --all-features`, then open a PR linking the issue. Don't paste raw inputs, credentials or logs into public issues; use the [private reporting process](../SECURITY.md) for suspected vulnerabilities.
