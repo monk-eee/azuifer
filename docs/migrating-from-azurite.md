@@ -4,7 +4,7 @@ Start by changing the emulator, not your application. Azuifer's Azurite-compatib
 
 **Use a new data directory or volume.** Azuifer does not import Azurite's on-disk format. Repopulate test data through your SDK or fixtures; do not point `--location` at an Azurite directory. Keep the old directory if you need to switch back.
 
-The install and image examples below pin the published `v0.2.0` release (`ghcr.io/monk-eee/azuifer:0.2.0`); there is no `latest` tag. The [fixture/checkpoint/export workflow](#replace-setup-scripts-with-repeatable-state) describes the current checkout's v0.3.0-era features, not a published v0.3.0 release. Build that checkout with `cargo build --locked` or `docker build -t azuifer:local .` rather than expecting those additions in v0.2.0.
+The install and image examples below pin the published `v0.3.0` release (`ghcr.io/monk-eee/azuifer:0.3.0`); there is no `latest` tag. That release includes the [fixture/checkpoint/export workflow](#replace-setup-scripts-with-repeatable-state).
 
 ## What changes
 
@@ -92,9 +92,9 @@ Do not assume other Azurite environment variables or newer flags are translated.
 2. Add the setup action before your tests:
 
    ```yaml
-   - uses: monk-eee/azuifer/.github/actions/setup@v0.2.0
+   - uses: monk-eee/azuifer/.github/actions/setup@v0.3.0
      with:
-       version: v0.2.0
+       version: v0.3.0
        start: true
        args: --in-memory --skip-api-version-check
    - run: dotnet test
@@ -104,17 +104,17 @@ Do not assume other Azurite environment variables or newer flags are translated.
 
 3. Keep your language setup and test command. The action verifies the release checksum, starts `serve` on loopback and waits for readiness; the runner owns its lifetime.
 
-The action ref and downloaded `version` are separate pins. See the [complete workflow and input contract](integrations.md#github-actions-native-binary), including download-retry differences between the immutable v0.2.0 action and current source. Use a reviewed current action commit and a current binary build when adopting unreleased controls.
+The action ref and downloaded `version` are separate pins. See the [complete workflow and input contract](integrations.md#github-actions-native-binary), including bounded download retries in the published v0.3.0 action.
 
 ### GitHub Actions: service container
 
-1. Replace the Azurite service image with `ghcr.io/monk-eee/azuifer:0.2.0`.
+1. Replace the Azurite service image with `ghcr.io/monk-eee/azuifer:0.3.0`.
 2. Configure through environment variables: GitHub's service block does not replace the image command. For an isolated, throwaway job using the public account:
 
    ```yaml
    services:
      storage:
-       image: ghcr.io/monk-eee/azuifer:0.2.0
+       image: ghcr.io/monk-eee/azuifer:0.3.0
        env:
          AZUIFER_BIND: 0.0.0.0
          AZUIFER_IN_MEMORY: "true"
@@ -159,7 +159,7 @@ Both checked-in recipes **build the current checkout**, share the `azuifer:compo
 If you use .NET's specialized `Testcontainers.Azurite`, an image-only swap fails: the builder replaces the entrypoint with `azurite` and waits for Azurite log messages. Preserve its port/connection-string helpers but override both:
 
 ```csharp
-await using var storage = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.2.0")
+await using var storage = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.3.0")
     .WithEntrypoint("/azuifer", "azurite")
     .WithInMemoryPersistence()
     .WithCommand("--loose", "--skipApiVersionCheck")
@@ -174,7 +174,7 @@ Imports and the exact builder behavior are in [the .NET drop-in recipe](integrat
 
 For generic containers in **all five languages**, follow the same steps:
 
-1. Change the image to `ghcr.io/monk-eee/azuifer:0.2.0`.
+1. Change the image to `ghcr.io/monk-eee/azuifer:0.3.0`.
 2. Generate a 32-byte random key, Base64-encode it, and set `AZUIFER_ACCOUNT_KEY`.
 3. Use command `serve --bind 0.0.0.0 --in-memory --skip-api-version-check` without overriding `/azuifer`.
 4. Expose the service ports you need and admin `10005` on random host ports; wait for HTTP `200` from `/readyz`.
@@ -198,7 +198,7 @@ For Blob, Queue and Table, keep `RunAsEmulator` and change **both** registry and
 var storage = builder.AddAzureStorage("azuiferstorage")
     .RunAsEmulator(emulator => emulator
         .WithImageRegistry("ghcr.io")
-        .WithImage("monk-eee/azuifer", "0.2.0")
+        .WithImage("monk-eee/azuifer", "0.3.0")
         .WithDataVolume());
 var blobs = storage.AddBlobs("blobs");
 var queues = storage.AddQueues("queues");
@@ -211,7 +211,7 @@ Keep your application references to those child resources. Setting only `WithIma
 
 ## Replace setup scripts with repeatable state
 
-Use a **current checkout binary** for this section, not the pinned v0.2.0 binary above. These controls are local test infrastructure, not Azure APIs.
+The pinned **v0.3.0 binary** supports this workflow. These controls are local test infrastructure, not Azure APIs.
 
 1. **Generate configuration in a fresh project directory.**
 
