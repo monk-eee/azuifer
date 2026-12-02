@@ -88,7 +88,7 @@ func startTLSServer() (*exec.Cmd, io.WriteCloser, map[string]string, error) {
 		return nil, nil, nil, err
 	}
 	cmd := exec.Command(binary, "serve", "--port", "0", "--admin-port", "0", "--in-memory",
-		"--skip-api-version-check", "--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof")
+		"--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, nil, err

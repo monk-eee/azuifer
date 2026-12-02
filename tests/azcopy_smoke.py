@@ -3,7 +3,7 @@
 Azuifer must serve Blob and Files, for example (the 300 MiB-class transfers need
 more than the default 64 MiB in-memory budget; this script uses far less):
 
-    azuifer serve --in-memory --memory-limit 1073741824 --skip-api-version-check \\
+    azuifer serve --in-memory --memory-limit 1073741824 \\
         --services blob,file
 
 Then, with an AzCopy v10 binary you downloaded yourself:

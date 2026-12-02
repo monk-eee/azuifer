@@ -70,7 +70,7 @@ def run(binary, ports):
                AZUIFER_PROMETHEUS="true", AZUIFER_ADMIN_PORT="0")
     args = [binary, "azurite", "--blobHost", "localhost", "--blobPort", str(ports[0]),
             "--queueHost", "127.0.0.1", "--queuePort", str(ports[1]), "--tableHost", "localhost", "--tablePort", str(ports[2]),
-            "--inMemoryPersistence", "--loose", "--skipApiVersionCheck", "--silent", "--shutdown-on-stdin-eof"]
+            "--inMemoryPersistence", "--loose", "--silent", "--shutdown-on-stdin-eof"]
     with tempfile.TemporaryDirectory(prefix="azuifer-dropin-metrics-") as directory, ExitStack() as stack:
         urls = stack.enter_context(running_server(args, Path(directory), env))
         endpoints = {k.removesuffix("_url"): v for k, v in urls.items() if k.endswith("_url")}

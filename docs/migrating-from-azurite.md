@@ -4,7 +4,7 @@ Start by changing the emulator, not your application. Azuifer's Azurite-compatib
 
 **Use a new data directory or volume.** Azuifer does not import Azurite's on-disk format. Repopulate test data through your SDK or fixtures; do not point `--location` at an Azurite directory. Keep the old directory if you need to switch back.
 
-The install and image examples below pin the published `v0.2.0` release (`ghcr.io/monk-eee/azuifer:0.2.0`); there is no `latest` tag. The [fixture/checkpoint/export workflow](#replace-setup-scripts-with-repeatable-state) describes the current checkout's v0.3.0-era features, not a published v0.3.0 release. Build that checkout with `cargo build --locked` or `docker build -t azuifer:local .` rather than expecting those additions in v0.2.0.
+The examples use the current checkout's [strict API-version policy](adr.d/0045-data-driven-api-version-policy.md). Build it with `cargo build --locked` or `docker build -t azuifer:local .`. For a hosted job, pin a published binary or image that contains the change (intended for v0.3.1); there is no `latest` image tag. If you stay on v0.3.0 or earlier, current storage SDKs can still need `--skipApiVersionCheck` (`--skip-api-version-check` with native `serve`).
 
 ## What changes
 
@@ -26,11 +26,11 @@ Use the [conformance manifests](../specs/conformance/) and [live-Azure recording
 ## First swap: keep Blob, Queue and Table
 
 1. Stop Azurite so its ports are free.
-2. Install a binary from [Releases](releases.md), or use the container recipes below.
+2. Use the binary you built (`target/debug/azuifer`), install a suitable [release](releases.md), or use the container recipes below.
 3. Start with a fresh directory:
 
    ```sh
-   azuifer azurite --location ./azuifer-data --skipApiVersionCheck
+   azuifer azurite --location ./azuifer-data
    ```
 
 4. Keep `UseDevelopmentStorage=true` for a client using the default loopback endpoints and public `devstoreaccount1` key. Run your existing integration tests before adopting new controls.
@@ -38,7 +38,7 @@ Use the [conformance manifests](../specs/conformance/) and [live-Azure recording
 To compare both emulators without moving Azurite, use different Azuifer ports:
 
 ```sh
-azuifer azurite --blobPort 11000 --queuePort 11001 --tablePort 11002 --location ./azuifer-data --skipApiVersionCheck
+azuifer azurite --blobPort 11000 --queuePort 11001 --tablePort 11002 --location ./azuifer-data
 ```
 
 Give the client explicit endpoints rather than `UseDevelopmentStorage=true`. This example contains only the well-known **public development key**, never an Azure account key:
@@ -64,7 +64,7 @@ Run `azuifer azurite --help` for the supported compatibility flags. The native c
 | `--inMemoryPersistence` | `--in-memory` / `AZUIFER_IN_MEMORY` | Drop-in rejects combining this with `--location`. |
 | `--extentMemoryLimit` | `--memory-limit` / `AZUIFER_MEMORY_LIMIT` | Drop-in takes MiB and requires in-memory mode; the native limit is bytes, with different accounting. |
 | `-L`, `--loose` | `--compatibility-mode lenient` / `AZUIFER_COMPATIBILITY_MODE=lenient` | Ignores only allowlisted non-semantic names, not unsupported security or protocol semantics. |
-| `--skipApiVersionCheck` | `--skip-api-version-check` / `AZUIFER_SKIP_API_VERSION_CHECK` | Bypasses version admission, not missing operation implementations. |
+| `--skipApiVersionCheck` | `--skip-api-version-check` / `AZUIFER_SKIP_API_VERSION_CHECK` | Optional fallback for a preview client's date above the service's strict maximum. Does not enable missing operations or accept malformed dates. |
 | `--disableProductStyleUrl` | Use path-style service endpoints | Drop-in forces account identity from the path. |
 | `-s`, `--silent` | Logging configuration | Suppresses INFO, not WARN/ERROR. |
 | `-d`, `--debug [path]` | `--log-file` for file output | Drop-in enables DEBUG; the optional path receives logs. |
@@ -89,14 +89,14 @@ Do not assume other Azurite environment variables or newer flags are translated.
 ### GitHub Actions: native binary
 
 1. Remove the Azurite install/start step.
-2. Add the setup action before your tests:
+2. Set `AZUIFER_RELEASE` in your repository variables to the published binary tag you want to test, then add the setup action before your tests:
 
    ```yaml
    - uses: monk-eee/azuifer/.github/actions/setup@v0.2.0
      with:
-       version: v0.2.0
+       version: ${{ vars.AZUIFER_RELEASE }}
        start: true
-       args: --in-memory --skip-api-version-check
+       args: --in-memory
    - run: dotnet test
      env:
        AZURE_STORAGE_CONNECTION_STRING: UseDevelopmentStorage=true
@@ -108,17 +108,16 @@ The action ref and downloaded `version` are separate pins. See the [complete wor
 
 ### GitHub Actions: service container
 
-1. Replace the Azurite service image with `ghcr.io/monk-eee/azuifer:0.2.0`.
+1. Set the repository variable `AZUIFER_IMAGE` to a pinned, pullable image that contains the new policy. Until a release includes it, use an image you built from this checkout.
 2. Configure through environment variables: GitHub's service block does not replace the image command. For an isolated, throwaway job using the public account:
 
    ```yaml
    services:
      storage:
-       image: ghcr.io/monk-eee/azuifer:0.2.0
+       image: ${{ vars.AZUIFER_IMAGE }}
        env:
          AZUIFER_BIND: 0.0.0.0
          AZUIFER_IN_MEMORY: "true"
-         AZUIFER_SKIP_API_VERSION_CHECK: "true"
          AZUIFER_ALLOW_DEV_KEY_ON_BIND: "true"
        ports:
          - "127.0.0.1:10000:10000"
@@ -159,10 +158,10 @@ Both checked-in recipes **build the current checkout**, share the `azuifer:compo
 If you use .NET's specialized `Testcontainers.Azurite`, an image-only swap fails: the builder replaces the entrypoint with `azurite` and waits for Azurite log messages. Preserve its port/connection-string helpers but override both:
 
 ```csharp
-await using var storage = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.2.0")
+await using var storage = new AzuriteBuilder("azuifer:local")
     .WithEntrypoint("/azuifer", "azurite")
     .WithInMemoryPersistence()
-    .WithCommand("--loose", "--skipApiVersionCheck")
+    .WithCommand("--loose")
     .WithWaitStrategy(Wait.ForUnixContainer()
         .UntilCommandIsCompleted("/azuifer", "status", "--ready"))
     .Build();
@@ -174,31 +173,33 @@ Imports and the exact builder behavior are in [the .NET drop-in recipe](integrat
 
 For generic containers in **all five languages**, follow the same steps:
 
-1. Change the image to `ghcr.io/monk-eee/azuifer:0.2.0`.
+1. Use the locally built `azuifer:local` image or a published release containing the new policy.
 2. Generate a 32-byte random key, Base64-encode it, and set `AZUIFER_ACCOUNT_KEY`.
-3. Use command `serve --bind 0.0.0.0 --in-memory --skip-api-version-check` without overriding `/azuifer`.
+3. Use command `serve --bind 0.0.0.0 --in-memory` without overriding `/azuifer`.
 4. Expose the service ports you need and admin `10005` on random host ports; wait for HTTP `200` from `/readyz`.
 5. Build each client endpoint from the container host and mapped port, with `/devstoreaccount1`. Keep teardown in the language's cleanup scope.
 
 | Language | Command configuration | Complete runnable client recipe |
 | --- | --- | --- |
-| .NET | `.WithCommand("serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check")` | [Generic ContainerBuilder and Blob SDK](testcontainers.md#net) |
-| Java | `.withCommand("serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check")` | [GenericContainer and Blob SDK](testcontainers.md#java) |
-| JavaScript / TypeScript | `.withCommand(["serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"])` | [Node.js GenericContainer and Blob SDK](testcontainers.md#nodejs) |
-| Python | `.with_command("serve --bind 0.0.0.0 --in-memory --skip-api-version-check")` | [DockerContainer and Blob SDK](testcontainers.md#python) |
-| Go | `Cmd: []string{"serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"}` | [ContainerRequest and Blob SDK](testcontainers.md#go) |
+| .NET | `.WithCommand("serve", "--bind", "0.0.0.0", "--in-memory")` | [Generic ContainerBuilder and Blob SDK](testcontainers.md#net) |
+| Java | `.withCommand("serve", "--bind", "0.0.0.0", "--in-memory")` | [GenericContainer and Blob SDK](testcontainers.md#java) |
+| JavaScript / TypeScript | `.withCommand(["serve", "--bind", "0.0.0.0", "--in-memory"])` | [Node.js GenericContainer and Blob SDK](testcontainers.md#nodejs) |
+| Python | `.with_command("serve --bind 0.0.0.0 --in-memory")` | [DockerContainer and Blob SDK](testcontainers.md#python) |
+| Go | `Cmd: []string{"serve", "--bind", "0.0.0.0", "--in-memory"}` | [ContainerRequest and Blob SDK](testcontainers.md#go) |
 
 The linked recipes include imports, dependencies, key generation, readiness and cleanup rather than just image substitutions. For DFS, also pass `--hns-accounts devstoreaccount1`; a mapped port alone does not enable HNS. Native Files uses port `10004`, not an SMB/NFS mount.
 
 ### .NET Aspire
 
-For Blob, Queue and Table, keep `RunAsEmulator` and change **both** registry and image. Use a fresh resource name/volume instead of attaching the previous Azurite volume:
+For Blob, Queue and Table, keep `RunAsEmulator` and change **both** registry and image. Set `AZUIFER_IMAGE_TAG` to a published GHCR tag containing the new policy. Use a fresh resource name/volume instead of attaching the previous Azurite volume:
 
 ```csharp
+var tag = Environment.GetEnvironmentVariable("AZUIFER_IMAGE_TAG")
+    ?? throw new InvalidOperationException("Set AZUIFER_IMAGE_TAG to a published version.");
 var storage = builder.AddAzureStorage("azuiferstorage")
     .RunAsEmulator(emulator => emulator
         .WithImageRegistry("ghcr.io")
-        .WithImage("monk-eee/azuifer", "0.2.0")
+        .WithImage("monk-eee/azuifer", tag)
         .WithDataVolume());
 var blobs = storage.AddBlobs("blobs");
 var queues = storage.AddQueues("queues");
@@ -211,7 +212,7 @@ Keep your application references to those child resources. Setting only `WithIma
 
 ## Replace setup scripts with repeatable state
 
-Use a **current checkout binary** for this section, not the pinned v0.2.0 binary above. These controls are local test infrastructure, not Azure APIs.
+Use a **current checkout binary** for this section. These controls are local test infrastructure, not Azure APIs.
 
 1. **Generate configuration in a fresh project directory.**
 
@@ -219,7 +220,7 @@ Use a **current checkout binary** for this section, not the pinned v0.2.0 binary
    azuifer init --hns --seed
    ```
 
-   This writes `azuifer.toml`, a loopback bind, `./azuifer-data`, the public account and starter resources. `init` refuses to overwrite an existing file without `--force`.
+   This writes `azuifer.toml`, a loopback bind, `./azuifer-data`, the public account and starter resources. Remove `skip_api_version_check = true` if present in the generated or an existing config to use strict admission. `init` refuses to overwrite an existing file without `--force`.
 
 2. **Declare your baseline.** Keep the generated account name/key and HNS settings. Remove its `containers = ["uploads"]` line, then append this declaration **after the account's other resource lists**:
 
@@ -268,12 +269,12 @@ Use a **current checkout binary** for this section, not the pinned v0.2.0 binary
    ```sh
    azuifer seed export --config azuifer.toml --location ./azuifer-data --out ./fixtures-bundle
    azuifer config validate --config ./fixtures-bundle/azuifer.toml
-   azuifer serve --config ./fixtures-bundle/azuifer.toml --location ./fresh-data --skip-api-version-check
+   azuifer serve --config ./fixtures-bundle/azuifer.toml --location ./fresh-data
    ```
 
    Export opens its own private loopback instance, so the source directory must be free. Copy it first if recovery/expiry must not change its bytes. Keys are public placeholders unless you explicitly request `--include-keys`; review exported **data** before checking it in.
 
-   The bundle carries data and account features, not server settings. Reapply your API-version policy: the command above keeps the generated config's opt-out so a newer SDK can still connect; omit it for baseline-version testing. Re-enable admin controls explicitly if needed.
+   The bundle carries data and account features, not server settings. The command above uses strict version admission. Re-enable admin controls explicitly if needed.
 
    A bundle is selected fixtures, not a full-fidelity backup: it omits versions/snapshots/tombstones, CPK/page/append blobs, leases/ETags/timestamps, HNS ACLs/empty directories, invisible queue messages and those beyond the first 32, and NFS file contents. Review the command's skipped-item output and [full export contract](fixture-seeding.md#export-a-data-directory-as-fixtures). Checkpoints stay in their original data directory, not in the bundle.
 

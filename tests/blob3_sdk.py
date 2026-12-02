@@ -3,7 +3,7 @@
 Start Azuifer first, with the test clock, SDK-compatible API versions, and (for the
 external copy check) a copy-source allowlist:
 
-    azuifer serve --in-memory --skip-api-version-check --test-clock --allow-external-copy-sources 127.0.0.1
+    azuifer serve --in-memory --test-clock --allow-external-copy-sources 127.0.0.1
 
     pip install azure-storage-blob
     python tests/blob3_sdk.py --blob-url http://127.0.0.1:10000

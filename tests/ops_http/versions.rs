@@ -2,10 +2,8 @@
 //! `x-ms-version` values are served in strict mode and with `--skip-api-version-check`,
 //! and which version each response reports.
 //!
-//! The probes carry a Shared Key header with a wrong signature. Every service checks the
-//! version before the signature, so a refused version answers `400 InvalidHeaderValue`
-//! and an admitted one gets as far as `403` for the bad signature. A refusal is a
-//! `400` naming the version header (`UnsupportedRestVersion` on Data Lake).
+//! The positive probes are signed. Refusal probes use a wrong signature so a `400`
+//! from version admission is distinguishable from a subsequent `403` from authentication.
 
 use super::*;
 use reqwest::blocking::Response;
@@ -73,7 +71,43 @@ fn check(server: &Server, version: &str) -> Vec<(&'static str, bool, String)> {
 }
 
 #[test]
-fn strict_mode_serves_published_versions_up_to_the_baseline_and_nothing_else() {
+fn strict_defaults_serve_current_sdk_requests() {
+    let server = Server::start(&["--hns-accounts", ACCOUNT], &[]);
+    for (service, path, version, reported) in [
+        ("blob", "?comp=list", "2026-04-06", BASELINE), // Azure CLI
+        ("blob", "?comp=list", "2026-10-06", BASELINE),
+        ("blob", "?comp=list", "2026-12-06", BASELINE), // stable Go Blob client
+        ("dfs", "?resource=account", "2026-10-06", BASELINE),
+        ("file", "?comp=list", "2026-10-06", BASELINE),
+        ("queue", "?comp=list", "2026-10-06", BASELINE),
+        ("table", "/Tables", "2019-02-02", "2019-02-02"),
+        ("table", "/Tables", "2020-12-06", "2020-12-06"),
+    ] {
+        let response = admin_reset::send_signed(
+            &server,
+            service,
+            "GET",
+            &format!("/{ACCOUNT}{path}"),
+            &[("x-ms-version", version)],
+            None,
+            vec![],
+        );
+        assert_eq!(
+            response.status(),
+            200,
+            "{service} {version}: {}",
+            response.text().unwrap()
+        );
+        assert_eq!(
+            response.headers()["x-ms-version"],
+            reported,
+            "{service} {version}"
+        );
+    }
+}
+
+#[test]
+fn strict_mode_serves_only_published_versions_within_each_services_ceiling() {
     let server = Server::start(&[], &[]);
     for version in ["2009-09-19", "2014-02-14", "2020-12-06", BASELINE] {
         for (service, served, _) in check(&server, version) {
@@ -86,9 +120,9 @@ fn strict_mode_serves_published_versions_up_to_the_baseline_and_nothing_else() {
         "2014-12-01",
         "2023-11-02",
         "2024-02-05",
-        // Published, but newer than the baseline.
-        "2024-02-04",
-        "2026-10-06",
+        "2026-10-07",
+        // Published preview, above every service's ceiling.
+        "2027-03-07",
         // Unpublished and newer; before the first version; not a calendar date.
         "2099-01-01",
         "2009-09-18",
@@ -101,12 +135,57 @@ fn strict_mode_serves_published_versions_up_to_the_baseline_and_nothing_else() {
             assert!(!served, "{service} must refuse {version} in strict mode");
         }
     }
+    for (service, served, _) in check(&server, "2026-12-06") {
+        assert_eq!(served, service == "blob", "{service} Go Blob ceiling");
+    }
+    for (service, served, _) in check(&server, "2026-10-06") {
+        assert_eq!(served, service != "table", "{service} storage SDK ceiling");
+    }
+}
+
+#[test]
+fn strict_admission_does_not_enable_a_files_feature_before_its_version() {
+    let server = Server::start(&[], &[]);
+    let put = |path, version, header| {
+        admin_reset::send_signed(
+            &server,
+            "file",
+            "PUT",
+            path,
+            &[("x-ms-version", version), header],
+            None,
+            vec![],
+        )
+    };
+    assert_eq!(
+        put(
+            "/devstoreaccount1/nfs?restype=share",
+            "2026-10-06",
+            ("x-ms-enabled-protocols", "NFS")
+        )
+        .status(),
+        201
+    );
+    let link = |version| {
+        put(
+            "/devstoreaccount1/nfs/link?restype=symboliclink",
+            version,
+            ("x-ms-link-text", "target"),
+        )
+    };
+    let early = link("2025-01-05");
+    assert_eq!(early.status(), 400);
+    assert_eq!(
+        early.headers()["x-ms-error-code"],
+        "InvalidQueryParameterValue"
+    );
+    assert_eq!(link("2025-05-05").status(), 201);
 }
 
 #[test]
 fn skipping_the_check_serves_newer_dates_but_never_an_unpublished_older_one() {
     let server = Server::start(&["--skip-api-version-check"], &[]);
-    for version in ["2024-02-04", "2026-10-06", "2099-01-01"] {
+    for version in ["2024-02-04", "2026-10-06", "2027-03-07", "2099-01-01"] {
         for (service, served, reported) in check(&server, version) {
             assert!(served, "{service} must serve newer {version}");
             assert_eq!(reported, BASELINE, "{service} reports the baseline it ran");

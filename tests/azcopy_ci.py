@@ -8,8 +8,7 @@ runs the smoke test twice against a server it starts and always stops:
   1. blob + file, flat namespace
   2. blob + dfs, with devstoreaccount1 as a hierarchical-namespace account
 
-The servers run with --skip-api-version-check: AzCopy sends an x-ms-version newer than the
-service baselines, which strict mode refuses by design (ADR-0038, ADR-0045).
+Both passes use the default API-version policy; the client chooses its own request version.
 
     python tests/azcopy_ci.py --binary target/debug/azuifer
 """
@@ -86,7 +85,7 @@ def fetch_azcopy(target):
 
 def run_pass(binary, label, server_args, smoke_args, azcopy, log):
     command = [
-        str(binary), "serve", "--in-memory", "--memory-limit", "1073741824", "--skip-api-version-check",
+        str(binary), "serve", "--in-memory", "--memory-limit", "1073741824",
         "--admin-port", str(ADMIN_PORT), *server_args,
     ]
     with open(log, "ab") as sink:

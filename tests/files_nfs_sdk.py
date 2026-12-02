@@ -5,8 +5,7 @@ Usage (from the repository root, after `cargo build`):
     pip install "azure-storage-file-share>=12.22" requests
     python tests/files_nfs_sdk.py [--binary target/debug/azuifer] [--transcript out.json]
 
-The SDK speaks its newest API version (2026-10-06 in 12.27), so the server runs with
---skip-api-version-check, as every current SDK needs. The script starts the binary on
+The SDK uses its default API version. The script starts the binary on
 ephemeral ports, runs the workflow below against an in-memory store, then repeats a
 persistence check against a data directory. It records every request and response of the
 SDK's HTTP pipeline and, with --transcript, writes them to a JSON file that the evidence
@@ -84,7 +83,7 @@ class Server:
         env["AZUIFER_ACCOUNT_NAME"] = ACCOUNT
         env["AZUIFER_ACCOUNT_KEY"] = KEY
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--services", "file",
-                   "--skip-api-version-check", "--shutdown-on-stdin-eof"]
+                   "--shutdown-on-stdin-eof"]
         command += ["--location", location] if location else ["--in-memory"]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, env=env, text=True)

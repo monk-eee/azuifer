@@ -101,7 +101,7 @@ final class V020Probes {
 
     static void run(String account, String key, String sfx) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(binary(), "serve", "--port", "0", "--admin-port", "0", "--in-memory",
-            "--skip-api-version-check", "--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof");
+            "--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof");
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
         Process server = builder.start();
         Map<String, String> urls = new HashMap<>();

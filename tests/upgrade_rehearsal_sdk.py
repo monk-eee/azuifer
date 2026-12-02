@@ -159,12 +159,14 @@ def environment():
 
 
 class Server:
-    def __init__(self, binary, location, *, tls=False, checkpoints=False):
+    def __init__(self, binary, location, *, tls=False, checkpoints=False, legacy_writer=False):
         command = [
             binary, "serve", "--location", str(location), "--port", "0", "--admin-port", "0",
             "--services", "blob,queue,table,dfs,file", "--hns-accounts", ACCOUNT,
-            "--versioning-accounts", ACCOUNT, "--skip-api-version-check", "--shutdown-on-stdin-eof",
+            "--versioning-accounts", ACCOUNT, "--shutdown-on-stdin-eof",
         ]
+        if legacy_writer:
+            command.append("--skip-api-version-check")
         if tls:
             command.append("--tls-generate")
         if checkpoints:
@@ -614,7 +616,7 @@ def main():
 
         data = scratch / "data"
         data.mkdir()
-        server = Server(old_binary, data, tls=modern)
+        server = Server(old_binary, data, tls=modern, legacy_writer=True)
         snapshots = {"blob": populate_blob(server, release)}
         populate_dfs(server, release)
         populate_queue(server)

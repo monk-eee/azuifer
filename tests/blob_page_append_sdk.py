@@ -2,10 +2,7 @@
 
 Start Azuifer first, for example:
 
-    azuifer serve --in-memory --skip-api-version-check
-
-The SDK requests a newer service version than the Blob baseline, hence
---skip-api-version-check.
+    azuifer serve --in-memory
 
     pip install azure-storage-blob
     python tests/blob_page_append_sdk.py --blob-url http://127.0.0.1:10000

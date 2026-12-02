@@ -75,7 +75,7 @@ static class V020Probes
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var arg in new[] { "serve", "--port", "0", "--admin-port", "0", "--in-memory", "--skip-api-version-check", "--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof" })
+        foreach (var arg in new[] { "serve", "--port", "0", "--admin-port", "0", "--in-memory", "--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof" })
             info.ArgumentList.Add(arg);
         var server = Process.Start(info)!;
         server.ErrorDataReceived += (_, _) => { };

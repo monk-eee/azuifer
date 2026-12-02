@@ -543,7 +543,7 @@ fn rejects_unsigned_stale_and_tampered_requests_and_enforces_content_limits() {
 
 #[test]
 fn newer_version_fallback_is_opt_in_and_does_not_change_auth_or_operations() {
-    let newer = [("x-ms-version", "2026-04-06")];
+    let newer = [("x-ms-version", "2027-03-07")];
     let strict = Emulator::start(None, &[]);
     error(
         strict.request(Method::PUT, CONTAINER, &newer, b""),

@@ -2,11 +2,10 @@
 
 Start Azuifer first, for example:
 
-    azuifer serve --in-memory --skip-api-version-check --test-clock
+    azuifer serve --in-memory --test-clock
 
-The SDK requests a newer service version than the Blob baseline, hence
---skip-api-version-check. --test-clock lets the lease section advance the
-server clock instead of sleeping; without it that section is skipped.
+--test-clock lets the lease section advance the server clock instead of sleeping;
+without it that section is skipped.
 
     pip install azure-storage-blob
     python tests/blob_sdk.py --blob-url http://127.0.0.1:10000

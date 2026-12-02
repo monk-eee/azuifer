@@ -1,8 +1,8 @@
 """Runs the real `az storage queue` and `az storage message` workflow against Azuifer.
 
-Start Azuifer with --skip-api-version-check (Azure CLI requests newer API versions):
+Start Azuifer with the Queue service enabled:
 
-    azuifer serve --services queue --queue-port 10001 --in-memory --skip-api-version-check
+    azuifer serve --services queue --queue-port 10001 --in-memory
     python tests/queue_azure_cli.py --queue-url http://127.0.0.1:10001
 """
 

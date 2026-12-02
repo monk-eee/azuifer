@@ -43,7 +43,7 @@ class Server:
         env["AZUIFER_ACCOUNT_NAME"] = ACCOUNT
         env["AZUIFER_ACCOUNT_KEY"] = KEY
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--in-memory",
-                   "--skip-api-version-check", "--shutdown-on-stdin-eof"]
+                   "--shutdown-on-stdin-eof"]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, env=env, text=True)
         self.ports = {}

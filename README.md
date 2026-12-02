@@ -44,14 +44,14 @@ gh attestation verify azuifer-0.2.0-x86_64-unknown-linux-musl.tar.gz --repo monk
 
 ### Use in GitHub Actions
 
-Install and start the native binary on Linux, macOS, or Windows runners (binds `127.0.0.1`, so `UseDevelopmentStorage=true` works with no secret):
+Install and start the native binary on Linux, macOS, or Windows runners (binds `127.0.0.1`, so `UseDevelopmentStorage=true` works with no secret). Set the repository variable `AZUIFER_RELEASE` to a published binary tag. The no-override GA SDK policy is in the current checkout, intended for v0.3.1; binaries through v0.3.0 still need the old version override for newer clients. The action ref and the binary tag are independent.
 
 ```yaml
 - uses: monk-eee/azuifer/.github/actions/setup@v0.2.0
   with:
-    version: v0.2.0
+    version: ${{ vars.AZUIFER_RELEASE }}
     start: true
-    args: --in-memory --skip-api-version-check
+    args: --in-memory
 ```
 
 For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker Compose, and dev containers, see the [integration recipes](docs/integrations.md).
@@ -67,18 +67,19 @@ For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker C
 
 ### 1. Start the container
 
-These Bash commands use Docker, OpenSSL, and Azure CLI (`az`). No Azure account, `az login`, or local Rust build is needed. Use the same shell for both steps so the client gets the disposable key.
+Run these Bash commands from this checkout with Docker, OpenSSL and Azure CLI (`az`). Docker builds the current version; no Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
 
 ```sh
 export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
+docker build -t azuifer:quickstart .
 docker run --detach --rm --name azuifer-quickstart --read-only \
   -p 127.0.0.1:10000:10000 -p 127.0.0.1:10005:10005 \
-  -e AZUIFER_ACCOUNT_KEY ghcr.io/monk-eee/azuifer:0.2.0 \
-  serve --bind 0.0.0.0 --in-memory --skip-api-version-check
+  -e AZUIFER_ACCOUNT_KEY azuifer:quickstart \
+  serve --bind 0.0.0.0 --in-memory
 curl --noproxy 127.0.0.1 --fail --retry 5 --retry-connrefused http://127.0.0.1:10005/readyz
 ```
 
-To build the image from source instead of pulling GHCR, clone the repo and run `docker build -t azuifer:quickstart .`, then substitute `azuifer:quickstart` for `ghcr.io/monk-eee/azuifer:0.2.0`.
+Once a release containing this policy is published, skip the build and use its pinned GHCR image in place of `azuifer:quickstart`. With images through `0.3.0`, append `--skip-api-version-check` to `serve` if the client sends a version above `2023-11-03`.
 
 The readiness endpoint returns `ready`. Blob listens on port `10000`; health, readiness, and status are on `10005`. Both ports are published only on localhost. To reach Queue, Table, DFS, or Azure Files from the host, publish `10001` through `10004` the same way. Check the running instance with `docker exec azuifer-quickstart /azuifer status`.
 
@@ -106,14 +107,14 @@ This run keeps data in memory. To use a persistent Docker volume, add `--mount t
 Azure SDKs send bearer tokens only over HTTPS. Start Azuifer with a generated development certificate and reduced-validation bearer tokens, then trust the `tls_cert=` file it prints:
 
 ```sh
-azuifer serve --in-memory --tls-generate --oauth basic --skip-api-version-check
+azuifer serve --in-memory --tls-generate --oauth basic
 ```
 
 PEM and PFX certificates, validated tokens (`--oauth jwks`), and user-delegation SAS are described in the [Blob guide](docs/compatibility/blob.md#authentication).
 
 ## Connect an SDK
 
-Leave the container running and reuse `AZURE_STORAGE_CONNECTION_STRING` from the quickstart. The endpoint includes the account name, and the Blob API baseline is `2023-11-03`. The quickstart enables version fallback for newer Azure CLI clients; omit `--skip-api-version-check` when testing a client pinned to the baseline.
+Leave the container running and reuse `AZURE_STORAGE_CONNECTION_STRING` from the quickstart. The endpoint includes the account name. Use your SDK's default version; you don't need to pin the client to the `2023-11-03` conformance baseline.
 
 For example, with `azure-storage-blob` installed, read the same blob from Python:
 
@@ -122,9 +123,7 @@ import os
 
 from azure.storage.blob import BlobServiceClient
 
-with BlobServiceClient.from_connection_string(
-    os.environ["AZURE_STORAGE_CONNECTION_STRING"], api_version="2023-11-03"
-) as service:
+with BlobServiceClient.from_connection_string(os.environ["AZURE_STORAGE_CONNECTION_STRING"]) as service:
     blob = service.get_blob_client(container="example", blob="hello.txt")
     print(blob.download_blob().readall().decode(), end="")
 ```
@@ -170,7 +169,9 @@ Use Rustup and a C compiler for bundled SQLite: Command Line Tools on macOS, GCC
 cargo run --locked -- serve --in-memory
 ```
 
-Native runs use the same ports. Use `--location ./data` for persistence or `--skip-api-version-check` for clients that send a newer API version than the `2023-11-03` baseline; older versions are served with baseline behavior. SDKs that accept `UseDevelopmentStorage=true` can use it with the loopback endpoints. A browser build of an Azure SDK sends an `x-ms-useragent` header that the strict Blob and DFS parsers refuse; `--compatibility-mode lenient` lets it through and logs it ([ADR-0038](docs/adr.d/0038-named-compatibility-mode.md)).
+Native runs use the same ports. Use `--location ./data` for persistence. The [version policy](docs/adr.d/0045-data-driven-api-version-policy.md) admits published request versions through `2026-12-06` for Blob, `2026-10-06` for DFS, Files and Queue, and `2023-11-03` for Table. `--skip-api-version-check` is an escape hatch for a preview client above its service's ceiling, not a way to enable unimplemented features. SDKs that accept `UseDevelopmentStorage=true` can use it with the loopback endpoints.
+
+Request-header compatibility is separate from API-version admission; see the [Blob guide](docs/compatibility/blob.md) for the applicable rules.
 
 ## Project docs
 

@@ -91,7 +91,7 @@ class Server:
     def __init__(self, binary, *extra):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("AZUIFER_")}
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--in-memory"]
-        command += ["--skip-api-version-check", *extra, "--shutdown-on-stdin-eof"]
+        command += [*extra, "--shutdown-on-stdin-eof"]
         self.process = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True
         )
