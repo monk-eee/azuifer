@@ -21,13 +21,6 @@ const COPY_ERRORS: &str = "2024-02-04";
 const BINARY_FORMAT: &str = "2024-11-04";
 const HEADER_FORMAT: &str = "2025-01-05";
 const CRC_VERSION: &str = "2025-07-05";
-/// Steps whose Azure answers Azuifer does not yet give (WD-094, WD-095): Azure stores a SACL and a
-/// callback ACE, and rewrites a posted SDDL (hex rights, a trailing `S:NO_ACCESS_CONTROL`).
-pub(super) const PERMISSION_GAPS: &[&str] = &[
-    "Create Permission from a descriptor with a SACL",
-    "Create Permission from a descriptor with a callback ACE",
-    "Get Permission at the baseline",
-];
 const PROPERTIES_PATH: &str = "?restype=service&comp=properties";
 const PERMISSION_PATH: &str = "?restype=share&comp=filepermission";
 /// Leaves of a service properties document that carry settings, not names.

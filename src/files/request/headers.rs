@@ -176,7 +176,7 @@ impl Headers<'_> {
                     None
                 };
                 match format {
-                    None | Some("sddl") => PermissionSpec::Sddl(text.to_owned()),
+                    None | Some("sddl") => PermissionSpec::Sddl(sd::canonical_sddl(text)),
                     Some("binary") if text.len() <= MAX_BINARY_PERMISSION => {
                         PermissionSpec::Sddl(sd::sddl_from_binary(text)?)
                     }

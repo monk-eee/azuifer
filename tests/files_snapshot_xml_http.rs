@@ -1,7 +1,5 @@
 //! Regression tests for ADR-0046:
-//! - FileREST share-snapshot copy guards (`SnapshotAcrossSharesNotSupported` across shares of
-//!   the same account and `FileSnapshotSourceSignedAccessNotSupported` on mixed SAS/non-SAS
-//!   authorization for both `Copy File` and `Put Range From URL`).
+//! - FileREST share-snapshot copy authorization (live, F-29 and F-30): a snapshot is a valid\n//!   source across shares, and a range copy or SAS destination needs a source SAS.
 //! - Cross-account disabled-service copy-source guard when a configured account disables `file`.
 //! - XML 1.0 illegal-character (`U+FFFE`, `U+FFFF`) percent-encoding with `Encoded="true"` on
 //!   `List Directories and Files` (`<Name>`, `<Prefix>`, and `<EnumerationResults DirectoryPath>`).
@@ -340,20 +338,18 @@ fn share_snapshot_copy_enforces_same_share_and_matching_signed_access() {
     );
     let snap_with_sas = format!("{snap_plain}&{read_sas}");
 
-    // 1. Different share of the SAME account -> 400 SnapshotAcrossSharesNotSupported (Copy + Put Range From URL).
-    assert_error(
-        server.key_req(
-            ACCOUNT,
-            &KEY_ONE,
-            Method::PUT,
-            &format!("/{ACCOUNT}/beta/from-snap.txt"),
-            &[("x-ms-copy-source", &snap_plain)],
-            b"",
-        ),
-        400,
-        "SnapshotAcrossSharesNotSupported",
-        "Copy File snapshot across same-account shares",
+    // 1. A snapshot may be copied into another share of the same account (live, F-30); a range
+    // copy needs a source SAS or token.
+    let across = server.key_req(
+        ACCOUNT,
+        &KEY_ONE,
+        Method::PUT,
+        &format!("/{ACCOUNT}/beta/from-snap.txt"),
+        &[("x-ms-copy-source", &snap_plain)],
+        b"",
     );
+    assert_eq!(across.status(), 202);
+    assert_eq!(server.read_file("beta", "from-snap.txt"), b"hello");
     assert_error(
         server.key_req(
             ACCOUNT,
@@ -368,46 +364,39 @@ fn share_snapshot_copy_enforces_same_share_and_matching_signed_access() {
             ],
             b"",
         ),
-        400,
-        "SnapshotAcrossSharesNotSupported",
-        "Put Range From URL snapshot across same-account shares",
+        401,
+        "CannotVerifyCopySource",
+        "Put Range From URL snapshot without a source SAS",
     );
 
-    // 2. Same share, mismatched signed access -> 400 FileSnapshotSourceSignedAccessNotSupported.
-    // 2a. Non-SAS destination + SAS snapshot source.
-    assert_error(
-        server.key_req(
-            ACCOUNT,
-            &KEY_ONE,
-            Method::PUT,
-            &format!("/{ACCOUNT}/alpha/mixed1.txt"),
-            &[("x-ms-copy-source", &snap_with_sas)],
-            b"",
-        ),
-        400,
-        "FileSnapshotSourceSignedAccessNotSupported",
-        "Copy File non-SAS dest + SAS snapshot source",
+    // 2a. A SAS snapshot source with a Shared Key destination is accepted.
+    let mixed = server.key_req(
+        ACCOUNT,
+        &KEY_ONE,
+        Method::PUT,
+        &format!("/{ACCOUNT}/alpha/mixed1.txt"),
+        &[("x-ms-copy-source", &snap_with_sas)],
+        b"",
     );
-    assert_error(
-        server.key_req(
-            ACCOUNT,
-            &KEY_ONE,
-            Method::PUT,
-            &format!("/{ACCOUNT}/alpha/range-dst.txt?comp=range"),
-            &[
-                ("x-ms-copy-source", &snap_with_sas),
-                ("x-ms-source-range", "bytes=0-4"),
-                ("x-ms-range", "bytes=0-4"),
-                ("x-ms-write", "update"),
-            ],
-            b"",
-        ),
-        400,
-        "FileSnapshotSourceSignedAccessNotSupported",
-        "Put Range From URL non-SAS dest + SAS snapshot source",
+    assert_eq!(mixed.status(), 202);
+    assert_eq!(server.read_file("alpha", "mixed1.txt"), b"hello");
+    let ranged = server.key_req(
+        ACCOUNT,
+        &KEY_ONE,
+        Method::PUT,
+        &format!("/{ACCOUNT}/alpha/range-dst.txt?comp=range"),
+        &[
+            ("x-ms-copy-source", &snap_with_sas),
+            ("x-ms-source-range", "bytes=0-4"),
+            ("x-ms-range", "bytes=0-4"),
+            ("x-ms-write", "update"),
+        ],
+        b"",
     );
+    assert_eq!(ranged.status(), 201);
+    assert_eq!(server.read_file("alpha", "range-dst.txt"), b"hello");
 
-    // 2b. SAS destination + non-SAS snapshot source.
+    // 2b. A SAS destination needs a SAS on the snapshot source (live, F-30).
     assert_error(
         server.sas_req(
             Method::PUT,
@@ -416,8 +405,8 @@ fn share_snapshot_copy_enforces_same_share_and_matching_signed_access() {
             &[("x-ms-copy-source", &snap_plain)],
             b"",
         ),
-        400,
-        "FileSnapshotSourceSignedAccessNotSupported",
+        401,
+        "CannotVerifyCopySource",
         "Copy File SAS dest + non-SAS snapshot source",
     );
     assert_error(
@@ -433,8 +422,8 @@ fn share_snapshot_copy_enforces_same_share_and_matching_signed_access() {
             ],
             b"",
         ),
-        400,
-        "FileSnapshotSourceSignedAccessNotSupported",
+        401,
+        "CannotVerifyCopySource",
         "Put Range From URL SAS dest + non-SAS snapshot source",
     );
 

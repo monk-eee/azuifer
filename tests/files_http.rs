@@ -2413,11 +2413,9 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
         ),
         201,
     );
-    assert_eq!(
-        same.header("x-ms-file-permission-key"),
-        key,
-        "binary and SDDL forms of one descriptor share a key"
-    );
+    // Azure stores a posted SDDL with a null SACL named, so the two forms have two keys (F-26).
+    let same_key = same.header("x-ms-file-permission-key").to_owned();
+    assert_ne!(same_key, key);
 
     let get = |version: &'static str, format: Option<&'static str>| {
         let mut headers = vec![
@@ -2433,6 +2431,18 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
     assert_eq!(
         as_json(get("2024-11-04", None)),
         serde_json::json!({"format": "sddl", "permission": "O:SYG:SYD:(A;;FA;;;SY)"})
+    );
+    let posted = |format: Option<(&'static str, &'static str)>| {
+        let mut headers = vec![
+            ("x-ms-version", "2024-11-04"),
+            ("x-ms-file-permission-key", same_key.as_str()),
+        ];
+        headers.extend(format);
+        as_json(emulator.send("GET", &path, &headers, b""))
+    };
+    assert_eq!(
+        posted(None),
+        serde_json::json!({"format": "sddl", "permission": "O:SYG:SYD:(A;;FA;;;SY)S:NO_ACCESS_CONTROL"})
     );
     assert_eq!(
         as_json(get("2024-11-04", Some("binary"))),
@@ -2502,7 +2512,7 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
         create_with("d.txt", "2025-01-05", "sddl", "O:SYG:SYD:(A;;FA;;;SY)"),
         201,
     );
-    assert_eq!(sddl_header.header("x-ms-file-permission-key"), key);
+    assert_eq!(sddl_header.header("x-ms-file-permission-key"), same_key);
     // Azure reads the format header from 2024-11-04 (live, F-27), and sizes it by its base64 text.
     expect_error(
         create_with("e.txt", "2024-11-04", "binary", "O:SYG:SYD:(A;;FA;;;SY)"),
@@ -2838,12 +2848,9 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
             "{}/{OTHER}/src/a.txt?sharesnapshot=2020-01-01T00:00:00.0000000Z&{valid}",
             emulator.base
         );
-        expect_error(
-            copy("snap.txt", &snapshot),
-            400,
-            "SnapshotAcrossSharesNotSupported",
-        );
-        expect_error(range(&snapshot), 400, "SnapshotAcrossSharesNotSupported");
+        // A snapshot of another account is read like any source; this one does not exist.
+        expect_error(copy("snap.txt", &snapshot), 404, "CannotVerifyCopySource");
+        expect_error(range(&snapshot), 404, "ShareSnapshotNotFound");
 
         expect(as_other(&emulator, "DELETE", &file_path, &[], b""), 202);
         expect(

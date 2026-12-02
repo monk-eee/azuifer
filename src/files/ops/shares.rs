@@ -184,7 +184,7 @@ pub(super) async fn create_permission(ctx: &Context<'_>, body: Body) -> Result<R
         .as_deref()
         .filter(|_| ctx.at_least(Feature::BinaryPermissionCreate))
     {
-        None | Some("sddl") => permission,
+        None | Some("sddl") => sd::canonical_sddl(&permission),
         Some("binary") => sd::sddl_from_binary(&permission)?,
         Some(_) => return Err(Error::InvalidJsonNodeValue),
     };

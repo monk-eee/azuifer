@@ -2639,9 +2639,9 @@
       "service": "file",
       "operation": "Create Permission (binary SACL and callback ACE)",
       "category": "undocumented_live",
-      "summary": "Create Permission stores a binary descriptor that carries a SACL, and one with a callback ACE, which Azuifer refuses.",
+      "summary": "Create Permission stores a binary descriptor that carries a SACL or a callback ACE; Azuifer refused both and now converts them.",
       "expected_by_docs_or_sdk": "The page documents a binary self-relative descriptor and no restriction on the SACL or the ACE types; Azuifer refused both with 400 (FileInvalidPermission and CannotConvertToSddlDueToCustomAce) as ADR-0032 guessed.",
-      "observed_behavior": "At 2024-11-04 Azure answered 201 for a descriptor with an empty SACL and for one with an access-allowed callback ACE. An object ACE is 400 FileInvalidPermission, which Azuifer now matches. What Azure stores and returns for the two accepted descriptors is not recorded.",
+      "observed_behavior": "At 2024-11-04 Azure answered 201 for a descriptor with an empty SACL and for one with an access-allowed callback ACE. An object ACE is 400 FileInvalidPermission, which Azuifer now matches. What Azure stores and returns for the two accepted descriptors is not recorded. Azuifer now accepts both, keeping a SACL as an S: section and a callback entry's condition as opaque hex. What Azure returns for them is not recorded.",
       "evidence": [
         {
           "kind": "docs",
@@ -2665,16 +2665,16 @@
           "detail": "status=201."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-095",
       "service": "file",
       "operation": "Create Permission (SDDL normalization)",
       "category": "undocumented_live",
-      "summary": "Azure rewrites a posted SDDL before it stores it: a rights alias that is not a whole-mask alias becomes hex and an empty SACL is appended.",
+      "summary": "Azure rewrites a posted SDDL before it stores it (hex for combined rights, an appended S:NO_ACCESS_CONTROL); Azuifer now does the same in Create Permission.",
       "expected_by_docs_or_sdk": "Azuifer stores the SDDL as posted and answers it unchanged at the baseline version.",
-      "observed_behavior": "A permission posted at 2023-11-03 as O:SYG:BAD:(A;;FA;;;SY)(A;OICI;FRFX;;;WD) is returned as O:SYG:BAD:(A;;FA;;;SY)(A;OICI;0x1200a9;;;WD)S:NO_ACCESS_CONTROL. The binary form of the same descriptor, read as SDDL at 2024-11-04, has no S: part, and the two get different keys.",
+      "observed_behavior": "A permission posted at 2023-11-03 as O:SYG:BAD:(A;;FA;;;SY)(A;OICI;FRFX;;;WD) is returned as O:SYG:BAD:(A;;FA;;;SY)(A;OICI;0x1200a9;;;WD)S:NO_ACCESS_CONTROL. The binary form of the same descriptor, read as SDDL at 2024-11-04, has no S: part, and the two get different keys. Azuifer now rewrites a posted SDDL through its binary form and names a null SACL, and stores a binary-posted descriptor without that suffix, so the two keys differ as on Azure.",
       "evidence": [
         {
           "kind": "docs",
@@ -2698,7 +2698,7 @@
           "detail": "status=201; the key differs from the binary form's."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-096",
@@ -2928,9 +2928,9 @@
       "service": "file",
       "operation": "Copy File and Put Range From URL (share snapshot source)",
       "category": "live_vs_docs",
-      "summary": "Azure takes a share snapshot as a copy source across shares and accounts, and with a SAS on one side only; Azuifer refuses these with the documented snapshot errors.",
-      "expected_by_docs_or_sdk": "The error codes page lists SnapshotAcrossSharesNotSupported and FileSnapshotSourceSignedAccessNotSupported, which Azuifer returns (ADR-0037, ADR-0046).",
-      "observed_behavior": "At 2023-11-03 with Shared Key, Copy File from a snapshot into another share, into a share of another account (with the source SAS), and from a snapshot with a source SAS to a Shared Key destination are all 202, and the Put Range From URL equivalent with a source SAS is 201. A snapshot source with no source SAS is 401 CannotVerifyCopySource for Put Range From URL and for Copy File to a SAS destination. Copy File with a SAS on both sides copies the snapshot bytes. The state of the asynchronous copies after the 202 was not read.",
+      "summary": "Azure takes a share snapshot as a copy source across shares and accounts, and with a SAS on one side only; Azuifer now does too.",
+      "expected_by_docs_or_sdk": "The error codes page lists SnapshotAcrossSharesNotSupported and FileSnapshotSourceSignedAccessNotSupported, which Azuifer returned (ADR-0037, ADR-0046) until these recordings.",
+      "observed_behavior": "At 2023-11-03 with Shared Key, Copy File from a snapshot into another share, into a share of another account (with the source SAS), and from a snapshot with a source SAS to a Shared Key destination are all 202, and the Put Range From URL equivalent with a source SAS is 201. A snapshot source with no source SAS is 401 CannotVerifyCopySource for Put Range From URL and for Copy File to a SAS destination. Copy File with a SAS on both sides copies the snapshot bytes. The state of the asynchronous copies after the 202 was not read. Azuifer now copies from a snapshot in any share or account, answers 401 CannotVerifyCopySource for a snapshot source with no SAS on a Put Range From URL or a SAS destination, and no longer returns either snapshot error code.",
       "evidence": [
         {
           "kind": "docs",
@@ -2970,7 +2970,7 @@
           "detail": "status=202."
         }
       ],
-      "status": "open_gap"
+      "status": "observed"
     },
     {
       "id": "WD-104",

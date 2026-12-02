@@ -463,17 +463,6 @@ impl Probe<'_> {
     }
 }
 
-/// Steps where Azure takes a share snapshot as a copy source and Azuifer refuses it (WD-103).
-pub(super) const CROSS_GAPS: &[&str] = &["Copy File from a share snapshot of the second account"];
-pub(super) const SNAPSHOT_GAPS: &[&str] = &[
-    "Copy File from a share snapshot into another share",
-    "Put Range From URL from a share snapshot into another share",
-    "Copy File from a snapshot with a source SAS to a Shared Key destination",
-    "Put Range From URL from a snapshot with a source SAS to a Shared Key destination",
-    "Copy File from a snapshot with no source SAS to a SAS destination",
-    "Put Range From URL from a snapshot with no source SAS to a SAS destination",
-];
-
 /// The second local account of the cross-account journey and its key.
 const LOCAL_SECOND: &str = "accountb";
 
