@@ -131,8 +131,70 @@ pub(super) fn correlated_error_response(
                 "SAS identifier cannot be found for specified signed identifier",
             )],
         ),
+        Error::InvalidPermissionFormat => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[
+                ("HeaderName", "x-ms-file-permission-format"),
+                (
+                    "HeaderValue",
+                    request
+                        .get("x-ms-file-permission-format")
+                        .and_then(|value| value.to_str().ok())
+                        .unwrap_or_default(),
+                ),
+            ],
+        ),
+        // From 2024-02-04 Azure reports what the copy source answered, in headers and the body.
+        Error::CopySourceNotAuthorized if reports_copy_source_error(request) => {
+            let mut response = xml_error_with_details(
+                status,
+                code,
+                &message,
+                &[
+                    ("CopySourceStatusCode", "403"),
+                    ("CopySourceErrorCode", "AuthenticationFailed"),
+                    ("CopySourceErrorMessage", error.info().2),
+                ],
+            );
+            let headers = response.headers_mut();
+            headers.insert(
+                "x-ms-copy-source-status-code",
+                HeaderValue::from_static("403"),
+            );
+            headers.insert(
+                "x-ms-copy-source-error-code",
+                HeaderValue::from_static("AuthenticationFailed"),
+            );
+            response
+        }
         _ => xml_error_with_details(status, code, &message, &[]),
     }
+}
+
+/// A source CRC64 check of Put Range From URL that failed, naming both values.
+pub(super) fn crc_error(
+    error: Error,
+    request_id: &str,
+    now: SystemTime,
+    server: &str,
+    user: &str,
+) -> Response {
+    let (status, code, message) = error.info();
+    xml_error_with_details(
+        status,
+        code,
+        &correlated_error_message(message, request_id, now),
+        &[("ServerCalculatedCrc", server), ("UserSpecifiedCrc", user)],
+    )
+}
+
+fn reports_copy_source_error(request: &HeaderMap) -> bool {
+    request
+        .get("x-ms-version")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|version| version >= "2024-02-04")
 }
 
 pub(super) fn encode_marker(text: &str) -> String {

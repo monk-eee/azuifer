@@ -1967,9 +1967,9 @@ fn file_service_properties_round_trip_and_survive_restart() {
         let defaults = emulator.send("GET", &target, &[], b"");
         assert_eq!(defaults.status, 200);
         let text = String::from_utf8(defaults.body).unwrap();
-        assert!(text.contains("<HourMetrics><Version>1.0</Version><Enabled>true</Enabled>"));
+        assert!(text.contains("<HourMetrics><Version>1.0</Version><Enabled>false</Enabled>"));
         assert!(text.contains("<Cors></Cors>") || text.contains("<Cors/>"));
-        assert!(text.contains("<Multichannel><Enabled>false</Enabled></Multichannel>"));
+        assert!(text.contains("<SMB><Multichannel><Enabled>false</Enabled></Multichannel></SMB>"));
 
         let update = "<StorageServiceProperties><Cors><CorsRule>\
             <AllowedOrigins>http://app.example</AllowedOrigins><AllowedMethods>GET,PUT</AllowedMethods>\
@@ -1987,7 +1987,7 @@ fn file_service_properties_round_trip_and_survive_restart() {
     let emulator = Emulator::start(Some(directory.path()), &[]);
     let kept = String::from_utf8(emulator.send("GET", &target, &[], b"").body).unwrap();
     assert!(kept.contains("<AllowedOrigins>http://app.example</AllowedOrigins>"));
-    assert!(kept.contains("<HourMetrics><Version>1.0</Version><Enabled>true</Enabled>"));
+    assert!(kept.contains("<HourMetrics><Version>1.0</Version><Enabled>false</Enabled>"));
 }
 #[test]
 fn a_deleted_share_is_listed_and_restorable_when_retention_is_on() {
@@ -2459,7 +2459,7 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
     expect_error(
         emulator.send("PUT", &path, &at("2024-11-04"), json("xml", "x").as_bytes()),
         400,
-        "InvalidInput",
+        "InvalidJsonNodeValue",
     );
     expect_error(
         emulator.send(
@@ -2503,6 +2503,17 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
         201,
     );
     assert_eq!(sddl_header.header("x-ms-file-permission-key"), key);
+    // Azure reads the format header from 2024-11-04 (live, F-27), and sizes it by its base64 text.
+    expect_error(
+        create_with("e.txt", "2024-11-04", "binary", "O:SYG:SYD:(A;;FA;;;SY)"),
+        400,
+        "FileInvalidPermission",
+    );
+    expect_error(
+        create_with("f.txt", "2025-01-05", "binary", &"A".repeat(8 * 1024 + 4)),
+        400,
+        "OutOfRangeInput",
+    );
 }
 
 #[test]
@@ -2615,11 +2626,15 @@ fn put_range_from_url_checks_the_source_crc64_before_writing() {
     let dest = || get(&emulator, "from", "dest.txt", None).body;
     let (good, other) = (crc64_text(b"hello"), crc64_text(b"other"));
 
-    expect_error(
-        write("bytes=5-9", &[("x-ms-source-content-crc64", &other)]),
-        400,
-        "Crc64Mismatch",
+    let mismatch = write("bytes=5-9", &[("x-ms-source-content-crc64", &other)]);
+    let text = mismatch.text();
+    assert!(
+        text.contains(&format!(
+            "<ServerCalculatedCrc>{good}</ServerCalculatedCrc>"
+        )) && text.contains(&format!("<UserSpecifiedCrc>{other}</UserSpecifiedCrc>")),
+        "{text}"
     );
+    expect_error(mismatch, 400, "Crc64Mismatch");
     expect_error(
         write(
             "bytes=5-9",
@@ -2640,12 +2655,12 @@ fn put_range_from_url_checks_the_source_crc64_before_writing() {
     expect_error(
         write("bytes=0-4", &[("x-ms-source-if-match-crc64", &other)]),
         412,
-        "ConditionNotMet",
+        "Crc64ConditionNotMet",
     );
     expect_error(
         write("bytes=0-4", &[("x-ms-source-if-none-match-crc64", &good)]),
         412,
-        "ConditionNotMet",
+        "Crc64ConditionNotMet",
     );
     assert_eq!(&dest()[..5], [0u8; 5], "a failed condition writes nothing");
     expect(

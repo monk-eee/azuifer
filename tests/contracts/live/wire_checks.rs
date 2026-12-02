@@ -271,6 +271,36 @@ fn check_live_files_nfs_header_models() -> Result<()> {
 
 #[test]
 #[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_service_properties() -> Result<()> {
+    live_wire(wire::Case::FilesServiceProperties)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
 fn check_live_files_nfs_copy_posix() -> Result<()> {
     live_wire(wire::Case::FilesNfsCopyPosix)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_copy_tampered_sas() -> Result<()> {
+    live_wire(wire::Case::FilesCopyTamperedSas)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_binary_permissions() -> Result<()> {
+    live_wire(wire::Case::FilesBinaryPermissions)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_binary_permission_headers() -> Result<()> {
+    live_wire(wire::Case::FilesBinaryPermissionHeaders)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_range_crc64_errors() -> Result<()> {
+    live_wire(wire::Case::FilesRangeCrc64Errors)
 }

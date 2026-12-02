@@ -35,25 +35,21 @@ impl FileServiceProperties {
     }
 }
 
+/// What Azure Files reports for an account that never set metrics: both disabled.
+fn disabled_metrics() -> Metrics {
+    Metrics {
+        version: "1.0".into(),
+        enabled: false,
+        include_apis: None,
+        retention: Retention::default(),
+    }
+}
+
 impl Default for FileServiceProperties {
     fn default() -> Self {
         Self {
-            hour_metrics: Metrics {
-                version: "1.0".into(),
-                enabled: true,
-                include_apis: Some(true),
-                retention: Retention {
-                    enabled: true,
-                    days: Some(7),
-                    allow_permanent_delete: None,
-                },
-            },
-            minute_metrics: Metrics {
-                version: "1.0".into(),
-                enabled: false,
-                include_apis: None,
-                retention: Retention::default(),
-            },
+            hour_metrics: disabled_metrics(),
+            minute_metrics: disabled_metrics(),
             cors: Vec::new(),
             smb_multichannel: false,
         }
@@ -78,7 +74,7 @@ impl Patch {
         }
         let multichannel = root
             .child("ProtocolSettings")
-            .and_then(|settings| settings.child("Smb"))
+            .and_then(|settings| settings.child("SMB"))
             .and_then(|smb| smb.child("Multichannel"))
             .map(|node| node.flag("Enabled"))
             .transpose()
@@ -127,7 +123,7 @@ impl FileServiceProperties {
         service_props::write_metrics(&mut xml, "MinuteMetrics", &self.minute_metrics);
         service_props::write_cors(&mut xml, &self.cors);
         xml.open("ProtocolSettings");
-        xml.open("Smb");
+        xml.open("SMB");
         xml.open("Multichannel");
         xml.element(
             "Enabled",
@@ -138,7 +134,7 @@ impl FileServiceProperties {
             },
         );
         xml.close("Multichannel");
-        xml.close("Smb");
+        xml.close("SMB");
         xml.close("ProtocolSettings");
         xml.finish("StorageServiceProperties", StatusCode::OK)
     }
@@ -197,7 +193,7 @@ mod tests {
         let body = b"<StorageServiceProperties><Cors><CorsRule><AllowedOrigins>*</AllowedOrigins>\
             <AllowedMethods>GET</AllowedMethods><MaxAgeInSeconds>60</MaxAgeInSeconds>\
             <ExposedHeaders></ExposedHeaders><AllowedHeaders></AllowedHeaders></CorsRule></Cors>\
-            <ProtocolSettings><Smb><Multichannel><Enabled>true</Enabled></Multichannel></Smb>\
+            <ProtocolSettings><SMB><Multichannel><Enabled>true</Enabled></Multichannel></SMB>\
             </ProtocolSettings></StorageServiceProperties>";
         let mut properties = FileServiceProperties::default();
         Patch::parse(body).unwrap().apply(&mut properties);

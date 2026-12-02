@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_range_crc64_errors",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Put Range From URL with a wrong source CRC64",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Crc64Mismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Crc64Mismatch",
+        "message": "The CRC64 value specified in the request did not match with the CRC64 value calculated by the server.",
+        "correlation": "matches",
+        "extras": {
+          "ServerCalculatedCrc": "(present)",
+          "UserSpecifiedCrc": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Put Range From URL with a source-if-match CRC64 that differs",
+      "version": "2025-07-05",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Crc64ConditionNotMet"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Crc64ConditionNotMet",
+        "message": "The Crc64 condition specified was not met.",
+        "correlation": "matches",
+        "extras": {
+          "ServerCalculatedCrc": "(present)",
+          "UserSpecifiedCrc": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Put Range From URL with a source-if-none-match CRC64 that matches",
+      "version": "2025-07-05",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "Crc64ConditionNotMet"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "Crc64ConditionNotMet",
+        "message": "The Crc64 condition specified was not met.",
+        "correlation": "matches",
+        "extras": {
+          "ServerCalculatedCrc": "(present)",
+          "UserSpecifiedCrc": "(present)"
+        }
+      }
+    }
+  ]
+}

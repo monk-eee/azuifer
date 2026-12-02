@@ -56,7 +56,7 @@ fn managed(method: Method, path: &str) -> Call {
 
 impl Probe<'_> {
     /// A service SAS for a file of the test share, signed with the account key.
-    fn file_sas(&self, path: &str, permission: &str, expiry: &str) -> Result<String> {
+    pub(super) fn file_sas(&self, path: &str, permission: &str, expiry: &str) -> Result<String> {
         let key = self.account_key().context("no account key to sign a SAS")?;
         let account = super::probe::signing_account(self.endpoint());
         let version = super::probe::BASELINE;
@@ -71,11 +71,11 @@ impl Probe<'_> {
         ))
     }
 
-    fn sk(call: Call) -> Call {
+    pub(super) fn sk(call: Call) -> Call {
         call.intent(None).shared_key()
     }
 
-    fn sk_file(&self, path: &str, written: bool) -> Result<()> {
+    pub(super) fn sk_file(&self, path: &str, written: bool) -> Result<()> {
         self.setup(
             Self::sk(
                 Call::new(PUT, path)
@@ -100,7 +100,7 @@ impl Probe<'_> {
         Ok(())
     }
 
-    fn source_url(&self, path: &str, sas: &str) -> String {
+    pub(super) fn source_url(&self, path: &str, sas: &str) -> String {
         format!("{}{}{path}?{sas}", self.endpoint(), self.share())
     }
 

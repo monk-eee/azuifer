@@ -180,8 +180,8 @@ impl Headers<'_> {
                     Some("binary") if text.len() <= MAX_BINARY_PERMISSION => {
                         PermissionSpec::Sddl(sd::sddl_from_binary(text)?)
                     }
-                    Some("binary") => return Err(Error::FileInvalidPermission),
-                    Some(_) => return Err(Error::InvalidHeaderValue),
+                    Some("binary") => return Err(Error::PermissionHeaderTooLarge),
+                    Some(_) => return Err(Error::InvalidPermissionFormat),
                 }
             }
             (None, Some(key)) => PermissionSpec::Key(key.to_owned()),

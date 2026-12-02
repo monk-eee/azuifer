@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_binary_permissions",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Permission from a binary descriptor",
+      "version": "2024-11-04",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Permission as binary",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "format",
+            "binary"
+          ],
+          [
+            "permission",
+            "AQAEgEQAAABQAAAAAAAAABQAAAACADAAAgAAAAAAFAD/AR8AAQEAAAAAAAUSAAAAAAMUAKkAEgABAQAAAAAAAQAAAAABAQAAAAAABRIAAAABAgAAAAAABSAAAAAgAgAA"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Permission as SDDL",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "format",
+            "sddl"
+          ],
+          [
+            "permission",
+            "O:SYG:BAD:(A;;FA;;;SY)(A;OICI;0x1200a9;;;WD)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Create Permission from the equivalent SDDL returns a different key",
+      "version": "2024-11-04",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Permission from a malformed binary descriptor",
+      "version": "2024-11-04",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileInvalidPermission"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileInvalidPermission",
+        "message": "The specified file permission is not valid.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create Permission from a descriptor with a SACL",
+      "version": "2024-11-04",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Permission from a descriptor with an object ACE",
+      "version": "2024-11-04",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "FileInvalidPermission"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "FileInvalidPermission",
+        "message": "The specified file permission is not valid.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create Permission from a descriptor with a callback ACE",
+      "version": "2024-11-04",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Permission with an unknown body format",
+      "version": "2024-11-04",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvalidJsonNodeValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidJsonNodeValue",
+        "message": "The value for the JSON node 'format' is invalid.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Permission with an unknown header format",
+      "version": "2024-11-04",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvalidHeaderValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidHeaderValue",
+        "message": "The value for one of the HTTP headers is not in the correct format.",
+        "correlation": "matches",
+        "extras": {
+          "HeaderName": "x-ms-file-permission-format",
+          "HeaderValue": "bogus"
+        }
+      }
+    },
+    {
+      "step": "Create Permission from SDDL labelled binary at the baseline",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-permission-key": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Permission at the baseline",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "permission",
+            "O:SYG:BAD:(A;;FA;;;SY)(A;OICI;0x1200a9;;;WD)S:NO_ACCESS_CONTROL"
+          ]
+        ]
+      }
+    }
+  ]
+}

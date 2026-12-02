@@ -313,7 +313,7 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
   });
   await step("files: service properties round trip", async () => {
     const props = await fsvc.getProperties();
-    check(props.hourMetrics && props.hourMetrics.enabled, "default hour metrics");
+    check(props.hourMetrics && !props.hourMetrics.enabled, "default hour metrics are disabled");
     await fsvc.setProperties({ ...props, cors: [{ allowedOrigins: "http://app.example", allowedMethods: "GET,PUT", allowedHeaders: "*", exposedHeaders: "x-ms-*", maxAgeInSeconds: 60 }] });
     const again = await fsvc.getProperties();
     check(again.cors.length === 1 && again.cors[0].allowedOrigins === "http://app.example", "cors kept");
