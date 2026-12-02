@@ -1,9 +1,9 @@
 //! DFS response bodies and headers.
 
 use super::{error::JSON, request::View};
+use crate::blob;
 use crate::{
-    blob_encryption::{ContainerEncryption, read_response_headers},
-    blob_expiry,
+    blob::encryption::{ContainerEncryption, read_response_headers},
     domain::{ContainerInfo, Entity, Metadata, Page, PathEntry, Result},
     posix::Attributes,
     respond::{http_date, lease_headers},
@@ -216,7 +216,7 @@ pub(super) fn path_view(view: PathView, body: bool, kind: View) -> Result<Respon
                     set(
                         headers,
                         "x-ms-expiry-time",
-                        &blob_expiry::http_time(expires)?,
+                        &blob::expiry::http_time(expires)?,
                     )?;
                 }
                 if with_acl {

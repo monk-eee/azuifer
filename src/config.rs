@@ -256,7 +256,7 @@ pub(crate) struct Config {
     pub(crate) hns_accounts: HashSet<AccountName>,
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
-    pub(crate) external_copy_sources: crate::blob_external::Allowlist,
+    pub(crate) external_copy_sources: crate::blob::external::Allowlist,
     /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
     pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
@@ -491,7 +491,7 @@ impl Config {
         versioning_accounts.extend(account_versioning);
         check_service_limits(&account_services, &hns_accounts)?;
         seeds.check_blobs(&hns_accounts, max_blob_bytes)?;
-        let external_copy_sources = crate::blob_external::Allowlist::parse(
+        let external_copy_sources = crate::blob::external::Allowlist::parse(
             &options
                 .allow_external_copy_sources
                 .or(file.allow_external_copy_sources)

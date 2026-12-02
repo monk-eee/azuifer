@@ -10,8 +10,8 @@ use super::{
     immutability, namespace, remove_staged, snapshots, sqlite_int,
 };
 use crate::{
-    blob_encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
-    blob_snapshot::DeleteSnapshots,
+    blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
+    blob::snapshot::DeleteSnapshots,
     conditions::Guard,
     domain::{BlobKey, ContainerKey, Entity, Error, Metadata, Result},
     lease::{LeaseNeed, LeaseOwner},

@@ -3,7 +3,7 @@
 
 use crate::{
     auth::header,
-    blob_lifecycle::LifecycleError,
+    blob::lifecycle::LifecycleError,
     domain::{Error, Result},
 };
 use axum::http::HeaderMap;

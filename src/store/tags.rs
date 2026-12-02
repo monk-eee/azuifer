@@ -3,7 +3,7 @@
 
 use super::{BlobRow, Store, blob, blob_params, container, db_error, require_blob, snapshots};
 use crate::{
-    blob_tags::{TagFilter, Tags, Term},
+    blob::tags::{TagFilter, Tags, Term},
     conditions::Guard,
     domain::{BlobKey, ContainerKey, Error, Page, PageRequest, Result},
     lease::{LeaseNeed, LeaseOwner},

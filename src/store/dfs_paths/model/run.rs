@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::{
-    blob_expiry::ExpiryOption,
-    blob_immutability::{PolicyMode, PolicyRequest},
-    blob_snapshot::{DeleteSnapshots, Removal},
-    blob_tags::Tags,
+    blob::expiry::ExpiryOption,
+    blob::immutability::{PolicyMode, PolicyRequest},
+    blob::snapshot::{DeleteSnapshots, Removal},
+    blob::tags::Tags,
     clock::Clock,
     conditions::Guard,
     domain::{

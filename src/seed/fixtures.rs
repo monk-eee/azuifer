@@ -1,6 +1,7 @@
 use super::{SeedPlan, validate_metadata};
+use crate::blob;
 use crate::{
-    blob_tags::{self, Tags},
+    blob::tags::Tags,
     domain::{AccountName, BlobPath, Metadata},
     files::{EntryPath, Protocol},
     queue::NewMessage,
@@ -228,7 +229,7 @@ impl<'a> FixtureInputs<'a> {
                     "duplicate fixture blob name"
                 );
                 let metadata = validate_metadata(account, "blob", name.as_str(), spec.metadata)?;
-                blob_tags::validate(&spec.tags)
+                blob::tags::validate(&spec.tags)
                     .map_err(|_| anyhow::anyhow!("invalid blob fixture tags"))?;
                 Ok(BlobSeed {
                     name,

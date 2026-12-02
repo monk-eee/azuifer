@@ -85,10 +85,10 @@ pub(crate) fn blob_directory_response(
     status: StatusCode,
     entity: Entity,
     mut metadata: Metadata,
-    encryption: &crate::blob_encryption::BlobEncryption,
+    encryption: &crate::blob::encryption::BlobEncryption,
 ) -> Result<Response> {
     let mut response = directory_response(status, entity)?;
-    crate::blob_encryption::read_response_headers(response.headers_mut(), encryption);
+    crate::blob::encryption::read_response_headers(response.headers_mut(), encryption);
     metadata.insert("hdi_isfolder".to_owned(), "true".to_owned());
     crate::respond::metadata_headers(response.headers_mut(), metadata)?;
     Ok(response)

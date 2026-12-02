@@ -19,9 +19,9 @@ Microsoft Learn's [Delete Blob](https://learn.microsoft.com/en-us/rest/api/stora
 
 ## Decision and scope
 
-### 1. Protocol parsing and SAS authorization (`src/blob_snapshot.rs`, `src/protocol/blob.rs`, `src/protocol.rs`, `src/domain.rs`, `src/respond/error.rs`)
+### 1. Protocol parsing and SAS authorization (`src/blob/snapshot.rs`, `src/protocol/blob.rs`, `src/protocol.rs`, `src/domain.rs`, `src/respond/error.rs`)
 
-- Extend `Removal` (`src/blob_snapshot.rs`) with `pub(crate) permanent: bool`.
+- Extend `Removal` (`src/blob/snapshot.rs`) with `pub(crate) permanent: bool`.
 - Allow `deletetype` on `DELETE` in `src/protocol/blob.rs` (including `Submit Batch` `Delete Blob` subrequests via `parse_batched`).
 - In `blob_snapshot::removal`, parse `deletetype` case-insensitively: absent -> `false`, `"permanent"` (ignoring ASCII case) -> `true`, anything else -> `400 InvalidQueryParameterValue`.
 - Add `PERMANENT_DELETE_BLOB: Need = need(Some("y"), Some(('o', "y")), Public::Never)` in `src/protocol.rs` and select it in `Operation::need()` whenever `Operation::DeleteBlob(_, _, removal)` has `removal.permanent == true`, enforcing `sp=y` across Service SAS, Account SAS, User Delegation SAS, and `Submit Batch`.

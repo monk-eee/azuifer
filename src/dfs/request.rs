@@ -12,9 +12,9 @@ use super::{
 };
 use crate::{
     auth::{Query, header},
-    blob_auth::Target,
-    blob_encryption::{CONTAINER_HEADERS, ContainerEncryption, CustomerKey, EncryptionRequest},
-    blob_sas::{Need as SasNeed, Public, ScopePolicy},
+    blob::auth::Target,
+    blob::encryption::{CONTAINER_HEADERS, ContainerEncryption, CustomerKey, EncryptionRequest},
+    blob::sas::{Need as SasNeed, Public, ScopePolicy},
     compat::Relax,
     conditions::{Conditions, Guard},
     config::Config,
@@ -174,7 +174,7 @@ pub(super) fn parse(
     request_id: &str,
 ) -> std::result::Result<Parsed, DfsError> {
     if !config.hns_accounts.contains(auth.target.account()) {
-        return Err(Error::Ext(crate::blob_lifecycle::LifecycleError::HnsRequired).into());
+        return Err(Error::Ext(crate::blob::lifecycle::LifecycleError::HnsRequired).into());
     }
     // The SDKs send empty lease headers when no lease is involved.
     let mut headers = parts.headers.clone();

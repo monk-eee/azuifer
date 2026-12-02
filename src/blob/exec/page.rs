@@ -2,8 +2,8 @@
 
 use super::{Context, copy_write, read_source, receive_upload};
 use crate::{
-    blob_copy::Resolved,
-    blob_page::{MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES, PageOperation},
+    blob::copy::Resolved,
+    blob::page::{MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES, PageOperation},
     domain::{BlobInfo, BlobKey, BlobWrite, Error, Result},
     protocol::SourceRequest,
     respond::{entity_headers, entity_response, set, write_response},
@@ -110,15 +110,15 @@ pub(super) async fn copy_ranges(
     let mut response = entity_response(StatusCode::ACCEPTED, copied.entity)?;
     set(response.headers_mut(), "x-ms-copy-id", &copied.copy_id)?;
     set(response.headers_mut(), "x-ms-copy-status", "success")?;
-    crate::blob_encryption::insert_encryption_identity(response.headers_mut(), &copied.encryption);
+    crate::blob::encryption::insert_encryption_identity(response.headers_mut(), &copied.encryption);
     Ok(Some(response))
 }
 
 fn encrypted(
     mut response: Response,
-    encryption: &crate::blob_encryption::BlobEncryption,
+    encryption: &crate::blob::encryption::BlobEncryption,
 ) -> Result<Response> {
-    crate::blob_encryption::write_response_headers(response.headers_mut(), encryption);
+    crate::blob::encryption::write_response_headers(response.headers_mut(), encryption);
     Ok(response)
 }
 

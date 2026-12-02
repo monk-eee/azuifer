@@ -3,12 +3,12 @@
 //! requests it does not own.
 
 use super::{CONDITIONS, LEASE, Request, blob_write};
+use crate::blob;
 use crate::{
     auth::header,
-    blob_expiry::ExpiryOption,
-    blob_immutability::{PolicyRequest, parse_legal_hold},
-    blob_lifecycle::{IncrementalCopy, LifecycleOperation},
-    blob_snapshot,
+    blob::expiry::ExpiryOption,
+    blob::immutability::{PolicyRequest, parse_legal_hold},
+    blob::lifecycle::{IncrementalCopy, LifecycleOperation},
     conditions::Guard,
     domain::{BlobKey, ContainerKey, Error, Result},
 };
@@ -40,7 +40,7 @@ impl Request<'_> {
                 )?;
                 LifecycleOperation::SetImmutabilityPolicy(
                     key,
-                    blob_snapshot::selector(self.query)?,
+                    blob::snapshot::selector(self.query)?,
                     PolicyRequest::parse(self.headers)?,
                     guard()?,
                 )
@@ -49,7 +49,7 @@ impl Request<'_> {
                 self.check(&["comp", "snapshot", "versionid"], &[CONDITIONS], false)?;
                 LifecycleOperation::DeleteImmutabilityPolicy(
                     key,
-                    blob_snapshot::selector(self.query)?,
+                    blob::snapshot::selector(self.query)?,
                     guard()?,
                 )
             }
@@ -61,7 +61,7 @@ impl Request<'_> {
                 )?;
                 LifecycleOperation::SetLegalHold(
                     key,
-                    blob_snapshot::selector(self.query)?,
+                    blob::snapshot::selector(self.query)?,
                     parse_legal_hold(self.headers)?,
                     guard()?,
                 )

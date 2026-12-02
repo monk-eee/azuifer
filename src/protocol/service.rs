@@ -5,10 +5,10 @@ use super::{
     BatchRequest, CHECKSUMS, ContainerView, DATE_CONDITIONS, LEASE, LEASE_HEADERS, MAX_BATCH_BYTES,
     MAX_XML_BODY_BYTES, Operation, Request,
 };
+use crate::blob;
 use crate::{
     auth::header,
-    blob_batch,
-    blob_tags::TagFilter,
+    blob::tags::TagFilter,
     conditions::{Guard, lease_id},
     domain::{
         AccountName, ContainerCreate, ContainerKey, ContainerListOptions, Error, ListRequest,
@@ -85,7 +85,7 @@ impl Request<'_> {
     pub(super) fn batch(&self) -> Result<BatchRequest> {
         let content_type = header(self.headers, "content-type")?.ok_or(Error::MissingHeader)?;
         Ok(BatchRequest {
-            boundary: blob_batch::boundary(content_type)?,
+            boundary: blob::batch::boundary(content_type)?,
             upload: upload_options(self.headers, MAX_BATCH_BYTES)?,
         })
     }
@@ -104,7 +104,7 @@ impl Request<'_> {
                         &["restype"],
                         &[
                             &["x-ms-blob-public-access"],
-                            crate::blob_encryption::CONTAINER_HEADERS,
+                            crate::blob::encryption::CONTAINER_HEADERS,
                             LEASE,
                             DATE_CONDITIONS,
                         ],
@@ -115,7 +115,7 @@ impl Request<'_> {
                         ContainerCreate {
                             metadata: metadata(self.headers)?,
                             public_access: public_access(self.headers)?,
-                            encryption: crate::blob_encryption::ContainerEncryption::parse(
+                            encryption: crate::blob::encryption::ContainerEncryption::parse(
                                 self.headers,
                             )?,
                         },
@@ -196,12 +196,12 @@ impl Request<'_> {
                     )?;
                     if !self.config.hns_accounts.contains(&key.account) {
                         return Err(Error::Ext(
-                            crate::blob_lifecycle::LifecycleError::HnsRequired,
+                            crate::blob::lifecycle::LifecycleError::HnsRequired,
                         ));
                     }
                     return Ok(Operation::ListDeletedPaths(
                         key,
-                        crate::blob_hns::DeletedList::parse(
+                        crate::blob::hns::DeletedList::parse(
                             self.param("prefix"),
                             self.param("marker"),
                             self.param("maxresults"),

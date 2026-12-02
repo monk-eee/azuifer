@@ -12,9 +12,9 @@ use super::{
     require_blob, tags,
 };
 use crate::{
-    blob_immutability::{PolicyMode, Protection},
-    blob_snapshot::Selector,
-    blob_tags::Tags,
+    blob::immutability::{PolicyMode, Protection},
+    blob::snapshot::Selector,
+    blob::tags::Tags,
     conditions::Guard,
     domain::{
         AccountName, BlobKey, BlobRead, BlockList, BlockListKind, ContentLength, Entity, Error,
@@ -597,7 +597,7 @@ pub(crate) struct Selected {
 pub(crate) struct Snapshot {
     pub(crate) entity: Entity,
     pub(crate) time: Ticks,
-    pub(crate) encryption: crate::blob_encryption::BlobEncryption,
+    pub(crate) encryption: crate::blob::encryption::BlobEncryption,
 }
 
 pub(super) fn set_versioned_accounts<'a>(
@@ -628,7 +628,7 @@ impl Store {
         key: BlobKey,
         metadata: Option<Metadata>,
         guard: Guard,
-        encryption: crate::blob_encryption::EncryptionRequest,
+        encryption: crate::blob::encryption::EncryptionRequest,
     ) -> Result<Snapshot> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
@@ -636,7 +636,7 @@ impl Store {
             let container_enc = super::container_encryption(&tx, &key.container)?;
             let row = require_blob(&tx, &key, now)?;
             super::blobs::check_copy_idle(&row)?;
-            let effective = crate::blob_encryption::check_existing_write(
+            let effective = crate::blob::encryption::check_existing_write(
                 &container_enc,
                 &row.info.encryption,
                 &encryption,

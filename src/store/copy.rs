@@ -3,7 +3,7 @@ use super::{
     staging_file,
 };
 use crate::{
-    blob_snapshot::Selector,
+    blob::snapshot::Selector,
     checksum::Hasher,
     conditions::Guard,
     domain::{AccessTier, BlobInfo, BlobKey, ByteRange, ContentLength, Error, Result},

@@ -2,8 +2,8 @@
 
 use super::{DAY_MS, HISTORY_BLOB};
 use crate::{
-    blob_immutability::{PolicyMode, Protection},
-    blob_tags::Tags,
+    blob::immutability::{PolicyMode, Protection},
+    blob::tags::Tags,
     domain::{BlobInfo, Include, ListRequest, Result},
     lease::{LeaseNeed, LeaseOwner},
     stamp::Ticks,

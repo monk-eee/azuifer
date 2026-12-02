@@ -32,7 +32,7 @@ const MONTHS_ABBR: [&str; 12] = [
 
 /// A point in time with its optional parsed UTC offset in minutes (`+330` for `+05:30`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::blob_query) struct Timestamp {
+pub(in crate::blob::query) struct Timestamp {
     pub(super) unix_ms: i64,
     pub(super) offset_minutes: Option<i16>,
 }

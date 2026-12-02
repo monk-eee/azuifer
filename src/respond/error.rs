@@ -2,8 +2,8 @@
 
 use super::{empty, http_date, set};
 use crate::{
-    blob_lifecycle::LifecycleError,
-    blob_page::PageError,
+    blob::lifecycle::LifecycleError,
+    blob::page::PageError,
     domain::{Error, Result},
     wire::{correlated_error_message, xml_error, xml_error_with_details},
 };

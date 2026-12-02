@@ -4,7 +4,7 @@
 use super::{BLOB_PROPERTIES, MAX_COMMITTED_BLOCKS, UploadOptions};
 use crate::{
     auth::{Query, header},
-    blob_auth::Target,
+    blob::auth::Target,
     checksum::Checksum,
     compat::Relax,
     conditions::{Guard, lease_id},
@@ -252,12 +252,12 @@ pub(super) fn blob_write(headers: &HeaderMap, plain: bool) -> Result<BlobWrite> 
         copy: None,
         md5: blob_content_md5(headers)?,
         tags: header(headers, "x-ms-tags")?
-            .map(crate::blob_tags::from_header)
+            .map(crate::blob::tags::from_header)
             .transpose()?
             .unwrap_or_default(),
-        protection: crate::blob_immutability::Requested::parse(headers)?,
+        protection: crate::blob::immutability::Requested::parse(headers)?,
         create_only: false,
-        encryption: crate::blob_encryption::EncryptionRequest::parse(headers)?,
+        encryption: crate::blob::encryption::EncryptionRequest::parse(headers)?,
     })
 }
 

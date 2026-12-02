@@ -8,8 +8,8 @@ use super::{
     staging_file,
 };
 use crate::{
-    blob_encryption::{BlobEncryption, EncryptionRequest, resolve_create},
-    blob_page::require_block,
+    blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
+    blob::page::require_block,
     conditions::Guard,
     domain::{
         BlobKey, BlobWrite, BlockId, BlockList, BlockListKind, BlockSelection, BlockSource,
