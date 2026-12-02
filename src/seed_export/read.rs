@@ -472,6 +472,9 @@ async fn share_files(
 }
 
 #[cfg(test)]
+mod scripted;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

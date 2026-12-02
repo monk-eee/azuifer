@@ -392,3 +392,144 @@ fn discard(image: Image) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    fn write_index(root: &Path, text: &str) {
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join("index.json"), text).unwrap();
+    }
+
+    fn index_with(names: &str, format: u8, undo: &str) -> String {
+        format!(r#"{{"format":{format},"names":{{{names}}},"undo":{undo}}}"#)
+    }
+
+    #[test]
+    fn an_index_is_validated_before_anything_in_it_is_trusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(read_index(root).unwrap().is_none());
+        write_index(root, "{ truncated");
+        assert!(read_index(root).is_err());
+        let good = format!(r#""keep":"{ID}""#);
+        write_index(root, &index_with(&good, 1, "null"));
+        assert_eq!(read_index(root).unwrap().unwrap().names.len(), 1);
+        for (why, text) in [
+            ("format", index_with(&good, 2, "null")),
+            (
+                "name",
+                index_with(&format!(r#""Bad Name":"{ID}""#), 1, "null"),
+            ),
+            ("image id", index_with(r#""keep":"../escape""#, 1, "null")),
+            ("undo id", index_with(&good, 1, r#""short""#)),
+        ] {
+            write_index(root, &text);
+            assert!(read_index(root).is_err(), "{why}");
+        }
+        let many: Vec<String> = (0..33).map(|i| format!(r#""n{i}":"{ID}""#)).collect();
+        write_index(root, &index_with(&many.join(","), 1, "null"));
+        assert!(read_index(root).is_err(), "more than 32 names");
+    }
+
+    #[test]
+    fn offline_reset_only_owns_a_directory_that_holds_a_checkpoint_index() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(owned_directory(dir.path()).unwrap().is_none());
+        let root = dir.path().join(HOME);
+        fs::create_dir(&root).unwrap();
+        assert!(owned_directory(dir.path()).unwrap().is_none(), "no index");
+        write_index(&root, &index_with("", 1, "null"));
+        assert_eq!(owned_directory(dir.path()).unwrap(), Some(root.clone()));
+        write_index(&root, "garbage");
+        assert!(owned_directory(dir.path()).is_err());
+        fs::remove_dir_all(&root).unwrap();
+        fs::write(&root, b"a file named like the directory").unwrap();
+        assert!(owned_directory(dir.path()).is_err());
+    }
+
+    #[test]
+    fn opening_a_catalog_creates_initializes_and_refuses_what_it_does_not_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = dir.path().join("data");
+        assert!(Disk::open(&location, false).unwrap().is_none());
+        assert!(!location.exists(), "a disabled catalog creates nothing");
+
+        let disk = Disk::open(&location, true).unwrap().unwrap();
+        assert!(disk.index.names.is_empty() && disk.synced);
+        assert!(location.join(HOME).join("index.json").exists());
+        let busy = Disk::open(&location, true).err().unwrap();
+        assert!(busy.to_string().contains("cannot lock"), "{busy:#}");
+        drop(disk);
+        assert!(
+            Disk::open(&location, false).unwrap().is_some(),
+            "an existing index stays managed"
+        );
+
+        let foreign = dir.path().join("foreign");
+        fs::create_dir_all(foreign.join(HOME)).unwrap();
+        fs::write(foreign.join(HOME).join("notes.txt"), b"mine").unwrap();
+        let refused = Disk::open(&foreign, true).err().unwrap();
+        assert!(
+            refused.to_string().contains("nonempty directory"),
+            "{refused:#}"
+        );
+        assert!(Disk::open(&foreign, false).unwrap().is_none());
+        assert!(foreign.join(HOME).join("notes.txt").exists());
+    }
+
+    #[test]
+    fn opening_removes_only_unnamed_images_left_by_a_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(HOME);
+        let kept = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        write_index(
+            &root,
+            &index_with(&format!(r#""keep":"{kept}""#), 1, "null"),
+        );
+        for name in [
+            format!("image-{kept}"),
+            format!("image-{ID}"),
+            "image-nothex".into(),
+            "other".into(),
+        ] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        drop(Disk::open(dir.path(), true).unwrap().unwrap());
+        assert!(root.join(format!("image-{kept}")).exists());
+        assert!(!root.join(format!("image-{ID}")).exists(), "orphan image");
+        assert!(root.join("image-nothex").exists() && root.join("other").exists());
+    }
+
+    #[test]
+    fn more_saved_checkpoints_than_the_limit_refuse_to_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut disk = Disk::open(dir.path(), true).unwrap().unwrap();
+        let mut index = disk.index.clone();
+        for (name, id) in [("one", ID), ("two", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")] {
+            fs::create_dir(image_dir(&disk.root, id).unwrap()).unwrap();
+            index.names.insert(name.into(), id.into());
+        }
+        disk.publish(index).unwrap();
+        drop(disk);
+        let refused = Catalog::open(Some(dir.path()), true, 1).err().unwrap();
+        assert!(refused.to_string().contains("exceed --max-checkpoints"));
+    }
+
+    #[test]
+    fn publishing_keeps_the_previous_index_when_it_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut disk = Disk::open(dir.path(), true).unwrap().unwrap();
+        fs::remove_dir_all(&disk.root).unwrap();
+        let mut next = disk.index.clone();
+        next.undo = Some(ID.into());
+        assert!(disk.publish(next).is_err());
+        assert!(
+            disk.index.undo.is_none(),
+            "memory still matches the last durable index"
+        );
+    }
+}
