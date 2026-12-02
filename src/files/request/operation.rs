@@ -2,14 +2,12 @@
 
 use super::Query;
 use crate::blob;
-use crate::{
-    compat::{self, Relax},
-    files::{
-        auth::{Level, Needs},
-        error::{Error, Result},
-    },
+use crate::files::{
+    auth::{Level, Needs},
+    error::{Error, Result},
 };
 use axum::http::HeaderMap;
+use azuifer_core::compat::{self, Relax};
 
 const CONDITIONS: &[&str] = &[
     "if-match",

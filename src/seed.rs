@@ -14,7 +14,6 @@ use crate::{
     config::{Config, Service},
     domain::{BlobWrite, ContainerCreate},
     files::{Protocol as ShareProtocol, ShareName},
-    queue::QueueName,
     store::Store as NamespaceStore,
     table::TableName,
 };
@@ -24,6 +23,7 @@ use azuifer_core::domain::{
     AccountName, BlobKey, ContainerKey, ContainerName, ContentHeaders, ContentLength, Error,
     Metadata, PublicAccess, xml_safe,
 };
+use azuifer_queue::QueueName;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -148,7 +148,7 @@ pub(crate) struct ContainerSeed {
 pub(crate) struct QueueSeed {
     pub(crate) name: QueueName,
     pub(crate) metadata: BTreeMap<String, String>,
-    pub(crate) messages: Vec<crate::queue::NewMessage>,
+    pub(crate) messages: Vec<azuifer_queue::NewMessage>,
 }
 
 #[derive(Clone)]
@@ -555,4 +555,49 @@ async fn seed_blob(
             upload.finish(None).await?,
         )
         .await
+}
+
+pub(crate) async fn seed_queues(
+    store: &azuifer_queue::Store,
+    config: &crate::config::Config,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    for (account, seeds) in config.seeds.accounts() {
+        if seeds.queues.is_empty() || !config.serves(Service::Queue, account) {
+            continue;
+        }
+        for seed in &seeds.queues {
+            match store
+                .create_queue_with_messages(
+                    account.clone(),
+                    seed.name.as_str().to_owned(),
+                    seed.metadata.clone(),
+                    seed.messages.clone(),
+                )
+                .await
+            {
+                Ok(azuifer_queue::Created::New) => tracing::info!(
+                    account = account.as_str(),
+                    queue = seed.name.as_str(),
+                    "seeded queue"
+                ),
+                Ok(azuifer_queue::Created::Existing)
+                | Err(azuifer_queue::QueueError::QueueAlreadyExists) => tracing::debug!(
+                    account = account.as_str(),
+                    queue = seed.name.as_str(),
+                    "seeded queue already exists; preserving state"
+                ),
+                Err(error) => {
+                    return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
+                        format!(
+                            "failed to seed queue `{}` for account `{}`",
+                            seed.name.as_str(),
+                            account.as_str()
+                        )
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }

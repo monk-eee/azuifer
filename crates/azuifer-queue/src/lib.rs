@@ -6,18 +6,15 @@
 
 mod auth;
 mod error;
+pub use error::QueueError;
 mod model;
-pub(crate) use model::QueueName;
+pub use model::QueueName;
 mod protocol;
 mod store;
-pub(crate) use store::{NewMessage, QueueReset, SCHEMA_VERSION, Store};
+pub use store::{Created, NewMessage, QueueReset, SCHEMA_VERSION, Store};
 mod time;
 mod xml;
 
-use crate::{
-    config::{Config, Service},
-    telemetry,
-};
 use anyhow::Context as _;
 use axum::{
     Router,
@@ -27,12 +24,14 @@ use axum::{
     response::Response,
 };
 use azuifer_core::domain::{ApiVersion, Page};
-use azuifer_core::{auth::header, clock::Clock, cors};
-use error::{QueueError, Result};
+use azuifer_core::{
+    auth::header, clock::Clock, cors, runtime::ServiceRuntime, service::Service, trace as telemetry,
+};
+use error::Result;
 use model::{MAX_MESSAGE_BYTES, Metadata};
 use protocol::Operation;
-use std::{net::SocketAddr, sync::Arc};
-use store::{Created, QueueListing};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use store::QueueListing;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -49,7 +48,7 @@ impl NewMessage {
         }
     }
 
-    pub(crate) fn fixture(
+    pub fn fixture(
         text: String,
         ttl: Option<i64>,
         visibility: Option<i64>,
@@ -75,34 +74,31 @@ impl NewMessage {
 }
 
 struct App {
-    config: Arc<Config>,
+    config: Arc<ServiceRuntime>,
     store: Store,
     clock: Clock,
     version: HeaderValue,
     address: SocketAddr,
 }
 
-pub(crate) async fn open_store(config: &Config, clock: Clock) -> anyhow::Result<Store> {
-    let location = config.location.clone();
-    let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref(), clock))
+pub async fn open_store(location: Option<PathBuf>, clock: Clock) -> anyhow::Result<Store> {
+    tokio::task::spawn_blocking(move || Store::open(location.as_deref(), clock))
         .await
-        .context("queue storage initialization did not complete")??;
-    seed_queues(&store, config).await?;
-    Ok(store)
+        .context("queue storage initialization did not complete")?
 }
 
 #[cfg(test)]
 pub(crate) async fn router(
-    config: Arc<Config>,
+    config: Arc<ServiceRuntime>,
     address: SocketAddr,
     clock: Clock,
 ) -> anyhow::Result<Router> {
-    let store = open_store(&config, clock.clone()).await?;
+    let store = open_store(None, clock.clone()).await?;
     router_with_store(config, address, clock, store)
 }
 
-pub(crate) fn router_with_store(
-    config: Arc<Config>,
+pub fn router_with_store(
+    config: Arc<ServiceRuntime>,
     address: SocketAddr,
     clock: Clock,
     store: Store,
@@ -110,48 +106,8 @@ pub(crate) fn router_with_store(
     build(config, address, clock, store)
 }
 
-pub(crate) async fn seed_queues(store: &Store, config: &Config) -> anyhow::Result<()> {
-    for (account, seeds) in config.seeds.accounts() {
-        if seeds.queues.is_empty() || !config.serves(Service::Queue, account) {
-            continue;
-        }
-        for seed in &seeds.queues {
-            match store
-                .create_queue_with_messages(
-                    account.clone(),
-                    seed.name.as_str().to_owned(),
-                    seed.metadata.clone(),
-                    seed.messages.clone(),
-                )
-                .await
-            {
-                Ok(Created::New) => tracing::info!(
-                    account = account.as_str(),
-                    queue = seed.name.as_str(),
-                    "seeded queue"
-                ),
-                Ok(Created::Existing) | Err(QueueError::QueueAlreadyExists) => tracing::debug!(
-                    account = account.as_str(),
-                    queue = seed.name.as_str(),
-                    "seeded queue already exists; preserving state"
-                ),
-                Err(error) => {
-                    return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
-                        format!(
-                            "failed to seed queue `{}` for account `{}`",
-                            seed.name.as_str(),
-                            account.as_str()
-                        )
-                    });
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn build(
-    config: Arc<Config>,
+    config: Arc<ServiceRuntime>,
     address: SocketAddr,
     clock: Clock,
     store: Store,
@@ -226,7 +182,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     let principal = auth::authorize(app, parts, &request)
         .instrument(telemetry::authenticate_span())
         .await?;
-    let relax = crate::compat::Relax::new(&app.config.compat, "queue", request_id);
+    let relax = azuifer_core::compat::Relax::new(&app.config.compat, "queue", request_id);
     protocol::check(&request, &parts.headers, &relax)?;
     telemetry::storage(execute(app, request, body, principal, request_id), None).await
 }
@@ -325,10 +281,10 @@ async fn execute(
             };
             let bytes = read_body(app, body, SMALL_BODY_LIMIT).await?;
             let version = app.config.versions.baseline(Service::Queue).as_str();
-            Ok(crate::delegation::respond_for_service(
+            Ok(azuifer_core::delegation::respond_for_service(
                 &app.config.delegation,
-                &crate::delegation::IssueRequest {
-                    service: crate::delegation::SignedService::Queue,
+                &azuifer_core::delegation::IssueRequest {
+                    service: azuifer_core::delegation::SignedService::Queue,
                     account: &account,
                     principal: &principal,
                     body: &bytes,
@@ -511,7 +467,7 @@ mod tests {
 
     impl Server {
         async fn start() -> Self {
-            let config = Arc::new(Config::load(crate::config::Options::default()).unwrap());
+            let config = ServiceRuntime::for_test();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let clock = Clock::new();

@@ -6,12 +6,9 @@
 //! coverage-guided `libFuzzer` directly against Azuifer's internal parsers without needing a
 //! `src/lib.rs` facade.
 
-use crate::{
-    blob, checkpoints,
-    delegation::{self, IssueRequest, Keys, SignedService},
-    dfs, files, protocol, request_log, seed, table,
-};
+use crate::{blob, checkpoints, dfs, files, protocol, request_log, seed, table};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use azuifer_core::delegation::{self, IssueRequest, Keys, SignedService};
 use azuifer_core::{
     address,
     domain::{AccountName, ByteRange, ContentLength},

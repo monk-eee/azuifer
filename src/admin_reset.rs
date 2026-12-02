@@ -7,7 +7,6 @@
 use crate::{
     config::{Config, Service},
     files::{self, FilesReset},
-    queue::{self, QueueReset},
     seed,
     store::{NamespaceReset, Store as NamespaceStore},
     table::{self, TableReset},
@@ -20,6 +19,7 @@ use axum::{
     routing::post,
 };
 use azuifer_core::{clock::Clock, faults::Faults};
+use azuifer_queue::{self as queue, QueueReset};
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use std::{collections::BTreeSet, sync::Arc};
@@ -272,7 +272,7 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             }
         }
         if request.reseed
-            && let Err(error) = queue::seed_queues(store, &handles.config).await
+            && let Err(error) = crate::seed::seed_queues(store, &handles.config).await
         {
             tracing::error!(%error, "failed to reseed queues after reset");
             return json_error(

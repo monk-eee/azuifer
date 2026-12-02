@@ -1,13 +1,11 @@
 //! Blob SAS strings-to-sign and token interpretation for signed versions
 //! 2015-04-05 through 2026-04-06 (ADR-0011, ADR-0058). Account, service, and
 //! user-delegation tokens are recognised here; user-delegation signing keys and
-//! dynamic request bindings live in [`crate::delegation`].
+//! dynamic request bindings live in [`azuifer_core::delegation`].
 
-use crate::{
-    blob::snapshot::Selector,
-    delegation::{self, Keys},
-};
+use crate::blob::snapshot::Selector;
 use axum::http::HeaderMap;
+use azuifer_core::delegation::{self, Keys};
 use azuifer_core::domain::{AccountName, Error, Result, SignedIdentifier};
 use azuifer_core::{
     auth::Query,
@@ -21,47 +19,7 @@ use std::time::SystemTime;
 #[cfg(test)]
 mod tests;
 
-/// Query parameters that belong to a SAS rather than to the operation.
-const SAS_PARAMS: [&str; 34] = [
-    "sv",
-    "ss",
-    "srt",
-    "sp",
-    "st",
-    "se",
-    "sip",
-    "spr",
-    "sig",
-    "sr",
-    "si",
-    "ses",
-    "sst",
-    "rscc",
-    "rscd",
-    "rsce",
-    "rscl",
-    "rsct",
-    "skoid",
-    "sktid",
-    "skt",
-    "ske",
-    "sks",
-    "skv",
-    "saoid",
-    "suoid",
-    "scid",
-    "skdutid",
-    "sduoid",
-    "srh",
-    "srq",
-    "sdd",
-    "sdddd",
-    "snapshot-time",
-];
-
-pub(crate) fn is_sas_param(name: &str) -> bool {
-    SAS_PARAMS.contains(&name)
-}
+pub(crate) use azuifer_core::sas::is_sas_param;
 
 /// Response header overrides a service SAS may impose on Get Blob.
 #[derive(Clone, Debug, Default)]
@@ -370,7 +328,7 @@ impl Token {
     /// Azure protocol query parameter) so strict parameter checks allow it through.
     pub(crate) fn is_custom_signed_query(&self, name: &str) -> bool {
         self.signed_query.iter().any(|signed| signed == name)
-            && !crate::compat::is_reserved_query(name)
+            && !azuifer_core::compat::is_reserved_query(name)
     }
 
     /// The object id of the user represented by a user-delegation SAS: the bound end user

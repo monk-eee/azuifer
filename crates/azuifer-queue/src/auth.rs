@@ -5,16 +5,14 @@ use super::{
     protocol::{Operation, Request},
     time,
 };
-use crate::{
-    config::Service,
-    delegation::{self, DelegatedCheck, SignedService},
-};
 use axum::http::request::Parts;
-use azuifer_core::domain::AccountName;
 use azuifer_core::{
     auth::{self, Query, canonical_lite as lite_string, header},
+    delegation::{self, DelegatedCheck, SignedService},
+    domain::AccountName,
     oauth::{self, Principal},
     sas::Sas,
+    service::Service,
 };
 use std::{net::IpAddr, time::SystemTime};
 
@@ -199,7 +197,7 @@ async fn authorize_sas(
                 canonical: &canonical,
                 principal,
                 now,
-                https: app.config.tls.is_some(),
+                https: app.config.https,
                 client_ip,
             },
         )?;
@@ -220,7 +218,7 @@ async fn authorize_sas(
         sas.verify(keys, &sas.account_string(&request.account))?;
         sas.check_window(now)?;
         sas.check_ip(client_ip)?;
-        check_protocol(&sas, app.config.tls.is_some())?;
+        check_protocol(&sas, app.config.https)?;
         if !sas.field("ss").contains('q') {
             return Err(QueueError::ServiceMismatch);
         }
@@ -273,7 +271,7 @@ async fn authorize_sas(
     sas.verify(keys, &signed)?;
     sas.check_window(now)?;
     sas.check_ip(client_ip)?;
-    check_protocol(&sas, app.config.tls.is_some())?;
+    check_protocol(&sas, app.config.https)?;
     match grant.service {
         Some(letter) if sas.allows(&letter.to_string()) => Ok(()),
         _ => Err(QueueError::PermissionMismatch),

@@ -1,44 +1,14 @@
-use crate::{blob, checkpoints, delegation, protocol, seed, table};
+use crate::{blob, checkpoints, protocol, seed, table};
 use axum::http::{HeaderMap, Request, request::Parts};
+use azuifer_core::delegation;
 use azuifer_core::{address, domain};
 use azuifer_core::{auth, conditions::Guard, cors, oauth::Principal, sas, service_props};
 use std::{
     fs,
-    path::Path,
     time::{Duration, UNIX_EPOCH},
 };
 
-/// Replays a directory of fixed protocol cases in file-name order on a small stack.
-pub(crate) fn replay(category: &str, check: impl Fn(&[u8]) -> bool + Send + 'static) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("fuzz")
-        .join("corpus")
-        .join(category);
-    let mut cases: Vec<_> = fs::read_dir(&dir)
-        .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
-        .map(|entry| entry.expect("read corpus directory entry"))
-        .collect();
-    assert!(!cases.is_empty(), "{}: empty corpus", dir.display());
-    cases.sort_unstable_by_key(fs::DirEntry::file_name);
-    super::on_small_stack(move || {
-        for entry in cases {
-            let path = entry.path();
-            let expected = match path.extension().and_then(|ext| ext.to_str()) {
-                Some("ok") => true,
-                Some("err") => false,
-                _ => panic!("{}: expected a .ok or .err case", path.display()),
-            };
-            assert!(
-                entry.file_type().unwrap().is_file() && entry.metadata().unwrap().len() <= 65536,
-                "{}: expected a regular file no larger than 64 KiB",
-                path.display(),
-            );
-            let input =
-                fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            assert_eq!(check(&input), expected, "{}", path.display());
-        }
-    });
-}
+pub(crate) use azuifer_core::hostile_sweep::replay;
 
 pub(super) fn request_parts(input: &[u8]) -> Option<Parts> {
     let mut lines = std::str::from_utf8(input).ok()?.lines();

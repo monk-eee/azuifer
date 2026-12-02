@@ -6,19 +6,19 @@
 //! so a restart invalidates every user-delegation SAS (a key is valid for at most
 //! seven days anyway).
 
-use axum::{
-    http::{HeaderMap, HeaderName, StatusCode},
-    response::Response,
-};
-use azuifer_core::{
+use crate::{
     auth::Query,
     oauth::Principal,
     sas::{self, Sas},
     wire::{Xml, correlated_error_message, xml_error_with_details},
 };
-use azuifer_core::{
+use crate::{
     domain::{AccountName, Error, Result, xml_safe},
     xml_tree,
+};
+use axum::{
+    http::{HeaderMap, HeaderName, StatusCode},
+    response::Response,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
@@ -36,7 +36,7 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Which storage service issued a user delegation key (`<SignedService>` / `sks`, ADR-0066).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SignedService {
+pub enum SignedService {
     Blob,
     Queue,
     Table,
@@ -44,7 +44,7 @@ pub(crate) enum SignedService {
 }
 
 impl SignedService {
-    pub(crate) fn code(self) -> &'static str {
+    pub fn code(self) -> &'static str {
         match self {
             Self::Blob => "b",
             Self::Queue => "q",
@@ -55,15 +55,15 @@ impl SignedService {
 }
 
 #[derive(Clone)]
-pub(crate) struct Issued {
+pub struct Issued {
     account: String,
     service: SignedService,
-    pub(crate) oid: String,
-    pub(crate) tid: String,
-    pub(crate) delegated_user_tid: Option<String>,
-    pub(crate) start: SystemTime,
-    pub(crate) expiry: SystemTime,
-    pub(crate) value: [u8; 32],
+    pub oid: String,
+    pub tid: String,
+    pub delegated_user_tid: Option<String>,
+    pub start: SystemTime,
+    pub expiry: SystemTime,
+    pub value: [u8; 32],
 }
 
 impl Issued {
@@ -84,11 +84,11 @@ impl Issued {
     }
 }
 #[derive(Default)]
-pub(crate) struct Keys(Mutex<Vec<Issued>>);
+pub struct Keys(Mutex<Vec<Issued>>);
 
 impl Keys {
-    #[cfg(test)]
-    pub(crate) fn issue(
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn issue(
         &self,
         account: &AccountName,
         principal: &Principal,
@@ -106,7 +106,7 @@ impl Keys {
         )
     }
 
-    pub(crate) fn issue_for(
+    pub fn issue_for(
         &self,
         account: &AccountName,
         service: SignedService,
@@ -143,7 +143,7 @@ impl Keys {
 
     /// The Blob/DFS signing key a SAS names with `skoid`, `sktid`, `skt`, `ske`, and
     /// optional `skdutid`, together with its lifetime.
-    pub(crate) fn find(
+    pub fn find(
         &self,
         account: &AccountName,
         sas: &Sas,
@@ -152,7 +152,7 @@ impl Keys {
     }
 
     /// Finds an issued user delegation key scoped strictly to `(account, service)`.
-    pub(crate) fn find_for(
+    pub fn find_for(
         &self,
         account: &AccountName,
         service: SignedService,
@@ -183,19 +183,19 @@ impl Keys {
 }
 
 /// Inputs for issuing a user delegation key via `Get User Delegation Key` (ADR-0066).
-pub(crate) struct IssueRequest<'a> {
-    pub(crate) service: SignedService,
-    pub(crate) account: &'a AccountName,
-    pub(crate) principal: &'a Principal,
-    pub(crate) body: &'a [u8],
-    pub(crate) now: SystemTime,
-    pub(crate) version: &'a str,
-    pub(crate) request_id: &'a str,
+pub struct IssueRequest<'a> {
+    pub service: SignedService,
+    pub account: &'a AccountName,
+    pub principal: &'a Principal,
+    pub body: &'a [u8],
+    pub now: SystemTime,
+    pub version: &'a str,
+    pub request_id: &'a str,
 }
 
 /// Parses the `KeyInfo` body, issues a Blob/DFS key for the bearer caller, and writes the
 /// `UserDelegationKey` document.
-pub(crate) fn respond(
+pub fn respond(
     keys: &Keys,
     account: &AccountName,
     principal: &Principal,
@@ -220,7 +220,7 @@ pub(crate) fn respond(
 
 /// Parses `<KeyInfo>`, issues a key scoped to `req.service` (`b`, `q`, `t`, or `f`), and
 /// renders the Azure `<UserDelegationKey>` XML response (ADR-0066).
-pub(crate) fn respond_for_service(keys: &Keys, req: &IssueRequest<'_>) -> Result<Response> {
+pub fn respond_for_service(keys: &Keys, req: &IssueRequest<'_>) -> Result<Response> {
     let root = parse_key_info(req.body)?;
     let (window, delegated_user_tid) = match parse_key_request(&root, req.now) {
         Ok(parsed) => parsed,
@@ -358,11 +358,11 @@ fn parse_window(
 
 /// Canonicalized `srh` (Signed Request Headers) and `srq` (Signed Request Query Parameters)
 /// extracted from an incoming HTTP request for `sv >= 2026-04-06` (ADR-0058).
-pub(crate) struct RequestBindings {
-    pub(crate) headers: String,
-    pub(crate) query: String,
+pub struct RequestBindings {
+    pub headers: String,
+    pub query: String,
     /// Lowercased decoded parameter names explicitly signed via `srq`.
-    pub(crate) signed_query_names: Vec<String>,
+    pub signed_query_names: Vec<String>,
 }
 
 /// Validates and canonicalizes `srh` and `srq` against the live request headers and query.
@@ -371,7 +371,7 @@ pub(crate) struct RequestBindings {
 /// values with `,`). Query pairs follow the unanimous Python/Go/.NET/Rust Azure SDK wire format:
 /// `\n{name}:{value}` in `srq` order. Raw `srh`/`srq` values are split on literal `,` before
 /// percent-decoding each key so encoded commas (`%2C`) stay inside a single key name.
-pub(crate) fn canonicalize_request_bindings(
+pub fn canonicalize_request_bindings(
     sas: &Sas,
     query: &Query,
     raw_query: Option<&str>,
@@ -508,13 +508,7 @@ fn decode_raw_pairs(raw: &str) -> Result<Vec<(String, String)>> {
 /// 2020-02-10 added the snapshot or version time; 2020-12-06 the encryption scope;
 /// 2025-07-05 the delegated user's tenant and object id; 2026-04-06 the canonicalized
 /// signed request headers (`srh`) and query parameters (`srq`).
-pub(crate) fn string_to_sign(
-    sas: &Sas,
-    canonical: &str,
-    snapshot: &str,
-    srh: &str,
-    srq: &str,
-) -> String {
+pub fn string_to_sign(sas: &Sas, canonical: &str, snapshot: &str, srh: &str, srq: &str) -> String {
     let version = sas.field("sv");
     let mut fields = vec![
         sas.field("sp"),
@@ -549,12 +543,12 @@ pub(crate) fn string_to_sign(
 }
 
 /// True when a SAS query carries user-delegation key parameters (`skoid`, `sktid`, or `sks`).
-pub(crate) fn is_delegated(query: &Query) -> bool {
+pub fn is_delegated(query: &Query) -> bool {
     query.contains_key("skoid") || query.contains_key("sktid") || query.contains_key("sks")
 }
 
 /// Validates user-bound user-delegation SAS claims (`sduoid`, `skdutid`, `sv >= 2025-07-05`).
-pub(crate) fn verify_delegated_user(
+pub fn verify_delegated_user(
     sas: &Sas,
     version: &str,
     principal: Option<&Principal>,
@@ -596,7 +590,7 @@ pub(crate) fn verify_delegated_user(
 }
 
 /// User-delegation SAS string-to-sign for Queue Storage (Learn `2025-07-05`, 15 fields).
-pub(crate) fn queue_string_to_sign(sas: &Sas, canonical: &str) -> String {
+pub fn queue_string_to_sign(sas: &Sas, canonical: &str) -> String {
     [
         sas.field("sp"),
         sas.field("st"),
@@ -618,7 +612,7 @@ pub(crate) fn queue_string_to_sign(sas: &Sas, canonical: &str) -> String {
 }
 
 /// User-delegation SAS string-to-sign for Table Storage (Learn `2025-07-05`, 19 fields).
-pub(crate) fn table_string_to_sign(sas: &Sas, canonical: &str) -> String {
+pub fn table_string_to_sign(sas: &Sas, canonical: &str) -> String {
     [
         sas.field("sp"),
         sas.field("st"),
@@ -645,7 +639,7 @@ pub(crate) fn table_string_to_sign(sas: &Sas, canonical: &str) -> String {
 
 /// User-delegation SAS string-to-sign for Azure Files (Learn `2025-07-05`, 20 fields).
 /// Note: `sr` (`s` or `f`) is required in the query string and omitted from the string-to-sign.
-pub(crate) fn file_string_to_sign(sas: &Sas, canonical: &str) -> String {
+pub fn file_string_to_sign(sas: &Sas, canonical: &str) -> String {
     [
         sas.field("sp"),
         sas.field("st"),
@@ -672,14 +666,14 @@ pub(crate) fn file_string_to_sign(sas: &Sas, canonical: &str) -> String {
 }
 
 /// Verification inputs shared by Queue, Table, and FileREST user-delegation SAS checks.
-pub(crate) struct DelegatedCheck<'a> {
-    pub(crate) account: &'a AccountName,
-    pub(crate) service: SignedService,
-    pub(crate) canonical: &'a str,
-    pub(crate) principal: Option<&'a Principal>,
-    pub(crate) now: SystemTime,
-    pub(crate) https: bool,
-    pub(crate) client_ip: Option<IpAddr>,
+pub struct DelegatedCheck<'a> {
+    pub account: &'a AccountName,
+    pub service: SignedService,
+    pub canonical: &'a str,
+    pub principal: Option<&'a Principal>,
+    pub now: SystemTime,
+    pub https: bool,
+    pub client_ip: Option<IpAddr>,
 }
 
 /// Verifies a Queue, Table, or FileREST user-delegation SAS against an issued key:
@@ -687,11 +681,7 @@ pub(crate) struct DelegatedCheck<'a> {
 /// service match (`ServiceMismatch`), key lookup scoped to `(account, service)`,
 /// optional user-bound `sduoid`/`skdutid` claims, HMAC-SHA256 signature, SAS and key
 /// validity windows, `spr`, and `sip` (ADR-0066).
-pub(crate) fn verify_delegated_sas(
-    keys: &Keys,
-    sas: &Sas,
-    check: &DelegatedCheck<'_>,
-) -> Result<()> {
+pub fn verify_delegated_sas(keys: &Keys, sas: &Sas, check: &DelegatedCheck<'_>) -> Result<()> {
     if sas.has("si") || sas.has("ss") || sas.has("srt") {
         return Err(Error::AuthenticationFailed);
     }

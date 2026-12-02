@@ -6,17 +6,14 @@ mod azurite_compat;
 mod blob;
 mod checkpoints;
 mod commands;
-mod compat;
 mod config;
 mod conformance;
-mod delegation;
 mod dfs;
 mod domain;
 mod files;
 #[cfg(test)]
 mod hostile;
 mod protocol;
-mod queue;
 mod request_log;
 mod respond;
 mod seed;

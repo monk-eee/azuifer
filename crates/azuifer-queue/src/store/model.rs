@@ -7,7 +7,7 @@
 //! milliseconds never changes an outcome; it only has to match the units.
 
 use super::*;
-use crate::queue::model::{Message, PopReceipt};
+use crate::model::{Message, PopReceipt};
 use azuifer_core::{
     prng::Rng,
     runtime_metrics::{Gauges, Probe},

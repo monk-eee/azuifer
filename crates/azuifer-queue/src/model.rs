@@ -10,7 +10,7 @@ pub(super) const MAX_METADATA_BYTES: usize = 8 * 1024;
 pub(super) const MAX_POLICIES: usize = 5;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct QueueName(String);
+pub struct QueueName(String);
 
 impl QueueName {
     pub(super) fn parse(value: &str) -> Result<Self> {
@@ -30,11 +30,11 @@ impl QueueName {
         Ok(Self(value.to_owned()))
     }
 
-    pub(crate) fn parse_checked(value: &str) -> Option<Self> {
+    pub fn parse_checked(value: &str) -> Option<Self> {
         Self::parse(value).ok()
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }

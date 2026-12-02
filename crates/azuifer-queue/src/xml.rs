@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn replay_queue_xml_corpus() {
-        crate::hostile::replay("xml_bodies/queue_message", |input| {
+        azuifer_core::hostile_sweep::replay("xml_bodies/queue_message", |input| {
             message_text(input).is_ok_and(|message| message.is_some_and(|text| !text.is_empty()))
         });
     }
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn hostile_documents_are_answered_without_panic() {
-        crate::hostile::sweep(
+        azuifer_core::hostile_sweep::sweep(
             &["<QueueMessage><MessageText>hi &amp; <![CDATA[there]]></MessageText></QueueMessage>"],
             ("<A>", "</A>"),
             |text| {
@@ -664,7 +664,7 @@ mod tests {
             },
         );
         let acl = "<SignedIdentifiers><SignedIdentifier><Id>a</Id><AccessPolicy><Start>2020-01-01T00:00:00Z</Start><Expiry>2099-01-01T00:00:00Z</Expiry><Permission>raup</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
-        crate::hostile::sweep(
+        azuifer_core::hostile_sweep::sweep(
             &[acl],
             ("<SignedIdentifier>", "</SignedIdentifier>"),
             |text| {
@@ -672,7 +672,7 @@ mod tests {
             },
         );
         let properties = "<StorageServiceProperties><Logging><Version>1.0</Version><Read>true</Read><RetentionPolicy><Enabled>true</Enabled><Days>7</Days></RetentionPolicy></Logging><Cors><CorsRule><AllowedOrigins>*</AllowedOrigins><AllowedMethods>GET</AllowedMethods><MaxAgeInSeconds>10</MaxAgeInSeconds></CorsRule></Cors></StorageServiceProperties>";
-        crate::hostile::sweep(&[properties], ("<A>", "</A>"), |text| {
+        azuifer_core::hostile_sweep::sweep(&[properties], ("<A>", "</A>"), |text| {
             let _ = parse_properties(text.as_bytes());
         });
     }
