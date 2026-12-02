@@ -318,28 +318,28 @@ struct Request<'a> {
     relax: &'a Relax<'a>,
 }
 
-pub(crate) fn parse(
+pub(crate) async fn parse(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
     request_id: &str,
 ) -> Result<ParsedRequest> {
-    parse_with(parts, config, now, request_id, None)
+    parse_with(parts, config, now, request_id, None).await
 }
 
 /// Parses a Submit Batch sub-request. It carries no `x-ms-version` of its own
 /// and runs at the version of the batch request.
-pub(crate) fn parse_batched(
+pub(crate) async fn parse_batched(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
     request_id: &str,
     version: &str,
 ) -> Result<ParsedRequest> {
-    parse_with(parts, config, now, request_id, Some(version))
+    parse_with(parts, config, now, request_id, Some(version)).await
 }
 
-fn parse_with(
+async fn parse_with(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
@@ -395,7 +395,8 @@ fn parse_with(
             now,
         },
         resolved.secondary,
-    )?;
+    )
+    .await?;
     check_hns_path(&target, config)?;
     if let Credentials::Sas(ref token) = credentials {
         query

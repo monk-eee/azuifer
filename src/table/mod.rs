@@ -262,7 +262,7 @@ async fn handle(
     };
     let authenticate = telemetry::authenticate_span();
     let credential = async {
-        match auth::bearer(&app.config.oauth, &presented)? {
+        match auth::bearer(&app.config.oauth, &presented).await? {
             Some(credential) => Ok(credential),
             None => auth::authenticate(&app.store, &presented).await,
         }

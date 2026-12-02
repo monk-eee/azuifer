@@ -14,7 +14,7 @@
 
 use crate::{
     config::Service,
-    jwt::{Jwt, KeySet},
+    jwt::{Jwt, JwtError, KeySet},
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use axum::{http::Method, response::Response};
@@ -22,8 +22,8 @@ use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use std::{
     path::PathBuf,
-    sync::{Arc, PoisonError, RwLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex, PoisonError, RwLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -34,7 +34,9 @@ const SERVICE_HOSTS: [&str; 5] = ["blob", "queue", "table", "dfs", "file"];
 /// Entra's own clock-skew tolerance for `exp` and `nbf`.
 const TOLERANCE_SECONDS: f64 = 300.0;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3600);
-const MAX_JWKS_BYTES: usize = 1024 * 1024;
+const MISS_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+mod jwks;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -86,6 +88,8 @@ pub(crate) struct OAuth {
     issuers: Vec<String>,
     audiences: Vec<String>,
     keys: RwLock<Arc<KeySet>>,
+    refresh: uniflight::Merger<(), Result<(), Arc<jwks::FetchError>>>,
+    last_miss: Mutex<Option<Instant>>,
 }
 
 /// The facts of a request that decide which audiences are acceptable.
@@ -153,6 +157,8 @@ impl OAuth {
             issuers,
             audiences,
             keys: RwLock::default(),
+            refresh: uniflight::Merger::new(),
+            last_miss: Mutex::default(),
         })
     }
 
@@ -162,35 +168,83 @@ impl OAuth {
         let Some(source) = &self.source else {
             return Ok(());
         };
-        let document = match source {
-            Source::File(path) => tokio::fs::read(path)
-                .await
-                .context("could not read the JWKS file")?,
-            Source::Url(url) => fetch(url).await?,
-        };
-        let keys = KeySet::parse(&document).map_err(|reason| anyhow!(reason))?;
-        *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
-        Ok(())
+        match source {
+            Source::File(path) => {
+                let document = tokio::fs::read(path)
+                    .await
+                    .context("could not read the JWKS file")?;
+                let keys = KeySet::parse(&document).map_err(|reason| anyhow!(reason))?;
+                *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
+                Ok(())
+            }
+            Source::Url(url) => {
+                let observed = self
+                    .keys
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                self.refresh_remote(url, false, observed).await
+            }
+        }
+    }
+
+    async fn refresh_remote(
+        &self,
+        url: &reqwest::Url,
+        on_miss: bool,
+        observed: Arc<KeySet>,
+    ) -> Result<()> {
+        self.refresh
+            .execute(&(), || async {
+                if !Arc::ptr_eq(
+                    &observed,
+                    &self.keys.read().unwrap_or_else(PoisonError::into_inner),
+                ) {
+                    return Ok(());
+                }
+                if on_miss {
+                    let last = self
+                        .last_miss
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if last.is_some_and(|at| at.elapsed() < MISS_REFRESH_INTERVAL) {
+                        return Ok(());
+                    }
+                }
+                let fetched = jwks::fetch(url).await.map_err(Arc::new);
+                if on_miss {
+                    *self
+                        .last_miss
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+                }
+                let keys = fetched?;
+                *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
+                Ok(())
+            })
+            .await
+            .context("the JWKS refresh task failed")?
+            .map_err(anyhow::Error::new)
     }
 
     fn refreshes(&self) -> bool {
         matches!(self.source, Some(Source::Url(_)))
     }
 
-    pub(crate) fn authenticate(
+    pub(crate) async fn authenticate(
         &self,
         token: &str,
         request: &Request<'_>,
     ) -> Result<Principal, Rejected> {
         let token = crate::privacy::Credential::new(token);
-        let outcome = self.check(token.expose(), request);
+        let outcome = self.check(token.expose(), request).await;
         if let Err(Rejected(reason)) = &outcome {
             tracing::info!(reason, "bearer token rejected");
         }
         outcome
     }
 
-    fn check(&self, token: &str, request: &Request<'_>) -> Result<Principal, Rejected> {
+    async fn check(&self, token: &str, request: &Request<'_>) -> Result<Principal, Rejected> {
         if self.mode == Mode::Off {
             return Err(Rejected("bearer tokens are disabled (--oauth off)"));
         }
@@ -201,8 +255,21 @@ impl OAuth {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
-            jwt.verify(&keys)
-                .map_err(|error| Rejected(error.reason()))?;
+            let verified = jwt.verify(&keys);
+            if let (Err(JwtError::UnknownKey), Some(Source::Url(url))) = (&verified, &self.source) {
+                if let Err(error) = self.refresh_remote(url, true, keys).await {
+                    tracing::warn!(%error, "could not refresh the JWKS after a key miss; keeping the previous keys");
+                }
+                let refreshed = self
+                    .keys
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                jwt.verify(&refreshed)
+                    .map_err(|error| Rejected(error.reason()))?;
+            } else {
+                verified.map_err(|error| Rejected(error.reason()))?;
+            }
         }
         let claims = jwt.claims;
         let issuer = claims.iss.as_deref().unwrap_or_default();
@@ -328,24 +395,6 @@ fn source(value: &str) -> Result<Source> {
         "--oauth-jwks must use https unless it points at the local machine"
     );
     Ok(Source::Url(url))
-}
-
-async fn fetch(url: &reqwest::Url) -> Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .context("could not create the JWKS client")?;
-    let bytes = client
-        .get(url.clone())
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .context("could not fetch the JWKS")?
-        .bytes()
-        .await
-        .context("could not read the JWKS")?;
-    ensure!(bytes.len() <= MAX_JWKS_BYTES, "the JWKS is too large");
-    Ok(bytes.to_vec())
 }
 
 impl Principal {

@@ -212,7 +212,7 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &RawTarget, query: &Query)
 /// of its own in `x-ms-copy-source-authorization`: Azure refuses it with `401
 /// CannotVerifyCopySource` otherwise, where Copy File reads a same-account source with the
 /// request's token (live, F-10).
-fn verify_source_token(ctx: &Context<'_>, source: &RawTarget) -> Result<()> {
+async fn verify_source_token(ctx: &Context<'_>, source: &RawTarget) -> Result<()> {
     let bearer_request = ctx
         .headers
         .get("authorization")?
@@ -252,6 +252,7 @@ fn verify_source_token(ctx: &Context<'_>, source: &RawTarget) -> Result<()> {
         client_ip: ctx.client_ip,
     };
     verify_bearer(&ctx.app.config.oauth, token, &signed)
+        .await
         .map(|_| ())
         .map_err(|_| Error::CopySourceTokenRefused)
 }
@@ -278,7 +279,7 @@ async fn authorized_source(
     }
     verify_source_sas(ctx, &raw, &query).await?;
     if needs_source_token && !source_has_sas {
-        verify_source_token(ctx, &raw)?;
+        verify_source_token(ctx, &raw).await?;
     }
     let snapshot = query.snapshot("sharesnapshot")?;
     if snapshot.is_some() {

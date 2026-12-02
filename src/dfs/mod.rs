@@ -235,7 +235,7 @@ async fn handle(
 ) -> std::result::Result<Response, DfsError> {
     let now = app.clock.now();
     let (operation, caller) = async {
-        let authenticated = auth::authenticate(parts, &app.config, now)?;
+        let authenticated = auth::authenticate(parts, &app.config, now).await?;
         if matches!(authenticated.credentials, Credentials::Anonymous) {
             return Err(DfsError::AuthorizationFailure);
         }

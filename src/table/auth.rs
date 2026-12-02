@@ -185,7 +185,7 @@ pub(super) struct Presented<'a> {
 
 /// Validates an `Authorization: Bearer` header, or returns `None` when the request
 /// carries no bearer token for `authenticate` to handle.
-pub(super) fn bearer(oauth: &OAuth, request: &Presented<'_>) -> Result<Option<Credential>> {
+pub(super) async fn bearer(oauth: &OAuth, request: &Presented<'_>) -> Result<Option<Credential>> {
     let Some(token) = header(request.headers, "authorization")?.and_then(oauth::bearer) else {
         return Ok(None);
     };
@@ -201,6 +201,7 @@ pub(super) fn bearer(oauth: &OAuth, request: &Presented<'_>) -> Result<Option<Cr
                 now: request.now,
             },
         )
+        .await
         .map_err(|_| TableError::new(Kind::InvalidBearer))?;
     Ok(Some(Credential::Bearer(principal)))
 }
@@ -224,6 +225,7 @@ pub(super) async fn authenticate(store: &Store, request: &Presented<'_>) -> Resu
                         now: request.now,
                     },
                 )
+                .await
                 .map_err(|_| TableError::new(Kind::AuthenticationFailed))?;
             return delegated_sas(request, Some(&principal));
         }

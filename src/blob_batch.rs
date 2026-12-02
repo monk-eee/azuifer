@@ -218,7 +218,8 @@ async fn run_one(
         app.clock.now(),
         ctx.request_id,
         version,
-    )?;
+    )
+    .await?;
     if parsed.target.account() != ctx.account {
         return Err(Error::AuthenticationFailed);
     }

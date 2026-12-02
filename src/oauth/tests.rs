@@ -2,6 +2,8 @@ use super::*;
 use crate::jwt::tests::{jwks, sign};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
+mod remote;
+
 const NOW: u64 = 1_900_000_000;
 
 fn at(offset: i64) -> SystemTime {
@@ -38,14 +40,15 @@ fn basic() -> OAuth {
         issuers: Vec::new(),
         audiences: Vec::new(),
         keys: RwLock::default(),
+        ..OAuth::default()
     }
 }
 
 const V1: &str = "https://sts.windows.net/72f988bf-86f1-41af-91ab-2d7cd011db47/";
 const V2: &str = "https://login.microsoftonline.com/72f988bf-86f1-41af-91ab-2d7cd011db47/v2.0";
 
-#[test]
-fn basic_mode_accepts_entra_issuers_and_storage_audiences() {
+#[tokio::test]
+async fn basic_mode_accepts_entra_issuers_and_storage_audiences() {
     let oauth = basic();
     for (iss, aud) in [
         (V1, r#""https://storage.azure.com""#),
@@ -56,42 +59,73 @@ fn basic_mode_accepts_entra_issuers_and_storage_audiences() {
         (V1, r#"["other","https://storage.azure.com"]"#),
     ] {
         let token = unsigned(&claims(iss, aud, 3600, ""));
-        let principal = oauth.authenticate(&token, &request(at(0))).unwrap();
+        let principal = oauth.authenticate(&token, &request(at(0))).await.unwrap();
         assert_eq!(principal.oid.as_deref(), Some("oid-1"), "{iss} {aud}");
         assert!(principal.permits(Service::Queue, true));
     }
 }
 
-#[test]
-fn basic_mode_rejects_bad_issuers_audiences_and_windows() {
+#[tokio::test]
+async fn basic_mode_rejects_bad_issuers_audiences_and_windows() {
     let oauth = basic();
-    let rejected = |claims: String, now| {
+    let rejected = async |claims: String, now| {
         oauth
             .authenticate(&unsigned(&claims), &request(now))
+            .await
             .unwrap_err()
             .0
     };
     let good = r#""https://storage.azure.com""#;
-    assert!(rejected(claims("https://evil.test/t/", good, 60, ""), at(0)).contains("issuer"));
-    assert!(rejected(claims("https://sts.windows.net//", good, 60, ""), at(0)).contains("issuer"));
-    assert!(rejected(claims(V1, r#""https://other.test""#, 60, ""), at(0)).contains("audience"));
+    assert!(
+        rejected(claims("https://evil.test/t/", good, 60, ""), at(0))
+            .await
+            .contains("issuer")
+    );
+    assert!(
+        rejected(claims("https://sts.windows.net//", good, 60, ""), at(0))
+            .await
+            .contains("issuer")
+    );
+    assert!(
+        rejected(claims(V1, r#""https://other.test""#, 60, ""), at(0))
+            .await
+            .contains("audience")
+    );
     assert!(
         rejected(
             claims(V1, r#""https://other.blob.core.windows.net""#, 60, ""),
             at(0)
         )
+        .await
         .contains("audience")
     );
-    assert!(rejected(claims(V1, good, -600, ""), at(0)).contains("expired"));
-    assert!(rejected(claims(V1, good, 60, r#","nbf":2000000000"#), at(0)).contains("valid yet"));
-    assert!(rejected(r#"{"iss":"x"}"#.into(), at(0)).contains("issuer"));
+    assert!(
+        rejected(claims(V1, good, -600, ""), at(0))
+            .await
+            .contains("expired")
+    );
+    assert!(
+        rejected(claims(V1, good, 60, r#","nbf":2000000000"#), at(0))
+            .await
+            .contains("valid yet")
+    );
+    assert!(
+        rejected(r#"{"iss":"x"}"#.into(), at(0))
+            .await
+            .contains("issuer")
+    );
     let no_exp = format!(r#"{{"iss":"{V1}","aud":{good}}}"#);
-    assert!(rejected(no_exp, at(0)).contains("exp"));
-    assert!(basic().authenticate("garbage", &request(at(0))).is_err());
+    assert!(rejected(no_exp, at(0)).await.contains("exp"));
+    assert!(
+        basic()
+            .authenticate("garbage", &request(at(0)))
+            .await
+            .is_err()
+    );
 }
 
-#[test]
-fn expiry_and_not_before_use_a_five_minute_tolerance_on_the_given_clock() {
+#[tokio::test]
+async fn expiry_and_not_before_use_a_five_minute_tolerance_on_the_given_clock() {
     let oauth = basic();
     let token = unsigned(&claims(
         V1,
@@ -99,20 +133,25 @@ fn expiry_and_not_before_use_a_five_minute_tolerance_on_the_given_clock() {
         0,
         r#","nbf":1900000000"#,
     ));
-    assert!(oauth.authenticate(&token, &request(at(299))).is_ok());
-    assert!(oauth.authenticate(&token, &request(at(301))).is_err());
-    assert!(oauth.authenticate(&token, &request(at(-299))).is_ok());
-    assert!(oauth.authenticate(&token, &request(at(-301))).is_err());
+    assert!(oauth.authenticate(&token, &request(at(299))).await.is_ok());
+    assert!(oauth.authenticate(&token, &request(at(301))).await.is_err());
+    assert!(oauth.authenticate(&token, &request(at(-299))).await.is_ok());
+    assert!(
+        oauth
+            .authenticate(&token, &request(at(-301)))
+            .await
+            .is_err()
+    );
 }
 
-#[test]
-fn off_mode_rejects_every_token() {
+#[tokio::test]
+async fn off_mode_rejects_every_token() {
     let oauth = OAuth {
         mode: Mode::Off,
         ..basic()
     };
     let token = unsigned(&claims(V1, r#""https://storage.azure.com""#, 60, ""));
-    assert!(oauth.authenticate(&token, &request(at(0))).is_err());
+    assert!(oauth.authenticate(&token, &request(at(0))).await.is_err());
 }
 
 fn jwks_mode(audiences: &[&str]) -> OAuth {
@@ -122,21 +161,27 @@ fn jwks_mode(audiences: &[&str]) -> OAuth {
         issuers: vec!["https://issuer.test/".into()],
         audiences: audiences.iter().map(|value| (*value).to_owned()).collect(),
         keys: RwLock::new(Arc::new(KeySet::parse(jwks("k1").as_bytes()).unwrap())),
+        ..OAuth::default()
     }
 }
 
 const HEADER: &str = r#"{"alg":"RS256","kid":"k1"}"#;
 
-#[test]
-fn jwks_mode_verifies_signature_issuer_and_configured_audience() {
+#[tokio::test]
+async fn jwks_mode_verifies_signature_issuer_and_configured_audience() {
     let oauth = jwks_mode(&["api://azuifer"]);
     let token = sign(
         HEADER,
         &claims("https://issuer.test", r#""api://azuifer/""#, 60, ""),
     );
-    assert!(oauth.authenticate(&token, &request(at(0))).is_ok());
+    assert!(oauth.authenticate(&token, &request(at(0))).await.is_ok());
     let wrong_issuer = sign(HEADER, &claims(V1, r#""api://azuifer""#, 60, ""));
-    assert!(oauth.authenticate(&wrong_issuer, &request(at(0))).is_err());
+    assert!(
+        oauth
+            .authenticate(&wrong_issuer, &request(at(0)))
+            .await
+            .is_err()
+    );
     let default_audience = sign(
         HEADER,
         &claims(
@@ -149,10 +194,16 @@ fn jwks_mode_verifies_signature_issuer_and_configured_audience() {
     assert!(
         oauth
             .authenticate(&default_audience, &request(at(0)))
+            .await
             .is_err()
     );
     let unsigned = unsigned(&claims("https://issuer.test", r#""api://azuifer""#, 60, ""));
-    assert!(oauth.authenticate(&unsigned, &request(at(0))).is_err());
+    assert!(
+        oauth
+            .authenticate(&unsigned, &request(at(0)))
+            .await
+            .is_err()
+    );
     let (head, rest) = token.split_once('.').unwrap();
     let (_, signature) = rest.split_once('.').unwrap();
     let forged_claims = claims("https://issuer.test", r#""api://azuifer""#, 99_999, "");
@@ -160,11 +211,11 @@ fn jwks_mode_verifies_signature_issuer_and_configured_audience() {
         "{head}.{}.{signature}",
         URL_SAFE_NO_PAD.encode(forged_claims)
     );
-    assert!(oauth.authenticate(&forged, &request(at(0))).is_err());
+    assert!(oauth.authenticate(&forged, &request(at(0))).await.is_err());
 }
 
-#[test]
-fn jwks_mode_without_configured_audience_uses_the_storage_defaults() {
+#[tokio::test]
+async fn jwks_mode_without_configured_audience_uses_the_storage_defaults() {
     let oauth = jwks_mode(&[]);
     let token = sign(
         HEADER,
@@ -175,7 +226,7 @@ fn jwks_mode_without_configured_audience_uses_the_storage_defaults() {
             "",
         ),
     );
-    assert!(oauth.authenticate(&token, &request(at(0))).is_ok());
+    assert!(oauth.authenticate(&token, &request(at(0))).await.is_ok());
 }
 
 #[tokio::test]
@@ -185,6 +236,8 @@ async fn a_remote_jwks_refresh_replaces_keys_only_after_success() {
 
     let replies = Arc::new(Mutex::new(VecDeque::from([
         (StatusCode::OK, jwks("k1")),
+        (StatusCode::SERVICE_UNAVAILABLE, String::new()),
+        (StatusCode::SERVICE_UNAVAILABLE, String::new()),
         (StatusCode::SERVICE_UNAVAILABLE, String::new()),
         (StatusCode::OK, r#"{"keys":[]}"#.to_owned()),
         (StatusCode::OK, jwks("k2")),
@@ -225,7 +278,12 @@ async fn a_remote_jwks_refresh_replaces_keys_only_after_success() {
     );
     let old = sign(HEADER, &claims);
     let new = sign(r#"{"alg":"RS256","kid":"k2"}"#, &claims);
-    let accepted = |token| oauth.authenticate(token, &request(at(0))).is_ok();
+    let accepted = |token| {
+        Jwt::parse(token)
+            .unwrap()
+            .verify(&oauth.keys.read().unwrap())
+            .is_ok()
+    };
 
     oauth.load_keys().await.unwrap();
     assert!(accepted(&old));
@@ -243,8 +301,8 @@ async fn a_remote_jwks_refresh_replaces_keys_only_after_success() {
     server.await.unwrap();
 }
 
-#[test]
-fn roles_limit_jwks_tokens_by_service_and_access() {
+#[tokio::test]
+async fn roles_limit_jwks_tokens_by_service_and_access() {
     let oauth = jwks_mode(&[]);
     let token = |roles: &str| {
         sign(
@@ -257,19 +315,24 @@ fn roles_limit_jwks_tokens_by_service_and_access() {
             ),
         )
     };
-    let principal = |roles: &str| oauth.authenticate(&token(roles), &request(at(0))).unwrap();
-    let reader = principal(r#"["Storage Blob Data Reader"]"#);
+    let principal = async |roles: &str| {
+        oauth
+            .authenticate(&token(roles), &request(at(0)))
+            .await
+            .unwrap()
+    };
+    let reader = principal(r#"["Storage Blob Data Reader"]"#).await;
     assert!(reader.permits(Service::Blob, false));
     assert!(reader.permits(Service::Dfs, false));
     assert!(!reader.permits(Service::Blob, true));
     assert!(!reader.permits(Service::Queue, false));
-    let owner = principal(r#"["storage blob data owner","Storage Queue Data Reader"]"#);
+    let owner = principal(r#"["storage blob data owner","Storage Queue Data Reader"]"#).await;
     assert!(owner.permits(Service::Blob, true));
     assert!(owner.permits(Service::Queue, false));
     assert!(!owner.permits(Service::Queue, true));
-    let unrelated = principal(r#"["Reader"]"#);
+    let unrelated = principal(r#"["Reader"]"#).await;
     assert!(!unrelated.permits(Service::Blob, false));
-    let file = principal(r#"["Storage File Data SMB Share Contributor"]"#);
+    let file = principal(r#"["Storage File Data SMB Share Contributor"]"#).await;
     assert!(file.permits(Service::File, true));
     assert!(!file.permits(Service::Table, false));
     let unrestricted = oauth
@@ -285,6 +348,7 @@ fn roles_limit_jwks_tokens_by_service_and_access() {
             ),
             &request(at(0)),
         )
+        .await
         .unwrap();
     assert!(unrestricted.permits(Service::Table, true));
 }

@@ -284,7 +284,8 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
             if !feature_enabled(Feature::RequestIntent, &version) {
                 return Err(Error::AuthenticationFailed);
             }
-            let principal = auth::authenticate_bearer(&app.config.oauth, token, &base_signed)?;
+            let principal =
+                auth::authenticate_bearer(&app.config.oauth, token, &base_signed).await?;
             if !principal.permits_delegation(Service::File) {
                 return Err(Error::AuthorizationPermissionMismatch);
             }
@@ -301,6 +302,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
                 let bound = match sas_bearer {
                     Some(token) => Some(
                         auth::authenticate_bearer(&app.config.oauth, token, &base_signed)
+                            .await
                             .map_err(|_| Error::AuthenticationFailed)?,
                     ),
                     None => None,
@@ -319,7 +321,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
                 if !feature_enabled(Feature::RequestIntent, &version) {
                     return Err(Error::AuthenticationFailed);
                 }
-                let principal = auth::verify_bearer(&app.config.oauth, token, &base_signed)?;
+                let principal = auth::verify_bearer(&app.config.oauth, token, &base_signed).await?;
                 if operation.is_share_management()
                     && !feature_enabled(Feature::BearerShareManagement, &version)
                 {
