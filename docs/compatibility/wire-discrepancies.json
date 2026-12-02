@@ -2633,6 +2633,196 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-094",
+      "service": "file",
+      "operation": "Create Permission (binary SACL and callback ACE)",
+      "category": "undocumented_live",
+      "summary": "Create Permission stores a binary descriptor that carries a SACL, and one with a callback ACE, which Azuifer refuses.",
+      "expected_by_docs_or_sdk": "The page documents a binary self-relative descriptor and no restriction on the SACL or the ACE types; Azuifer refused both with 400 (FileInvalidPermission and CannotConvertToSddlDueToCustomAce) as ADR-0032 guessed.",
+      "observed_behavior": "At 2024-11-04 Azure answered 201 for a descriptor with an empty SACL and for one with an access-allowed callback ACE. An object ACE is 400 FileInvalidPermission, which Azuifer now matches. What Azure stores and returns for the two accepted descriptors is not recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-permission",
+          "detail": "Describes the binary format as a base64 self-relative descriptor and lists no unsupported ACE types."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-binary-permissions.json#Create%20Permission%20from%20a%20descriptor%20with%20a%20SACL",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "shared_key",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-binary-permissions.json#Create%20Permission%20from%20a%20descriptor%20with%20a%20callback%20ACE",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "shared_key",
+          "detail": "status=201."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-095",
+      "service": "file",
+      "operation": "Create Permission (SDDL normalization)",
+      "category": "undocumented_live",
+      "summary": "Azure rewrites a posted SDDL before it stores it: a rights alias that is not a whole-mask alias becomes hex and an empty SACL is appended.",
+      "expected_by_docs_or_sdk": "Azuifer stores the SDDL as posted and answers it unchanged at the baseline version.",
+      "observed_behavior": "A permission posted at 2023-11-03 as O:SYG:BAD:(A;;FA;;;SY)(A;OICI;FRFX;;;WD) is returned as O:SYG:BAD:(A;;FA;;;SY)(A;OICI;0x1200a9;;;WD)S:NO_ACCESS_CONTROL. The binary form of the same descriptor, read as SDDL at 2024-11-04, has no S: part, and the two get different keys.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-permission",
+          "detail": "Documents the SDDL form as the permission value and names no normalization."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-binary-permissions.json#Get%20Permission%20at%20the%20baseline",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "The returned permission has 0x1200a9 where FRFX was posted and ends with S:NO_ACCESS_CONTROL."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-binary-permissions.json#Create%20Permission%20from%20the%20equivalent%20SDDL%20returns%20a%20different%20key",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "shared_key",
+          "detail": "status=201; the key differs from the binary form's."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-096",
+      "service": "file",
+      "operation": "Create File (binary permission header)",
+      "category": "live_vs_docs",
+      "summary": "Azure reads x-ms-file-permission-format at 2024-11-04 and rejects a permission header above 8 KiB with OutOfRangeInput.",
+      "expected_by_docs_or_sdk": "The Create File page lists the header from 2025-01-05; Azuifer ignored it before that and answered FileInvalidPermission for a long header.",
+      "observed_behavior": "At 2024-11-04 an SDDL permission with x-ms-file-permission-format: binary is 400 FileInvalidPermission, so the header was honored. At 2025-01-05 a binary permission of 8192 base64 characters is created and one of 8200 is 400 OutOfRangeInput with the message The permission header size exceeds the maximum permissible limit (8KiB).",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-file",
+          "detail": "Lists x-ms-file-permission-format for version 2025-01-05 and later."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-binary-permission-headers.json#Create%20File%20with%20SDDL%20and%20the%20binary%20format%20header%20at%20the%20older%20version",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "shared_key",
+          "detail": "status=400 FileInvalidPermission."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-binary-permission-headers.json#Create%20File%20with%20a%20permission%20above%20the%208%20KiB%20boundary",
+          "source": "azure",
+          "api_version": "2025-01-05",
+          "auth_mode": "shared_key",
+          "detail": "status=400 OutOfRangeInput."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-097",
+      "service": "file",
+      "operation": "Put Range From URL (source CRC64 conditions)",
+      "category": "undocumented_live",
+      "summary": "A failed source CRC64 check names both values, and a failed source-if-match or source-if-none-match CRC64 is 412 Crc64ConditionNotMet.",
+      "expected_by_docs_or_sdk": "Azuifer answered 412 ConditionNotMet for the conditions and sent no CRC values with Crc64Mismatch.",
+      "observed_behavior": "At 2025-07-05 a wrong x-ms-source-content-crc64 is 400 Crc64Mismatch, and a differing source-if-match or a matching source-if-none-match CRC64 is 412 Crc64ConditionNotMet with the message The Crc64 condition specified was not met. All three bodies carry ServerCalculatedCrc and UserSpecifiedCrc.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-range-from-url",
+          "detail": "Lists the source CRC64 headers and the Crc64Mismatch error, and does not name Crc64ConditionNotMet."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-range-crc64-errors.json#Put%20Range%20From%20URL%20with%20a%20source-if-match%20CRC64%20that%20differs",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=412 Crc64ConditionNotMet with both CRC elements."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-range-crc64-errors.json#Put%20Range%20From%20URL%20with%20a%20wrong%20source%20CRC64",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "shared_key",
+          "detail": "status=400 Crc64Mismatch with both CRC elements."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-098",
+      "service": "file",
+      "operation": "Copy File and Put Range From URL (copy source diagnostics)",
+      "category": "undocumented_live",
+      "summary": "From 2024-02-04 a source SAS that fails verification is reported in x-ms-copy-source-status-code and x-ms-copy-source-error-code and in CopySource elements of the error body.",
+      "expected_by_docs_or_sdk": "ADR-0032 sent none of the three and noted that the status of a bad source SAS was not given.",
+      "observed_behavior": "A tampered signature (Copy File) and an expired SAS (Put Range From URL) are both 403 CannotVerifyCopySource at 2024-02-04, with x-ms-copy-source-status-code 403, x-ms-copy-source-error-code AuthenticationFailed, and CopySourceStatusCode, CopySourceErrorCode and CopySourceErrorMessage elements. The destination is not created and is not changed.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/copy-file",
+          "detail": "Lists the source diagnostic headers from version 2024-02-04."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-copy-tampered-source-sas.json#Copy%20File%20with%20a%20tampered%20source%20SAS",
+          "source": "azure",
+          "api_version": "2024-02-04",
+          "auth_mode": "shared_key",
+          "detail": "status=403 with both source headers."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-copy-tampered-source-sas.json#Put%20Range%20From%20URL%20with%20an%20expired%20source%20SAS",
+          "source": "azure",
+          "api_version": "2024-02-04",
+          "auth_mode": "shared_key",
+          "detail": "status=403 with both source headers."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-099",
+      "service": "file",
+      "operation": "Get File Service Properties",
+      "category": "live_vs_docs",
+      "summary": "A new account reports both metrics disabled with no IncludeAPIs, and spells the protocol settings element SMB.",
+      "expected_by_docs_or_sdk": "Azuifer reported hour metrics enabled with a seven day retention, and wrote the element as Smb.",
+      "observed_behavior": "Get File Service Properties at 2023-11-03 returns HourMetrics and MinuteMetrics with Enabled false and a disabled retention policy, an empty Cors and ProtocolSettings/SMB/Multichannel/Enabled false.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/set-file-service-properties",
+          "detail": "Shows ProtocolSettings with an SMB element."
+        },
+        {
+          "kind": "live",
+          "reference": "8ee3f98dc7bf22011dccdeb28c9f92812009c327:tests/contracts/cassettes/files-service-properties.json#Get%20File%20Service%20Properties",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 with both metrics disabled."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
