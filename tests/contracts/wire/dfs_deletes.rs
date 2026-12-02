@@ -17,6 +17,7 @@ use uuid::Uuid;
 const RETENTION: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><StorageServiceProperties><DeleteRetentionPolicy><Enabled>true</Enabled><Days>1</Days></DeleteRetentionPolicy></StorageServiceProperties>";
 const PUT: Method = Method::PUT;
 const GET: Method = Method::GET;
+const HEAD: Method = Method::HEAD;
 const PATCH: Method = Method::PATCH;
 const DELETE: Method = Method::DELETE;
 
@@ -48,6 +49,50 @@ fn undelete_from(id: &str) -> String {
 impl Probe<'_> {
     fn dfs_setup(&self, call: Call, status: u16, phase: &'static str) -> Result<()> {
         self.setup(call.dfs(), status, phase)
+    }
+
+    /// Row D-04: Delete Path on a non-empty directory, with and without `recursive`.
+    pub(super) fn path_delete(&mut self) -> Result<()> {
+        for (path, phase) in [
+            ("/tree/sub/a.txt?resource=file", "create the nested file"),
+            ("/keep.txt?resource=file", "create the sibling file"),
+        ] {
+            self.dfs_setup(Call::blob(PUT, path), 201, phase)?;
+        }
+        self.step(
+            "Delete Path of a non-empty directory without recursive",
+            Call::blob(DELETE, "/tree?recursive=false").dfs(),
+            Show::default(),
+        )?;
+        self.step(
+            "Delete Path of the directory recursively",
+            Call::blob(DELETE, "/tree?recursive=true").dfs(),
+            Show {
+                present: &[],
+                exact: &["content-length"],
+                body: Expect::Empty,
+            },
+        )?;
+        self.step(
+            "Get Path Properties of the deleted directory",
+            Call::blob(HEAD, "/tree").dfs(),
+            Show::default(),
+        )?;
+        self.step(
+            "Get Path Properties of a file under the deleted directory",
+            Call::blob(HEAD, "/tree/sub/a.txt").dfs(),
+            Show::default(),
+        )?;
+        self.step(
+            "Get Path Properties of the sibling file",
+            Call::blob(HEAD, "/keep.txt").dfs(),
+            Show {
+                present: &["etag"],
+                exact: &["x-ms-resource-type"],
+                body: Expect::Empty,
+            },
+        )?;
+        Ok(())
     }
 
     /// Row D-21: soft-deleted paths, their deletion IDs, and Undelete Path.
@@ -200,6 +245,7 @@ pub(super) fn observe_hns(
         let mut probe = Probe::new(client, blob, bearer, &fs).with_dfs(dfs.clone());
         match case {
             Case::DfsPathSoftDelete => probe.path_soft_delete()?,
+            Case::DfsPathDelete => probe.path_delete()?,
             _ => anyhow::bail!("{case:?} is not an HNS case"),
         }
         Ok(Cassette {

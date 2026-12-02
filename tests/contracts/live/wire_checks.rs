@@ -164,6 +164,22 @@ fn check_live_dfs_path_soft_delete() -> Result<()> {
 }
 
 #[test]
+#[ignore = "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account"]
+fn check_live_dfs_path_delete() -> Result<()> {
+    let case = wire::Case::DfsPathDelete;
+    match std::env::var_os(super::CAPTURE) {
+        Some(flag) if flag == "1" => {
+            super::dfs_checks::with_azure_hns(|_, client, _, blob, dfs, bearer| {
+                let azure = wire::observe_hns(client, blob, dfs, bearer, Source::Azure, case)?;
+                azure.validate()?;
+                save_azure(Record::Wire(&azure))
+            })
+        }
+        _ => anyhow::bail!("set AZUIFER_CONTRACT_CAPTURE=1 to capture this case"),
+    }
+}
+
+#[test]
 #[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
 fn check_live_files_nfs_links() -> Result<()> {
     live_wire(wire::Case::FilesNfsLinks)

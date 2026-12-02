@@ -1,30 +1,35 @@
 #!/usr/bin/env python3
-"""Upgrade rehearsal: a data directory written by the released v0.1.0 binary under this build.
+"""Upgrade rehearsal: a released binary's data directory under this build.
 
     python -m venv target/sdkenv
     target/sdkenv/bin/pip install azure-storage-blob azure-storage-queue azure-storage-file-share \
         azure-storage-file-datalake azure-data-tables
     target/sdkenv/bin/python tests/upgrade_rehearsal_sdk.py [--binary target/debug/azuifer]
+                                                         [--from-version v0.1.0|v0.2.0]
                                                          [--old-binary PATH] [--cache-dir DIR]
 
-Without `--old-binary` the script downloads the v0.1.0 release archive for this platform from
-GitHub and checks it against the SHA-256 pinned in `packaging/fixtures/v0.1.0/SHA256SUMS`.
+Without `--old-binary` the script downloads the selected release (default v0.1.0) from GitHub
+and checks its SHA-256 against `packaging/fixtures/<version>/SHA256SUMS`.
 
 What it does:
 
 1. Starts a fresh data directory with the current build to learn the newest `PRAGMA user_version`
    of each store.
-2. Starts v0.1.0 on another directory and populates Blob (block, page and append blobs, a
+2. Starts the selected release on another directory and populates Blob (block, page and append blobs, a
    snapshot, versions, tags, a copy and an infinite lease), Data Lake (a tree with ACLs), Queue,
    Table and Files (a share snapshot) through the official SDKs, then records a fingerprint of
    everything it can read back: sizes, ETags, times, metadata, SHA-256 of every byte.
-3. Stops v0.1.0, starts the current build on the same directory and requires the same
+3. Stops the release, starts the current build on the same directory and requires the same
    fingerprint, every store at the newest schema, and the payload digests computed from the
-   seeded generator rather than from what v0.1.0 returned.
+   seeded generator rather than from what the release returned.
 4. Restarts once more and requires the schema and row counts not to change.
 5. Exercises features that arrived after v0.1.0 on the old data: Data Lake soft delete and
    `Undelete Path` of a file and a subtree, the version-level immutability flag reported as
    absent, the held lease, and new writes beside the old ones.
+
+With `--from-version v0.2.0`, it also persists encryption scopes, CPK blobs and a deleted DFS
+path over verified TLS; checkpoints and restores mutations in all five services on the upgraded
+directory, then exports and validates a seed bundle. Export exclusions are checked explicitly.
 
 `*.localhost` must resolve to the loopback address (Windows and macOS do; on Linux add the
 `testaccount.dfs.localhost` and `testaccount.blob.localhost` names to /etc/hosts). This is a
@@ -50,6 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from download_retry import fetch
+import upgrade_rehearsal_features as features
 from azure.core.exceptions import HttpResponseError
 from azure.data.tables import EdmType, EntityProperty, TableServiceClient
 from azure.storage.blob import (
@@ -69,9 +75,6 @@ from azure.storage.fileshare import (
 from azure.storage.queue import QueueServiceClient
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = "0.1.0"
-RELEASE_URL = f"https://github.com/monk-eee/azuifer/releases/download/v{RELEASE}"
-CHECKSUMS = ROOT / "packaging" / "fixtures" / f"v{RELEASE}" / "SHA256SUMS"
 ACCOUNT = "testaccount"
 KEY = base64.b64encode(bytes(range(32))).decode()
 MIB = 1024 * 1024
@@ -105,30 +108,31 @@ def release_target():
         return ("aarch64" if arm else "x86_64") + "-apple-darwin", "tar.gz"
     if sys.platform == "win32":
         return ("aarch64" if arm else "x86_64") + "-pc-windows-msvc", "zip"
-    raise SystemExit(f"no v{RELEASE} release asset for {sys.platform}")
+    raise SystemExit(f"no release asset for {sys.platform}")
 
 
-def pinned_checksum(asset):
-    for line in CHECKSUMS.read_text(encoding="ascii").splitlines():
+def pinned_checksum(asset, release):
+    checksums = ROOT / "packaging" / "fixtures" / release / "SHA256SUMS"
+    for line in checksums.read_text(encoding="ascii").splitlines():
         value, _, name = line.partition("  ")
         if name == asset:
             return value
-    raise SystemExit(f"{asset} is not pinned in {CHECKSUMS}")
+    raise SystemExit(f"{asset} is not pinned in {checksums}")
 
 
-def fetch_old_binary(cache):
+def fetch_old_binary(cache, release):
     target, suffix = release_target()
-    asset = f"azuifer-{RELEASE}-{target}.{suffix}"
+    asset = f"azuifer-{release[1:]}-{target}.{suffix}"
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / asset
     if not archive.exists():
-        archive.write_bytes(fetch(f"{RELEASE_URL}/{asset}"))
+        archive.write_bytes(fetch(f"https://github.com/monk-eee/azuifer/releases/download/{release}/{asset}"))
     actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if actual != pinned_checksum(asset):
+    if actual != pinned_checksum(asset, release):
         archive.unlink()
         raise SystemExit(f"{asset}: SHA-256 {actual} does not match the pinned checksum")
     check("release archive matches the pinned checksum", True)
-    unpacked = cache / f"v{RELEASE}-{target}"
+    unpacked = cache / f"{release}-{target}"
     shutil.rmtree(unpacked, ignore_errors=True)
     unpacked.mkdir()
     if suffix == "zip":
@@ -147,51 +151,66 @@ def fetch_old_binary(cache):
 RUNNING = []
 
 
+def environment():
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_"))}
+    env["AZUIFER_ACCOUNT_NAME"] = ACCOUNT
+    env["AZUIFER_ACCOUNT_KEY"] = KEY
+    return env
+
+
 class Server:
-    def __init__(self, binary, location):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AZUIFER_")}
-        env["AZUIFER_ACCOUNT_NAME"] = ACCOUNT
-        env["AZUIFER_ACCOUNT_KEY"] = KEY
+    def __init__(self, binary, location, *, tls=False, checkpoints=False):
         command = [
             binary, "serve", "--location", str(location), "--port", "0", "--admin-port", "0",
             "--services", "blob,queue,table,dfs,file", "--hns-accounts", ACCOUNT,
             "--versioning-accounts", ACCOUNT, "--skip-api-version-check", "--shutdown-on-stdin-eof",
         ]
+        if tls:
+            command.append("--tls-generate")
+        if checkpoints:
+            command.append("--admin-checkpoints")
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, env=env, text=True)
+                                        stderr=subprocess.DEVNULL, env=environment(), text=True)
         RUNNING.append(self.process)
         self.urls = {}
+        self.ca = True
         while True:
             line = self.process.stdout.readline()
             if not line:
                 raise RuntimeError("server exited during startup (a store refused the data directory?)")
-            name, _, url = line.strip().partition("_url=")
-            self.urls[name] = url
-            if name == "admin":
+            name, _, value = line.strip().partition("=")
+            if name == "tls_cert":
+                self.ca = value
+            elif name.endswith("_url"):
+                self.urls[name[:-4]] = value
+            if name == "admin_url":
                 break
 
     def connection(self, service):
         endpoint = {"blob": "BlobEndpoint", "queue": "QueueEndpoint", "table": "TableEndpoint",
                     "file": "FileEndpoint"}[service]
-        return (f"DefaultEndpointsProtocol=http;AccountName={ACCOUNT};AccountKey={KEY};"
+        protocol = self.urls[service].partition(":")[0]
+        return (f"DefaultEndpointsProtocol={protocol};AccountName={ACCOUNT};AccountKey={KEY};"
                 f"{endpoint}={self.urls[service]}/{ACCOUNT};")
 
     def blob(self):
-        return BlobServiceClient.from_connection_string(self.connection("blob"))
+        return BlobServiceClient.from_connection_string(self.connection("blob"), connection_verify=self.ca)
 
     def queue(self):
-        return QueueServiceClient.from_connection_string(self.connection("queue"))
+        return QueueServiceClient.from_connection_string(self.connection("queue"), connection_verify=self.ca)
 
     def table(self):
-        return TableServiceClient.from_connection_string(self.connection("table"))
+        return TableServiceClient.from_connection_string(self.connection("table"), connection_verify=self.ca)
 
     def files(self):
-        return ShareServiceClient.from_connection_string(self.connection("file"))
+        return ShareServiceClient.from_connection_string(self.connection("file"), connection_verify=self.ca)
 
     def dfs(self):
         port = self.urls["dfs"].rsplit(":", 1)[1]
-        return DataLakeServiceClient(f"http://{ACCOUNT}.dfs.localhost:{port}",
-                                     credential={"account_name": ACCOUNT, "account_key": KEY})
+        protocol = self.urls["dfs"].partition(":")[0]
+        return DataLakeServiceClient(f"{protocol}://{ACCOUNT}.dfs.localhost:{port}",
+                                     credential={"account_name": ACCOUNT, "account_key": KEY},
+                                     connection_verify=self.ca)
 
     def stop(self):
         self.process.stdin.close()
@@ -200,6 +219,7 @@ class Server:
         except subprocess.TimeoutExpired:
             raise AssertionError("the server did not stop after standard input closed")
         RUNNING.remove(self.process)
+        check("server exits cleanly", self.process.returncode == 0, str(self.process.returncode))
 
 
 def stores(location):
@@ -231,9 +251,9 @@ def versions(state):
     return {name: value["user_version"] for name, value in state.items()}
 
 
-# ---- populate (v0.1.0) ---------------------------------------------------------------------
+# ---- populate the released binary ---------------------------------------------------------
 
-def populate_blob(server):
+def populate_blob(server, release):
     service = server.blob()
     container = service.create_container("rehearsal", metadata={"purpose": "upgrade"})
 
@@ -245,12 +265,12 @@ def populate_blob(server):
     block.commit_block_list(
         [BlobBlock(block_id=block_id) for block_id in ids],
         content_settings=BlobContentSettings(content_type="application/x-rehearsal", content_language="en"),
-        metadata={"origin": "v0.1.0", "Mixed": "Case"})
+        metadata={"origin": release, "Mixed": "Case"})
     block.set_blob_tags({"env": "rehearsal", "stage": "one"})
     snapshot = block.create_snapshot()["snapshot"]
     block.upload_blob(payload("block-v2", 2 * MIB), overwrite=True,
                       content_settings=BlobContentSettings(content_type="application/x-rehearsal-two"),
-                      metadata={"origin": "v0.1.0", "generation": "2"})
+                      metadata={"origin": release, "generation": "2"})
     block.set_blob_tags({"env": "rehearsal", "stage": "two"})
 
     page = container.get_blob_client("page/disk.img")
@@ -274,8 +294,8 @@ def populate_blob(server):
     return snapshot
 
 
-def populate_dfs(server):
-    fs = server.dfs().create_file_system("lake", metadata={"origin": "v0.1.0"})
+def populate_dfs(server, release):
+    fs = server.dfs().create_file_system("lake", metadata={"origin": release})
     sub = fs.create_directory("docs/sub", metadata={"kind": "folder"})
     fs.get_file_client("docs/sub/big.bin").upload_data(payload("dfs-big", 2 * MIB + 123), overwrite=True,
                                                        chunk_size=MIB)
@@ -303,14 +323,14 @@ def populate_table(server):
     table.create_entity({"PartitionKey": "p2", "RowKey": "r3", "Text": "third", "Count": 3})
 
 
-def populate_files(server):
+def populate_files(server, release):
     share = server.files().create_share("rehearsal-share", quota=2, metadata={"purpose": "upgrade"})
     docs = share.create_directory("Docs")
     nested = docs.create_subdirectory("2026")
     data = nested.get_file_client("Data.bin")
     data.upload_file(payload("files-data", 3 * MIB + 17),
                      content_settings=FileContentSettings(content_type="application/x-rehearsal"),
-                     metadata={"origin": "v0.1.0"})
+                     metadata={"origin": release})
     sparse = docs.get_file_client("sparse.bin")
     sparse.create_file(MIB)
     sparse.upload_range(payload("files-sparse", 2048), offset=8192, length=2048)
@@ -433,7 +453,8 @@ def observe_share(client):
 def observe_files(server, snapshot):
     service = server.files()
     live = service.get_share_client("rehearsal-share")
-    snap = ShareClient.from_connection_string(server.connection("file"), "rehearsal-share", snapshot=snapshot)
+    snap = ShareClient.from_connection_string(server.connection("file"), "rehearsal-share", snapshot=snapshot,
+                                               connection_verify=server.ca)
     listed = [attributes(s, ["name", "snapshot", "metadata"]) for s in
               service.list_shares(include_snapshots=True, include_metadata=True)]
     return jsonable({"shares": sorted(listed, key=lambda s: (s["name"], str(s["snapshot"]))),
@@ -441,8 +462,11 @@ def observe_files(server, snapshot):
 
 
 def observe(server, snapshots):
-    return {"blob": observe_blob(server), "dfs": observe_dfs(server), "queue": observe_queue(server),
-            "table": observe_table(server), "files": observe_files(server, snapshots["files"])}
+    result = {"blob": observe_blob(server), "dfs": observe_dfs(server), "queue": observe_queue(server),
+              "table": observe_table(server), "files": observe_files(server, snapshots["files"])}
+    if "v020" in snapshots:
+        result["v020"] = jsonable(features.observe(server))
+    return result
 
 
 def differences(expected, actual, path="$"):
@@ -478,7 +502,7 @@ def find(items, name, **match):
 # ---- checks ---------------------------------------------------------------------------------
 
 def check_payloads(fingerprint, snapshots):
-    """Compare bytes with the seeded generator, not with what v0.1.0 returned."""
+    """Compare bytes with the seeded generator, not with what the release returned."""
     items = fingerprint["blob"]["items"]
     parts = b"".join(payload("block-part-%d" % n, MIB + n * 1000) for n in range(3))
     check("block blob snapshot holds the first generation",
@@ -519,7 +543,7 @@ def expect_error(code, action):
     return False
 
 
-def check_new_features(server, fingerprint):
+def check_new_features(server, fingerprint, release):
     blob = server.blob()
     for name in ("rehearsal", "lake"):
         flag = blob.get_container_client(name).get_container_properties().immutable_storage_with_versioning_enabled
@@ -544,19 +568,19 @@ def check_new_features(server, fingerprint):
 
     fs.get_file_client("docs/old.txt").delete_file()
     deleted = {p.name: p for p in fs.list_deleted_paths()}
-    check("a file written by v0.1.0 is soft-deleted", "docs/old.txt" in deleted and deleted["docs/old.txt"].deletion_id)
+    check(f"a file written by {release} is soft-deleted", "docs/old.txt" in deleted and deleted["docs/old.txt"].deletion_id)
     check("the soft-deleted file is gone from the live tree",
           "docs/old.txt" not in [p.name for p in fs.get_paths(recursive=True)])
     fs._undelete_path("docs/old.txt", deleted["docs/old.txt"].deletion_id)
 
     fs.get_directory_client("docs/sub").delete_directory()
     deleted = {p.name: p for p in fs.list_deleted_paths()}
-    check("a directory tree written by v0.1.0 is soft-deleted", "docs/sub" in deleted)
+    check(f"a directory tree written by {release} is soft-deleted", "docs/sub" in deleted)
     fs._undelete_path("docs/sub", deleted["docs/sub"].deletion_id)
 
     restored = {p["name"]: p for p in observe_dfs(server)["paths"]}
     for name in ("docs/old.txt", "docs/sub", "docs/sub/big.bin"):
-        same_fingerprint(f"undeleted {name} equals its v0.1.0 self", before[name], restored[name])
+        same_fingerprint(f"undeleted {name} equals its {release} self", before[name], restored[name])
     check("the undeleted file is also readable through Blob",
           blob.get_blob_client("lake", "docs/sub/big.bin").download_blob().readall()
           == payload("dfs-big", 2 * MIB + 123))
@@ -566,12 +590,15 @@ def check_new_features(server, fingerprint):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / "azuifer"))
-    parser.add_argument("--old-binary", help="a v0.1.0 binary; downloaded and verified when omitted")
+    parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / ("azuifer.exe" if os.name == "nt" else "azuifer")))
+    parser.add_argument("--from-version", choices=("v0.1.0", "v0.2.0"), default="v0.1.0")
+    parser.add_argument("--old-binary", help="a source release binary; downloaded and verified when omitted")
     parser.add_argument("--cache-dir", default=str(ROOT / "target" / "upgrade-rehearsal"))
     options = parser.parse_args()
     binary = options.binary
-    old_binary = options.old_binary or fetch_old_binary(Path(options.cache_dir))
+    release = options.from_version
+    modern = release == "v0.2.0"
+    old_binary = options.old_binary or fetch_old_binary(Path(options.cache_dir), release)
 
     scratch_dir = tempfile.TemporaryDirectory(prefix="azuifer-upgrade-")
     try:
@@ -581,42 +608,59 @@ def main():
         fresh.mkdir()
         server = Server(binary, fresh)
         server.stop()
-        newest = versions(database_state(fresh))
+        fresh_state = database_state(fresh)
+        newest = versions(fresh_state)
         check("every store reports a schema version", all(v > 0 for v in newest.values()), str(newest))
 
         data = scratch / "data"
         data.mkdir()
-        server = Server(old_binary, data)
-        snapshots = {"blob": populate_blob(server)}
-        populate_dfs(server)
+        server = Server(old_binary, data, tls=modern)
+        snapshots = {"blob": populate_blob(server, release)}
+        populate_dfs(server, release)
         populate_queue(server)
         populate_table(server)
-        snapshots["files"] = populate_files(server)
+        snapshots["files"] = populate_files(server, release)
+        if modern:
+            snapshots["v020"] = features.populate(server)
         baseline = observe(server, snapshots)
-        same_fingerprint("v0.1.0 reads its own data the same way twice", baseline, observe(server, snapshots))
+        same_fingerprint(f"{release} reads its own data the same way twice", baseline, observe(server, snapshots))
         server.stop()
         old = versions(database_state(data))
-        check("the populated directory is older than this build", old["blob+dfs"] < newest["blob+dfs"],
-              f"{old} vs {newest}")
+        if modern:
+            check("no source schema is newer than this build",
+                  all(old[name] <= newest[name] for name in newest), f"{old} vs {newest}")
+        else:
+            check("the populated directory is older than this build", old["blob+dfs"] < newest["blob+dfs"],
+                  f"{old} vs {newest}")
         check_payloads(baseline, snapshots)
 
-        server = Server(binary, data)
+        server = Server(binary, data, tls=modern)
         upgraded = observe(server, snapshots)
         server.stop()
         same_fingerprint("every object reads back unchanged under this build", baseline, upgraded)
         first = database_state(data)
         check("every store is at the newest schema", versions(first) == newest, f"{versions(first)} vs {newest}")
+        check("every store has the fresh build's schema",
+              all(first[name]["schema"] == fresh_state[name]["schema"] for name in newest))
 
-        server = Server(binary, data)
+        server = Server(binary, data, tls=modern)
         again = observe(server, snapshots)
         server.stop()
         same_fingerprint("a second restart reads the same data", baseline, again)
         second = database_state(data)
         check("a second restart changes no schema and no row count", second == first)
 
-        server = Server(binary, data)
-        check_new_features(server, baseline)
+        server = Server(binary, data, tls=modern, checkpoints=modern)
+        if modern:
+            features.checkpoint(server)
+            same_fingerprint("checkpoint restores every service and v0.2.0 feature", baseline, observe(server, snapshots))
+            features.undelete(server, snapshots["v020"])
+            check("the v0.2.0 deleted path survives upgrade and checkpoint restore", True)
+        check_new_features(server, baseline, release)
         server.stop()
+        if modern:
+            features.export_bundle(binary, data, scratch / "bundle", environment())
+            check("the upgraded directory exports a valid seed bundle with documented exclusions", True)
     finally:
         for process in RUNNING:
             process.kill()

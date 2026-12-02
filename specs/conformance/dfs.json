@@ -262,10 +262,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 16,
+    "cassettes": 17,
     "target_exchanges": 285,
-    "recorded_exchanges": 144,
-    "matched_exchanges": 144,
+    "recorded_exchanges": 149,
+    "matched_exchanges": 149,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01"
@@ -301,6 +301,9 @@
       },
       "Rename Path": {
         "Bearer": "D-03"
+      },
+      "Delete Path": {
+        "Bearer": "D-04"
       },
       "Set Access Control Recursive": {
         "Bearer": "D-06"
