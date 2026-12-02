@@ -20,6 +20,9 @@ use crate::{
 use rusqlite::{Connection, params};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod tests;
+
 /// The tables that key rows by container path. Child tables of `blobs` and `blob_history`
 /// either cascade the rename or are rewritten with the foreign keys deferred.
 const PATH_TABLES: [&str; 8] = [

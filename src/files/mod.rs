@@ -15,6 +15,8 @@ mod sd;
 mod service;
 mod store;
 pub(crate) use store::{FilesReset, SCHEMA_VERSION, Store};
+#[cfg(test)]
+mod tests;
 mod time;
 mod xml;
 

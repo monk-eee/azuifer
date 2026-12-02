@@ -23,6 +23,8 @@ use tokio::io::AsyncReadExt as _;
 use tokio_util::io::ReaderStream;
 
 mod error;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use error::{
     OmitApiVersion, correlated_error_response, error_response, request_error_response,
