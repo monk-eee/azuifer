@@ -95,6 +95,86 @@ impl Probe<'_> {
         Ok(())
     }
 
+    /// Row D-16: Set Path Expiry, its read-back on the Data Lake endpoint, and clearing it.
+    pub(super) fn path_expiry(&mut self) -> Result<()> {
+        for (path, phase) in [
+            ("/f.txt?resource=file", "create the expiring file"),
+            ("/plain.txt?resource=file", "create the plain file"),
+            ("/d?resource=directory", "create the directory"),
+        ] {
+            self.dfs_setup(Call::blob(PUT, path), 201, phase)?;
+        }
+        let expiry = |path: &str, option: &str, time: Option<&str>| {
+            let call = Call::blob(PUT, &format!("{path}?comp=expiry"))
+                .header("x-ms-expiry-option", option);
+            match time {
+                Some(time) => call.header("x-ms-expiry-time", time),
+                None => call,
+            }
+        };
+        const SET: Show<'static> = Show {
+            present: &["etag", "last-modified"],
+            exact: &["content-length"],
+            body: Expect::Empty,
+        };
+        const READ: Show<'static> = Show {
+            present: &[
+                "etag",
+                "last-modified",
+                "x-ms-expiry-time",
+                "x-ms-creation-time",
+            ],
+            exact: &["x-ms-resource-type"],
+            body: Expect::Empty,
+        };
+        const LISTED: Show<'static> = Show {
+            present: &[],
+            exact: &[],
+            body: Expect::Rows("paths"),
+        };
+        self.step(
+            "Set Path Expiry RelativeToNow on a file",
+            expiry("/f.txt", "RelativeToNow", Some("86400000")),
+            SET,
+        )?;
+        self.step(
+            "Get Path Properties of the expiring file",
+            Call::blob(HEAD, "/f.txt").dfs(),
+            READ,
+        )?;
+        self.step(
+            "Get Path Properties with action=getStatus",
+            Call::blob(HEAD, "/f.txt?action=getStatus").dfs(),
+            READ,
+        )?;
+        self.step(
+            "List Paths with an expiring file, a plain file and a directory",
+            Call::blob(GET, "?resource=filesystem&recursive=true").dfs(),
+            LISTED,
+        )?;
+        self.step(
+            "Set Path Expiry on a directory",
+            expiry("/d", "RelativeToNow", Some("86400000")),
+            Show::default(),
+        )?;
+        self.step(
+            "Clear the expiry with NeverExpire",
+            expiry("/f.txt", "NeverExpire", None),
+            SET,
+        )?;
+        self.step(
+            "Get Path Properties after clearing the expiry",
+            Call::blob(HEAD, "/f.txt").dfs(),
+            READ,
+        )?;
+        self.step(
+            "List Paths after clearing the expiry",
+            Call::blob(GET, "?resource=filesystem&recursive=true").dfs(),
+            LISTED,
+        )?;
+        Ok(())
+    }
+
     /// Row D-21: soft-deleted paths, their deletion IDs, and Undelete Path.
     pub(super) fn path_soft_delete(&mut self) -> Result<()> {
         self.dfs_setup(
@@ -246,6 +326,8 @@ pub(super) fn observe_hns(
         match case {
             Case::DfsPathSoftDelete => probe.path_soft_delete()?,
             Case::DfsPathDelete => probe.path_delete()?,
+            Case::DfsPathExpiry => probe.path_expiry()?,
+            Case::DfsPathEncryption => probe.path_encryption()?,
             _ => anyhow::bail!("{case:?} is not an HNS case"),
         }
         Ok(Cassette {

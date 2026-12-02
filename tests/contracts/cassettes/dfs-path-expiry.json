@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_path_expiry",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Path Expiry RelativeToNow on a file",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties of the expiring file",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-creation-time": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-expiry-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties with action=getStatus",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-creation-time": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-expiry-time": "present",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Paths with an expiring file, a plain file and a directory",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "3"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Path Expiry on a directory",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ExpiryNotSupportedForDirectory"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ExpiryNotSupportedForDirectory",
+        "message": "Set Expiry is not supported for a directory",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Clear the expiry with NeverExpire",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties after clearing the expiry",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-creation-time": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-expiry-time": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Paths after clearing the expiry",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "3"
+          ]
+        ]
+      }
+    }
+  ]
+}

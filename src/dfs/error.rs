@@ -17,6 +17,7 @@ pub(super) enum DfsError {
     AuthorizationFailure,
     MissingRecursive,
     MissingParameter(&'static str),
+    UnsupportedHeader,
     Request(Error),
     Path(PathError),
 }
@@ -308,14 +309,17 @@ fn request_error(error: Error) -> Described {
         Error::EncryptionPolicyForbidden => (
             S::FORBIDDEN,
             "RequestForbiddenByContainerEncryptionPolicy",
-            "The encryption scope specified is not allowed by the container's encryption policy.",
+            "The request is forbidden by the container encryption policy.",
         ),
-        // Blob measured the mismatch code (B-59); DFS keeps its earlier answer until D-20 records it.
-        Error::BlobUsesCustomerSpecifiedEncryption
-        | Error::BlobCustomerSpecifiedEncryptionMismatch => (
+        Error::BlobUsesCustomerSpecifiedEncryption => (
             S::CONFLICT,
             "BlobUsesCustomerSpecifiedEncryption",
             "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        ),
+        Error::BlobCustomerSpecifiedEncryptionMismatch => (
+            S::CONFLICT,
+            "BlobCustomerSpecifiedEncryptionMismatch",
+            "The given customer specified encryption does not match the encryption used to encrypt the blob.",
         ),
         Error::BlobDoesNotUseCustomerSpecifiedEncryption => (
             S::CONFLICT,
@@ -349,6 +353,11 @@ pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime)
             S::BAD_REQUEST,
             "MissingRequiredQueryParameter",
             "The recursive query parameter is required for listing paths.",
+        ),
+        DfsError::UnsupportedHeader => (
+            S::BAD_REQUEST,
+            "UnsupportedHeader",
+            "One of the headers specified in the request is not supported.",
         ),
         DfsError::MissingParameter(name) => {
             let message = format!("The {name} query parameter is required for this operation.");
