@@ -2,9 +2,9 @@ use super::{
     error::{QueueError, Result},
     model::{AccessPolicy, Metadata, PropertiesPatch, ServiceProperties},
 };
-use crate::store::guard::{require_database, require_directory, require_file_if_present};
 use anyhow::Context as _;
 use azuifer_core::clock::Clock;
+use azuifer_core::sqlite::{require_database, require_directory, require_file_if_present};
 use azuifer_core::{
     domain::AccountName,
     runtime_metrics::{self, Failure, Gauges, Probe},
@@ -21,7 +21,7 @@ mod messages;
 #[cfg(test)]
 mod model;
 
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS queues (
     account TEXT NOT NULL, name TEXT NOT NULL, metadata TEXT NOT NULL, acl TEXT NOT NULL,
@@ -43,13 +43,13 @@ CREATE TABLE IF NOT EXISTS service_properties (
 
 /// Queue state for every account, in its own SQLite database (ADR-0010, ADR-0013).
 #[derive(Clone)]
-pub(crate) struct Store(Arc<Inner>);
+pub struct Store(Arc<Inner>);
 
 /// Counts of rows cleared when resetting the Queue store (ADR-0063).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
-pub(crate) struct QueueReset {
-    pub(crate) queues: u64,
-    pub(crate) messages: u64,
+pub struct QueueReset {
+    pub queues: u64,
+    pub messages: u64,
 }
 
 struct Inner {
@@ -59,13 +59,13 @@ struct Inner {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) enum Created {
+pub enum Created {
     New,
     Existing,
 }
 
 #[derive(Clone)]
-pub(crate) struct NewMessage {
+pub struct NewMessage {
     pub(super) text: String,
     pub(super) visibility_millis: i64,
     pub(super) ttl_millis: Option<i64>,
@@ -78,7 +78,7 @@ pub(super) struct QueueListing {
 }
 
 impl Store {
-    pub(super) fn open(location: Option<&Path>, clock: Clock) -> anyhow::Result<Self> {
+    pub fn open(location: Option<&Path>, clock: Clock) -> anyhow::Result<Self> {
         let (db, lock) = if let Some(root) = location {
             let dir = root.join("queue");
             fs::create_dir_all(&dir).context("could not create the queue storage directory")?;
@@ -153,7 +153,7 @@ impl Store {
             .await
     }
 
-    pub(super) async fn create_queue_with_messages(
+    pub async fn create_queue_with_messages(
         &self,
         account: AccountName,
         name: String,
@@ -305,7 +305,7 @@ impl Store {
     }
 
     /// Clears all queues, messages, and service properties in one transaction (ADR-0063).
-    pub(crate) async fn reset(&self) -> anyhow::Result<QueueReset> {
+    pub async fn reset(&self) -> anyhow::Result<QueueReset> {
         self.run(|tx, _| {
             let queues: i64 = tx.query_row("SELECT COUNT(*) FROM queues", [], |row| row.get(0))?;
             let messages: i64 =
@@ -429,7 +429,7 @@ mod tests_cov;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queue::model::PopReceipt;
+    use crate::model::PopReceipt;
     use std::time::Duration;
 
     fn account() -> AccountName {

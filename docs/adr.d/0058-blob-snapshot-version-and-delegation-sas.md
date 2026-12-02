@@ -4,7 +4,7 @@
 
 ## Context
 
-Two gaps remained in Blob SAS and User Delegation SAS enforcement (`src/blob/sas.rs`, `src/delegation.rs`, `src/blob/auth.rs`, `src/protocol.rs`):
+Two gaps remained in Blob SAS and User Delegation SAS enforcement (`src/blob/sas.rs`, `crates/azuifer-core/src/delegation.rs`, `src/blob/auth.rs`, `src/protocol.rs`):
 
 1. **Snapshot (`sr=bs`) and version (`sr=bv`) SAS scope enforcement and version-delete permission (`sp=x`):**
    - `Token::verify` parsed `"bs"` and `"bv"` into the same `Scope::Blob` variant, so once verified a snapshot or version SAS was not prevented from reaching incompatible operations if the caller sent a snapshot/version query parameter on an unsupported target, and `Get`/`Set Blob Immutability Policy` / `Set Legal Hold` / `Set Blob Tier` / `Get`/`Set Blob Tags` / `Copy Blob` source had no dedicated end-to-end tests for `sr=bs` and `sr=bv`.
@@ -31,7 +31,7 @@ Verify the contracts against Microsoft Learn (*Create a service SAS*, *Create a 
 
 ### 2. User Delegation SAS `sduoid`, `skdutid`, `srh`, and `srq`
 
-- **`Get User Delegation Key` `<DelegatedUserTid>` (`src/delegation.rs`):**
+- **`Get User Delegation Key` `<DelegatedUserTid>` (`crates/azuifer-core/src/delegation.rs`):**
   - Parse optional `<DelegatedUserTid>` from `<KeyInfo>` (rejecting empty or non-XML-safe values with `400 InvalidXmlNodeValue`).
   - Persist `delegated_user_tid: Option<String>` on each in-memory key and echo `<SignedDelegatedUserTid>` in `<UserDelegationKey>` when present.
   - Require `Keys::find` to match `key.delegated_user_tid` against `skdutid`.
@@ -45,7 +45,7 @@ Verify the contracts against Microsoft Learn (*Create a service SAS*, *Create a 
   - Parse raw `srh=` and `srq=` values from the un-decoded query string by splitting on literal `,` and percent-decoding each key individually (preserving commas encoded as `%2C`, e.g., `srq=day%2Cid` -> key `day,id`). Reject empty keys, duplicate keys, or keys/values containing `\r`/`\n` with `403 AuthenticationFailed`.
   - Require every header listed in `srh` to exist on the request (joining repeated header values with `,` in received order) and canonicalize in `srh` order as `{name}:{value}\n`.
   - Require every query parameter listed in `srq` to exist on the request URI and canonicalize in `srq` order as `\n{name}:{value}`.
-  - Add `sduoid`, `skdutid`, `srh`, and `srq` to `SAS_PARAMS`. After SAS verification, strip custom `srq` parameters that are not reserved Azure protocol query parameters so strict unknown-parameter checks (`src/compat.rs`) accept signed custom query parameters while still rejecting unsigned unknown parameters.
+  - Add `sduoid`, `skdutid`, `srh`, and `srq` to `SAS_PARAMS`. After SAS verification, strip custom `srq` parameters that are not reserved Azure protocol query parameters so strict unknown-parameter checks (`crates/azuifer-core/src/compat.rs`) accept signed custom query parameters while still rejecting unsigned unknown parameters.
 
 ## Alternatives and consequences
 
@@ -55,7 +55,7 @@ Verify the contracts against Microsoft Learn (*Create a service SAS*, *Create a 
 
 ## Verification criteria
 
-- Unit tests in `src/blob/sas.rs` and `src/delegation.rs` verify `sr=bs`/`sr=bv` scope gating and version checks, `<DelegatedUserTid>` XML round-trip and key matching, `sduoid`/`skdutid` bearer-principal matching, and `srh`/`srq` canonicalization (including `%2C`-encoded keys, repeated headers, ordering, and tampering rejections).
+- Unit tests in `src/blob/sas.rs` and `crates/azuifer-core/src/delegation.rs` verify `sr=bs`/`sr=bv` scope gating and version checks, `<DelegatedUserTid>` XML round-trip and key matching, `sduoid`/`skdutid` bearer-principal matching, and `srh`/`srq` canonicalization (including `%2C`-encoded keys, repeated headers, ordering, and tampering rejections).
 - Failing-first HTTP integration tests in `tests/blob_versions_http/sas_scopes.rs` exercise Service SAS and User Delegation SAS `sr=bs` and `sr=bv` across `GET`, `HEAD`, `Get Metadata`, `Get Block List`, `Get Page Ranges`, `Query Blob Contents`, `Delete Blob` (`sp=d` vs. `sp=x`), permanent delete (`sp=y`), `Set Blob Tier`, `Set/Delete Immutability Policy`, `Set Legal Hold`, `Get/Set Blob Tags`, `Copy Blob` source, base-blob/cross-selector/wrong-operation refusals, user-bound `sduoid`/`skdutid` + Bearer flows, and `srh`/`srq` header/query binding and tampering refusals.
 - Official Python SDK check in `tests/blob_snapshots_sdk.py` exercises `generate_blob_sas(..., snapshot=...)` and `generate_blob_sas(..., version_id=...)` against the built binary.
 - Live Azure verification is tracked in pending row `B-58` of `docs/compatibility/azure-recording-plan.md`.

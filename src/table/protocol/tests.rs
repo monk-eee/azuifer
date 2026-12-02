@@ -151,7 +151,7 @@ fn writes_derive_conditions_and_reject_bad_requests() {
         headers
     };
     let q = Query::new();
-    let policy = crate::compat::Policy::default();
+    let policy = azuifer_core::compat::Policy::default();
     let relax = Relax::new(&policy, "table", "test");
     let delete = |tag| {
         build(

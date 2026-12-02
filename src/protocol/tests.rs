@@ -4,7 +4,7 @@ use super::{
     headers::{content_headers, includes},
     *,
 };
-use crate::compat::Relax;
+use azuifer_core::compat::Relax;
 use azuifer_core::{domain::Include, lease::LeaseDuration};
 
 #[test]
@@ -114,7 +114,7 @@ fn lease_headers_map_to_actions_and_reject_invalid_values() {
 
 #[test]
 fn unimplemented_headers_and_parameters_are_refused() {
-    let policy = crate::compat::Policy::default();
+    let policy = azuifer_core::compat::Policy::default();
     let relax = Relax::new(&policy, "blob", "test");
     let query = Query::from([("snapshot".to_owned(), "x".to_owned())]);
     assert_eq!(
@@ -153,8 +153,8 @@ fn unimplemented_headers_and_parameters_are_refused() {
 
 #[test]
 fn lenient_mode_ignores_only_the_names_it_lists() {
-    let policy = crate::compat::Policy::resolve(
-        Some(crate::compat::Mode::Lenient),
+    let policy = azuifer_core::compat::Policy::resolve(
+        Some(azuifer_core::compat::Mode::Lenient),
         Some("x-ms-trace-hint,cachebust"),
     )
     .unwrap();

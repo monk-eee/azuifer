@@ -274,7 +274,7 @@ async fn handle(
     if secondary && method != axum::http::Method::GET {
         return Err(TableError::new(Kind::MethodNotAllowed));
     }
-    let relax = crate::compat::Relax::new(&app.config.compat, "table", request_id);
+    let relax = azuifer_core::compat::Relax::new(&app.config.compat, "table", request_id);
     let request = match target {
         protocol::Target::Batch => {
             if method != axum::http::Method::POST {
@@ -379,8 +379,8 @@ pub(crate) fn fuzz_odata_filter(text: &str) {
 
 #[cfg(test)]
 pub(crate) fn fuzz_table_batch(content_type: &str, body: &[u8]) -> bool {
-    let policy = crate::compat::Policy::default();
-    let relax = crate::compat::Relax::new(&policy, "table", "fuzz");
+    let policy = azuifer_core::compat::Policy::default();
+    let relax = azuifer_core::compat::Relax::new(&policy, "table", "fuzz");
     match batch::parse(content_type, body, "testaccount", &relax) {
         Ok(batch) => {
             assert!(!batch.requests.is_empty());

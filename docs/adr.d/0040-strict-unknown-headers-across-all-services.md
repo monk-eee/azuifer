@@ -10,7 +10,7 @@
 That split created two problems:
 
 1. **Silent feature drop on Queue, Table, and FileREST.** An unsupported header or query parameter (such as `x-ms-encryption-scope`, `x-ms-source-content-md5`, a misspelled `x-ms-*` header, or an unimplemented query option) silently succeeded on Queue, Table, and FileREST instead of reporting that Azuifer does not implement it.
-2. **Inconsistent compatibility mode.** `--compatibility-mode lenient` and `--compatibility-allow` had no observable effect on Queue, Table, or FileREST, and `src/compat.rs` only reserved Blob and DFS query parameters and semantic header families.
+2. **Inconsistent compatibility mode.** `--compatibility-mode lenient` and `--compatibility-allow` had no observable effect on Queue, Table, or FileREST, and `crates/azuifer-core/src/compat.rs` only reserved Blob and DFS query parameters and semantic header families.
 
 Auditing Microsoft Learn, `Azure/azure-rest-api-specs` (`QueueStorage/routes.tsp`, `FileStorage/routes.tsp`, `FileStorage/models.tsp`), Azuifer's handlers, the offline contract suites, and the official Azure SDKs (Python, .NET, JavaScript, Java, Go) established the full set of legitimate request headers and query parameters for each of the three remaining services:
 
@@ -20,7 +20,7 @@ Auditing Microsoft Learn, `Azure/azure-rest-api-specs` (`QueueStorage/routes.tsp
 
 ## Decision and scope
 
-**One shared check across all five services.** Move the unknown-name check into `src/compat.rs` (`compat::check`) so Blob, DFS, Queue, Table, and FileREST share one implementation:
+**One shared check across all five services.** Move the unknown-name check into `crates/azuifer-core/src/compat.rs` (`compat::check`) so Blob, DFS, Queue, Table, and FileREST share one implementation:
 
 - **Query parameters:** Every query parameter other than `timeout`, the service's SAS parameters (only when the request carries a SAS), and the operation's explicit allowlist is rejected unless admitted by `compat::Relax` in `lenient` mode.
 - **Headers:** Every header starting with `x-ms-` or `if-`, plus `range`, `content-md5`, `content-encoding`, `content-language`, `cache-control`, and `content-disposition`, is rejected unless in the common Azure request set (`x-ms-version`, `x-ms-date`, `x-ms-client-request-id`, `x-ms-return-client-request-id`), `x-ms-meta-*` on metadata-bearing operations, or the operation's allowlist — unless admitted by `compat::Relax` in `lenient` mode.
@@ -28,7 +28,7 @@ Auditing Microsoft Learn, `Azure/azure-rest-api-specs` (`QueueStorage/routes.tsp
 - **Auth runs first:** Authentication (Shared Key, Shared Key Lite, SAS, Bearer OAuth) and CORS preflight continue to run before `compat::check` on every service, so unauthenticated or invalidly signed requests still return `401`/`403` and never emit `lenient` warning logs.
 - **Superseding one silent-ignore note in ADR-0037:** On FileREST `Put Range From URL`, `x-ms-source-content-md5` is not a documented FileREST header (and is a protected checksum header), so it is now rejected with `501 NotImplemented` in both modes rather than silently ignored.
 
-**Expanded protected lists in `src/compat.rs`.**
+**Expanded protected lists in `crates/azuifer-core/src/compat.rs`.**
 
 - Add Queue, Table, and FileREST protocol query parameters to `RESERVED_QUERY` (`numofmessages`, `peekonly`, `popreceipt`, `visibilitytimeout`, `messagettl`, `nexttablename`, `nextpartitionkey`, `nextrowkey`, `sharesnapshot`, `prevsharesnapshot`) and refuse Table service SAS parameters (`tn`, `spk`, `srk`, `epk`, `erk`) alongside `blob_sas::is_sas_param`. OData `$*` options are already refused by `well_formed`.
 - Add Queue, Table, and FileREST semantic header prefixes to `SEMANTIC_PREFIXES` (`x-ms-share-`, `x-ms-type`, `x-ms-write`, `x-ms-mode`, `x-ms-root-squash`, `x-ms-enabled-protocols`, `x-ms-allow-trailing-dot`, `x-ms-destination-lease`, `x-ms-handle-id`, `x-ms-link-text`, `x-ms-recursive`, `x-ms-structured-`, `x-ms-cache-control`, `x-ms-continuation-`, `x-ms-popreceipt`, `x-ms-time-next-visible`) so `--compatibility-allow` can never silently relax them.

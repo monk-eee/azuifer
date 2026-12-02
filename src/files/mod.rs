@@ -372,7 +372,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     {
         headers.check_request_intent(&version, bearer)?;
     }
-    let relax = crate::compat::Relax::new(&app.config.compat, "file", request_id);
+    let relax = azuifer_core::compat::Relax::new(&app.config.compat, "file", request_id);
     operation.check(&query, &parts.headers, is_sas, &relax)?;
     let target = resolve_target(app, raw, &query, allow_trailing_dot).await?;
     let context = ops::Context {

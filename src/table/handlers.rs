@@ -231,10 +231,10 @@ pub(super) async fn execute(ctx: &Context<'_>, request: Request) -> Result<Respo
                 .credential
                 .principal()
                 .ok_or_else(|| TableError::new(Kind::AuthenticationFailed))?;
-            Ok(crate::delegation::respond_for_service(
+            Ok(azuifer_core::delegation::respond_for_service(
                 &ctx.app.config.delegation,
-                &crate::delegation::IssueRequest {
-                    service: crate::delegation::SignedService::Table,
+                &azuifer_core::delegation::IssueRequest {
+                    service: azuifer_core::delegation::SignedService::Table,
                     account: ctx.account,
                     principal,
                     body: &body,

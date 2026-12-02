@@ -253,7 +253,7 @@ impl Catalog {
                 s.capture_checkpoint(&mut image)?;
             }
             if let Some(s) = &h.queue {
-                s.capture_checkpoint(&mut image)?;
+                s.with_db(|db| image.capture(Engine::Queue, db, None))?;
             }
             if let Some(s) = &h.table {
                 s.capture_checkpoint(&mut image)?;
@@ -368,7 +368,7 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         s.restore_checkpoint(image, &h.config.versioning_accounts)?;
     }
     if let Some(s) = &h.queue {
-        s.restore_checkpoint(image)?;
+        s.with_db(|db| image.restore(Engine::Queue, db, None))?;
     }
     if let Some(s) = &h.table {
         s.restore_checkpoint(image)?;

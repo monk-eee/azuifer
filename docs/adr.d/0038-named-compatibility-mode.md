@@ -21,7 +21,7 @@
 
 A name that is not on the list is rejected exactly as in `strict`, whatever it looks like.
 
-**What it never relaxes.** An operator may not list a name that carries protocol meaning, and startup fails with the name and the reason. The check is in one place, `src/compat.rs`:
+**What it never relaxes.** An operator may not list a name that carries protocol meaning, and startup fails with the name and the reason. The check is in one place, `crates/azuifer-core/src/compat.rs`:
 
 - headers that start with a family Azure gives meaning to (encryption and encryption scopes, conditionals, copy sources, leases, immutability and legal hold, tags, metadata, blob and content properties, ranges, tiers, sealing, expiry, page blob state, the API version and date, request correlation, Azure Files and Data Lake headers), and any header whose name contains a credential or checksum word (`auth`, `sas`, `sig`, `token`, `key`, `secret`, `password`, `credential`, `md5`, `crc`, `checksum`, `hash`);
 - every query parameter the Blob and DFS parsers know, the SAS parameters, and any name containing the same credential or checksum words;

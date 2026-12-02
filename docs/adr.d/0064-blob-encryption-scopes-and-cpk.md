@@ -37,7 +37,7 @@ Previously, Azuifer hardcoded `$account-encryption-key` and `false` in `Get Cont
     - Staged uncommitted blocks (`Put Block` / `Put Block From URL`) record their CPK digest and `Put Block List` enforces CPK consistency across committed and uncommitted referenced blocks.
   - Echoes `x-ms-request-server-encrypted: true` + `x-ms-encryption-key-sha256` on CPK writes and `x-ms-server-encrypted: true` + `x-ms-encryption-key-sha256` on reads/HEAD/metadata, plus `<CustomerProvidedKeySha256>` in `List Blobs` XML. When `List Blobs` includes `metadata` for a CPK blob that has metadata, `<Metadata Encrypted="true" />` is emitted without exposing the plaintext values.
 - **Strict compatibility & honesty:**
-  - `src/compat.rs` continues to treat `x-ms-encryption*`, `x-ms-default-encryption*`, and `x-ms-deny-encryption*` as non-relaxable protocol headers so lenient mode never silently ignores them on unsupported services or operations.
+  - `crates/azuifer-core/src/compat.rs` continues to treat `x-ms-encryption*`, `x-ms-default-encryption*`, and `x-ms-deny-encryption*` as non-relaxable protocol headers so lenient mode never silently ignores them on unsupported services or operations.
   - Affected operations in `specs/conformance/blob.json` remain `known-difference` (never `exact`), and a pending live-recording row (`B-59`) is added to `docs/compatibility/azure-recording-plan.md`.
 
 ## Unverified

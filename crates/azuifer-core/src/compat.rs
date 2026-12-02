@@ -139,18 +139,18 @@ const RESERVED_QUERY: &[&str] = &[
 /// Table service SAS query parameters beyond the common SAS set in [`crate::blob::sas`].
 const TABLE_SAS_PARAMS: &[&str] = &["tn", "spk", "srk", "epk", "erk"];
 
-pub(crate) fn is_table_sas_param(name: &str) -> bool {
-    crate::blob::sas::is_sas_param(name) || TABLE_SAS_PARAMS.contains(&name)
+pub fn is_table_sas_param(name: &str) -> bool {
+    crate::sas::is_sas_param(name) || TABLE_SAS_PARAMS.contains(&name)
 }
 
 /// Whether `name` is a known protocol query parameter across the storage services.
-pub(crate) fn is_reserved_query(name: &str) -> bool {
+pub fn is_reserved_query(name: &str) -> bool {
     RESERVED_QUERY.contains(&name)
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Mode {
+pub enum Mode {
     /// Reject every name an operation does not implement.
     #[default]
     Strict,
@@ -159,7 +159,7 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Strict => "strict",
             Self::Lenient => "lenient",
@@ -168,7 +168,7 @@ impl Mode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Header,
     Query,
 }
@@ -184,7 +184,7 @@ impl Kind {
 
 /// The resolved mode and the names it ignores. Strict, the default, ignores none.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Policy {
+pub struct Policy {
     mode: Mode,
     headers: BTreeSet<String>,
     query: BTreeSet<String>,
@@ -194,7 +194,7 @@ impl Policy {
     /// `allow` is the operator's comma-separated list: `x-ms-*` names are headers and any
     /// other name is a query parameter. It needs `lenient`, and refuses a name that belongs
     /// to a protected area.
-    pub(crate) fn resolve(mode: Option<Mode>, allow: Option<&str>) -> Result<Self> {
+    pub fn resolve(mode: Option<Mode>, allow: Option<&str>) -> Result<Self> {
         let mode = mode.unwrap_or_default();
         let extra: Vec<String> = allow
             .into_iter()
@@ -226,7 +226,7 @@ impl Policy {
     }
 
     /// The names ignored, headers first: empty in strict mode.
-    pub(crate) fn names(&self) -> impl Iterator<Item = (Kind, &str)> {
+    pub fn names(&self) -> impl Iterator<Item = (Kind, &str)> {
         self.headers
             .iter()
             .map(|name| (Kind::Header, name.as_str()))
@@ -234,7 +234,7 @@ impl Policy {
     }
 
     /// The query parameters ignored, whose values the redactor must mask.
-    pub(crate) fn query_names(&self) -> impl Iterator<Item = &str> {
+    pub fn query_names(&self) -> impl Iterator<Item = &str> {
         self.query.iter().map(String::as_str)
     }
 
@@ -291,14 +291,14 @@ fn validate_query(name: &str) -> Result<()> {
 }
 
 /// What one request needs to ask whether a name may be ignored, and to say so when it is.
-pub(crate) struct Relax<'a> {
+pub struct Relax<'a> {
     policy: &'a Policy,
     service: &'static str,
     request_id: &'a str,
 }
 
 impl<'a> Relax<'a> {
-    pub(crate) fn new(policy: &'a Policy, service: &'static str, request_id: &'a str) -> Self {
+    pub fn new(policy: &'a Policy, service: &'static str, request_id: &'a str) -> Self {
         Self {
             policy,
             service,
@@ -324,7 +324,7 @@ impl<'a> Relax<'a> {
 /// that an operation does not implement, unless admitted by `relax` (ADR-0038, ADR-0040).
 /// Emits relaxation warnings only when the entire request passes so rejected requests never
 /// log ignored names.
-pub(crate) fn check<'a>(
+pub fn check<'a>(
     query_keys: impl IntoIterator<Item = &'a str>,
     headers: &HeaderMap,
     allowed_query: &[&str],
@@ -390,14 +390,14 @@ pub(crate) fn check<'a>(
 
 /// The `compatibility` object of `/status` and of the conformance export.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Report {
-    pub(crate) mode: String,
-    pub(crate) ignored_headers: Vec<String>,
-    pub(crate) ignored_query_parameters: Vec<String>,
+pub struct Report {
+    pub mode: String,
+    pub ignored_headers: Vec<String>,
+    pub ignored_query_parameters: Vec<String>,
 }
 
 impl Policy {
-    pub(crate) fn report(&self) -> Report {
+    pub fn report(&self) -> Report {
         let names = |wanted| {
             self.names()
                 .filter(|(kind, _)| *kind == wanted)
@@ -415,14 +415,14 @@ impl Policy {
 /// What the conformance export says about the mode: the active policy, and what it can
 /// never relax.
 #[derive(Serialize)]
-pub(crate) struct Description {
+pub struct Description {
     #[serde(flatten)]
     report: Report,
     never_relaxed: &'static [&'static str],
 }
 
 impl Policy {
-    pub(crate) fn description(&self) -> Description {
+    pub fn description(&self) -> Description {
         Description {
             report: self.report(),
             never_relaxed: NEVER_RELAXED,
@@ -431,7 +431,7 @@ impl Policy {
 }
 
 impl Description {
-    pub(crate) fn write_markdown(&self, output: &mut impl std::io::Write) -> std::io::Result<()> {
+    pub fn write_markdown(&self, output: &mut impl std::io::Write) -> std::io::Result<()> {
         writeln!(output, "\n## Compatibility mode\n")?;
         writeln!(
             output,

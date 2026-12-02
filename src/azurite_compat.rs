@@ -3,11 +3,9 @@
 //! Translates `AZURITE_ACCOUNTS` and `azuifer azurite ...` flags onto Azuifer's
 //! typed [`Options`] without weakening bare `azuifer serve` security defaults.
 
-use crate::{
-    compat,
-    config::{Options, ServiceHosts},
-};
+use crate::config::{Options, ServiceHosts};
 use anyhow::{Context as _, Result, bail, ensure};
+use azuifer_core::compat;
 use azuifer_core::oauth;
 use clap::{ArgAction, CommandFactory as _, FromArgMatches as _, Parser};
 use std::{

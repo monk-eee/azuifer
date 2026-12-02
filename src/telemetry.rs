@@ -312,42 +312,7 @@ pub(crate) fn instrument(router: Router, telemetry: &Telemetry, service: Service
     ))
 }
 
-pub(crate) fn authenticate_span() -> tracing::Span {
-    tracing::info_span!("authenticate")
-}
-
-/// The operation name is chosen by the typed handler, never taken from the source URL.
-pub(crate) enum CopyTrace {
-    Local(&'static str),
-    External(&'static str),
-}
-
-impl CopyTrace {
-    fn span(self) -> tracing::Span {
-        let (operation, source_kind) = match self {
-            Self::Local(operation) => (operation, "local"),
-            Self::External(operation) => (operation, "external"),
-        };
-        tracing::info_span!(
-            "copy",
-            "azuifer.copy.operation" = operation,
-            "azuifer.copy.source_kind" = source_kind,
-        )
-    }
-}
-
-pub(crate) async fn storage<T>(work: impl Future<Output = T>, copy: Option<CopyTrace>) -> T {
-    // Both spans are created under the request, before either is entered.
-    let copy = copy.map(CopyTrace::span);
-    async move {
-        match copy {
-            Some(span) => work.instrument(span).await,
-            None => work.await,
-        }
-    }
-    .instrument(tracing::info_span!("storage"))
-    .await
-}
+pub(crate) use azuifer_core::trace::{CopyTrace, authenticate_span, storage};
 
 fn log_layer(
     settings: &Settings,

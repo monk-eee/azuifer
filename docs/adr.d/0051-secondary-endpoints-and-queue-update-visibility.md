@@ -8,7 +8,7 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 
 1. **Queue `-secondary` read-only endpoint parity:** Microsoft Learn's [Get Queue Service Stats](https://learn.microsoft.com/en-us/rest/api/storageservices/get-queue-service-stats) states that replication statistics are available only on the `-secondary` endpoint (returning `403 InsufficientAccountPermissions` when called where secondary reads are not available) and that read operations such as `Peek Messages` are addressed via `{account}-secondary`. Previously, Table and Blob recognized `{account}-secondary` hosts, whereas Queue had no `-secondary` endpoint support at all and served `Get Queue Service Stats` on the primary endpoint.
 2. **Blob `-secondary` read-only write rejection and path-style support:** Microsoft Learn's [Common REST API error codes](https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes) define `403 InsufficientAccountPermissions` (*"Write operations aren't allowed."*) when a mutating request targets a read-only secondary endpoint. Previously, Blob recognized `{account}-secondary.blob.{domain}` only to gate `Get Blob Service Stats`, did not accept path-style `/{account}-secondary/...` URIs, and still allowed mutating requests (`PUT`, `POST`, `DELETE`) on a `-secondary` host.
-3. **Queue `Update Message` visibility timeout vs. message expiry:** Microsoft Learn's [Update Message](https://learn.microsoft.com/en-us/rest/api/storageservices/update-message) states that *"The visibility timeout of a message can't be set to a value later than the expiry time"*, while `Azure/azure-rest-api-specs` (`QueueStorage/routes.tsp`) carries the opposite `Get Messages` wording (*"can be set to a value later than the expiry time"*). Previously, `src/queue/store/messages.rs` computed `visible = now + visibility_millis` unconditionally and returned an `x-ms-time-next-visible` header later than the message's `ExpirationTime`.
+3. **Queue `Update Message` visibility timeout vs. message expiry:** Microsoft Learn's [Update Message](https://learn.microsoft.com/en-us/rest/api/storageservices/update-message) states that *"The visibility timeout of a message can't be set to a value later than the expiry time"*, while `Azure/azure-rest-api-specs` (`QueueStorage/routes.tsp`) carries the opposite `Get Messages` wording (*"can be set to a value later than the expiry time"*). Previously, `crates/azuifer-queue/src/store/messages.rs` computed `visible = now + visibility_millis` unconditionally and returned an `x-ms-time-next-visible` header later than the message's `ExpirationTime`.
 
 ## Decision and scope
 
@@ -17,7 +17,7 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 - Add `address::Resolved { path, host, secondary }` and `address::resolve_endpoint(service, parts)` in `crates/azuifer-core/src/address.rs`:
   - Host-style `{account}-secondary.{service}.{domain}` strips `-secondary` from the first DNS label, sets `secondary = true`, keeps `host`, and builds `/{account}{uri_path}`.
   - Path-style `/{account}-secondary/...` strips `-secondary` from the first path segment only (never consuming a second segment that may legitimately name a container or queue with the same name as the account) and sets `secondary = true`.
-- Add `address::account_of_or_secondary(service, parts)` and reuse it in `src/account_guard.rs`, `src/server.rs` (Blob CORS), and `src/queue/protocol.rs` (Queue CORS).
+- Add `address::account_of_or_secondary(service, parts)` and reuse it in `src/account_guard.rs`, `src/server.rs` (Blob CORS), and `crates/azuifer-queue/src/protocol.rs` (Queue CORS).
 - Add `address::primary_signing_path(account, raw_path)` and `auth::verify_endpoint(..., secondary)` in `crates/azuifer-core/src/auth.rs`: when `secondary` is true and a path-style URI carries `/{account}-secondary/...`, Shared Key and Shared Key Lite accept signatures over either the raw URI path (as Track 2 SDKs sign path-style URLs) or the primary-account path (with `-secondary` stripped), while always verifying against the primary account's keys.
 
 ### 2. Enforce read-only `-secondary` semantics on Blob and Queue
@@ -26,13 +26,13 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
   - Parse both host-style `{account}-secondary.blob.{domain}` and path-style `/{account}-secondary/...` via `address::resolve_endpoint("blob", parts)`.
   - Classify read-only Blob operations in `Operation::is_read_only()` (`ListContainers`, `GetServiceProperties`, `ServiceStats`, `AccountInfo`, `ContainerProperties`, `GetContainerAcl`, `ListBlobs`, `GetBlockList`, `BlocksSelected`, `ReadBlob`, `ReadSelected`, `QueryBlob`, `GetBlobTags`, `FindBlobs`, `BlobMetadata`, and `PageOperation::PageRanges`).
   - Reject any non-read-only Blob operation on `-secondary`, and reject `ServiceStats` on primary, with `403 InsufficientAccountPermissions`.
-- **Queue (`src/queue/error.rs`, `src/queue/protocol.rs`, `src/queue/auth.rs`, `src/queue/mod.rs`):**
+- **Queue (`crates/azuifer-queue/src/error.rs`, `crates/azuifer-queue/src/protocol.rs`, `crates/azuifer-queue/src/auth.rs`, `crates/azuifer-queue/src/lib.rs`):**
   - Parse both host-style `{account}-secondary.queue.{domain}` and path-style `/{account}-secondary/...` via `address::resolve_endpoint("queue", parts)`.
   - Add `QueueError::InsufficientAccountPermissions` (`403 InsufficientAccountPermissions`).
   - Classify read-only Queue operations in `Operation::is_read_only()` (`Preflight`, `GetServiceProperties`, `GetServiceStats`, `ListQueues`, `GetQueueMetadata`, `GetQueueAcl`, `PeekMessages`). `GetMessages` (`GET /{queue}/messages` without `peekonly=true`) mutates `DequeueCount`, `PopReceipt`, and `TimeNextVisible`, so it is NOT read-only and is refused on `-secondary`.
   - Reject any non-read-only Queue operation on `-secondary`, and reject `GetServiceStats` on primary, with `403 InsufficientAccountPermissions`.
 
-### 3. Cap Queue `Update Message` visibility time at finite message expiry (`src/queue/store/messages.rs`)
+### 3. Cap Queue `Update Message` visibility time at finite message expiry (`crates/azuifer-queue/src/store/messages.rs`)
 
 - Update `matching_message` to return `(seq, expires)`.
 - In `Store::update_message`, compute `visible = expires.map_or(now + visibility_millis, |expiry| (now + visibility_millis).min(expiry))` so:

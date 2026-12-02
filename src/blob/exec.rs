@@ -8,7 +8,6 @@ use crate::{
     blob::lifecycle::LifecycleOperation,
     blob::page::PageOperation,
     blob::sas::Connection,
-    delegation,
     domain::{BlobInfo, BlobWrite},
     protocol::{self, ContainerView, Operation, SourceRequest, UploadOptions},
     respond::{self, empty, entity_response, set, write_response},
@@ -21,6 +20,7 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
+use azuifer_core::delegation;
 use azuifer_core::{
     checksum::{Checksums, Hasher},
     domain::{AccountName, BlockList, ByteRange, CopyRecord, Error, Result},

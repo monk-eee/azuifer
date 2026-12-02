@@ -9,7 +9,7 @@ Azure Storage Shared Access Signatures (Account SAS, Service SAS, and User Deleg
 Previously in Azuifer:
 
 - `src/server.rs` served all five listeners with `axum::serve(listener, router)` without `into_make_service_with_connect_info::<SocketAddr>()`, so `ConnectInfo<SocketAddr>` was never populated in request extensions — causing even Blob and DFS to observe `client_ip = None` and skip `sip` enforcement.
-- Queue (`src/queue/auth.rs`), Table (`src/table/auth.rs`), and FileREST (`src/files/auth.rs`) included `sip` in their strings-to-sign but never validated or enforced it at all.
+- Queue (`crates/azuifer-queue/src/auth.rs`), Table (`src/table/auth.rs`), and FileREST (`src/files/auth.rs`) included `sip` in their strings-to-sign but never validated or enforced it at all.
 - Malformed or reversed `sip` values (such as `sip=not-an-ip` or `sip=10.0.0.5-10.0.0.1`) were not distinguished from valid non-matching ranges when `client_ip` was absent.
 
 ## Decision and scope
@@ -26,12 +26,12 @@ Previously in Azuifer:
 ### 2. Expose peer addresses on every listener (`crates/azuifer-core/src/sas.rs`, `src/server.rs`)
 
 - Define a crate-local `sas::Peer(IpAddr)` connect-info type in `crates/azuifer-core/src/sas.rs` implementing `axum::extract::connect_info::Connected` for both `IncomingStream<'_, TcpListener>` and `IncomingStream<'_, TlsListener>` (solving Rust's orphan rule for `SocketAddr` on the custom `TlsListener`), plus `sas::peer_ip(&Parts) -> Option<IpAddr>` reading `ConnectInfo<Peer>` with a `ConnectInfo<SocketAddr>` fallback.
-- Serve every storage listener (plain HTTP and TLS) in `src/server.rs` using `router.into_make_service_with_connect_info::<crate::sas::Peer>()`, and wire `into_make_service_with_connect_info::<SocketAddr>()` in `src/queue/mod.rs`'s in-process test server helper.
+- Serve every storage listener (plain HTTP and TLS) in `src/server.rs` using `router.into_make_service_with_connect_info::<crate::sas::Peer>()`, and wire `into_make_service_with_connect_info::<SocketAddr>()` in `crates/azuifer-queue/src/lib.rs`'s in-process test server helper.
 
 ### 3. Enforce `sip` consistently across all five services
 
 - **Blob and DFS (`src/blob/sas.rs`, `src/server.rs`, `src/dfs/mod.rs`):** call `self.sas.check_ip(connection.client_ip)?` in `Token::check_connection` (covering Account SAS, Service SAS, Stored Access Policy SAS, User Delegation SAS, and Blob copy-source SAS; `server.rs` and `dfs/mod.rs` extract `sas::peer_ip(parts)` and map `Error::SourceIpMismatch` to `403 AuthorizationSourceIPMismatch`, while `Error::AuthenticationFailed` maps to `403 AuthenticationFailed` on Blob and `403 AuthorizationFailure` on DFS).
-- **Queue (`src/queue/auth.rs`, `src/queue/error.rs`):** extract `sas::peer_ip(parts)` in `queue::auth::authorize`, call `sas.check_ip(client_ip)?` on both Account SAS and Service SAS, and add `QueueError::SourceIpMismatch` (`403 AuthorizationSourceIPMismatch`).
+- **Queue (`crates/azuifer-queue/src/auth.rs`, `crates/azuifer-queue/src/error.rs`):** extract `sas::peer_ip(parts)` in `queue::auth::authorize`, call `sas.check_ip(client_ip)?` on both Account SAS and Service SAS, and add `QueueError::SourceIpMismatch` (`403 AuthorizationSourceIPMismatch`).
 - **Table (`src/table/mod.rs`, `src/table/auth.rs`, `src/table/error.rs`):** extract `sas::peer_ip(parts)` into `table::auth::Presented`, call `token.check_ip(request.client_ip)?` on both Account SAS and Service SAS, and add `Kind::AuthorizationSourceIPMismatch` (`403 AuthorizationSourceIPMismatch`).
 - **FileREST (`src/files/mod.rs`, `src/files/auth.rs`, `src/files/ops.rs`, `src/files/ops/content.rs`, `src/files/error.rs`):** extract `sas::peer_ip(parts)` into `files::auth::Signed` and `files::ops::Context`, call `sas.check_ip(request.client_ip)` in `verify_sas` (for both Account SAS and Service SAS, and copy-source SAS verification), and add `Error::AuthorizationSourceIPMismatch` (`403 AuthorizationSourceIPMismatch`).
 

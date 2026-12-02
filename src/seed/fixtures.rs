@@ -3,13 +3,13 @@ use crate::blob;
 use crate::{
     blob::tags::Tags,
     files::{EntryPath, Protocol},
-    queue::NewMessage,
     store::guard,
     table::SeedEntity,
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
+use azuifer_queue::NewMessage;
 use serde::Deserialize;
 use std::{collections::HashSet, fs::File, io::Read as _, path::Path, sync::Arc};
 

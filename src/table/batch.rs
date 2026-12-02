@@ -6,12 +6,12 @@ use super::{
     protocol::{self, Format, Operation, Request, Target},
     store::WriteKind,
 };
-use crate::compat::Relax;
 use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     response::Response,
 };
+use azuifer_core::compat::Relax;
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -491,7 +491,7 @@ mod tests {
     }
 
     fn strict_parse(content_type: &str, body: &[u8], account: &str) -> Result<Batch, BatchError> {
-        let policy = crate::compat::Policy::default();
+        let policy = azuifer_core::compat::Policy::default();
         let relax = Relax::new(&policy, "table", "test");
         parse(content_type, body, account, &relax)
     }

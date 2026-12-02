@@ -1,13 +1,11 @@
 //! Blob SAS strings-to-sign and token interpretation for signed versions
 //! 2015-04-05 through 2026-04-06 (ADR-0011, ADR-0058). Account, service, and
 //! user-delegation tokens are recognised here; user-delegation signing keys and
-//! dynamic request bindings live in [`crate::delegation`].
+//! dynamic request bindings live in [`azuifer_core::delegation`].
 
-use crate::{
-    blob::snapshot::Selector,
-    delegation::{self, Keys},
-};
+use crate::blob::snapshot::Selector;
 use axum::http::HeaderMap;
+use azuifer_core::delegation::{self, Keys};
 use azuifer_core::domain::{AccountName, Error, Result, SignedIdentifier};
 use azuifer_core::{
     auth::Query,
@@ -330,7 +328,7 @@ impl Token {
     /// Azure protocol query parameter) so strict parameter checks allow it through.
     pub(crate) fn is_custom_signed_query(&self, name: &str) -> bool {
         self.signed_query.iter().any(|signed| signed == name)
-            && !crate::compat::is_reserved_query(name)
+            && !azuifer_core::compat::is_reserved_query(name)
     }
 
     /// The object id of the user represented by a user-delegation SAS: the bound end user
