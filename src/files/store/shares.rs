@@ -407,7 +407,9 @@ impl Store {
                 lease_id.as_deref(),
                 Use::Write,
             )?;
-            if row.info.protocol != Protocol::Nfs && nfs != NfsShareSettings::default() {
+            // Azure accepts and ignores x-ms-root-squash on an SMB share (live, F-14).
+            if row.info.protocol != Protocol::Nfs && nfs.snapshot_virtual_directory_access.is_some()
+            {
                 return Err(Error::InvalidHeaderValue);
             }
             if row.info.protocol == Protocol::Nfs && tier.is_some() {
@@ -422,7 +424,10 @@ impl Store {
                 }
                 row.info.access_tier = tier;
             }
-            if let Some(squash) = nfs.root_squash {
+            if let Some(squash) = nfs
+                .root_squash
+                .filter(|_| row.info.protocol == Protocol::Nfs)
+            {
                 row.info.root_squash = Some(squash);
             }
             if let Some(access) = nfs.snapshot_virtual_directory_access {

@@ -192,8 +192,8 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                 .await?;
             Ok(empty(StatusCode::ACCEPTED))
         }
+        // Azure serves Get Share ACL on an NFS share (live, F-14); Set Share ACL is unrecorded.
         O::GetShareAcl => {
-            ctx.deny_on_nfs().await?;
             let (share, policies) = ctx.app.store.share_acl(ctx.live()?).await?;
             let mut reply = response::access_policies(&policies);
             etag_headers(reply.headers_mut(), &share.etag, share.modified)?;
@@ -619,7 +619,13 @@ async fn resolve_header_target(
 }
 
 async fn rename(ctx: &Context<'_>) -> Result<Response> {
-    ctx.deny_on_nfs().await?;
+    if ctx.operation == Operation::RenameFile {
+        if ctx.app.store.share(ctx.share()?).await?.protocol == Protocol::Nfs {
+            return Err(Error::RenameOnNfs);
+        }
+    } else {
+        ctx.deny_on_nfs().await?;
+    }
     let url = ctx.headers.required("x-ms-file-rename-source")?;
     // Azure accepts only the URL of the source, not a bare path (live recording, F-06).
     if url.starts_with('/') {

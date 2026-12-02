@@ -283,6 +283,18 @@ fn check_live_files_nfs_copy_posix() -> Result<()> {
 
 #[test]
 #[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_protocol_gate() -> Result<()> {
+    live_wire(wire::Case::FilesNfsProtocolGate)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_version_gate() -> Result<()> {
+    live_wire(wire::Case::FilesNfsVersionGate)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
 fn check_live_files_copy_tampered_sas() -> Result<()> {
     live_wire(wire::Case::FilesCopyTamperedSas)
 }

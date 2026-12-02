@@ -154,7 +154,8 @@ fn feature_thresholds_come_from_the_manifest() {
     assert!(feature_enabled(Feature::RequestIntent, "2022-11-02"));
     assert!(!feature_enabled(Feature::NfsHardLinks, "2025-01-05"));
     assert!(feature_enabled(Feature::NfsHardLinks, "2025-05-05"));
-    assert!(!feature_enabled(Feature::NfsSymlinks, "2025-05-05"));
+    assert!(!feature_enabled(Feature::NfsSymlinks, "2025-01-05"));
+    assert!(feature_enabled(Feature::NfsSymlinks, "2025-05-05"));
     assert!(feature_enabled(Feature::NfsSymlinks, "2026-10-06"));
     assert!(!feature_enabled(
         Feature::BinaryPermissionHeaders,

@@ -472,16 +472,17 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
             "InvalidHeaderValue",
         );
     }
-    expect_error(
+    // Set Share Properties accepts and ignores the setting on SMB, as Azure does (F-14).
+    expect(
         emulator.send(
             "PUT",
             &format!("/{ACCOUNT}/plain?restype=share&comp=properties"),
             &[("x-ms-root-squash", "AllSquash")],
             b"",
         ),
-        400,
-        "InvalidHeaderValue",
+        200,
     );
+    assert!(head("plain").lacks("x-ms-root-squash"));
 
     // A snapshot keeps the protocol and, like Azure, omits the share-only settings.
     let snapshot = expect(
@@ -1100,15 +1101,26 @@ fn link_operations_need_an_nfs_share_and_a_new_enough_version() {
             b"",
         )
     };
+    // Live Azure serves symbolic links from 2025-05-05 (F-15).
     expect_error(
-        symbolic("2025-05-05", "s1"),
+        symbolic("2025-01-05", "s1"),
         400,
         "InvalidQueryParameterValue",
     );
-    expect(symbolic("2025-07-05", "s1"), 201);
-    expect_error(
+    expect(symbolic("2025-05-05", "s1"), 201);
+    expect(
         emulator.send_at(
             "2025-05-05",
+            "GET",
+            &format!("/{ACCOUNT}/nfs/s1?restype=symboliclink"),
+            &[],
+            b"",
+        ),
+        200,
+    );
+    expect_error(
+        emulator.send_at(
+            "2025-01-05",
             "GET",
             &format!("/{ACCOUNT}/nfs/s1?restype=symboliclink"),
             &[],
@@ -1377,7 +1389,6 @@ fn smb_only_operations_are_refused_on_nfs_shares() {
     let policies = b"<SignedIdentifiers/>";
     let permission = b"{\"permission\":\"O:SYG:SYD:(A;;FA;;;SY)\"}";
     for (method, target, headers, body) in [
-        ("GET", "nfs?restype=share&comp=acl", vec![], &b""[..]),
         ("PUT", "nfs?restype=share&comp=acl", vec![], &policies[..]),
         (
             "PUT",
@@ -1412,12 +1423,6 @@ fn smb_only_operations_are_refused_on_nfs_shares() {
         ),
         (
             "PUT",
-            "nfs/d/g.txt?comp=rename",
-            vec![("x-ms-file-rename-source", "/testaccount/nfs/d/f.txt")],
-            &b""[..],
-        ),
-        (
-            "PUT",
             "nfs/e?restype=directory&comp=rename",
             vec![("x-ms-file-rename-source", "/testaccount/nfs/d")],
             &b""[..],
@@ -1436,6 +1441,28 @@ fn smb_only_operations_are_refused_on_nfs_shares() {
         assert_eq!(reply.status, 403, "{method} {target}: {}", reply.text());
         assert_eq!(reply.header("x-ms-error-code"), denied, "{method} {target}");
     }
+    // Live Azure serves Get Share ACL on NFS and refuses Rename File as a bad `comp` (F-14).
+    expect(
+        emulator.send(
+            "GET",
+            &format!("/{ACCOUNT}/nfs?restype=share&comp=acl"),
+            &[],
+            b"",
+        ),
+        200,
+    );
+    let rename = emulator.send(
+        "PUT",
+        &format!("/{ACCOUNT}/nfs/d/g.txt?comp=rename"),
+        &[("x-ms-file-rename-source", "/testaccount/nfs/d/f.txt")],
+        b"",
+    );
+    assert!(
+        rename
+            .text()
+            .contains("<QueryParameterName>comp</QueryParameterName>")
+    );
+    expect_error(rename, 400, "InvalidQueryParameterValue");
     // The source survives, and share leases, which Azure documents for NFS, still work.
     assert_eq!(
         properties(&emulator, "nfs", "d/f.txt").header("x-ms-link-count"),
