@@ -7,17 +7,18 @@
 //! `src/lib.rs` facade.
 
 use crate::{
-    address, auth, blob_batch, blob_encryption, blob_query,
+    address, auth, blob_batch, blob_encryption, blob_query, checkpoints,
     conditions::{Conditions, Guard, STANDARD},
     delegation::{self, IssueRequest, Keys, SignedService},
     dfs,
     domain::{AccountName, ByteRange, ContentLength},
     files,
+    lease::{LeaseDuration, LeaseId},
     oauth::Principal,
     posix, protocol,
     ranges::RangeMap,
     redact::Redactor,
-    request_log, sas, service_props, table, xml_tree,
+    request_log, sas, seed, service_props, table, xml_tree,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
 use std::{
@@ -54,13 +55,92 @@ fn fuzz_blob_batch_multipart() {
 
 #[test]
 fn fuzz_table_batch_multipart() {
-    bolero::check!()
+    bolero::check!(name = "table_batch_multipart")
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
+            super::corpus::table_batch(input);
             table::fuzz_table_batch("multipart/mixed; boundary=batch_fuzz", input);
             if let Ok(text) = std::str::from_utf8(input) {
                 table::fuzz_table_batch(text, b"--batch_fuzz--");
+            }
+        });
+}
+
+#[test]
+fn fuzz_seed_toml() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("payload.bin"), b"fixture").unwrap();
+    bolero::check!(name = "seed_toml")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            seed::fuzz_seeds(input, root.path());
+        });
+}
+
+#[test]
+fn fuzz_seed_entity_json() {
+    bolero::check!(name = "seed_entity_json")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            let _ = table::SeedEntity::parse(input);
+        });
+}
+
+#[test]
+fn fuzz_checkpoint_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    bolero::check!(name = "checkpoint_manifest")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            checkpoints::fuzz_manifest(input, root.path());
+        });
+}
+
+#[test]
+fn fuzz_checkpoint_name() {
+    bolero::check!(name = "checkpoint_name")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            super::corpus::checkpoint_name(input);
+            if let Ok(text) = std::str::from_utf8(input) {
+                checkpoints::fuzz_name(text);
+            }
+        });
+}
+
+#[test]
+fn fuzz_cors_rules_and_headers() {
+    bolero::check!(name = "cors_preflight")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            let _ = service_props::ServiceProperties::parse(input);
+            super::corpus::cors_preflight(input);
+        });
+}
+
+#[test]
+fn fuzz_lease_headers() {
+    bolero::check!(name = "lease_headers")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            if let Some(headers) = super::corpus::headers(input) {
+                let _ = protocol::lease_action(&headers);
+                let _ = Guard::parse(&headers);
+            }
+            if let Ok(text) = std::str::from_utf8(input) {
+                if let Ok(id) = LeaseId::parse(text) {
+                    assert_eq!(LeaseId::parse(&id.text()).unwrap(), id);
+                }
+                if let Ok(LeaseDuration::Seconds(seconds)) = LeaseDuration::parse(text) {
+                    assert!((15..=60).contains(&seconds));
+                }
             }
         });
 }
@@ -350,7 +430,7 @@ fn fuzz_delegation_key_and_bindings() {
     let account = AccountName::parse("testaccount").expect("valid synthetic account name");
     let principal = Principal::default();
     let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    bolero::check!()
+    bolero::check!(name = "delegation_key")
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {

@@ -105,11 +105,31 @@ pub(crate) struct ShareSpec {
 }
 
 /// Unvalidated seed lists collected from one `[[accounts]]` entry.
+#[cfg_attr(test, derive(Default, Deserialize))]
+#[cfg_attr(test, serde(default, deny_unknown_fields))]
 pub(crate) struct RawAccountSeeds {
     pub(crate) containers: Vec<ContainerEntry>,
     pub(crate) queues: Vec<QueueEntry>,
     pub(crate) tables: Vec<TableEntry>,
     pub(crate) shares: Vec<ShareEntry>,
+}
+
+#[cfg(test)]
+pub(crate) fn fuzz_seeds(input: &[u8], root: &std::path::Path) -> bool {
+    let Ok(text) = std::str::from_utf8(input) else {
+        return false;
+    };
+    let Ok(raw) = toml::from_str::<RawAccountSeeds>(text) else {
+        return false;
+    };
+    let account = AccountName::parse("testaccount").unwrap();
+    let mut inputs = FixtureInputs::new(root);
+    let Ok(seeds) = parse_account_seeds(&account, raw, None, &mut inputs) else {
+        return false;
+    };
+    let mut plan = SeedPlan::default();
+    plan.push(account.clone(), seeds);
+    plan.check_blobs(&HashSet::from([account]), 4096).is_ok()
 }
 
 /// Validated container seed entry.

@@ -16,6 +16,28 @@ The normal workspace test suite also runs the corpus on Linux, macOS, and Window
 | `sas_token` | Timestamp syntax and validity-window boundaries, not credentials |
 | `shared_key` | Shared canonicalization of paths, headers, and query parameters, without signing |
 | `blob_query_sql` | SQL parsing, filtering, and projection over a fixed CSV row |
+| `seed_toml` | Resource lists from one account, inline/relative-file fixtures, typed entities, duplicates, metadata, and HNS parent conflicts |
+| `seed_entity_json` | The JSON entity form accepted by seed fixtures, including EDM types and required keys |
+| `checkpoint_manifest` | The persisted `state.json` format/version, summary counters, and held-copy records; not database/extent restore |
+| `checkpoint_name` | JSON-quoted checkpoint names, preserving whitespace, traversal attempts, and 64-byte boundaries |
+| `table_batch_multipart` | MIME framing, embedded HTTP queries/writes, changesets, partition scope, and duplicate rows |
+| `cors_preflight` | Service-property CORS XML plus preflight headers, wildcard rules, missing headers, and rejected methods |
+| `lease_headers` | Lease action/duration/ID headers, duplicate headers, numeric limits, and malformed UUIDs |
+| `delegation_key` | Delegation-key XML windows and tenant binding, including error responses and rejected DTDs |
+
+Wave 2 fixtures use only synthetic data. `seed_toml` contains the seed lists from
+one account, not a whole server configuration; its parser harness validates HNS
+paths and resolves files inside a fresh temporary directory containing only
+`payload.bin` (`fixture`). JSON is a seed **entity** format, not a second server
+configuration format. Checkpoint manifests are parsed through the real image
+opener using an isolated temporary `state.json`; these tests do not restore an
+image. Delegation windows use the fixed instant `2023-11-14T22:13:20Z`.
+
+For `table_batch_multipart`, the first line is the outer Content-Type and the
+remaining bytes are its body. `cors_preflight` separates one-line XML from raw
+header lines with a blank line. Lease fixtures contain header lines directly;
+duplicate headers are retained. The quoted JSON form in `checkpoint_name`
+keeps a fixture's trailing file newline separate from a newline in the name.
 
 This directory holds fixed-case replay fixtures. Coverage-guided fuzzing and structured property targets live in-crate under [`src/hostile/bolero.rs`](../src/hostile/bolero.rs) using `bolero` ([ADR-0069](../docs/adr.d/0069-bolero-fuzzing-and-scoped-mutation-testing.md)):
 
@@ -29,6 +51,19 @@ cargo +nightly bolero test hostile::bolero::fuzz_files_security_descriptor_binar
 
 Any minimized crash or defect found by `bolero` or `cargo-mutants` should be promoted into `fuzz/corpus/` or a named deterministic unit test rather than committing raw `__fuzz__/` working directories under `src/hostile/`.
 
+The crate is binary-only: use `--bin azuifer`, not `--lib`, when selecting a target:
+
+```sh
+cargo test --locked --bin azuifer hostile::bolero
+uv run scripts/nightly_quality.py seed-fuzz-corpus
+```
+
+The second command copies the Wave 2 fixtures into content-addressed Bolero
+corpora without replacing cached mutations. Explicit work-directory names in
+the targets match the categories above. Both `.ok` and `.err` cases are useful
+mutation seeds; the separate stable replay asserts acceptance or rejection.
+The targets retain the 256-iteration / 4 KiB input budget for ordinary tests.
+
 ## Nightly campaigns
 
 [`quality.yml`](../.github/workflows/quality.yml) runs only on its nightly schedule
@@ -37,6 +72,13 @@ Any minimized crash or defect found by `bolero` or `cargo-mutants` should be pro
 rotates through the ten ADR-0069 pure-logic modules, one per UTC day, using the
 repository's pinned stable toolchain. Both jobs publish Markdown summaries and
 JSON/log artifacts, including fuzz corpus and crashes.
+The workflow seeds all eight Wave 2 corpora after cache restore; target discovery
+automatically includes `fuzz_seed_toml`, `fuzz_seed_entity_json`,
+`fuzz_checkpoint_manifest`, `fuzz_checkpoint_name`, `fuzz_cors_rules_and_headers`,
+`fuzz_lease_headers`, and the extended `fuzz_table_batch_multipart` and
+`fuzz_delegation_key_and_bindings` targets. The seed registry lives in
+`scripts/nightly_quality.py`; it must agree with the explicit Bolero work-directory
+names. No separate workflow target allowlist is needed.
 Mutation test timeouts scale from the passing unmutated baseline (three times
 its duration, with a 120-second minimum), rather than cutting off the baseline
 itself after a fixed short timeout. The job still has an overall time limit.

@@ -1,0 +1,3 @@
+x-ms-lease-action: acquire
+x-ms-lease-duration: 15
+x-ms-lease-duration: 60

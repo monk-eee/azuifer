@@ -60,6 +60,10 @@ jobs:
           restore-keys: bolero-corpus-${{ runner.os }}-
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo +nightly install cargo-bolero --version 0.13.5 --locked
+      # Explicitly named work directories in hostile::bolero keep these seed corpora
+      # alongside cached mutations. All targets are still discovered by cargo-bolero.
+      - name: Seed the Wave 2 parser corpora
+        run: python3 scripts/nightly_quality.py seed-fuzz-corpus
       - name: Run coverage-guided fuzz targets
         id: fuzz
         timeout-minutes: 80

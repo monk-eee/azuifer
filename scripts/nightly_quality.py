@@ -22,6 +22,16 @@ ROOT = Path(__file__).resolve().parents[1]
 FUZZ_ROOT = ROOT / "src" / "hostile" / "__fuzz__"
 TARGET = re.compile(r"hostile::bolero::[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
 CRASH_LABEL = "fuzz-crash"
+SEED_CORPORA = {
+    "fuzz_seed_toml": "seed_toml",
+    "fuzz_seed_entity_json": "seed_entity_json",
+    "fuzz_checkpoint_manifest": "checkpoint_manifest",
+    "fuzz_checkpoint_name": "checkpoint_name",
+    "fuzz_table_batch_multipart": "table_batch_multipart",
+    "fuzz_cors_rules_and_headers": "cors_preflight",
+    "fuzz_lease_headers": "lease_headers",
+    "fuzz_delegation_key_and_bindings": "delegation_key",
+}
 MODULES = (
     "src/conditions.rs",
     "src/ranges.rs",
@@ -76,6 +86,23 @@ def bolero_targets(text: str, selected: str) -> list[str]:
             raise ValueError(f"Unknown Bolero target: {selected!r}")
         return [selected]
     return targets
+
+
+def seed_fuzz_corpus() -> None:
+    for target, category in SEED_CORPORA.items():
+        source = ROOT / "fuzz" / "corpus" / category
+        cases = sorted(source.iterdir())
+        if not cases:
+            raise ValueError(f"Empty parser corpus: {category}")
+        dest = FUZZ_ROOT / category / "corpus"
+        dest.mkdir(parents=True, exist_ok=True)
+        for case in cases:
+            if not case.is_file() or case.suffix not in (".ok", ".err"):
+                raise ValueError(f"Invalid parser corpus entry: {case}")
+            data = case.read_bytes()
+            # Content addressing preserves accumulated inputs and makes repeat seeding idempotent.
+            (dest / hashlib.sha256(data).hexdigest()).write_bytes(data)
+        print(f"Seeded {len(cases)} inputs for hostile::bolero::{target}.")
 
 
 def crash_files(root: Path) -> dict[Path, tuple[int, int]]:
@@ -359,8 +386,11 @@ def mutants(folder: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("campaign", choices=("bolero", "mutants", "prepare-fuzz-cache", "report-fuzz-issue"))
+    parser.add_argument("campaign", choices=("bolero", "mutants", "seed-fuzz-corpus", "prepare-fuzz-cache", "report-fuzz-issue"))
     args = parser.parse_args()
+    if args.campaign == "seed-fuzz-corpus":
+        seed_fuzz_corpus()
+        return 0
     if args.campaign == "report-fuzz-issue":
         report_fuzz_issue(ROOT / "dist" / "quality" / "bolero")
         return 0

@@ -1,0 +1,4 @@
+containers = [{ name = "fixture-data", blobs = [{ name = "a/b.txt", content = "hello", content_type = "text/plain", metadata = { purpose = "test" }, tags = { kind = "fixture" } }] }]
+queues = [{ name = "fixture-queue", messages = [{ content = "hello", ttl_seconds = -1, visibility_timeout_seconds = 0 }] }]
+tables = [{ name = "People", entities = [{ PartitionKey = "p", RowKey = "r", Active = true }, '{"PartitionKey":"p","RowKey":"s","N@odata.type":"Edm.Int64","N":"9223372036854775807"}'] }]
+shares = [{ name = "fixture-share", files = [{ path = "dir/a.txt", content = "hello" }] }]

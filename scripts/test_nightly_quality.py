@@ -54,6 +54,38 @@ class QualityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             quality.bolero_targets("no targets", "")
 
+    def test_seed_corpus_preserves_cached_inputs_and_is_idempotent(self) -> None:
+        source = self.folder / "fuzz" / "corpus" / "parser"
+        source.mkdir(parents=True)
+        (source / "valid.ok").write_bytes(b"accepted\n")
+        (source / "invalid.err").write_bytes(b"rejected\n")
+        dest = self.fuzz / "parser" / "corpus"
+        dest.mkdir(parents=True)
+        cached = dest / "cached"
+        cached.write_bytes(b"accumulated input")
+        with patch.object(quality, "ROOT", self.folder), patch.object(
+            quality, "SEED_CORPORA", {"fuzz_parser": "parser"}
+        ):
+            quality.seed_fuzz_corpus()
+            quality.seed_fuzz_corpus()
+        self.assertEqual(
+            sorted(path.read_bytes() for path in dest.iterdir()),
+            [b"accepted\n", b"accumulated input", b"rejected\n"],
+        )
+        self.assertEqual(cached.read_bytes(), b"accumulated input")
+
+    def test_seed_corpus_refuses_empty_or_unrecognized_entries(self) -> None:
+        source = self.folder / "fuzz" / "corpus" / "parser"
+        source.mkdir(parents=True)
+        with patch.object(quality, "ROOT", self.folder), patch.object(
+            quality, "SEED_CORPORA", {"fuzz_parser": "parser"}
+        ):
+            with self.assertRaisesRegex(ValueError, "Empty parser corpus"):
+                quality.seed_fuzz_corpus()
+            (source / "unexpected.txt").write_text("not a parser case", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid parser corpus entry"):
+                quality.seed_fuzz_corpus()
+
     def test_rotation_covers_every_module_and_dispatch_is_allowlisted(self) -> None:
         modules = {quality.mutation_scope("", "1/1", day) for day in range(10)}
         self.assertEqual(modules, set(quality.MODULES))

@@ -1,0 +1,10 @@
+multipart/mixed; boundary=batch_fixture
+--batch_fixture
+Content-Type: multipart/mixed; boundary=changeset_fixture
+
+--changeset_fixture
+Content-Type: multipart/mixed; boundary=nested
+
+--nested--
+--changeset_fixture--
+--batch_fixture--

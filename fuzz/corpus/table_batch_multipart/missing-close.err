@@ -1,0 +1,6 @@
+multipart/mixed; boundary=batch_fixture
+--batch_fixture
+Content-Type: application/http
+
+GET /testaccount/People HTTP/1.1
+

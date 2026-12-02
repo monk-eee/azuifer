@@ -1,0 +1,1 @@
+containers = [{ name = "fixture-data", blobs = [{ name = "a.bin", file = "../outside.bin" }] }]
