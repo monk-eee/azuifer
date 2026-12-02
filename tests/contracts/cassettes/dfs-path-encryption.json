@@ -1,0 +1,327 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_path_encryption",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create File System with a default scope and overrides denied",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File System Properties reports the scope policy",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-default-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-deny-encryption-scope-override": {
+          "is": "true"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Path of a file inherits the default scope",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Path of a directory inherits the default scope",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties reports the inherited scope",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-scope": {
+          "is": "testscope"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Path with a different scope on the deny-override filesystem",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "UnsupportedHeader"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "UnsupportedHeader",
+        "message": "One of the headers specified in the request is not supported.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create Path with CPK headers on the deny-override filesystem",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "RequestForbiddenByContainerEncryptionPolicy"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "RequestForbiddenByContainerEncryptionPolicy",
+        "message": "The request is forbidden by the container encryption policy.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create Path with CPK headers",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Data without CPK headers",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobUsesCustomerSpecifiedEncryption"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobUsesCustomerSpecifiedEncryption",
+        "message": "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Append Data with the matching key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Flush Data with the matching key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Read File without CPK headers",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobUsesCustomerSpecifiedEncryption"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobUsesCustomerSpecifiedEncryption",
+        "message": "The blob is encrypted with customer specified encryption, but it was not provided in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Read File with a mismatched key",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobCustomerSpecifiedEncryptionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "BlobCustomerSpecifiedEncryptionMismatch",
+        "message": "The given customer specified encryption does not match the encryption used to encrypt the blob.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Read File with the matching key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-encryption-key-sha256": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties without CPK headers",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "BlobUsesCustomerSpecifiedEncryption"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

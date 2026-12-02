@@ -26,6 +26,7 @@ mod blob;
 mod blob_config;
 mod delegated;
 mod dfs_deletes;
+mod dfs_encryption;
 mod files_cross;
 mod files_keys;
 mod files_more;
@@ -140,6 +141,8 @@ pub(super) enum Case {
     TableAclAndSas,
     DfsPathSoftDelete,
     DfsPathDelete,
+    DfsPathExpiry,
+    DfsPathEncryption,
     FilesNfsLinks,
     FilesNfsSymlinkDefaults,
     FilesNfsMissingParent,
@@ -177,7 +180,10 @@ impl Case {
             Self::QueueAclAndSas | Self::QueueDelegation => Service::Queue,
             Self::TableAclAndSas | Self::TableDelegation | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas => Service::Blob,
-            Self::DfsPathSoftDelete | Self::DfsPathDelete => Service::Blob,
+            Self::DfsPathSoftDelete
+            | Self::DfsPathDelete
+            | Self::DfsPathExpiry
+            | Self::DfsPathEncryption => Service::Blob,
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
@@ -241,6 +247,8 @@ impl Case {
             Self::TableAclAndSas => "table-acl-and-service-sas",
             Self::DfsPathSoftDelete => "dfs-path-soft-delete",
             Self::DfsPathDelete => "dfs-path-delete",
+            Self::DfsPathExpiry => "dfs-path-expiry",
+            Self::DfsPathEncryption => "dfs-path-encryption",
             Self::FilesNfsLinks => "files-nfs-links",
             Self::FilesNfsSymlinkDefaults => "files-nfs-symlink-defaults",
             Self::FilesNfsMissingParent => "files-nfs-missing-parent",
@@ -767,7 +775,10 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::FilesShareAcl => probe.share_acl()?,
         Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
         Case::TableAclAndSas => probe.table_acl_and_sas()?,
-        Case::DfsPathSoftDelete | Case::DfsPathDelete => {
+        Case::DfsPathSoftDelete
+        | Case::DfsPathDelete
+        | Case::DfsPathExpiry
+        | Case::DfsPathEncryption => {
             anyhow::bail!("HNS cases run through observe_hns")
         }
         Case::FilesNfsLinks => probe.nfs_links()?,
@@ -1007,6 +1018,16 @@ fn replay_queue_acl_and_sas() -> Result<()> {
 #[test]
 fn replay_table_acl_and_sas() -> Result<()> {
     reviewed(Case::TableAclAndSas)?.compare(&local(Case::TableAclAndSas)?)
+}
+
+#[test]
+fn replay_dfs_path_encryption() -> Result<()> {
+    reviewed(Case::DfsPathEncryption)?.compare(&local_hns(Case::DfsPathEncryption)?)
+}
+
+#[test]
+fn replay_dfs_path_expiry() -> Result<()> {
+    reviewed(Case::DfsPathExpiry)?.compare(&local_hns(Case::DfsPathExpiry)?)
 }
 
 #[test]

@@ -262,10 +262,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 17,
-    "target_exchanges": 285,
-    "recorded_exchanges": 149,
-    "matched_exchanges": 149,
+    "cassettes": 19,
+    "target_exchanges": 286,
+    "recorded_exchanges": 172,
+    "matched_exchanges": 172,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01"
@@ -316,9 +316,12 @@
       },
       "Get Path Properties": {
         "Bearer": "D-10"
+      },
+      "Set Path Expiry": {
+        "Bearer": "D-16"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 11
+    "wire_discrepancies": 14
   }
 }

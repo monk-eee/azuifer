@@ -14,13 +14,13 @@ mod token;
 
 use crate::{
     blob_auth::{self, Authorization, Credentials},
-    blob_encryption::write_response_headers,
+    blob_encryption::{EncryptionRequest, write_response_headers},
     blob_sas::Connection,
     clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
     cors,
     domain::{ContainerCreate, Error, Metadata, PublicAccess, Result},
-    store::{Append, Caller, Store},
+    store::{Append, Caller, PathError, Store},
     telemetry,
     wire::{self, empty, entity_response, set},
 };
@@ -314,7 +314,18 @@ async fn execute(
             respond::list_paths(entity, page)?
         }
         Operation::CreatePath(request) => {
-            let created = store.create_path(*request).await?;
+            // A scope the filesystem policy refuses is an unsupported header on Create Path, not a
+            // policy violation; a customer key keeps the policy error (live, D-20).
+            let scoped = matches!(request.encryption, EncryptionRequest::Scope(_));
+            let created = store
+                .create_path(*request)
+                .await
+                .map_err(|error| match error {
+                    PathError::Shared(Error::EncryptionPolicyForbidden) if scoped => {
+                        DfsError::UnsupportedHeader
+                    }
+                    other => DfsError::from(other),
+                })?;
             let mut response = entity_response(StatusCode::CREATED, created.entity)?;
             let headers = response.headers_mut();
             headers.insert("content-length", HeaderValue::from_static("0"));

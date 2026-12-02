@@ -139,7 +139,8 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
     assert_eq!(header(&parent_head, "x-ms-server-encrypted"), "true");
     assert_eq!(header(&parent_head, "x-ms-encryption-scope"), "team-alpha");
 
-    // Explicit matching scope succeeds; different scope, account key, and CPK are forbidden (403).
+    // Explicit matching scope succeeds. Live Azure answers Create Path with another scope or the
+    // account key as an unsupported header (400); a customer key is forbidden by the policy (403).
     assert_eq!(
         server
             .dfs(
@@ -158,8 +159,8 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
             &[("x-ms-encryption-scope", "team-beta")],
             b"",
         ),
-        403,
-        "RequestForbiddenByContainerEncryptionPolicy",
+        400,
+        "UnsupportedHeader",
     );
     dfs_error(
         server.dfs(
@@ -168,8 +169,8 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
             &[("x-ms-encryption-scope", "$account-encryption-key")],
             b"",
         ),
-        403,
-        "RequestForbiddenByContainerEncryptionPolicy",
+        400,
+        "UnsupportedHeader",
     );
     dfs_error(
         server.dfs(
@@ -188,8 +189,8 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
             &[("x-ms-encryption-scope", "team-beta")],
             b"",
         ),
-        403,
-        "RequestForbiddenByContainerEncryptionPolicy",
+        400,
+        "UnsupportedHeader",
     );
 
     // Append, Flush, Set Properties, and Rename also enforce deny_override on explicit scopes.
@@ -383,7 +384,7 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
         assert_eq!(cpk_file.status(), 201);
         assert_eq!(header(&cpk_file, "x-ms-encryption-key-sha256"), sha_a);
 
-        // Append without CPK or wrong CPK -> 409 BlobUsesCustomerSpecifiedEncryption.
+        // Append without CPK is BlobUsesCustomerSpecifiedEncryption; a wrong CPK is the Mismatch (live, D-20).
         dfs_error(
             server.dfs(
                 "PATCH",
@@ -402,7 +403,7 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
                 b"hello ",
             ),
             409,
-            "BlobUsesCustomerSpecifiedEncryption",
+            "BlobCustomerSpecifiedEncryptionMismatch",
         );
         let app1 = server.dfs(
             "PATCH",
@@ -491,7 +492,7 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
             dfs_error(
                 server.dfs("HEAD", &path, &cpk_b, b""),
                 409,
-                "BlobUsesCustomerSpecifiedEncryption",
+                "BlobCustomerSpecifiedEncryptionMismatch",
             );
             let ok = server.dfs("HEAD", &path, &cpk_a, b"");
             assert_eq!(ok.status(), 200, "HEAD {path}");
@@ -520,7 +521,7 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
             dfs_error(
                 server.dfs("HEAD", &path, &cpk_b, b""),
                 409,
-                "BlobUsesCustomerSpecifiedEncryption",
+                "BlobCustomerSpecifiedEncryptionMismatch",
             );
         }
 
