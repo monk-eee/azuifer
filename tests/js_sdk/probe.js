@@ -251,7 +251,7 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
       check((await target.startCopyFromURL(sasUrl("r"))).copyStatus === "success", "accepted copy");
       check((await target.downloadToBuffer()).equals(bytes), "copied bytes");
       const props = await target.getProperties();
-      check((await targetShare.getPermission(props.filePermissionKey)).permission === sddl, "copied permission resolves in the target share");
+      check((await targetShare.getPermission(props.filePermissionKey)).permission === `${sddl}S:NO_ACCESS_CONTROL`, "copied permission resolves in the target share");
 
       // ADR-0037: Put Range From URL source CRC64 mismatch vs match.
       const ranged = targetShare.rootDirectoryClient.getFileClient("ranged.txt");

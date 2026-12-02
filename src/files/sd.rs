@@ -1,8 +1,8 @@
 //! Security descriptors in two forms: the base64 binary self-relative form of MS-DTYP 2.4.6
 //! that FileREST 2024-11-04 and later accepts, and the SDDL text Azuifer stores (ADR-0032).
 //!
-//! Only descriptors with an owner, a group and a DACL of allow or deny entries convert. A
-//! SACL, an object, callback or audit entry, or a control flag outside the DACL ones is
+//! Only descriptors with an owner, a group, a DACL of allow, deny or callback entries and an
+//! optional SACL of audit entries convert. An object entry or an unknown control flag is
 //! refused, as is a conversion that cannot be reversed exactly.
 
 use super::error::{Error, Result};
@@ -13,8 +13,19 @@ const DACL_PRESENT: u16 = 0x0004;
 const DACL_AUTO_INHERIT_REQ: u16 = 0x0100;
 const DACL_AUTO_INHERITED: u16 = 0x0400;
 const DACL_PROTECTED: u16 = 0x1000;
-const KNOWN_CONTROL: u16 =
-    SELF_RELATIVE | DACL_PRESENT | DACL_AUTO_INHERIT_REQ | DACL_AUTO_INHERITED | DACL_PROTECTED;
+const SACL_PRESENT: u16 = 0x0010;
+const SACL_AUTO_INHERIT_REQ: u16 = 0x0200;
+const SACL_AUTO_INHERITED: u16 = 0x0800;
+const SACL_PROTECTED: u16 = 0x2000;
+const KNOWN_CONTROL: u16 = SELF_RELATIVE
+    | DACL_PRESENT
+    | DACL_AUTO_INHERIT_REQ
+    | DACL_AUTO_INHERITED
+    | DACL_PROTECTED
+    | SACL_PRESENT
+    | SACL_AUTO_INHERIT_REQ
+    | SACL_AUTO_INHERITED
+    | SACL_PROTECTED;
 const HEADER: usize = 20;
 const MAX_ACES: usize = 1000;
 
@@ -64,12 +75,14 @@ const RIGHTS: [(&str, u32); 17] = [
     ("RP", 0x0000_0010),
 ];
 
-const ACE_FLAGS: [(&str, u8); 5] = [
+const ACE_FLAGS: [(&str, u8); 7] = [
     ("OI", 0x01),
     ("CI", 0x02),
     ("NP", 0x04),
     ("IO", 0x08),
     ("ID", 0x10),
+    ("SA", 0x40),
+    ("FA", 0x80),
 ];
 
 fn invalid<T>() -> Result<T> {
@@ -175,6 +188,81 @@ fn parse_rights(text: &str) -> Result<u32> {
     Ok(mask)
 }
 
+/// The SDDL of one ACL: its entries, in order. A callback entry carries its opaque condition
+/// bytes as a trailing `0x…` field, which is not real SDDL but converts back exactly.
+fn read_acl(bytes: &[u8], at: usize, audit: bool) -> Result<String> {
+    let head = bytes.get(at..at + 8).ok_or(Error::FileInvalidPermission)?;
+    let size = usize::from(le16(head, 2).ok_or(Error::FileInvalidPermission)?);
+    let count = usize::from(le16(head, 4).ok_or(Error::FileInvalidPermission)?);
+    if !matches!(head[0], 2 | 4) || size < 8 || count > MAX_ACES {
+        return invalid();
+    }
+    let body = bytes
+        .get(at..at + size)
+        .ok_or(Error::FileInvalidPermission)?;
+    let known: u8 = ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit);
+    let mut text = String::new();
+    let mut at = 8;
+    for _ in 0..count {
+        let head = body.get(at..at + 8).ok_or(Error::FileInvalidPermission)?;
+        let (kind, flags) = (head[0], head[1]);
+        let ace_size = usize::from(le16(head, 2).ok_or(Error::FileInvalidPermission)?);
+        let mask = le32(head, 4).ok_or(Error::FileInvalidPermission)?;
+        // Azure refuses an object ACE as an invalid permission (live, F-26).
+        if (5..=8).contains(&kind) {
+            return invalid();
+        }
+        let name = match (kind, audit) {
+            (0, false) => "A",
+            (1, false) => "D",
+            (9, false) => "XA",
+            (10, false) => "XD",
+            (2, true) => "AU",
+            _ => return Err(Error::CannotConvertToSddlDueToCustomAce),
+        };
+        if flags & !known != 0 {
+            return Err(Error::CannotConvertToSddlDueToCustomAce);
+        }
+        let (sid, length) = read_sid(body, at + 8)?;
+        if ace_size < 8 + length || at + ace_size > size {
+            return invalid();
+        }
+        let tail = &body[at + 8 + length..at + ace_size];
+        let callback = matches!(kind, 9 | 10);
+        if !callback && !tail.is_empty() {
+            return invalid();
+        }
+        let flags: String = ACE_FLAGS
+            .iter()
+            .filter(|(_, bit)| flags & bit != 0)
+            .map(|(name, _)| *name)
+            .collect();
+        let condition = if callback {
+            let hex: String = tail.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!(";0x{hex}")
+        } else {
+            String::new()
+        };
+        text.push_str(&format!(
+            "({name};{flags};{};;;{sid}{condition})",
+            rights_text(mask)
+        ));
+        at += ace_size;
+    }
+    if at != size {
+        return invalid();
+    }
+    Ok(text)
+}
+
+fn acl_flags(control: u16, flags: [(u16, &str); 3]) -> String {
+    flags
+        .iter()
+        .filter(|(bit, _)| control & bit != 0)
+        .map(|(_, name)| *name)
+        .collect()
+}
+
 /// The SDDL of a base64 binary self-relative security descriptor.
 pub(super) fn sddl_from_binary(text: &str) -> Result<String> {
     let bytes = STANDARD
@@ -192,96 +280,61 @@ pub(super) fn sddl_from_binary(text: &str) -> Result<String> {
         || control & SELF_RELATIVE == 0
         || control & DACL_PRESENT == 0
         || control & !KNOWN_CONTROL != 0
-        || sacl != 0
+        || (control & SACL_PRESENT != 0) != (sacl != 0)
         || owner < HEADER
         || group < HEADER
         || dacl < HEADER
+        || (sacl != 0 && sacl < HEADER)
     {
         return invalid();
     }
     let (owner, _) = read_sid(&bytes, owner)?;
     let (group, _) = read_sid(&bytes, group)?;
-    let acl = bytes
-        .get(dacl..dacl + 8)
-        .ok_or(Error::FileInvalidPermission)?;
-    let size = usize::from(le16(acl, 2).ok_or(Error::FileInvalidPermission)?);
-    let count = usize::from(le16(acl, 4).ok_or(Error::FileInvalidPermission)?);
-    if !matches!(acl[0], 2 | 4) || size < 8 || count > MAX_ACES {
-        return invalid();
-    }
-    let body = bytes
-        .get(dacl..dacl + size)
-        .ok_or(Error::FileInvalidPermission)?;
     let mut text = format!("O:{owner}G:{group}D:");
-    for (flag, name) in [
-        (DACL_PROTECTED, "P"),
-        (DACL_AUTO_INHERIT_REQ, "AR"),
-        (DACL_AUTO_INHERITED, "AI"),
-    ] {
-        if control & flag != 0 {
-            text.push_str(name);
-        }
-    }
-    let mut at = 8;
-    for _ in 0..count {
-        let head = body.get(at..at + 8).ok_or(Error::FileInvalidPermission)?;
-        let (kind, flags) = (head[0], head[1]);
-        let ace_size = usize::from(le16(head, 2).ok_or(Error::FileInvalidPermission)?);
-        let mask = le32(head, 4).ok_or(Error::FileInvalidPermission)?;
-        let known: u8 = ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit);
-        // Azure refuses an object ACE as an invalid permission (live, F-26).
-        if (5..=8).contains(&kind) {
-            return invalid();
-        }
-        if kind > 1 || flags & !known != 0 {
-            return Err(Error::CannotConvertToSddlDueToCustomAce);
-        }
-        let (sid, length) = read_sid(body, at + 8)?;
-        if ace_size != 8 + length {
-            return invalid();
-        }
-        let flags: String = ACE_FLAGS
-            .iter()
-            .filter(|(_, bit)| flags & bit != 0)
-            .map(|(name, _)| *name)
-            .collect();
-        text.push_str(&format!(
-            "({};{flags};{};;;{sid})",
-            if kind == 0 { "A" } else { "D" },
-            rights_text(mask)
+    text.push_str(&acl_flags(
+        control,
+        [
+            (DACL_PROTECTED, "P"),
+            (DACL_AUTO_INHERIT_REQ, "AR"),
+            (DACL_AUTO_INHERITED, "AI"),
+        ],
+    ));
+    text.push_str(&read_acl(&bytes, dacl, false)?);
+    if sacl != 0 {
+        text.push_str("S:");
+        text.push_str(&acl_flags(
+            control,
+            [
+                (SACL_PROTECTED, "P"),
+                (SACL_AUTO_INHERIT_REQ, "AR"),
+                (SACL_AUTO_INHERITED, "AI"),
+            ],
         ));
-        at += ace_size;
-    }
-    if at != size {
-        return invalid();
+        text.push_str(&read_acl(&bytes, sacl, true)?);
     }
     Ok(text)
 }
 
-/// The base64 binary self-relative form of an SDDL string with the same restrictions.
-pub(super) fn binary_from_sddl(sddl: &str) -> Result<String> {
-    let rest = sddl
-        .strip_prefix("O:")
-        .ok_or(Error::FileInvalidPermission)?;
-    let (owner, rest) = rest.split_once("G:").ok_or(Error::FileInvalidPermission)?;
-    let (group, dacl) = rest.split_once("D:").ok_or(Error::FileInvalidPermission)?;
-    let letters = dacl.find('(').unwrap_or(dacl.len());
-    let (flags, aces) = dacl.split_at(letters);
-    let mut control = SELF_RELATIVE | DACL_PRESENT;
+/// Splits `flags(ace)(ace)` into the control letters and the entries after them.
+fn take_flags<'a>(section: &'a str, names: [(&str, u16); 3], control: &mut u16) -> Result<&'a str> {
+    let letters = section.find('(').unwrap_or(section.len());
+    let (flags, aces) = section.split_at(letters);
     let mut remaining = flags;
-    for (name, flag) in [
-        ("P", DACL_PROTECTED),
-        ("AR", DACL_AUTO_INHERIT_REQ),
-        ("AI", DACL_AUTO_INHERITED),
-    ] {
+    for (name, flag) in names {
         if let Some(after) = remaining.strip_prefix(name) {
-            control |= flag;
+            *control |= flag;
             remaining = after;
         }
     }
-    if !remaining.is_empty() {
-        return invalid();
+    if remaining.is_empty() {
+        Ok(aces)
+    } else {
+        invalid()
     }
+}
+
+/// The binary ACL of the entries in `aces`.
+fn write_acl(aces: &str, audit: bool) -> Result<Vec<u8>> {
     let mut entries: Vec<u8> = Vec::new();
     let mut count = 0u16;
     let mut rest = aces;
@@ -290,15 +343,24 @@ pub(super) fn binary_from_sddl(sddl: &str) -> Result<String> {
         let (ace, after) = inner.split_once(')').ok_or(Error::FileInvalidPermission)?;
         rest = after;
         let fields: Vec<&str> = ace.split(';').collect();
-        let [kind, flags, rights, object, inherited, sid] = fields[..] else {
-            return invalid();
+        let (kind, flags, rights, object, inherited, sid, condition) = match fields[..] {
+            [kind, flags, rights, object, inherited, sid] => {
+                (kind, flags, rights, object, inherited, sid, None)
+            }
+            [kind, flags, rights, object, inherited, sid, condition] => {
+                (kind, flags, rights, object, inherited, sid, Some(condition))
+            }
+            _ => return invalid(),
         };
         if !object.is_empty() || !inherited.is_empty() || usize::from(count) == MAX_ACES {
             return invalid();
         }
-        let kind: u8 = match kind {
-            "A" => 0,
-            "D" => 1,
+        let kind: u8 = match (kind, audit, condition.is_some()) {
+            ("A", false, false) => 0,
+            ("D", false, false) => 1,
+            ("XA", false, true) => 9,
+            ("XD", false, true) => 10,
+            ("AU", true, false) => 2,
             _ => return invalid(),
         };
         let mut bits = 0u8;
@@ -311,36 +373,121 @@ pub(super) fn binary_from_sddl(sddl: &str) -> Result<String> {
             bits |= bit;
             left = &left[2..];
         }
-        let mut sid_bytes = Vec::new();
-        write_sid(sid, &mut sid_bytes)?;
-        let size = u16::try_from(8 + sid_bytes.len()).map_err(|_| Error::FileInvalidPermission)?;
+        let mut body = Vec::new();
+        write_sid(sid, &mut body)?;
+        if let Some(condition) = condition {
+            let hex = condition
+                .strip_prefix("0x")
+                .filter(|hex| hex.len().is_multiple_of(2) && hex.is_ascii())
+                .ok_or(Error::FileInvalidPermission)?;
+            for pair in hex.as_bytes().chunks(2) {
+                let pair = std::str::from_utf8(pair).map_err(|_| Error::FileInvalidPermission)?;
+                body.push(u8::from_str_radix(pair, 16).map_err(|_| Error::FileInvalidPermission)?);
+            }
+        }
+        let size = u16::try_from(8 + body.len()).map_err(|_| Error::FileInvalidPermission)?;
         entries.extend([kind, bits]);
         entries.extend(size.to_le_bytes());
         entries.extend(parse_rights(rights)?.to_le_bytes());
-        entries.extend(sid_bytes);
+        entries.extend(body);
         count += 1;
     }
-    let acl_size = u16::try_from(8 + entries.len()).map_err(|_| Error::FileInvalidPermission)?;
+    let size = u16::try_from(8 + entries.len()).map_err(|_| Error::FileInvalidPermission)?;
+    let mut out = vec![2, 0];
+    out.extend(size.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend([0, 0]);
+    out.extend(entries);
+    Ok(out)
+}
+
+/// Where the `S:` section of `dacl_and_sacl` starts, outside any entry.
+fn sacl_start(text: &str) -> Option<usize> {
+    let mut depth = 0u32;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b'S' if depth == 0 && text[at..].starts_with("S:") => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The base64 binary self-relative form of an SDDL string with the same restrictions.
+/// `S:NO_ACCESS_CONTROL` and a missing `S:` both mean no SACL.
+pub(super) fn binary_from_sddl(sddl: &str) -> Result<String> {
+    let rest = sddl
+        .strip_prefix("O:")
+        .ok_or(Error::FileInvalidPermission)?;
+    let (owner, rest) = rest.split_once("G:").ok_or(Error::FileInvalidPermission)?;
+    let (group, rest) = rest.split_once("D:").ok_or(Error::FileInvalidPermission)?;
+    let (dacl, sacl) = match sacl_start(rest) {
+        Some(at) => (&rest[..at], Some(&rest[at + 2..])),
+        None => (rest, None),
+    };
+    let mut control = SELF_RELATIVE | DACL_PRESENT;
+    let dacl = write_acl(
+        take_flags(
+            dacl,
+            [
+                ("P", DACL_PROTECTED),
+                ("AR", DACL_AUTO_INHERIT_REQ),
+                ("AI", DACL_AUTO_INHERITED),
+            ],
+            &mut control,
+        )?,
+        false,
+    )?;
+    let sacl = match sacl {
+        Some("NO_ACCESS_CONTROL") | None => None,
+        Some(section) => {
+            control |= SACL_PRESENT;
+            Some(write_acl(
+                take_flags(
+                    section,
+                    [
+                        ("P", SACL_PROTECTED),
+                        ("AR", SACL_AUTO_INHERIT_REQ),
+                        ("AI", SACL_AUTO_INHERITED),
+                    ],
+                    &mut control,
+                )?,
+                true,
+            )?)
+        }
+    };
     let (mut owner_bytes, mut group_bytes) = (Vec::new(), Vec::new());
     write_sid(owner, &mut owner_bytes)?;
     write_sid(group, &mut group_bytes)?;
-    let owner_at = HEADER + usize::from(acl_size);
+    let sacl_len = sacl.as_ref().map_or(0, Vec::len);
+    let dacl_at = HEADER;
+    let sacl_at = dacl_at + dacl.len();
+    let owner_at = sacl_at + sacl_len;
     let group_at = owner_at + owner_bytes.len();
     let to_u32 = |value: usize| u32::try_from(value).map_err(|_| Error::FileInvalidPermission);
     let mut out = vec![1, 0];
     out.extend(control.to_le_bytes());
     out.extend(to_u32(owner_at)?.to_le_bytes());
     out.extend(to_u32(group_at)?.to_le_bytes());
-    out.extend(0u32.to_le_bytes());
-    out.extend(to_u32(HEADER)?.to_le_bytes());
-    out.extend([2, 0]);
-    out.extend(acl_size.to_le_bytes());
-    out.extend(count.to_le_bytes());
-    out.extend([0, 0]);
-    out.extend(entries);
+    out.extend(to_u32(if sacl.is_some() { sacl_at } else { 0 })?.to_le_bytes());
+    out.extend(to_u32(dacl_at)?.to_le_bytes());
+    out.extend(dacl);
+    out.extend(sacl.unwrap_or_default());
     out.extend(owner_bytes);
     out.extend(group_bytes);
     Ok(STANDARD.encode(out))
+}
+
+/// The form Azure stores for a descriptor posted as SDDL: rewritten through its binary form,
+/// with a null SACL named when there is none (live, F-26). Text that does not convert is kept.
+pub(super) fn canonical_sddl(sddl: &str) -> String {
+    match binary_from_sddl(sddl).and_then(|binary| sddl_from_binary(&binary)) {
+        Ok(text) if sacl_start(&text).is_some() => text,
+        Ok(text) => format!("{text}S:NO_ACCESS_CONTROL"),
+        Err(_) => sddl.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -512,7 +659,7 @@ mod tests {
         let mut object_ace = simple_binary();
         object_ace[20 + 8] = 5;
         let mut callback_ace = simple_binary();
-        callback_ace[20 + 8] = 9;
+        callback_ace[20 + 8] = 3;
         let mut no_dacl = simple_binary();
         no_dacl[2] = 0;
         for (text, error) in [

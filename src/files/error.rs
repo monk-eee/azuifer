@@ -91,8 +91,6 @@ errors! {
     CopySourceTokenRefused(StatusCode::UNAUTHORIZED, "CannotVerifyCopySource", "Server failed to authenticate the request. Please refer to the information in the www-authenticate header."),
     CopySourcePermission(StatusCode::FORBIDDEN, "CannotVerifyCopySource", "This request is not authorized to perform this operation using this permission."),
     CopySourceNotAuthorized(StatusCode::FORBIDDEN, "CannotVerifyCopySource", "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature."),
-    SnapshotAcrossSharesNotSupported(StatusCode::BAD_REQUEST, "SnapshotAcrossSharesNotSupported", "The file snapshot source account and share must be the same as that of the destination."),
-    FileSnapshotSourceSignedAccessNotSupported(StatusCode::BAD_REQUEST, "FileSnapshotSourceSignedAccessNotSupported", "File snapshot source with signed access not supported without destination having signed access and vice-versa."),
     LeaseAlreadyPresent(StatusCode::CONFLICT, "LeaseAlreadyPresent", "There is already a lease present."),
     LeaseIsBreakingAndCannotBeAcquired(StatusCode::CONFLICT, "LeaseIsBreakingAndCannotBeAcquired", "The lease ID matched, but the lease is currently in breaking state and cannot be acquired until it is broken."),
     LeaseIsBreakingAndCannotBeChanged(StatusCode::CONFLICT, "LeaseIsBreakingAndCannotBeChanged", "The lease ID matched, but the lease is currently in breaking state and cannot be changed."),

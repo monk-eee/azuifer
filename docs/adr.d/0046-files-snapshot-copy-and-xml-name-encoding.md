@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 
+> **Amended:** The two snapshot copy guards below were removed after live recordings (F-29, F-30): Azure accepts a share snapshot as a copy source across shares and accounts, and with a SAS on one side only; it answers `401 CannotVerifyCopySource` for a Put Range From URL or a SAS destination whose snapshot source has no SAS. The XML name encoding is unchanged.
+
 ## Context
 
 Two Azure Files wire-compatibility gaps remained open in [`specs/conformance/file.json`](../../specs/conformance/file.json) and [ADR-0037](0037-files-copy-checksums-and-cross-account-sources.md):

@@ -14,22 +14,24 @@ Two FileREST gaps were recorded as known differences.
 
 **Source SAS.** When the source URL carries a `sig`, it is verified by the same `verify_sas` the listener uses for its own requests, as a GET of the source file: signature against the source account's keys, expiry and start, `sv`, the resource (`sr=f` for the file, `sr=s` for its share, or an account SAS for the file service), the stored access policy named by `si`, and read permission. Any failure is `403 CannotVerifyCopySource`. A source URL with no `sig` is read with the request's own credentials, as Learn describes for a same-account source. A source in another account is still refused, so the "no SAS needed" branch for another account never arises. The check runs for Copy File and for Put Range From URL.
 
-**Binary descriptors.** `src/files/sd.rs` converts between the base64 binary form and the SDDL text Azuifer stores, so a descriptor has one stored form and one key whichever way it arrived. Only a descriptor with an owner, a group and a DACL of allow or deny entries converts. A SACL, an object, callback or audit ACE, or a control flag outside the four DACL ones is refused, as is any text that does not decode. A descriptor that fails to decode is `400 FileInvalidPermission`; one that decodes but holds an entry the SDDL form cannot carry is `400 CannotConvertToSddlDueToCustomAce`. SDDL aliases are written for the well-known SIDs and rights masks, and a mask with no alias is `0x` hex, so a conversion back and forth is exact.
+**Binary descriptors.** `src/files/sd.rs` converts between the base64 binary form and the SDDL text Azuifer stores. A descriptor needs an owner, a group and a DACL of allow, deny or callback entries; it may carry a SACL of audit entries, whose control flags convert too. A callback entry keeps its condition bytes as a trailing `0x…` field, which is not real SDDL but converts back exactly. An object ACE (`400 FileInvalidPermission`, live, F-26), any other entry type (`400 CannotConvertToSddlDueToCustomAce`), a control flag outside the DACL and SACL ones, and any text that does not decode are refused. SDDL aliases are written for the well-known SIDs and rights masks, and a mask with no alias is `0x` hex, so a conversion back and forth is exact.
+
+**Posted SDDL.** Create Permission rewrites an SDDL body the way Azure does (live, F-26): through its binary form, so combined rights such as `FRFX` become hex (`0x1200a9`) while a whole-mask alias such as `FA` stays, and with `S:NO_ACCESS_CONTROL` appended when the descriptor has no SACL. A descriptor posted as binary is stored without that suffix, so the two forms of one descriptor have different keys, as they do on Azure. SDDL sent in a file or directory header is stored as sent; only Create Permission was recorded.
 
 - Create Permission and Get Permission honor `format` from 2024-11-04. Below that version the body's `format` and the `x-ms-file-permission-format` request header are ignored and Get Permission answers `{"permission"}` only, as before. From 2024-11-04 it answers `{"format", "permission"}`. An unknown format is `400 InvalidInput` in a body and `400 InvalidHeaderValue` in a header.
-- Create/Set File and Directory honor `x-ms-file-permission-format` from 2025-01-05, and ignore it below. `binary` converts the `x-ms-file-permission` value, which may not exceed 8 KiB of base64, as for SDDL.
+- Create/Set File and Directory honor `x-ms-file-permission-format` from **2024-11-04** (live, F-27; the Learn pages say 2025-01-05), and ignore it below. `binary` converts the `x-ms-file-permission` value, which may not exceed 8 KiB of base64 (`400 OutOfRangeInput` above, measured on the base64 text); an unknown format is `400 InvalidJsonNodeValue` in a body and `400 InvalidHeaderValue`, echoing the header name and value, in a header.
 
 ## Alternatives and consequences
 
-Storing the binary form beside the SDDL would double the permission table and let two keys name one descriptor. Skipping a SAS check when the request itself is owner-authorized would repeat today's gap, since Azure's pages tie the source's authorization to the source URL. Both are rejected. The consequence is that a descriptor with a SACL cannot be stored through the binary path even though Azure may accept it.
+Storing the binary form beside the SDDL would double the permission table. Skipping a SAS check when the request itself is owner-authorized would repeat today's gap, since Azure's pages tie the source's authorization to the source URL. Both are rejected. The consequence is that the stored text of a SACL or callback descriptor is Azuifer's own form; what Azure returns for those two was not recorded.
 
 ## Not verified against Azure
 
-- That a bad source SAS is `403 CannotVerifyCopySource` (the code is documented for copy failures; the status is not given for this case). The optional `CopySourceStatusCode`, `CopySourceErrorCode` and `CopySourceErrorMessage` headers (2024-02-04 and later) are not sent.
+- Recorded since: a bad source SAS is `403 CannotVerifyCopySource`, and from 2024-02-04 the `x-ms-copy-source-status-code` and `x-ms-copy-source-error-code` headers and the `CopySource*` elements name the source's answer (F-25).
 - Whether a destination authorized by SAS may name a source with no SAS (Azuifer allows it).
-- Which binary descriptors Azure accepts and the error for the rest: SACLs, object and callback entries, and the SDDL it would produce are all unknown. The alias spelling and the order in which SDDL flags are written are Azuifer's, not recorded from Azure.
-- Applying the 8 KiB header limit to the base64 text, and the gating of `format` by version.
-- That `format` in a Create Permission body is ignored, not rejected, below 2024-11-04.
+- What Azure stores and returns for a binary descriptor with a SACL or a callback entry (it accepts both, F-26), and entry types beyond those recorded. Alias spelling and flag order match the recorded descriptors only.
+- Whether the 8 KiB header limit applies to an SDDL header; recorded only for binary.
+- That `format` in a Create Permission body is ignored, not rejected, below 2024-11-04 (the baseline step stored the SDDL body as sent, F-26).
 
 ## Verification criteria
 
@@ -37,4 +39,4 @@ Storing the binary form beside the SDDL would double the permission table and le
 - `src/files/sd.rs` unit tests: a known descriptor converts both ways byte for byte; many entries and flags round-trip; descriptors with a SACL, no DACL, an object ACE, bad base64 or truncation are refused.
 - `tests/files_http.rs`: Create and Get Permission by version and format, binary and SDDL forms sharing one key, bad descriptors, and the header on Create File.
 - `tests/files_sdk.py`: the Python SDK creates a directory from a binary descriptor at 2025-01-05, copies with a read SAS, and is refused with a write-only one. In `azure-storage-file-share` 12.27 the share-level permission calls do not pass `file_permission_format` through, so only the directory and file calls are driven.
-- A recording against real Azure Files is needed before either is `exact`.
+- Recorded in F-25, F-26 and F-27; the rows are matched, but no operation is `exact`.

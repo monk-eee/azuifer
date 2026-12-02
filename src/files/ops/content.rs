@@ -288,10 +288,8 @@ async fn verify_source_token(ctx: &Context<'_>, source: &RawTarget) -> Result<()
 /// it. A source in the destination's account is read with the request's own credentials
 /// unless its URL carries a SAS. A source in another account configured on this instance
 /// needs a SAS of that account: the request's Shared Key proves nothing there, as Learn's
-/// table of Copy File sources says (ADR-0037). A share snapshot source must belong to the
-/// destination's account and share (`SnapshotAcrossSharesNotSupported`) and must match
-/// whether the destination request uses signed access
-/// (`FileSnapshotSourceSignedAccessNotSupported`, ADR-0046).
+/// table of Copy File sources says (ADR-0037). A share snapshot source may be in any share or
+/// account the rules above allow (live, F-29 and F-30).
 async fn authorized_source(
     ctx: &Context<'_>,
     url: &str,
@@ -310,14 +308,10 @@ async fn authorized_source(
         verify_source_token(ctx, &raw).await?;
     }
     let snapshot = query.snapshot("sharesnapshot")?;
-    if snapshot.is_some() {
-        let same_share = !foreign && raw.share == ctx.target.share;
-        if !same_share {
-            return Err(Error::SnapshotAcrossSharesNotSupported);
-        }
-        if source_has_sas != ctx.is_sas {
-            return Err(Error::FileSnapshotSourceSignedAccessNotSupported);
-        }
+    // A snapshot source needs its own authorization when the request is a range copy or is
+    // itself signed with a SAS (live, F-30); otherwise the request's credentials read it.
+    if snapshot.is_some() && !source_has_sas && (needs_source_token || ctx.is_sas) {
+        return Err(Error::CopySourceTokenRefused);
     }
     let from = ShareRef {
         account: raw.account.clone(),

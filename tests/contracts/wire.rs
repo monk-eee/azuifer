@@ -186,17 +186,6 @@ impl Case {
         }
     }
 
-    /// Steps recorded from Azure that Azuifer is known to answer differently (the discrepancy
-    /// ledger names each one).
-    fn known_gaps(self) -> &'static [&'static str] {
-        match self {
-            Self::FilesBinaryPermissions => files_smb::PERMISSION_GAPS,
-            Self::FilesCrossAccountCopy => files_cross::CROSS_GAPS,
-            Self::FilesSnapshotCopies => files_cross::SNAPSHOT_GAPS,
-            _ => &[],
-        }
-    }
-
     fn is_nfs(self) -> bool {
         matches!(
             self,
@@ -414,14 +403,11 @@ impl Cassette {
             self.exchanges.len(),
             actual.exchanges.len()
         );
-        let gaps = self.case.known_gaps();
         let drifted: Vec<String> = self
             .exchanges
             .iter()
             .zip(&actual.exchanges)
-            .filter(|(expected, observed)| {
-                expected != observed && !gaps.contains(&expected.step.as_str())
-            })
+            .filter(|(expected, observed)| expected != observed)
             .map(|(expected, observed)| format!("expected {expected:#?}, observed {observed:#?}"))
             .collect();
         ensure!(
