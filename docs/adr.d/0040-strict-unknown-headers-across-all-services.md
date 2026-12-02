@@ -1,6 +1,7 @@
 # ADR-0040: Enforce strict unknown-name checks and compatibility mode across all five services
 
 - **Status:** Accepted
+- **Amended:** 2026-12-02 (see [Amendment: client telemetry](#amendment-client-telemetry))
 
 ## Context
 
@@ -45,12 +46,26 @@ Microsoft Learn's [Common REST API error codes](https://learn.microsoft.com/rest
 
 - **Keeping Queue, Table, and FileREST permissive** was rejected because it hid unsupported options (such as encryption scopes or copy-source MD5 on Files) behind silent `200`/`201` responses and made `--compatibility-mode` inconsistent across services.
 - **Returning `400 UnsupportedHeader` / `400 UnsupportedQueryParameter` only on Queue, Table, and FileREST** would diverge from Blob and DFS (`501 NotImplemented`) without live Azure differential evidence establishing per-service behavior.
-- **Consequence:** Any client previously sending an undocumented `x-ms-*` header or unknown query parameter to Queue, Table, or FileREST in default `strict` mode will now receive `501 NotImplemented` instead of silent success. Benign headers such as `x-ms-useragent` (built-in) or operator-listed non-protocol names can be opted in explicitly with `--compatibility-mode lenient` and `--compatibility-allow`.
+- **Consequence:** Any client previously sending an undocumented `x-ms-*` header or unknown query parameter to Queue, Table, or FileREST in default `strict` mode will now receive `501 NotImplemented` instead of silent success. Operator-listed non-protocol names can be opted in explicitly with `--compatibility-mode lenient` and `--compatibility-allow`. `x-ms-useragent` needs no opt-in; see the amendment below.
 
 ## Verification criteria
 
-- In default `strict` mode, Blob, DFS, Queue, Table (including `$batch` sub-requests), and FileREST all reject `x-ms-useragent`, an unlisted `x-ms-*` header, and an unknown query parameter with `501 NotImplemented` (`x-ms-error-code: NotImplemented`), while valid requests succeed.
-- In `lenient` mode with `--compatibility-allow`, `x-ms-useragent` and listed benign headers/query parameters succeed on all five services, each ignored name is logged once at `WARN` with its `service`, `request_id`, `kind`, and `name`, and no value appears anywhere in the log.
+- In default `strict` mode, Blob, DFS, Queue, Table (including `$batch` sub-requests), and FileREST all reject an unlisted `x-ms-*` header (including one sent beside `x-ms-useragent`) and an unknown query parameter with `501 NotImplemented` (`x-ms-error-code: NotImplemented`), while valid requests succeed.
+- In `lenient` mode with `--compatibility-allow`, listed benign headers/query parameters succeed on all five services, each ignored name is logged once at `WARN` with its `service`, `request_id`, `kind`, and `name`, and no value appears anywhere in the log.
 - Protected headers and protocol query parameters (encryption scopes, checksums, leases, conditionals, Queue/Table/FileREST semantic headers and query parameters) remain rejected in both `strict` and `lenient` modes, and `config validate` refuses them in `--compatibility-allow`.
 - Invalid Shared Key and invalid SAS requests with `x-ms-useragent` or unknown names still return `403` across all five services without emitting relaxation warnings.
 - All Rust workspace tests, offline contract suites, official Python/Node/.NET/Java/Go SDK suites, and Azure CLI checks pass with zero regressions.
+
+## Amendment: client telemetry
+
+Outside review found that the default `strict` mode rejected `x-ms-useragent`, which the browser and React Native builds of `@azure/core-rest-pipeline` send on every request because a browser may not set `User-Agent`. A first-time user running the official JavaScript SDK in a browser got `501 NotImplemented` and had to find `--compatibility-mode lenient`. That is a poor default for a header that changes nothing about a request.
+
+**Decision.** `x-ms-useragent` joins the common Azure request headers that `compat::check` accepts on every operation of all five services in both modes: `x-ms-version`, `x-ms-date`, `x-ms-client-request-id`, `x-ms-return-client-request-id` and now `x-ms-useragent`. All five services reach the same function, so the set cannot drift between them. An audit found no service that treated `x-ms-client-request-id` or `x-ms-return-client-request-id` differently.
+
+- The built-in `lenient` list is therefore empty. `lenient` ignores only what the operator names with `--compatibility-allow`, and `/status`, `azuifer status` and `conformance export` no longer report `x-ms-useragent` as ignored, because it is accepted rather than ignored. Nothing is logged for it.
+- Any other unknown `x-ms-*` header is still refused with `501 NotImplemented`, including one sent next to `x-ms-useragent`.
+- Authentication runs first, so an invalid signature with `x-ms-useragent` still answers `403`.
+- CORS preflight is unchanged: it carries `Access-Control-Request-Headers`, which the service's own CORS rules match, and is never passed through `compat::check`.
+- The value is not validated or logged.
+
+This supersedes the "built-in list" wording in [ADR-0038](0038-named-compatibility-mode.md) for `x-ms-useragent`; the rest of ADR-0038 stands.

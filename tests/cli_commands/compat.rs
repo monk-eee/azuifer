@@ -48,7 +48,7 @@ fn compatibility_mode_is_strict_by_default_and_follows_the_precedence_rules() {
         command.env("AZUIFER_COMPATIBILITY_MODE", "lenient");
     });
     assert_eq!(lenient["mode"], "lenient");
-    assert_eq!(names(&lenient["ignored_headers"]), ["x-ms-useragent"]);
+    assert!(names(&lenient["ignored_headers"]).is_empty());
 
     let from_file = export_with(|command| {
         command.args(["--config", path(&lenient_file)]);
@@ -82,10 +82,7 @@ fn compatibility_mode_is_strict_by_default_and_follows_the_precedence_rules() {
             "x-ms-trace-hint,cachebust",
         ]);
     });
-    assert_eq!(
-        names(&listed["ignored_headers"]),
-        ["x-ms-trace-hint", "x-ms-useragent"]
-    );
+    assert_eq!(names(&listed["ignored_headers"]), ["x-ms-trace-hint"]);
     assert_eq!(names(&listed["ignored_query_parameters"]), ["cachebust"]);
     let allow_file =
         toml("compatibility_mode = \"lenient\"\ncompatibility_allow = \"cachebust\"\n");
@@ -105,10 +102,7 @@ fn compatibility_mode_is_strict_by_default_and_follows_the_precedence_rules() {
     let text = stdout(&markdown);
     assert!(text.contains("## Compatibility mode"), "{text}");
     assert!(text.contains("**Active mode: `lenient`.**"), "{text}");
-    assert!(
-        text.contains("- Ignored headers: `x-ms-useragent`"),
-        "{text}"
-    );
+    assert!(text.contains("- Ignored headers: none"), "{text}");
     assert!(text.contains("`lenient` never relaxes:"), "{text}");
     assert!(
         stdout(&run(&["conformance", "export", "--format", "markdown"]))
@@ -211,7 +205,7 @@ fn status_reports_the_compatibility_mode_and_the_names_it_ignores() {
     let output = run(&["status", "--admin-url", &server.admin]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("Compat:    lenient (ignores unknown x-ms-useragent, cachebust)"),
+        stdout(&output).contains("Compat:    lenient (ignores unknown cachebust)"),
         "{}",
         stdout(&output)
     );

@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Browser SDK requests work in the default `strict` mode** ([ADR-0040](docs/adr.d/0040-strict-unknown-headers-across-all-services.md)): `x-ms-useragent`, which the browser and React Native builds of the Azure JavaScript SDK send on every request, is accepted by Blob, Data Lake, Queue, Table and Files without `--compatibility-mode lenient`. Any other unknown `x-ms-*` header is still refused with `501 NotImplemented`, even beside it. `lenient` now ignores only the names you list, so `/status`, `azuifer status` and `conformance export` no longer report `x-ms-useragent` as an ignored header.
 ## [0.3.0] - 2026-12-02
 
 Highlights: Microsoft Oxidizer adoption (ADR-0075, phases 1 and 2), declarative disk fixtures (ADR-0071), named local checkpoints (ADR-0072), `azuifer seed export` (ADR-0073), the [Azurite migration guide](docs/migrating-from-azurite.md), a second wave of Bolero fuzzing with nightly corpus caching, wall-clock flake fixes in the test suite, a net reduction of about 3,279 lines of code through consolidation, and live Azure recordings that now match 950 of 1,610 planned exchanges with 104 empirical wire discrepancies tracked in the ledger.
