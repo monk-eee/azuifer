@@ -1,3 +1,7 @@
+mod common;
+
+use crate::common::server;
+
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -11,10 +15,10 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{Read as _, Write as _},
     net::TcpListener,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -32,22 +36,13 @@ const STORAGE: &str = "https://storage.azure.com";
 const SIGNING_KEY: &str = include_str!("data/rs256-test-key.pk8.b64");
 
 struct Server {
-    child: Child,
+    _child: server::Process,
     urls: HashMap<String, String>,
     other: HashMap<String, String>,
 }
 
 fn command(args: &[&str], env: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
-            command.env_remove(name);
-        }
-    }
+    let mut command = server::command(&[]);
     command.envs(env.iter().copied()).args(args);
     command
 }
@@ -55,29 +50,13 @@ fn command(args: &[&str], env: &[(&str, &str)]) -> Command {
 impl Server {
     /// Starts `serve` on ephemeral ports with extra arguments and environment.
     fn start(args: &[&str], env: &[(&str, &str)]) -> Self {
-        let mut command = command(&["serve", "--port", "0", "--admin-port", "0"], env);
-        command
-            .args(args)
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut child = command.spawn().expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let (mut urls, mut other) = (HashMap::new(), HashMap::new());
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            let (name, value) = line.split_once('=').expect("a `name=value` startup line");
-            match name.strip_suffix("_url") {
-                Some(service) => urls.insert(service.to_owned(), value.to_owned()),
-                None => other.insert(name.to_owned(), value.to_owned()),
-            };
-            if name == "admin_url" {
-                break;
-            }
+        let (child, listeners) =
+            server::spawn(command(&["serve", "--port", "0", "--admin-port", "0"], env).args(args));
+        Self {
+            _child: child,
+            urls: listeners.urls.into_iter().collect(),
+            other: listeners.other,
         }
-        // Keep draining so the server never fails writing to a closed pipe.
-        thread::spawn(move || lines.for_each(drop));
-        Self { child, urls, other }
     }
 
     fn url(&self, service: &str) -> &str {
@@ -86,13 +65,6 @@ impl Server {
 
     fn generated_certificate(&self) -> Vec<u8> {
         std::fs::read(&self.other["tls_cert"]).expect("the generated certificate")
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
     }
 }
 

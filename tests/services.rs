@@ -1,75 +1,28 @@
+mod common;
+
+use crate::common::server;
+
 use reqwest::blocking::Client;
-use std::{
-    collections::HashMap,
-    io::{BufRead as _, BufReader},
-    process::{Child, Command, Stdio},
-    time::Duration,
-};
+use std::collections::HashMap;
 
 struct Server {
-    child: Child,
+    _child: server::Process,
     urls: HashMap<String, String>,
 }
 
 impl Server {
     fn start(services: Option<&str>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
+        let (child, listeners) =
+            server::spawn(&mut server::serve(server::command(&[]), services, None));
+        Self {
+            _child: child,
+            urls: listeners.urls.into_iter().collect(),
         }
-        command.args([
-            "serve",
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--in-memory",
-            "--shutdown-on-stdin-eof",
-        ]);
-        if let Some(services) = services {
-            command.args(["--services", services]);
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        // Lines are read on this thread, so it never outlives the child's stdout.
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut urls = HashMap::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            let (name, url) = line.split_once("_url=").expect("a listener URL line");
-            urls.insert(name.to_owned(), url.to_owned());
-            if name == "admin" {
-                break;
-            }
-        }
-        // Keep draining so the server never fails writing to a closed pipe.
-        std::thread::spawn(move || lines.for_each(drop));
-        Self { child, urls }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
     }
 }
 
 fn client() -> Client {
-    Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap()
+    server::client(10)
 }
 
 #[test]

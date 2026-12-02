@@ -3,7 +3,7 @@
 
 use super::admin_reset::{ACCOUNT, DEV_KEY, VERSION, parse_json, send_signed};
 use super::*;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::sas;
 use serde_json::{Value, json};
 use std::process::Command;
 
@@ -41,16 +41,17 @@ fn call(server: &Server, service: &str, method: &str, target: &str) -> u16 {
 
 /// An account SAS for every service with read, write, create and list.
 fn account_sas() -> String {
-    let (sp, ss, srt, se, sv) = ("rwlac", "bqtf", "sco", "2100-01-01T00:00:00Z", VERSION);
-    let signed = format!("{ACCOUNT}\n{sp}\n{ss}\n{srt}\n\n{se}\n\n\n{sv}\n\n");
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(DEV_KEY).unwrap()).unwrap();
-    mac.update(signed.as_bytes());
-    let sig = STANDARD.encode(mac.finalize().into_bytes());
-    let encoded = sig
-        .replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D");
-    format!("sv={sv}&ss={ss}&srt={srt}&sp={sp}&se={se}&sig={encoded}")
+    sas::literal_query(&sas::account_sas(
+        ACCOUNT,
+        &STANDARD.decode(DEV_KEY).unwrap(),
+        &[
+            ("sv", VERSION),
+            ("ss", "bqtf"),
+            ("srt", "sco"),
+            ("sp", "rwlac"),
+            ("se", "2100-01-01T00:00:00Z"),
+        ],
+    ))
 }
 
 #[test]

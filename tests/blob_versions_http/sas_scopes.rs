@@ -2,14 +2,9 @@
 //! User Delegation SAS bindings (`sduoid`, `skdutid`, `srh`, `srq`) (ADR-0058).
 
 use super::*;
+use crate::common::{sas, signing::sign as hmac_sign};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use std::time::UNIX_EPOCH;
-
-fn hmac_sign(key: &[u8], text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
 
 fn iso_offset(offset_secs: i64) -> String {
     let secs = SystemTime::now()
@@ -35,16 +30,13 @@ fn iso_offset(offset_secs: i64) -> String {
 }
 
 fn service_sas(name: &str, sr: &str, sp: &str, selector: &str) -> String {
-    let se = iso_offset(3600);
-    let canonical = format!("/blob/{ACCOUNT}/container/{name}");
-    let signed =
-        format!("{sp}\n\n{se}\n{canonical}\n\n\n\n{VERSION}\n{sr}\n{selector}\n\n\n\n\n\n");
-    let sig = hmac_sign(&KEY, &signed);
-    format!(
-        "sv={VERSION}&sr={sr}&sp={sp}&se={}&sig={}",
-        encode(&se),
-        encode(&sig)
-    )
+    let expiry = iso_offset(3600);
+    sas::query(&sas::service_sas(
+        sas::Service::Blob { selector },
+        &format!("/blob/{ACCOUNT}/container/{name}"),
+        &KEY,
+        &[("sv", VERSION), ("sr", sr), ("sp", sp), ("se", &expiry)],
+    ))
 }
 
 fn unsigned_jwt(oid: &str, tid: &str, roles: Option<&str>) -> String {

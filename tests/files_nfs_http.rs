@@ -2,17 +2,12 @@
 //! symbolic links and the operations NFS refuses, against the real binary. The helpers mirror
 //! `files_http.rs` so the two files merge independently.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
+mod common;
+
+use crate::common::{server, signing::SharedKey};
+
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
-use sha2::Sha256;
-use std::{
-    collections::BTreeMap,
-    io::{BufRead as _, BufReader},
-    path::Path,
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant, SystemTime},
-};
+use std::{collections::BTreeMap, path::Path, process::Stdio, time::SystemTime};
 
 #[path = "files_nfs_http/premium.rs"]
 mod premium;
@@ -27,7 +22,7 @@ const KEY: [u8; 32] = [41; 32];
 const SECOND: &str = "00000000-0000-0000-0000-000000000001";
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     base: String,
     client: Client,
 }
@@ -62,67 +57,17 @@ impl Emulator {
     }
 
     fn start_with(location: Option<&Path>, extra: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--services",
-                "file",
-                "--skip-api-version-check",
-                "--shutdown-on-stdin-eof",
-            ]);
-        match location {
-            Some(location) => command.arg("--location").arg(location),
-            None => command.arg("--in-memory"),
-        };
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("file"), location);
+        command.arg("--skip-api-version-check");
         command.args(extra);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let file = lines.next().expect("file_url line").expect("read stdout");
-        lines.next().expect("admin_url line").expect("read stdout");
-        std::thread::spawn(move || lines.for_each(drop));
+        command.stderr(Stdio::null());
+        let (child, listeners) = server::spawn(&mut command);
+        assert_eq!(listeners.urls[0].0, "file", "first listener");
         Self {
-            child,
-            base: file.strip_prefix("file_url=").expect("file_url").to_owned(),
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(20))
-                .build()
-                .unwrap(),
+            _child: child,
+            base: listeners.url("file").into(),
+            client: server::client(20),
         }
-    }
-
-    fn shutdown(&mut self) {
-        drop(self.child.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if self.child.try_wait().unwrap().is_some() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 
     /// A request at the NFS API version.
@@ -162,72 +107,13 @@ impl Emulator {
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
-}
-
 fn signed(
     method: &Method,
     url: &Url,
     extra: &[(&str, &str)],
     length: Option<usize>,
 ) -> BTreeMap<String, String> {
-    let mut headers: BTreeMap<String, String> = BTreeMap::from([(
-        "x-ms-date".into(),
-        httpdate::fmt_http_date(SystemTime::now()),
-    )]);
-    if let Some(length) = length {
-        headers.insert("content-length".into(), length.to_string());
-    }
-    for (name, value) in extra {
-        headers.insert((*name).into(), (*value).into());
-    }
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let lines = [
-        method.as_str(),
-        value("content-encoding"),
-        value("content-language"),
-        if length.is_none_or(|length| length == 0) {
-            ""
-        } else {
-            value("content-length")
-        },
-        value("content-md5"),
-        value("content-type"),
-        "",
-        value("if-modified-since"),
-        value("if-match"),
-        value("if-none-match"),
-        value("if-unmodified-since"),
-        value("range"),
-    ];
-    let query: BTreeMap<_, _> = url.query_pairs().collect();
-    let query: String = query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "SharedKey {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
-    headers
+    SharedKey(ACCOUNT, &KEY).headers(method.as_str(), url, extra, length, None, SystemTime::now())
 }
 
 fn expect(reply: Reply, status: u16) -> Reply {

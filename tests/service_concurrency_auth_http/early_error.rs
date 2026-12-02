@@ -1,85 +1,41 @@
 use super::{ACCOUNT, KEY, Method, Server};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::{
+    server,
+    signing::{KeyScheme, SharedKey},
+};
 use reqwest::{
     Url,
     blocking::{Body, Client},
 };
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader, Cursor, Read as _, Write as _},
+    io::{Cursor, Read as _, Write as _},
     net::TcpStream,
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    thread,
     time::{Duration, Instant, SystemTime},
 };
 
 const PAYLOAD_BYTES: usize = 512 * 1024;
 
 struct AllServices {
-    child: Child,
+    _child: server::Process,
     urls: BTreeMap<String, String>,
     client: Client,
 }
 
 impl AllServices {
     fn start() -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        let mut child = command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .env("TOKIO_WORKER_THREADS", "2")
-            .args([
-                "serve",
-                "--in-memory",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--skip-api-version-check",
-                "--hns-accounts",
-                ACCOUNT,
-                "--services",
-                "blob,dfs,file,queue,table",
-                "--shutdown-on-stdin-eof",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        let (send, receive) = mpsc::channel();
-        let stdout = child.stdout.take().expect("piped startup addresses");
-        thread::spawn(move || {
-            let mut lines = BufReader::new(stdout).lines();
-            let _ = send.send(lines.by_ref().take(6).collect::<std::io::Result<Vec<_>>>());
-            lines.for_each(drop);
-        });
-        let lines = receive
-            .recv_timeout(Duration::from_secs(20))
-            .expect("running emulator")
-            .expect("read listener URLs");
-        let mut urls = BTreeMap::new();
-        for line in lines {
-            if let Some((key, value)) = line.split_once("_url=") {
-                urls.insert(key.to_owned(), value.to_owned());
-            }
-        }
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .unwrap();
+        let mut command = server::serve(
+            server::account(ACCOUNT, &KEY),
+            Some("blob,dfs,file,queue,table"),
+            None,
+        );
+        let (child, listeners) = server::spawn(command.env("TOKIO_WORKER_THREADS", "2").args([
+            "--skip-api-version-check",
+            "--hns-accounts",
+            ACCOUNT,
+        ]));
+        let urls: BTreeMap<_, _> = listeners.urls.into_iter().collect();
+        let client = server::client(15);
         let admin = urls.get("admin").expect("admin listener");
         let ready = client
             .get(format!("{admin}/readyz"))
@@ -87,7 +43,7 @@ impl AllServices {
             .expect("readyz");
         assert_eq!(ready.status(), 200);
         Self {
-            child,
+            _child: child,
             urls,
             client,
         }
@@ -125,53 +81,25 @@ impl AllServices {
             headers.insert(name.to_ascii_lowercase(), (*value).to_owned());
         }
         let value = |name: &str| headers.get(name).map(String::as_str).unwrap_or("");
-        let message = if service == "table" {
-            format!(
-                "{method}\n\n{}\n{date}\n/{ACCOUNT}{}",
+        let key = SharedKey(ACCOUNT, &KEY);
+        let auth = if service == "table" {
+            key.table(
+                KeyScheme::Full,
+                method,
                 value("content-type"),
-                url.path()
+                &date,
+                &format!("/{ACCOUNT}{}", url.path()),
             )
         } else {
-            let mut canonical_headers = String::new();
-            for (name, value) in &headers {
-                if name.starts_with("x-ms-") {
-                    canonical_headers.push_str(&format!("{name}:{value}\n"));
-                }
-            }
-            let mut params: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for (key, value) in url.query_pairs() {
-                params
-                    .entry(key.to_ascii_lowercase())
-                    .or_default()
-                    .push(value.into_owned());
-            }
-            let mut canonical_resource = format!("/{ACCOUNT}{}", url.path());
-            for (key, mut values) in params {
-                values.sort();
-                canonical_resource.push_str(&format!("\n{key}:{}", values.join(",")));
-            }
-            format!(
-                "{method}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{canonical_headers}{canonical_resource}",
-                value("content-encoding"),
-                value("content-language"),
+            key.authorization(
+                KeyScheme::Full,
+                method,
+                url,
+                &headers,
                 value("content-length"),
-                value("content-md5"),
-                value("content-type"),
-                value("date"),
-                value("if-modified-since"),
-                value("if-match"),
-                value("if-none-match"),
-                value("if-unmodified-since"),
-                value("range"),
             )
         };
-        let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-        mac.update(message.as_bytes());
-        let signature = STANDARD.encode(mac.finalize().into_bytes());
-        headers.insert(
-            "authorization".to_owned(),
-            format!("SharedKey {ACCOUNT}:{signature}"),
-        );
+        headers.insert("authorization".into(), auth);
         headers
     }
 
@@ -232,13 +160,6 @@ impl AllServices {
             "{service} follow-up response: {}",
             response.text().unwrap_or_default()
         );
-    }
-}
-
-impl Drop for AllServices {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

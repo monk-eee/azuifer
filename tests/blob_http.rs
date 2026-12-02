@@ -1,19 +1,23 @@
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
+mod common;
+
+use crate::common::{
+    sas, server,
+    signing::{KeyScheme, SharedKey},
+};
+
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use sha2::Sha256;
 use std::{
     cell::Cell,
     collections::BTreeMap,
     fs,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{Read as _, Write as _},
     net::TcpStream,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
-    sync::{Barrier, mpsc},
+    process::{Command, Stdio},
+    sync::Barrier,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -30,40 +34,8 @@ thread_local! {
     static CLOCK_OFFSET: Cell<u64> = const { Cell::new(0) };
 }
 
-struct TestProcess(Child);
-
-impl TestProcess {
-    fn shutdown(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        drop(self.0.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(status) = self.0.try_wait()? {
-                return Ok(Some(status));
-            }
-            if Instant::now() >= deadline {
-                return Ok(None);
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn crash(&mut self) {
-        self.0.kill().expect("terminate the running emulator");
-        self.0.wait().expect("reap the crashed emulator");
-    }
-}
-
-impl Drop for TestProcess {
-    fn drop(&mut self) {
-        if !matches!(self.shutdown(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
-
 struct Emulator {
-    process: TestProcess,
+    process: server::Process,
     blob: Option<String>,
     dfs: Option<String>,
     admin: String,
@@ -71,20 +43,7 @@ struct Emulator {
 }
 
 fn emulator_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-        .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY));
-    command
+    server::account(ACCOUNT, &KEY)
 }
 
 impl Emulator {
@@ -93,64 +52,19 @@ impl Emulator {
     }
 
     fn start_services(location: Option<&Path>, services: &str, extra: &[&str]) -> Self {
-        let mut command = emulator_command();
-        command.args([
-            "serve",
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--services",
-            services,
-        ]);
-        if let Some(location) = location {
-            command.arg("--location").arg(location);
-        } else {
-            command.arg("--in-memory");
-        }
+        let mut command = server::serve(emulator_command(), Some(services), location);
         command.args(extra);
         Self::spawn(command)
     }
 
     fn spawn(mut command: Command) -> Self {
-        command
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut process = TestProcess(command.spawn().expect("start Azuifer"));
-        let stdout = process.0.stdout.take().expect("piped startup addresses");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let addresses = || {
-                let mut lines = BTreeMap::new();
-                for line in BufReader::new(stdout).lines().take(6) {
-                    let line = line?;
-                    let (name, url) = line
-                        .split_once("_url=")
-                        .ok_or_else(|| std::io::Error::other("expected a listener URL"))?;
-                    lines.insert(name.to_owned(), url.to_owned());
-                    if name == "admin" {
-                        break;
-                    }
-                }
-                Ok::<_, std::io::Error>(lines)
-            };
-            sender.send(addresses()).ok();
-        });
-        let mut lines = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("server bound its ports")
-            .expect("read startup addresses");
-        let client = Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap();
+        let (process, listeners) = server::spawn(&mut command);
+        let client = server::client(10);
         let started = Self {
             process,
-            blob: lines.remove("blob"),
-            dfs: lines.remove("dfs"),
-            admin: lines.remove("admin").expect("admin listener URL"),
+            blob: listeners.get("blob").map(str::to_owned),
+            dfs: listeners.get("dfs").map(str::to_owned),
+            admin: listeners.url("admin").into(),
             client,
         };
         assert_eq!(
@@ -300,58 +214,14 @@ fn signed(
     length: Option<usize>,
     key: &[u8],
 ) -> BTreeMap<String, String> {
-    let mut headers: BTreeMap<String, String> = BTreeMap::from([
-        ("x-ms-date".into(), httpdate::fmt_http_date(server_now())),
-        ("x-ms-version".into(), VERSION.into()),
-    ]);
-    if let Some(length) = length {
-        headers.insert("content-length".into(), length.to_string());
-    }
-    for (name, value) in extra {
-        headers.insert((*name).into(), (*value).into());
-    }
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let lines = [
+    SharedKey(ACCOUNT, key).headers(
         method.as_str(),
-        value("content-encoding"),
-        value("content-language"),
-        if length.is_none_or(|length| length == 0) {
-            ""
-        } else {
-            value("content-length")
-        },
-        value("content-md5"),
-        value("content-type"),
-        "",
-        value("if-modified-since"),
-        value("if-match"),
-        value("if-none-match"),
-        value("if-unmodified-since"),
-        value("range"),
-    ];
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url.query_pairs().collect();
-    let query: String = query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(message.as_bytes());
-    let signature = STANDARD.encode(mac.finalize().into_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!("SharedKey {ACCOUNT}:{signature}"),
-    );
-    headers
+        url,
+        extra,
+        length,
+        Some(VERSION),
+        server_now(),
+    )
 }
 
 /// The test server's current time: the real clock plus how far this test advanced it.
@@ -394,24 +264,6 @@ fn in_seconds(offset: i64) -> String {
     iso8601((now + offset) as u64)
 }
 
-fn sign_text(text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (byte as char).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
-}
-
 /// A service SAS for `container` (and `blob` for `sr=b`) per the documented
 /// string-to-sign of version 2023-11-03, signed with the test key.
 fn service_sas(container: &str, blob: Option<&str>, permissions: &str, expiry: &str) -> SasBuilder {
@@ -448,26 +300,7 @@ impl SasBuilder {
             Some(blob) => ("b", format!("/blob/{ACCOUNT}/{}/{blob}", self.container)),
             None => ("c", format!("/blob/{ACCOUNT}/{}", self.container)),
         };
-        let signed = [
-            self.permissions.as_str(),
-            self.start.as_str(),
-            self.expiry.as_str(),
-            canonical.as_str(),
-            self.identifier.as_str(),
-            self.ip.as_str(),
-            self.protocol.as_str(),
-            self.version.as_str(),
-            resource,
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            self.response_type.as_str(),
-        ]
-        .join("\n");
-        let mut query = format!("sv={}&sr={resource}", self.version);
+        let mut fields = vec![("sv", self.version.as_str()), ("sr", resource)];
         for (name, value) in [
             ("sp", &self.permissions),
             ("st", &self.start),
@@ -478,21 +311,16 @@ impl SasBuilder {
             ("rsct", &self.response_type),
         ] {
             if !value.is_empty() {
-                query.push_str(&format!("&{name}={}", encode(value)));
+                fields.push((name, value.as_str()));
             }
         }
-        format!("{query}&sig={}", encode(&sign_text(&signed)))
+        sas::query(&sas::service_sas(
+            sas::Service::Blob { selector: "" },
+            &canonical,
+            &KEY,
+            &fields,
+        ))
     }
-}
-
-fn account_sas(permissions: &str, services: &str, types: &str, expiry: &str) -> String {
-    let signed =
-        format!("{ACCOUNT}\n{permissions}\n{services}\n{types}\n\n{expiry}\n\n\n{VERSION}\n\n");
-    format!(
-        "sv={VERSION}&ss={services}&srt={types}&sp={permissions}&se={}&sig={}",
-        encode(expiry),
-        encode(&sign_text(&signed))
-    )
 }
 
 fn header_text(response: &Response, name: &str) -> String {
@@ -3891,7 +3719,7 @@ fn stored_access_policies_drive_service_sas_permissions_and_expiry() {
 fn account_sas_tokens_check_services_resource_types_and_permissions() {
     let server = Emulator::start(None, &[]);
     let far = "2099-01-01T00:00:00Z";
-    let all = account_sas("rwdlac", "b", "sco", far);
+    let all = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "rwdlac", "b", "sco", far);
     assert_eq!(
         sas_request(&server, Method::GET, "/testaccount/?comp=list", &all, b"").status(),
         200
@@ -3937,7 +3765,7 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
 
     server.create_container();
     assert_eq!(server.put(BLOB, &[], b"x").status(), 201);
-    let object_read = account_sas("r", "b", "o", far);
+    let object_read = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "r", "b", "o", far);
     assert_eq!(
         sas_request(&server, Method::GET, BLOB, &object_read, b"").status(),
         200
@@ -3968,7 +3796,7 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
             &server,
             Method::GET,
             BLOB,
-            &account_sas("r", "f", "o", far),
+            &sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "r", "f", "o", far),
             b"",
         ),
         403,
@@ -3979,7 +3807,14 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
             &server,
             Method::GET,
             BLOB,
-            &account_sas("r", "b", "o", "2020-01-01T00:00:00Z"),
+            &sas::account_query(
+                SharedKey(ACCOUNT, &KEY),
+                VERSION,
+                "r",
+                "b",
+                "o",
+                "2020-01-01T00:00:00Z",
+            ),
             b"",
         ),
         403,
@@ -4022,32 +3857,9 @@ fn lite_request(
     for (name, value) in extra {
         headers.insert((*name).into(), (*value).into());
     }
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let comp = url
-        .query_pairs()
-        .find(|(name, _)| name == "comp")
-        .map(|(_, value)| format!("?comp={value}"))
-        .unwrap_or_default();
-    let text = format!(
-        "{}\n{}\n{}\n\n{extensions}/{ACCOUNT}{}{comp}",
-        method.as_str(),
-        headers.get("content-md5").map_or("", String::as_str),
-        headers.get("content-type").map_or("", String::as_str),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(text.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "SharedKeyLite {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
+    let auth =
+        SharedKey(ACCOUNT, key).authorization(KeyScheme::Lite, method.as_str(), &url, &headers, "");
+    headers.insert("authorization".into(), auth);
     let mut request = server.client.request(method.clone(), url);
     for (name, value) in headers {
         request = request.header(name, value);
@@ -4830,7 +4642,15 @@ fn copy_sources_are_authorized_by_sas_account_key_or_public_access() {
         "CannotVerifyCopySource",
     );
     assert_eq!(
-        copy_from(&with(&account_sas("r", "b", "o", far))).status(),
+        copy_from(&with(&sas::account_query(
+            SharedKey(ACCOUNT, &KEY),
+            VERSION,
+            "r",
+            "b",
+            "o",
+            far
+        )))
+        .status(),
         202
     );
 

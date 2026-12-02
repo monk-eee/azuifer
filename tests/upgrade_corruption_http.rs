@@ -6,16 +6,22 @@
 //! fail with a message that names the problem, and must not be modified by the refusal. A
 //! content file that has gone missing must answer an error and leave the server running.
 
+mod common;
+
+use crate::common::{
+    server,
+    signing::{KeyScheme, SharedKey},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Url, blocking::Client};
 use rusqlite::Connection;
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    io::{BufRead as _, BufReader, Read as _},
+    io::Read as _,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -78,51 +84,23 @@ impl Store {
 }
 
 fn command(data: &Path, service: &str, extra: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        let upper = name.to_string_lossy().to_ascii_uppercase();
-        if upper.starts_with("AZUIFER_") || upper.starts_with("OTEL_") {
-            command.env_remove(name);
-        }
-    }
+    let mut command = server::serve(server::command(&["OTEL_"]), Some(service), Some(data));
     command
         .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-        .args(["serve", "--port", "0", "--admin-port", "0", "--services"])
-        .arg(service)
-        .arg("--location")
-        .arg(data)
-        .arg("--shutdown-on-stdin-eof")
         .args(extra);
     command
 }
 
 struct Server {
-    child: Child,
+    child: server::Process,
     urls: HashMap<String, String>,
 }
 
 impl Server {
     fn start(data: &Path, service: &str, extra: &[&str]) -> Self {
-        let mut child = command(data, service, extra)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut urls = HashMap::new();
-        for line in lines.by_ref() {
-            let Ok(line) = line else { break };
-            let Some((name, url)) = line.split_once("_url=") else {
-                continue;
-            };
-            urls.insert(name.to_owned(), url.to_owned());
-            if name == "admin" {
-                break;
-            }
-        }
+        let (child, listeners) = server::spawn(command(data, service, extra).stderr(Stdio::null()));
+        let urls: HashMap<_, _> = listeners.urls.into_iter().collect();
         assert!(urls.contains_key("admin"), "{service} did not start");
-        std::thread::spawn(move || lines.for_each(drop));
         Self { child, urls }
     }
 
@@ -131,14 +109,7 @@ impl Server {
     }
 
     fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
+        self.child.running()
     }
 }
 
@@ -147,6 +118,7 @@ impl Drop for Server {
 /// of the test.
 fn refused(data: &Path, service: &str) -> String {
     let mut child = command(data, service, &[])
+        .arg("--shutdown-on-stdin-eof")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -186,11 +158,7 @@ fn refused(data: &Path, service: &str) -> String {
 }
 
 fn client() -> Client {
-    Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap()
+    server::client(10)
 }
 
 struct Reply {
@@ -223,44 +191,11 @@ fn signed(
     } else {
         body.len().to_string()
     };
-    let lines = [
-        method,
-        "",
-        "",
-        length.as_str(),
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-    ];
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url
-        .query_pairs()
-        .map(|(name, value)| (name.to_ascii_lowercase(), value))
-        .collect();
-    let query: String = query.iter().map(|(n, v)| format!("\n{n}:{v}")).collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(KEY).unwrap();
-    mac.update(message.as_bytes());
-    let mut request = client().request(method.parse().unwrap(), url).header(
-        "authorization",
-        format!(
-            "SharedKey {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
+    let auth =
+        SharedKey(ACCOUNT, KEY).authorization(KeyScheme::Full, method, &url, &headers, &length);
+    let mut request = client()
+        .request(method.parse().unwrap(), url)
+        .header("authorization", auth);
     for (name, value) in &headers {
         request = request.header(name, value);
     }

@@ -2,11 +2,18 @@
 //! leases, POSIX permissions and ACLs, authentication, limits, and persistence.
 //! Blob and DFS interoperability lives in `dfs_cross_http.rs`.
 
+mod common;
+
+use crate::common::{
+    sas::{self, encode},
+    server,
+    signing::{KeyScheme, SharedKey},
+};
+
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
     blocking::{Body, Client, Response},
@@ -15,14 +22,11 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{Read as _, Write as _},
     net::TcpStream,
     path::Path,
-    process::{Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc,
-    },
+    process::Command,
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -50,7 +54,7 @@ enum Auth {
 }
 
 struct Emulator {
-    child: Child,
+    child: server::Process,
     blob: String,
     dfs: String,
     admin: String,
@@ -58,36 +62,8 @@ struct Emulator {
     offset: AtomicU64,
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 fn command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-        .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY));
-    command
+    server::account(ACCOUNT, &KEY)
 }
 
 impl Emulator {
@@ -104,63 +80,24 @@ impl Emulator {
     }
 
     fn launch(location: Option<&Path>, hns: bool, extra: &[&str]) -> Self {
-        let mut command = command();
-        command.args([
-            "serve",
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--services",
-            "blob,dfs",
-            "--shutdown-on-stdin-eof",
-        ]);
+        let mut command = server::serve(command(), Some("blob,dfs"), location);
         if hns {
             command.args(["--hns-accounts", ACCOUNT]);
         }
-        match location {
-            Some(location) => command.arg("--location").arg(location),
-            None => command.arg("--in-memory"),
-        };
-        command
-            .args(extra)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut child = command.spawn().expect("start Azuifer");
-        let stdout = child.stdout.take().expect("piped startup addresses");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut urls = BTreeMap::new();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some((name, url)) = line.split_once("_url=") {
-                    urls.insert(name.to_owned(), url.to_owned());
-                    if name == "admin" {
-                        break;
-                    }
-                }
-            }
-            sender.send(urls).ok();
-        });
-        let mut urls = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("server bound its ports");
+        command.args(extra);
+        let (child, listeners) = server::spawn(&mut command);
         Self {
             child,
-            blob: urls.remove("blob").expect("blob listener"),
-            dfs: urls.remove("dfs").expect("dfs listener"),
-            admin: urls.remove("admin").expect("admin listener"),
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(20))
-                .build()
-                .unwrap(),
+            blob: listeners.url("blob").into(),
+            dfs: listeners.url("dfs").into(),
+            admin: listeners.url("admin").into(),
+            client: server::client(20),
             offset: AtomicU64::new(0),
         }
     }
 
     fn crash(mut self) {
-        self.child.kill().expect("terminate the emulator");
-        self.child.wait().expect("reap the emulator");
+        self.child.crash();
     }
 
     fn now(&self) -> SystemTime {
@@ -244,47 +181,12 @@ impl Emulator {
         if let Some(length) = length {
             headers.insert("content-length".into(), length.to_string());
         }
-        let value = |name| headers.get(name).map_or("", String::as_str);
-        let lines = [
-            method,
-            value("content-encoding"),
-            value("content-language"),
-            if length.is_none_or(|length| length == 0) {
-                ""
-            } else {
-                value("content-length")
-            },
-            value("content-md5"),
-            value("content-type"),
-            "",
-            value("if-modified-since"),
-            value("if-match"),
-            value("if-none-match"),
-            value("if-unmodified-since"),
-            value("range"),
-        ];
-        let extensions: String = headers
-            .iter()
-            .filter(|(name, _)| name.starts_with("x-ms-"))
-            .map(|(name, value)| format!("{name}:{value}\n"))
-            .collect();
-        let query: BTreeMap<_, _> = url
-            .query_pairs()
-            .map(|(name, value)| (name.to_ascii_lowercase(), value))
-            .collect();
-        let query: String = query
-            .iter()
-            .map(|(name, value)| format!("\n{name}:{value}"))
-            .collect();
-        let message = format!(
-            "{}\n{extensions}/{ACCOUNT}{}{query}",
-            lines.join("\n"),
-            url.path()
-        );
-        headers.insert(
-            "authorization".into(),
-            format!("SharedKey {ACCOUNT}:{}", sign(&message)),
-        );
+        let length = length
+            .filter(|n| *n > 0)
+            .map_or("", |_| headers["content-length"].as_str());
+        let auth =
+            SharedKey(ACCOUNT, &KEY).authorization(KeyScheme::Full, method, url, &headers, length);
+        headers.insert("authorization".into(), auth);
         headers
     }
 
@@ -296,16 +198,9 @@ impl Emulator {
     ) -> BTreeMap<String, String> {
         let mut headers = with_version(extra);
         headers.insert("x-ms-date".into(), httpdate::fmt_http_date(self.now()));
-        let extensions: String = headers
-            .iter()
-            .filter(|(name, _)| name.starts_with("x-ms-"))
-            .map(|(name, value)| format!("{name}:{value}\n"))
-            .collect();
-        let message = format!("{method}\n\n\n\n{extensions}/{ACCOUNT}{}", url.path());
-        headers.insert(
-            "authorization".into(),
-            format!("SharedKeyLite {ACCOUNT}:{}", sign(&message)),
-        );
+        let auth =
+            SharedKey(ACCOUNT, &KEY).authorization(KeyScheme::Lite, method, url, &headers, "");
+        headers.insert("authorization".into(), auth);
         headers
     }
 
@@ -359,28 +254,6 @@ fn with_version(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
         headers.insert((*name).to_owned(), (*value).to_owned());
     }
     headers
-}
-
-fn sign_with(key: &[u8], text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
-fn sign(text: &str) -> String {
-    sign_with(&KEY, text)
-}
-
-fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (byte as char).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
 }
 
 fn unix_now() -> u64 {
@@ -443,62 +316,40 @@ fn service_sas(resource: &str, path: Option<&str>, permissions: &str, expiry: &s
         Some(path) => format!("/blob/{ACCOUNT}/lake/{path}"),
         None => format!("/blob/{ACCOUNT}/lake"),
     };
-    let signed = [
-        permissions,
-        "",
-        expiry,
-        canonical.as_str(),
-        "",
-        "",
-        "",
-        VERSION,
-        resource,
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-    ]
-    .join("\n");
-    let mut query = format!(
-        "sv={VERSION}&sr={resource}&sp={permissions}&se={}",
-        encode(expiry)
-    );
+    let mut fields = vec![
+        ("sv", VERSION),
+        ("sr", resource),
+        ("sp", permissions),
+        ("se", expiry),
+    ];
+    let depth;
     if resource == "d" {
-        let depth = path.map_or(0, |path| path.split('/').count());
-        query.push_str(&format!("&sdd={depth}"));
+        depth = path.map_or(0, |p| p.split('/').count()).to_string();
+        fields.push(("sdd", &depth));
     }
-    format!("{query}&sig={}", encode(&sign(&signed)))
+    sas::query(&sas::service_sas(
+        sas::Service::Blob { selector: "" },
+        &canonical,
+        &KEY,
+        &fields,
+    ))
 }
 
 /// A read-only service SAS for one file that also states the address or the protocol it
 /// accepts (`sip`, `spr`); an empty one is left out.
 fn restricted_sas(path: &str, address: &str, protocol: &str, expiry: &str) -> String {
-    let canonical = format!("/blob/{ACCOUNT}/lake/{path}");
-    let signed = [
-        "r", "", expiry, &canonical, "", address, protocol, VERSION, "b", "", "", "", "", "", "",
-        "",
-    ]
-    .join("\n");
-    let mut query = format!("sv={VERSION}&sr=b&sp=r&se={}", encode(expiry));
+    let mut fields = vec![("sv", VERSION), ("sr", "b"), ("sp", "r"), ("se", expiry)];
     for (name, value) in [("sip", address), ("spr", protocol)] {
         if !value.is_empty() {
-            query.push_str(&format!("&{name}={}", encode(value)));
+            fields.push((name, value));
         }
     }
-    format!("{query}&sig={}", encode(&sign(&signed)))
-}
-
-fn account_sas(permissions: &str, services: &str, types: &str, expiry: &str) -> String {
-    let signed =
-        format!("{ACCOUNT}\n{permissions}\n{services}\n{types}\n\n{expiry}\n\n\n{VERSION}\n\n");
-    format!(
-        "sv={VERSION}&ss={services}&srt={types}&sp={permissions}&se={}&sig={}",
-        encode(expiry),
-        encode(&sign(&signed))
-    )
+    sas::query(&sas::service_sas(
+        sas::Service::Blob { selector: "" },
+        &format!("/blob/{ACCOUNT}/lake/{path}"),
+        &KEY,
+        &fields,
+    ))
 }
 
 fn dfs_error(response: Response, status: u16, code: &str) {
@@ -2251,7 +2102,14 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     );
 
     // Account SAS: service, resource type and permission are all checked.
-    let account = Auth::Sas(account_sas("rwlc", "b", "sco", &expiry));
+    let account = Auth::Sas(sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "rwlc",
+        "b",
+        "sco",
+        &expiry,
+    ));
     assert_eq!(
         server
             .dfs_as(
@@ -2274,7 +2132,14 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
             .status(),
         201
     );
-    let read_only = Auth::Sas(account_sas("r", "b", "sco", &expiry));
+    let read_only = Auth::Sas(sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "r",
+        "b",
+        "sco",
+        &expiry,
+    ));
     dfs_error(
         server.dfs_as(
             &read_only,
@@ -2285,7 +2150,14 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
         403,
         "AuthorizationPermissionMismatch",
     );
-    let wrong_service = Auth::Sas(account_sas("rwlc", "q", "sco", &expiry));
+    let wrong_service = Auth::Sas(sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "rwlc",
+        "q",
+        "sco",
+        &expiry,
+    ));
     dfs_error(
         server.dfs_as(
             &wrong_service,
@@ -2296,7 +2168,14 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
         403,
         "AuthorizationServiceMismatch",
     );
-    let objects_only = Auth::Sas(account_sas("rwlc", "b", "o", &expiry));
+    let objects_only = Auth::Sas(sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "rwlc",
+        "b",
+        "o",
+        &expiry,
+    ));
     dfs_error(
         server.dfs_as(
             &objects_only,
@@ -2631,7 +2510,7 @@ fn user_delegation_sas_is_limited_by_the_delegating_users_acl() {
         encode(&se),
         encode(&start),
         encode(&expiry),
-        encode(&sign_with(&secret, &signed))
+        encode(&crate::common::signing::sign(&secret, &signed))
     );
     let sas = Auth::Sas(sas);
     let read = |sas: &Auth| server.dfs_as(sas, "GET", &format!("{LAKE}/f.txt"), &[]);
@@ -3591,7 +3470,7 @@ fn set_path_expiry_enforces_posix_acls_for_bearer_and_user_delegation_sas() {
         encode(&se),
         encode(&start),
         encode(&expiry),
-        encode(&sign_with(&secret, &signed))
+        encode(&crate::common::signing::sign(&secret, &signed))
     ));
 
     grant(

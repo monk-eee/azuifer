@@ -77,31 +77,11 @@ fn a_generated_certificate_names_the_ipv6_loopback() {
         "--tls-generate",
         "--hns-accounts",
         ACCOUNT,
-        "--shutdown-on-stdin-eof",
     ]);
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start Azuifer");
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut urls = BTreeMap::new();
-    let mut certificate = String::new();
-    for line in lines.by_ref() {
-        let line = line.unwrap();
-        let (name, value) = line.split_once('=').unwrap();
-        if name == "tls_cert" {
-            certificate = value.to_owned();
-        }
-        if let Some(service) = name.strip_suffix("_url") {
-            urls.insert(service.to_owned(), value.to_owned());
-        }
-        if name == "admin_url" {
-            break;
-        }
-    }
-    thread::spawn(move || lines.for_each(drop));
-    let pem = std::fs::read(&certificate).unwrap();
+    let (child, listeners) = server::spawn(&mut command);
+    let certificate = &listeners.other["tls_cert"];
+    let urls: BTreeMap<_, _> = listeners.urls.into_iter().collect();
+    let pem = std::fs::read(certificate).unwrap();
     let client = Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(10))
@@ -130,8 +110,7 @@ fn a_generated_certificate_names_the_ipv6_loopback() {
             .unwrap_or_else(|error| panic!("{service}: {error}"));
         assert_eq!(reply.status().as_u16(), 200, "{service}");
     }
-    drop(child.stdin.take());
-    let _ = child.wait();
+    drop(child);
 }
 
 #[test]

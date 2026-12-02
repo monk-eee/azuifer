@@ -9,12 +9,11 @@ mod file_rbac;
 mod queue_table;
 
 use super::{ACCOUNT, ISSUER_V1, STORAGE, Server, client, now, unsigned};
+use crate::common::signing::sign as hmac_sign;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{StatusCode, blocking::Client, header::HeaderMap};
 use serde_json::{Value, json};
-use sha2::Sha256;
 use std::time::{Duration, UNIX_EPOCH};
 
 const DELEGATION_VERSION: &str = "2025-07-05";
@@ -110,12 +109,6 @@ fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let start = xml.find(&open)? + open.len();
     let end = xml[start..].find(&close)? + start;
     Some(&xml[start..end])
-}
-
-fn hmac_sign(secret: &[u8], text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("HMAC key");
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
 }
 
 fn encode(value: &str) -> String {

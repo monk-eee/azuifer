@@ -1,13 +1,17 @@
+mod common;
+
+use crate::common::{
+    sas, server,
+    signing::{KeyScheme, SharedKey, sign},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Method, blocking::Client};
 use serde_json::{Value, json};
-use sha2::Sha256;
 use std::{
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 
@@ -19,72 +23,31 @@ const KEY: [u8; 32] = [41; 32];
 const JSON: &str = "application/json";
 
 struct Server {
-    child: Child,
+    child: server::Process,
     url: String,
     client: Client,
 }
 
 impl Server {
     fn start(location: Option<&Path>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--services",
-                "table",
-            ]);
-        match location {
-            Some(path) => command.arg("--location").arg(path),
-            None => command.arg("--in-memory"),
-        };
-        let mut child = command
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut url = None;
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            if let Some(value) = line.strip_prefix("table_url=") {
-                url = Some(value.to_owned());
-            }
-            if line.starts_with("admin_url=") {
-                break;
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("table"), location);
+        let (child, listeners) = server::spawn(&mut command);
         Self {
             child,
-            url: url.expect("table_url line"),
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap(),
+            url: listeners.url("table").into(),
+            client: server::client(10),
         }
     }
 
     /// Stops the process by closing stdin and waits for a clean exit.
     fn stop(mut self) {
-        drop(self.child.stdin.take());
-        assert!(self.child.wait().expect("server exit").success());
+        assert!(
+            self.child
+                .shutdown()
+                .expect("server exit")
+                .expect("timely shutdown")
+                .success()
+        );
     }
 
     fn send(&self, call: Call) -> Reply {
@@ -128,29 +91,17 @@ impl Server {
         {
             request = request.header("x-ms-version", "2023-11-03");
         }
-        match call.auth {
-            Auth::SharedKey => {
-                let sts = format!("{}\n\n{content_type}\n{date}\n{resource}", call.method);
-                request = request.header(
-                    "authorization",
-                    format!("SharedKey {ACCOUNT}:{}", sign(&KEY, &sts)),
-                );
-            }
-            Auth::Lite => {
-                let sts = format!("{date}\n{resource}");
-                request = request.header(
-                    "authorization",
-                    format!("SharedKeyLite {ACCOUNT}:{}", sign(&KEY, &sts)),
-                );
-            }
-            Auth::WrongKey => {
-                let sts = format!("{}\n\n{content_type}\n{date}\n{resource}", call.method);
-                request = request.header(
-                    "authorization",
-                    format!("SharedKey {ACCOUNT}:{}", sign(&[1; 32], &sts)),
-                );
-            }
-            Auth::None => {}
+        let credentials = match call.auth {
+            Auth::SharedKey => Some((KeyScheme::Full, &KEY)),
+            Auth::Lite => Some((KeyScheme::Lite, &KEY)),
+            Auth::WrongKey => Some((KeyScheme::Full, &[1; 32])),
+            Auth::None => None,
+        };
+        if let Some((scheme, key)) = credentials {
+            request = request.header(
+                "authorization",
+                SharedKey(ACCOUNT, key).table(scheme, call.method, content_type, &date, &resource),
+            );
         }
         for (name, value) in call.headers {
             request = request.header(name, value);
@@ -206,19 +157,6 @@ impl Server {
             &[("prefer", "return-no-content")],
         )
     }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
-fn sign(key: &[u8], message: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(message.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
 }
 
 enum Auth {
@@ -1421,51 +1359,44 @@ fn cors_rules_answer_preflights_and_decorate_responses() {
     assert!(stranger.header("access-control-allow-origin").is_none());
     server.stop();
 }
+fn table_query(pairs: &[(String, String)]) -> String {
+    sas::query_with(pairs, |name, value| match name {
+        "sv" | "ss" | "srt" | "sp" | "tn" => value.to_owned(),
+        _ => encode(value),
+    })
+}
+
 fn account_sas(
     permissions: &str,
     resource_types: &str,
     start: Option<&str>,
     expiry: &str,
 ) -> String {
-    let (version, services) = ("2023-11-03", "t");
-    let sts = format!(
-        "{ACCOUNT}\n{permissions}\n{services}\n{resource_types}\n{}\n{expiry}\n\n\n{version}\n\n",
-        start.unwrap_or("")
-    );
-    let mut token = format!(
-        "sv={version}&ss={services}&srt={resource_types}&sp={permissions}&se={}",
-        encode(expiry)
-    );
+    let mut fields = vec![
+        ("sv", "2023-11-03"),
+        ("ss", "t"),
+        ("srt", resource_types),
+        ("sp", permissions),
+        ("se", expiry),
+    ];
     if let Some(start) = start {
-        token.push_str(&format!("&st={}", encode(start)));
+        fields.push(("st", start));
     }
-    format!("{token}&sig={}", encode(&sign(&KEY, &sts)))
+    table_query(&sas::account_sas(ACCOUNT, &KEY, &fields))
 }
 
 fn service_sas(table: &str, permissions: &str, extra: &[(&str, &str)], expiry: &str) -> String {
-    let field = |name: &str| {
-        extra
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map_or("", |(_, v)| *v)
-    };
-    let sts = format!(
-        "{permissions}\n\n{expiry}\n/table/{ACCOUNT}/{}\n{}\n\n\n2023-11-03\n{}\n{}\n{}\n{}",
-        table.to_ascii_lowercase(),
-        field("si"),
-        field("spk"),
-        field("srk"),
-        field("epk"),
-        field("erk")
-    );
-    let mut token = format!("sv=2023-11-03&tn={table}&se={}", encode(expiry));
+    let mut fields = vec![("sv", "2023-11-03"), ("tn", table), ("se", expiry)];
     if !permissions.is_empty() {
-        token.push_str(&format!("&sp={permissions}"));
+        fields.push(("sp", permissions));
     }
-    for (name, value) in extra {
-        token.push_str(&format!("&{name}={}", encode(value)));
-    }
-    format!("{token}&sig={}", encode(&sign(&KEY, &sts)))
+    fields.extend_from_slice(extra);
+    table_query(&sas::service_sas(
+        sas::Service::Table,
+        &format!("/table/{ACCOUNT}/{}", table.to_ascii_lowercase()),
+        &KEY,
+        &fields,
+    ))
 }
 
 fn anonymous(server: &Server, method: &str, target: &str, body: Option<&Value>) -> Reply {
@@ -1738,11 +1669,12 @@ fn authentication_modes_and_failures() {
     let mut put = Call::new("PUT", "/auth?comp=acl").header("content-type", "application/xml");
     put.body = policy.as_bytes().to_vec();
     assert_eq!(server.send(put).status, 204);
-    let sts = format!("\n\n\n/table/{ACCOUNT}/auth\np1\n\n\n2023-11-03\n\n\n\n");
-    let by_policy = format!(
-        "sv=2023-11-03&tn=auth&si=p1&sig={}",
-        encode(&sign(&KEY, &sts))
-    );
+    let by_policy = table_query(&sas::service_sas(
+        sas::Service::Table,
+        &format!("/table/{ACCOUNT}/auth"),
+        &KEY,
+        &[("sv", "2023-11-03"), ("tn", "auth"), ("si", "p1")],
+    ));
     assert_eq!(
         anonymous(
             &server,
@@ -1875,22 +1807,32 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
     let expiry = "2099-01-01T00:00:00Z";
 
     let acct_sip = |sip: &str| {
-        let sts = format!("{ACCOUNT}\nl\nt\nc\n\n{expiry}\n{sip}\n\n2023-11-03\n\n");
-        format!(
-            "sv=2023-11-03&ss=t&srt=c&sp=l&se={}&sip={}&sig={}",
-            encode(expiry),
-            encode(sip),
-            encode(&sign(&KEY, &sts))
-        )
+        table_query(&sas::account_sas(
+            ACCOUNT,
+            &KEY,
+            &[
+                ("sv", "2023-11-03"),
+                ("ss", "t"),
+                ("srt", "c"),
+                ("sp", "l"),
+                ("se", expiry),
+                ("sip", sip),
+            ],
+        ))
     };
     let svc_sip = |sip: &str| {
-        let sts = format!("r\n\n{expiry}\n/table/{ACCOUNT}/iptable\n\n{sip}\n\n2023-11-03\n\n\n\n");
-        format!(
-            "sv=2023-11-03&tn=iptable&sp=r&se={}&sip={}&sig={}",
-            encode(expiry),
-            encode(sip),
-            encode(&sign(&KEY, &sts))
-        )
+        table_query(&sas::service_sas(
+            sas::Service::Table,
+            &format!("/table/{ACCOUNT}/iptable"),
+            &KEY,
+            &[
+                ("sv", "2023-11-03"),
+                ("tn", "iptable"),
+                ("sp", "r"),
+                ("se", expiry),
+                ("sip", sip),
+            ],
+        ))
     };
 
     for sip in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
@@ -2139,14 +2081,19 @@ fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
 
     // 4. Table Service SAS spk/epk bounds in UTF-16 order.
     let expiry = "2099-01-01T00:00:00Z";
-    let sts = format!("r\n\n{expiry}\n/table/{ACCOUNT}/u16\n\n\n\n2023-11-03\n{emoji}\n\n{pua}\n");
-    let sas = format!(
-        "sv=2023-11-03&tn=u16&sp=r&se={}&spk={}&epk={}&sig={}",
-        encode(expiry),
-        encode(emoji),
-        encode(pua),
-        encode(&sign(&KEY, &sts))
-    );
+    let sas = table_query(&sas::service_sas(
+        sas::Service::Table,
+        &format!("/table/{ACCOUNT}/u16"),
+        &KEY,
+        &[
+            ("sv", "2023-11-03"),
+            ("tn", "u16"),
+            ("sp", "r"),
+            ("se", expiry),
+            ("spk", emoji),
+            ("epk", pua),
+        ],
+    ));
     let sas_query = anonymous(&server, "GET", &format!("/u16()?{sas}"), None);
     assert_eq!(sas_query.status, 200, "{}", sas_query.text);
     assert_eq!(pairs(&sas_query), expected[1..]);

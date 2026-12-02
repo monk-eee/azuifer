@@ -3,18 +3,18 @@
 //! Blob, DFS, Files, Queue and Table, and a `sip` range checks the peer address the listener
 //! sees. Nothing here depends on Docker or on name resolution.
 
+mod common;
+
+use crate::common::{sas, server};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Method, Url, blocking::Client};
 use serde_json::Value;
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader},
     net::{Ipv6Addr, TcpListener},
     path::PathBuf,
-    process::{Child, Command, Stdio},
-    thread,
+    process::Command,
     time::Duration,
 };
 
@@ -30,25 +30,13 @@ fn require_ipv6_loopback() {
 }
 
 fn command(args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-        .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-        .args(args);
+    let mut command = server::account(ACCOUNT, &KEY);
+    command.args(args);
     command
 }
 
 struct Server {
-    child: Child,
+    _child: server::Process,
     urls: BTreeMap<String, String>,
     client: Client,
 }
@@ -78,41 +66,15 @@ impl Server {
 
     fn start_on(bind: &str, extra: &[&str], client: reqwest::blocking::ClientBuilder) -> Self {
         require_ipv6_loopback();
-        let mut command = command(&[
-            "serve",
-            "--bind",
-            bind,
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--in-memory",
-            "--hns-accounts",
-            ACCOUNT,
-            "--shutdown-on-stdin-eof",
-        ]);
-        let mut child = command
-            .args(extra)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut urls = BTreeMap::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            let (name, value) = line.split_once('=').expect("a `name=value` line");
-            if let Some(service) = name.strip_suffix("_url") {
-                urls.insert(service.to_owned(), value.to_owned());
-            }
-            if name == "admin_url" {
-                break;
-            }
-        }
-        thread::spawn(move || lines.for_each(drop));
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), None, None);
+        let (child, listeners) = server::spawn(
+            command
+                .args(["--bind", bind, "--hns-accounts", ACCOUNT])
+                .args(extra),
+        );
         Self {
-            child,
-            urls,
+            _child: child,
+            urls: listeners.urls.into_iter().collect(),
             client: client
                 .no_proxy()
                 .timeout(Duration::from_secs(10))
@@ -198,19 +160,6 @@ impl Server {
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
-fn hmac(message: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
 /// An account SAS for the service level, container and object resources and every permission.
 fn sas_query(service: &str, sip: Option<&str>) -> String {
     let services = match service {
@@ -219,25 +168,17 @@ fn sas_query(service: &str, sip: Option<&str>) -> String {
         "file" => "f",
         _ => "b",
     };
-    let permissions = "rwdlacup";
-    let ip = sip.unwrap_or("");
-    let message =
-        format!("{ACCOUNT}\n{permissions}\n{services}\nsco\n\n{FAR_FUTURE}\n{ip}\n\n{VERSION}\n\n");
-    let mut url = Url::parse("http://x/").unwrap();
-    {
-        let mut pairs = url.query_pairs_mut();
-        pairs
-            .append_pair("sv", VERSION)
-            .append_pair("ss", services)
-            .append_pair("srt", "sco")
-            .append_pair("sp", permissions)
-            .append_pair("se", FAR_FUTURE);
-        if let Some(ip) = sip {
-            pairs.append_pair("sip", ip);
-        }
-        pairs.append_pair("sig", &hmac(&message));
+    let mut fields = vec![
+        ("sv", VERSION),
+        ("ss", services),
+        ("srt", "sco"),
+        ("sp", "rwdlacup"),
+        ("se", FAR_FUTURE),
+    ];
+    if let Some(ip) = sip {
+        fields.push(("sip", ip));
     }
-    url.query().unwrap().to_owned()
+    sas::form_query(&sas::account_sas(ACCOUNT, &KEY, &fields))
 }
 
 fn expect(reply: Reply, status: u16) -> Reply {

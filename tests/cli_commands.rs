@@ -1,8 +1,12 @@
+mod common;
+
+use crate::common::server;
+
 use std::{
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{BufReader, Read as _, Write as _},
     net::TcpListener,
     path::Path,
-    process::{Child, Command, Output, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 #[path = "cli_commands/accounts.rs"]
@@ -23,14 +27,7 @@ mod seeding;
 mod versions;
 
 fn azuifer() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        let upper = name.to_string_lossy().to_ascii_uppercase();
-        if upper.starts_with("AZUIFER_") || upper.starts_with("AZURITE_") {
-            command.env_remove(name);
-        }
-    }
-    command
+    server::command(&["AZURITE_"])
 }
 
 fn run(args: &[&str]) -> Output {
@@ -46,7 +43,7 @@ fn stderr(output: &Output) -> String {
 }
 
 struct Server {
-    child: Child,
+    _child: server::Process,
     admin: String,
 }
 
@@ -56,39 +53,16 @@ impl Server {
     }
 
     fn spawn(mut command: Command, args: &[&str]) -> Self {
-        let mut child = command
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--shutdown-on-stdin-eof",
-            ])
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut admin = String::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            if let Some(url) = line.strip_prefix("admin_url=") {
-                admin = url.to_owned();
-                break;
-            }
+        let (child, listeners) = server::spawn(
+            command
+                .args(["serve", "--port", "0", "--admin-port", "0"])
+                .args(args)
+                .stderr(Stdio::null()),
+        );
+        Self {
+            _child: child,
+            admin: listeners.url("admin").into(),
         }
-        std::thread::spawn(move || lines.for_each(drop));
-        Self { child, admin }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
     }
 }
 

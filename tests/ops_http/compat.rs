@@ -2,7 +2,7 @@
 //! ignores, what it never relaxes, and what it logs across all five storage services.
 
 use super::*;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::signing::{KeyScheme, SharedKey};
 use std::collections::BTreeMap;
 
 const ACCOUNT: &str = "devstoreaccount1";
@@ -33,40 +33,31 @@ fn signed(
     for (name, value) in extra {
         headers.insert((*name).into(), (*value).into());
     }
-    let (scheme, message) = if service == "table" {
+    let bytes = STANDARD.decode(key).unwrap();
+    let key = SharedKey(ACCOUNT, &bytes);
+    let auth = if service == "table" {
         let comp = query
             .iter()
-            .find(|(name, _)| *name == "comp")
-            .map(|(_, value)| format!("?comp={value}"))
-            .unwrap_or_default();
-        ("SharedKeyLite", format!("{date}\n/{ACCOUNT}{path}{comp}"))
+            .find(|(k, _)| *k == "comp")
+            .map_or_else(String::new, |(_, v)| format!("?comp={v}"));
+        key.table(
+            KeyScheme::Lite,
+            method,
+            "",
+            &date,
+            &format!("/{ACCOUNT}{path}{comp}"),
+        )
     } else {
-        let canonical_headers: String = headers
-            .iter()
-            .filter(|(name, _)| name.starts_with("x-ms-"))
-            .map(|(name, value)| format!("{name}:{value}\n"))
-            .collect();
-        let canonical_query: BTreeMap<_, _> = query.iter().copied().collect();
-        let canonical_query: String = canonical_query
-            .iter()
-            .map(|(name, value)| format!("\n{name}:{value}"))
-            .collect();
-        (
-            "SharedKey",
-            format!(
-                "{method}\n\n\n\n\n\n\n\n\n\n\n\n{canonical_headers}/{ACCOUNT}{path}{canonical_query}"
-            ),
+        key.storage(
+            KeyScheme::Full,
+            method,
+            path,
+            query.iter().copied(),
+            &headers,
+            "",
         )
     };
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(key).unwrap()).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "{scheme} {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
+    headers.insert("authorization".into(), auth);
     headers
 }
 

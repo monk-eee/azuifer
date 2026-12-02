@@ -3,7 +3,7 @@
 //! failures. Each test drives the built binary and asserts the counts that result.
 
 use super::*;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::signing::{KeyScheme, SharedKey};
 use reqwest::Url;
 use std::collections::BTreeMap;
 
@@ -41,42 +41,9 @@ fn call(
     } else {
         body.len().to_string()
     };
-    let lines = [
-        method,
-        "",
-        "",
-        length.as_str(),
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-    ];
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url
-        .query_pairs()
-        .map(|(name, value)| (name.to_ascii_lowercase(), value))
-        .collect();
-    let query: String = query.iter().map(|(n, v)| format!("\n{n}:{v}")).collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac =
-        Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(account_key()).unwrap()).unwrap();
-    mac.update(message.as_bytes());
-    let authorization = format!(
-        "SharedKey {ACCOUNT}:{}",
-        STANDARD.encode(mac.finalize().into_bytes())
-    );
+    let key = STANDARD.decode(account_key()).unwrap();
+    let authorization =
+        SharedKey(ACCOUNT, &key).authorization(KeyScheme::Full, method, &url, &headers, &length);
     let mut request = client().request(method.parse().unwrap(), url);
     for (name, value) in &headers {
         request = request.header(name, value);

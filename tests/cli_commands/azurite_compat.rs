@@ -3,10 +3,12 @@
 //! `--disableProductStyleUrl`, `--debug`, `--silent`, and security defaults.
 
 use super::*;
+use crate::common::{
+    server,
+    signing::{KeyScheme, SharedKey},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Method, blocking::Client};
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -22,7 +24,7 @@ fn key(byte: u8) -> String {
 }
 
 struct AzuriteServer {
-    child: Child,
+    child: server::Process,
     blob: String,
     queue: String,
     table: String,
@@ -63,37 +65,17 @@ impl AzuriteServer {
             }
         });
 
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let (mut blob, mut queue, mut table, mut admin) =
-            (String::new(), String::new(), String::new(), String::new());
-        let mut services = Vec::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            if let Some((k, v)) = line.split_once('=') {
-                match k {
-                    "blob_url" => {
-                        blob = v.to_owned();
-                        services.push("blob".to_owned());
-                    }
-                    "queue_url" => {
-                        queue = v.to_owned();
-                        services.push("queue".to_owned());
-                    }
-                    "table_url" => {
-                        table = v.to_owned();
-                        services.push("table".to_owned());
-                    }
-                    "dfs_url" => services.push("dfs".to_owned()),
-                    "file_url" => services.push("file".to_owned()),
-                    "admin_url" => {
-                        admin = v.to_owned();
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let (child, listeners) = server::from_child(child);
+        let blob = listeners.get("blob").unwrap_or_default().to_owned();
+        let queue = listeners.get("queue").unwrap_or_default().to_owned();
+        let table = listeners.get("table").unwrap_or_default().to_owned();
+        let admin = listeners.url("admin").to_owned();
+        let services = listeners
+            .urls
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| name != "admin")
+            .collect();
         assert!(
             !admin.is_empty(),
             "azuifer azurite exited before reporting admin_url; stderr: {}",
@@ -111,18 +93,13 @@ impl AzuriteServer {
     }
 
     fn stop_and_stderr(mut self) -> String {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
+        self.child
+            .shutdown()
+            .expect("stop Azurite")
+            .expect("timely exit");
         // Give stderr reader thread a brief moment to finish draining EOF.
         std::thread::sleep(std::time::Duration::from_millis(50));
         self.stderr.lock().map(|g| g.clone()).unwrap_or_default()
-    }
-}
-
-impl Drop for AzuriteServer {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
     }
 }
 
@@ -148,54 +125,35 @@ fn sign_blob_or_queue(
     let (path, query) = path_and_query
         .split_once('?')
         .map_or((path_and_query, ""), |(p, q)| (p, q));
-    let mut params: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for pair in query.split('&').filter(|s| !s.is_empty()) {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        params
-            .entry(k.to_ascii_lowercase())
-            .or_default()
-            .push(v.to_owned());
-    }
-    let mut canonical_headers = String::new();
-    for (k, v) in &xms {
-        canonical_headers.push_str(k);
-        canonical_headers.push(':');
-        canonical_headers.push_str(v);
-        canonical_headers.push('\n');
-    }
-    let mut canonical_resource = format!("/{account}{path}");
-    for (k, mut vals) in params {
-        vals.sort();
-        canonical_resource.push('\n');
-        canonical_resource.push_str(&k);
-        canonical_resource.push(':');
-        canonical_resource.push_str(&vals.join(","));
-    }
-    let len_str = if body_len > 0 {
-        body_len.to_string()
-    } else {
+    let key = STANDARD.decode(key_b64).unwrap();
+    let pairs = query
+        .split('&')
+        .filter(|s| !s.is_empty())
+        .map(|p| p.split_once('=').unwrap_or((p, "")));
+    let length = if body_len == 0 {
         String::new()
+    } else {
+        body_len.to_string()
     };
-    let string_to_sign = format!(
-        "{method}\n\n\n{len_str}\n\n{content_type}\n\n\n\n\n\n\n{canonical_headers}{canonical_resource}"
-    );
-    let key_bytes = STANDARD.decode(key_b64).unwrap();
-    let mut mac = Hmac::<Sha256>::new_from_slice(&key_bytes).unwrap();
-    mac.update(string_to_sign.as_bytes());
-    let sig = STANDARD.encode(mac.finalize().into_bytes());
-    let auth = format!("SharedKey {account}:{sig}");
+    xms.insert("content-type".into(), content_type.into());
+    let auth =
+        SharedKey(account, &key).storage(KeyScheme::Full, method, path, pairs, &xms, &length);
+    xms.remove("content-type");
     let headers: Vec<(String, String)> = xms.into_iter().collect();
     (date, auth, headers)
 }
 
 fn sign_table(account: &str, key_b64: &str, path: &str, content_type: &str) -> (String, String) {
     let date = httpdate::fmt_http_date(SystemTime::now());
-    let string_to_sign = format!("POST\n\n{content_type}\n{date}\n/{account}{path}");
-    let key_bytes = STANDARD.decode(key_b64).unwrap();
-    let mut mac = Hmac::<Sha256>::new_from_slice(&key_bytes).unwrap();
-    mac.update(string_to_sign.as_bytes());
-    let sig = STANDARD.encode(mac.finalize().into_bytes());
-    (date, format!("SharedKey {account}:{sig}"))
+    let key = STANDARD.decode(key_b64).unwrap();
+    let auth = SharedKey(account, &key).table(
+        KeyScheme::Full,
+        "POST",
+        content_type,
+        &date,
+        &format!("/{account}{path}"),
+    );
+    (date, auth)
 }
 
 fn send_signed(

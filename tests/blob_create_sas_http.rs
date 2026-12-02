@@ -3,19 +3,23 @@
 //! blobs with `403 AuthorizationPermissionMismatch` atomically across Service SAS,
 //! Stored Access Policy SAS, Account SAS, and User Delegation SAS.
 
+mod common;
+
+use crate::common::{
+    sas, server,
+    signing::{KeyScheme, SharedKey, sign},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -25,75 +29,25 @@ const KEY: [u8; 32] = [43; 32];
 const CONTAINER: &str = "c-only";
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     blob: String,
     client: Client,
 }
 
 impl Emulator {
     fn start(location: Option<&Path>, extra: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--services",
-                "blob",
-                "--shutdown-on-stdin-eof",
-            ]);
-        match location {
-            Some(path) => {
-                command.arg("--location").arg(path);
-            }
-            None => {
-                command.arg("--in-memory");
-            }
-        }
-        command.args(extra);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
-        let mut blob = None;
-        let mut cert = None;
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            if let Some(url) = line.strip_prefix("blob_url=") {
-                blob = Some(url.to_owned());
-            } else if let Some(path) = line.strip_prefix("tls_cert=") {
-                cert = Some(path.to_owned());
-            } else if line.starts_with("admin_url=") {
-                break;
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("blob"), location);
+        let (child, listeners) = server::spawn(command.args(extra).stderr(Stdio::null()));
         let mut builder = Client::builder().no_proxy();
-        if let Some(path) = cert {
+        if let Some(path) = listeners.other.get("tls_cert") {
             let pem = fs::read(path).expect("read generated cert");
             builder = builder.add_root_certificate(
                 reqwest::Certificate::from_pem(&pem).expect("parse generated cert"),
             );
         }
         Self {
-            child,
-            blob: blob.expect("blob_url"),
+            _child: child,
+            blob: listeners.url("blob").into(),
             client: builder.build().expect("client"),
         }
     }
@@ -112,44 +66,24 @@ impl Emulator {
         for (name, value) in extra {
             headers.insert((*name).to_ascii_lowercase(), (*value).into());
         }
-        let canonical_headers: String = headers
-            .iter()
-            .filter(|(name, _)| name.starts_with("x-ms-"))
-            .map(|(name, value)| format!("{name}:{value}\n"))
-            .collect();
-        let mut query_pairs: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (name, value) in url.query_pairs() {
-            query_pairs
-                .entry(name.to_ascii_lowercase())
-                .or_default()
-                .push(value.into_owned());
-        }
-        let mut canonical_query = String::new();
-        for (name, mut values) in query_pairs {
-            values.sort();
-            canonical_query.push_str(&format!("\n{name}:{}", values.join(",")));
-        }
         let length = if body.is_empty() {
             String::new()
         } else {
             body.len().to_string()
         };
-        let content_type = headers
-            .get("content-type")
-            .map(String::as_str)
-            .unwrap_or("");
-        let to_sign = format!(
-            "{}\n\n\n{length}\n\n{content_type}\n\n\n\n\n\n\n{canonical_headers}/{ACCOUNT}{}{canonical_query}",
+        let auth = SharedKey(ACCOUNT, &KEY).authorization(
+            KeyScheme::Full,
             method.as_str(),
-            url.path()
+            &url,
+            &headers,
+            &length,
         );
-        let sig = sign(&KEY, &to_sign);
         let mut request = self.client.request(method, url);
         for (name, value) in &headers {
             request = request.header(name, value);
         }
         request
-            .header("authorization", format!("SharedKey {ACCOUNT}:{sig}"))
+            .header("authorization", auth)
             .body(body.to_vec())
             .send()
             .unwrap()
@@ -192,19 +126,6 @@ impl Emulator {
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
-fn sign(key: &[u8], text: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(text.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
 fn iso(offset_secs: i64) -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -228,29 +149,26 @@ fn iso(offset_secs: i64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
-fn encode_query(params: &[(&str, &str)]) -> String {
-    let mut url = Url::parse("http://localhost/").unwrap();
-    {
-        let mut pairs = url.query_pairs_mut();
-        for (k, v) in params {
-            pairs.append_pair(k, v);
-        }
-    }
-    url.query().unwrap().to_owned()
-}
-
 fn service_sas(blob: Option<&str>, sp: &str, si: Option<&str>, expiry: &str) -> String {
     let sr = if blob.is_some() { "b" } else { "c" };
     let canonical = match blob {
         Some(name) => format!("/blob/{ACCOUNT}/{CONTAINER}/{name}"),
         None => format!("/blob/{ACCOUNT}/{CONTAINER}"),
     };
-    let to_sign = format!(
-        "{sp}\n\n{expiry}\n{canonical}\n{}\n\n\n{VERSION}\n{sr}\n\n\n\n\n\n\n",
-        si.unwrap_or("")
+    let fields = [
+        ("sv", VERSION),
+        ("sr", sr),
+        ("sp", sp),
+        ("se", expiry),
+        ("si", si.unwrap_or("")),
+    ];
+    let signature = sas::service_signature(
+        sas::Service::Blob { selector: "" },
+        &canonical,
+        &KEY,
+        &fields,
     );
-    let sig = sign(&KEY, &to_sign);
-    let mut params = vec![("sv", VERSION), ("sr", sr), ("sig", &sig)];
+    let mut params = vec![("sv", VERSION), ("sr", sr), ("sig", signature.as_str())];
     if !sp.is_empty() {
         params.push(("sp", sp));
     }
@@ -260,20 +178,7 @@ fn service_sas(blob: Option<&str>, sp: &str, si: Option<&str>, expiry: &str) -> 
     if let Some(id) = si {
         params.push(("si", id));
     }
-    encode_query(&params)
-}
-
-fn account_sas(sp: &str, srt: &str, expiry: &str) -> String {
-    let to_sign = format!("{ACCOUNT}\n{sp}\nb\n{srt}\n\n{expiry}\n\n\n{VERSION}\n\n");
-    let sig = sign(&KEY, &to_sign);
-    encode_query(&[
-        ("sv", VERSION),
-        ("ss", "b"),
-        ("srt", srt),
-        ("sp", sp),
-        ("se", expiry),
-        ("sig", &sig),
-    ])
+    sas::form_query(&params)
 }
 
 /// Put Blob over an existing blob with a create-only SAS (live, B-51).
@@ -336,7 +241,7 @@ fn create_only_sas_creates_new_blobs_but_refuses_overwriting_existing_blobs_acro
         let c_sas = service_sas(None, "c", None, &expiry);
         let w_sas = service_sas(None, "w", None, &expiry);
         let cw_sas = service_sas(None, "cw", None, &expiry);
-        let acct_c = account_sas("c", "o", &expiry);
+        let acct_c = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "c", "b", "o", &expiry);
 
         // 1. Put Blob (BlockBlob): create succeeds, overwrite fails with 403 leaving content+ETag intact.
         let p = format!("/{ACCOUNT}/{CONTAINER}/block.txt");
@@ -667,7 +572,7 @@ fn user_delegation_create_only_sas_refuses_overwrite() {
         "c\n{start}\n{expiry}\n{canonical}\n{skoid}\n{sktid}\n{skt}\n{ske}\n{sks}\n{skv}\n\n\n\n\n\n{VERSION}\nc\n\n\n\n\n\n\n"
     );
     let sig = sign(&udk, &to_sign);
-    let udsas = encode_query(&[
+    let udsas = sas::form_query(&[
         ("sv", VERSION),
         ("sr", "c"),
         ("sp", "c"),

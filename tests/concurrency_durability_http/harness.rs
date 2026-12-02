@@ -1,19 +1,16 @@
 //! A running server, signed requests and the helpers the tests share.
 
+use crate::common::{server, signing::SharedKey};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{Method, Url, blocking::Client};
-use sha2::Sha256;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Stdio,
     sync::{
         Barrier,
         atomic::{AtomicU64, Ordering},
-        mpsc,
     },
     thread,
     time::{Duration, SystemTime},
@@ -43,26 +40,12 @@ impl Reply {
 }
 
 pub struct Server {
-    pub child: Child,
+    child: server::Process,
     pub blob: String,
     pub dfs: String,
     pub admin: String,
     pub client: Client,
     pub offset: AtomicU64,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        for _ in 0..500 {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 impl Server {
@@ -76,69 +59,19 @@ impl Server {
     }
 
     pub fn launch(location: Option<&Path>, hns: bool, extra: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--services",
-                "blob,dfs",
-            ]);
+        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("blob,dfs"), location);
         if hns {
             command.args(["--hns-accounts", ACCOUNT]);
         }
-        match location {
-            Some(location) => command.arg("--location").arg(location),
-            None => command.arg("--in-memory"),
-        };
-        command
-            .args(extra)
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = command.spawn().expect("start Azuifer");
-        let stdout = child.stdout.take().expect("piped startup addresses");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let mut urls = BTreeMap::new();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some((name, url)) = line.split_once("_url=") {
-                    urls.insert(name.to_owned(), url.to_owned());
-                    if name == "admin" {
-                        break;
-                    }
-                }
-            }
-            sender.send(urls).ok();
-        });
-        let mut urls = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("server bound its ports");
+        command.args(extra);
+        command.stderr(Stdio::null());
+        let (child, listeners) = server::spawn(&mut command);
         Self {
             child,
-            blob: urls.remove("blob").expect("Blob listener"),
-            dfs: urls.remove("dfs").expect("DFS listener"),
-            admin: urls.remove("admin").expect("admin listener"),
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(60))
-                .build()
-                .unwrap(),
+            blob: listeners.url("blob").into(),
+            dfs: listeners.url("dfs").into(),
+            admin: listeners.url("admin").into(),
+            client: server::client(60),
             offset: AtomicU64::new(0),
         }
     }
@@ -163,12 +96,11 @@ impl Server {
 
     /// Kills the process without letting it shut down, as a crash or power loss would.
     pub fn crash(mut self) {
-        self.child.kill().expect("terminate the server");
-        self.child.wait().expect("reap the server");
+        self.child.crash();
     }
 
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child.running()
     }
 
     pub fn send(
@@ -262,60 +194,7 @@ pub fn signed(
     length: Option<usize>,
     now: SystemTime,
 ) -> BTreeMap<String, String> {
-    let mut headers = BTreeMap::from([
-        ("x-ms-date".to_owned(), httpdate::fmt_http_date(now)),
-        ("x-ms-version".to_owned(), VERSION.to_owned()),
-    ]);
-    if let Some(length) = length {
-        headers.insert("content-length".into(), length.to_string());
-    }
-    for (name, value) in extra {
-        headers.insert((*name).into(), (*value).into());
-    }
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let lines = [
-        method,
-        value("content-encoding"),
-        value("content-language"),
-        if length.is_none_or(|length| length == 0) {
-            ""
-        } else {
-            value("content-length")
-        },
-        value("content-md5"),
-        value("content-type"),
-        "",
-        value("if-modified-since"),
-        value("if-match"),
-        value("if-none-match"),
-        value("if-unmodified-since"),
-        value("range"),
-    ];
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url
-        .query_pairs()
-        .map(|(name, value)| (name.to_ascii_lowercase(), value))
-        .collect();
-    let query: String = query.iter().map(|(n, v)| format!("\n{n}:{v}")).collect();
-    let message = format!(
-        "{}\n{extensions}/{ACCOUNT}{}{query}",
-        lines.join("\n"),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "SharedKey {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
-    headers
+    SharedKey(ACCOUNT, &KEY).headers(method, url, extra, length, Some(VERSION), now)
 }
 /// Runs `work(i)` for `i` in `0..count` on as many threads, released together.
 pub fn race<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {

@@ -1,14 +1,16 @@
 //! One `--test-clock` shared by every service: the admin listener moves time for Queue, Blob
 //! and Files together, so visibility, TTLs and lease expiry are observed without sleeping.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
+mod common;
+
+use crate::common::{
+    server,
+    signing::{KeyScheme, SharedKey},
+};
+
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader},
-    process::{Child, Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -18,7 +20,7 @@ const KEY: [u8; 32] = [41; 32];
 const LEASE_ID: &str = "7a1f6d0e-3c1b-4d6f-9d0e-0a5e1c2b3d4f";
 
 struct Emulator {
-    child: Child,
+    _child: server::Process,
     urls: BTreeMap<String, String>,
     client: Client,
 }
@@ -37,52 +39,12 @@ impl Reply {
 
 impl Emulator {
     fn start(extra: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            if name
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("AZUIFER_")
-            {
-                command.env_remove(name);
-            }
-        }
-        let mut child = command
-            .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-            .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
-            .args([
-                "serve",
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--in-memory",
-                "--shutdown-on-stdin-eof",
-            ])
-            .args(extra)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut urls = BTreeMap::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            let (name, url) = line.split_once("_url=").expect("a listener URL line");
-            urls.insert(name.to_owned(), url.to_owned());
-            if name == "admin" {
-                break;
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let (child, listeners) =
+            server::spawn(server::serve(server::account(ACCOUNT, &KEY), None, None).args(extra));
         Self {
-            child,
-            urls,
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap(),
+            _child: child,
+            urls: listeners.urls.into_iter().collect(),
+            client: server::client(10),
         }
     }
 
@@ -144,7 +106,7 @@ impl Emulator {
         for (name, value) in extra {
             headers.insert((*name).into(), (*value).into());
         }
-        let authorization = sign(&method, &url, &headers);
+        let authorization = authorize(&method, &url, &headers);
         headers.insert("authorization".into(), authorization);
         let mut request = self.client.request(method.clone(), url);
         for (name, value) in &headers {
@@ -162,37 +124,13 @@ impl Emulator {
     }
 }
 
-impl Drop for Emulator {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
-fn sign(method: &Method, url: &Url, headers: &BTreeMap<String, String>) -> String {
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    let query: BTreeMap<_, _> = url.query_pairs().collect();
-    let query: String = query
-        .iter()
-        .map(|(name, value)| format!("\n{name}:{value}"))
-        .collect();
-    let message = format!(
-        "{}\n\n\n{}\n\n{}\n\n\n\n\n\n\n{extensions}/{ACCOUNT}{}{query}",
+fn authorize(method: &Method, url: &Url, headers: &BTreeMap<String, String>) -> String {
+    SharedKey(ACCOUNT, &KEY).authorization(
+        KeyScheme::Full,
         method.as_str(),
-        value("content-length"),
-        value("content-type"),
-        url.path()
-    );
-    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
-    mac.update(message.as_bytes());
-    format!(
-        "SharedKey {ACCOUNT}:{}",
-        STANDARD.encode(mac.finalize().into_bytes())
+        url,
+        headers,
+        headers.get("content-length").map_or("", String::as_str),
     )
 }
 

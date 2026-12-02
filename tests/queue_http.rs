@@ -1,16 +1,19 @@
+mod common;
+
+use crate::common::{
+    sas, server,
+    signing::{KeyScheme, SharedKey, sign as hmac},
+};
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use sha2::Sha256;
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader},
     path::Path,
-    process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -20,115 +23,35 @@ const VERSION: &str = "2023-11-03";
 const KEY: [u8; 32] = [41; 32];
 const FAR_FUTURE: &str = "2100-01-01T00:00:00Z";
 
-struct TestProcess(Child);
-
-impl TestProcess {
-    fn shutdown(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        drop(self.0.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(status) = self.0.try_wait()? {
-                return Ok(Some(status));
-            }
-            if Instant::now() >= deadline {
-                return Ok(None);
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn crash(&mut self) {
-        self.0.kill().expect("terminate the running emulator");
-        self.0.wait().expect("reap the crashed emulator");
-    }
-}
-
-impl Drop for TestProcess {
-    fn drop(&mut self) {
-        if !matches!(self.shutdown(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
-
 struct Emulator {
-    process: TestProcess,
+    process: server::Process,
     queue: String,
     admin: String,
     client: Client,
 }
 
 fn emulator_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        if name
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("AZUIFER_")
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
-        .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY));
-    command
+    server::account(ACCOUNT, &KEY)
 }
 
 fn client() -> Client {
-    Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap()
+    server::client(10)
 }
 
 impl Emulator {
     fn start(location: Option<&Path>, extra: &[&str]) -> Self {
-        let mut command = emulator_command();
-        command.args([
-            "serve",
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--services",
-            "queue",
-        ]);
-        if let Some(location) = location {
-            command.arg("--location").arg(location);
-        } else {
-            command.arg("--in-memory");
-        }
+        let mut command = server::serve(emulator_command(), Some("queue"), location);
         command.args(extra);
         Self::spawn(command)
     }
 
     fn spawn(mut command: Command) -> Self {
-        command
-            .arg("--shutdown-on-stdin-eof")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
-        let mut process = TestProcess(command.spawn().expect("start Azuifer"));
-        let stdout = process.0.stdout.take().expect("piped startup addresses");
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            let lines = BufReader::new(stdout)
-                .lines()
-                .take(2)
-                .collect::<std::io::Result<Vec<_>>>();
-            sender.send(lines).ok();
-        });
-        let lines = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .expect("server bound its ports")
-            .expect("read startup addresses");
-        let [queue, admin]: [String; 2] = lines.try_into().expect("two listener addresses");
+        let (process, listeners) = server::spawn(&mut command);
+        assert_eq!(listeners.urls.len(), 2, "queue and admin listeners");
         Self {
             process,
-            queue: queue.strip_prefix("queue_url=").unwrap().to_owned(),
-            admin: admin.strip_prefix("admin_url=").unwrap().to_owned(),
+            queue: listeners.url("queue").into(),
+            admin: listeners.url("admin").into(),
             client: client(),
         }
     }
@@ -189,7 +112,7 @@ impl Emulator {
         } else {
             url.clone()
         };
-        let signature = sign(&method, &sign_url, &headers, scheme);
+        let signature = authorize(&method, &sign_url, &headers, scheme);
         headers.insert("authorization".into(), signature);
         let mut request = self.client.request(method, url);
         for (name, value) in headers {
@@ -238,7 +161,7 @@ impl Emulator {
         for (name, value) in extra {
             headers.insert((*name).into(), (*value).into());
         }
-        let signature = sign(&method, &url, &headers, scheme);
+        let signature = authorize(&method, &url, &headers, scheme);
         headers.insert("authorization".into(), signature);
         let mut request = self.client.request(method, url);
         for (name, value) in headers {
@@ -295,49 +218,23 @@ enum Scheme<'a> {
     SharedKeyLite(&'a [u8]),
 }
 
-fn hmac(key: &[u8], message: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
-    mac.update(message.as_bytes());
-    STANDARD.encode(mac.finalize().into_bytes())
-}
-
-fn sign(method: &Method, url: &Url, headers: &BTreeMap<String, String>, scheme: Scheme) -> String {
-    let value = |name| headers.get(name).map_or("", String::as_str);
-    let extensions: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
-    match scheme {
-        Scheme::SharedKey(key) => {
-            let query: BTreeMap<_, _> = url.query_pairs().collect();
-            let query: String = query
-                .iter()
-                .map(|(name, value)| format!("\n{name}:{value}"))
-                .collect();
-            let message = format!(
-                "{}\n\n\n{}\n\n{}\n\n\n\n\n\n\n{extensions}/{ACCOUNT}{}{query}",
-                method.as_str(),
-                value("content-length"),
-                value("content-type"),
-                url.path()
-            );
-            format!("SharedKey {ACCOUNT}:{}", hmac(key, &message))
-        }
-        Scheme::SharedKeyLite(key) => {
-            let comp = url
-                .query_pairs()
-                .find(|(name, _)| name == "comp")
-                .map_or_else(String::new, |(_, value)| format!("?comp={value}"));
-            let message = format!(
-                "{}\n\n{}\n\n{extensions}/{ACCOUNT}{}{comp}",
-                method.as_str(),
-                value("content-type"),
-                url.path()
-            );
-            format!("SharedKeyLite {ACCOUNT}:{}", hmac(key, &message))
-        }
-    }
+fn authorize(
+    method: &Method,
+    url: &Url,
+    headers: &BTreeMap<String, String>,
+    scheme: Scheme,
+) -> String {
+    let (scheme, key) = match scheme {
+        Scheme::SharedKey(key) => (KeyScheme::Full, key),
+        Scheme::SharedKeyLite(key) => (KeyScheme::Lite, key),
+    };
+    SharedKey(ACCOUNT, key).authorization(
+        scheme,
+        method.as_str(),
+        url,
+        headers,
+        headers.get("content-length").map_or("", String::as_str),
+    )
 }
 
 fn message_xml(text: &str) -> String {
@@ -375,25 +272,20 @@ fn account_sas(
     expiry: &str,
     protocol: &str,
 ) -> Vec<(String, String)> {
-    let message = format!(
-        "{ACCOUNT}\n{permissions}\n{services}\n{types}\n{}\n{expiry}\n\n{protocol}\n{VERSION}\n\n",
-        start.unwrap_or("")
-    );
-    let mut token = vec![
-        ("sv".to_owned(), VERSION.to_owned()),
-        ("ss".to_owned(), services.to_owned()),
-        ("srt".to_owned(), types.to_owned()),
-        ("sp".to_owned(), permissions.to_owned()),
-        ("se".to_owned(), expiry.to_owned()),
+    let mut fields = vec![
+        ("sv", VERSION),
+        ("ss", services),
+        ("srt", types),
+        ("sp", permissions),
+        ("se", expiry),
     ];
     if let Some(start) = start {
-        token.push(("st".to_owned(), start.to_owned()));
+        fields.push(("st", start));
     }
     if !protocol.is_empty() {
-        token.push(("spr".to_owned(), protocol.to_owned()));
+        fields.push(("spr", protocol));
     }
-    token.push(("sig".to_owned(), hmac(&KEY, &message)));
-    token
+    sas::account_sas(ACCOUNT, &KEY, &fields)
 }
 
 fn service_sas(
@@ -402,16 +294,18 @@ fn service_sas(
     expiry: &str,
     identifier: &str,
 ) -> Vec<(String, String)> {
-    let message =
-        format!("{permissions}\n\n{expiry}\n/queue/{ACCOUNT}/{queue}\n{identifier}\n\n\n{VERSION}");
-    let mut token = vec![("sv".to_owned(), VERSION.to_owned())];
+    let mut fields = vec![("sv", VERSION)];
     for (name, value) in [("sp", permissions), ("se", expiry), ("si", identifier)] {
         if !value.is_empty() {
-            token.push((name.to_owned(), value.to_owned()));
+            fields.push((name, value));
         }
     }
-    token.push(("sig".to_owned(), hmac(&KEY, &message)));
-    token
+    sas::service_sas(
+        sas::Service::Queue,
+        &format!("/queue/{ACCOUNT}/{queue}"),
+        &KEY,
+        &fields,
+    )
 }
 
 fn assert_http_date(value: &str) {
@@ -1645,26 +1539,31 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
     server.create_queue("ipq");
 
     let acct_sip = |sip: &str| {
-        let message = format!("{ACCOUNT}\nl\nq\ns\n\n{FAR_FUTURE}\n{sip}\n\n{VERSION}\n\n");
-        vec![
-            ("sv".to_owned(), VERSION.to_owned()),
-            ("ss".to_owned(), "q".to_owned()),
-            ("srt".to_owned(), "s".to_owned()),
-            ("sp".to_owned(), "l".to_owned()),
-            ("se".to_owned(), FAR_FUTURE.to_owned()),
-            ("sip".to_owned(), sip.to_owned()),
-            ("sig".to_owned(), hmac(&KEY, &message)),
-        ]
+        sas::account_sas(
+            ACCOUNT,
+            &KEY,
+            &[
+                ("sv", VERSION),
+                ("ss", "q"),
+                ("srt", "s"),
+                ("sp", "l"),
+                ("se", FAR_FUTURE),
+                ("sip", sip),
+            ],
+        )
     };
     let svc_sip = |sip: &str| {
-        let message = format!("r\n\n{FAR_FUTURE}\n/queue/{ACCOUNT}/ipq\n\n{sip}\n\n{VERSION}");
-        vec![
-            ("sv".to_owned(), VERSION.to_owned()),
-            ("sp".to_owned(), "r".to_owned()),
-            ("se".to_owned(), FAR_FUTURE.to_owned()),
-            ("sip".to_owned(), sip.to_owned()),
-            ("sig".to_owned(), hmac(&KEY, &message)),
-        ]
+        sas::service_sas(
+            sas::Service::Queue,
+            &format!("/queue/{ACCOUNT}/ipq"),
+            &KEY,
+            &[
+                ("sv", VERSION),
+                ("sp", "r"),
+                ("se", FAR_FUTURE),
+                ("sip", sip),
+            ],
+        )
     };
 
     for sip in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
@@ -1825,21 +1724,14 @@ fn secondary_endpoint_is_read_only_for_host_and_path_style_and_stats_require_sec
     }
 
     // Account SAS works on -secondary for stats and peek, and refuses writes.
-    let sas_sts = format!("{ACCOUNT}\nrlwpau\nq\nsco\n\n{FAR_FUTURE}\n\n\n{VERSION}\n\n");
-    let sas_sig = hmac(&KEY, &sas_sts);
     let mut sas_url = Url::parse(&format!(
         "{}/{ACCOUNT}-secondary?restype=service&comp=stats",
         server.queue
     ))
     .unwrap();
-    sas_url.query_pairs_mut().extend_pairs([
-        ("sv", VERSION),
-        ("ss", "q"),
-        ("srt", "sco"),
-        ("sp", "rlwpau"),
-        ("se", FAR_FUTURE),
-        ("sig", sas_sig.as_str()),
-    ]);
+    sas_url
+        .query_pairs_mut()
+        .extend_pairs(account_sas("q", "sco", "rlwpau", None, FAR_FUTURE, ""));
     assert_eq!(server.client.get(sas_url).send().unwrap().status(), 200);
 
     // Every mutating operation — including Get Messages (which mutates dequeue count and visibility) — is refused.

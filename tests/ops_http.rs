@@ -1,10 +1,14 @@
+mod common;
+
+use crate::common::server;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::blocking::Client;
 use std::{
     collections::HashMap,
-    io::{BufRead as _, BufReader, Read as _, Write as _},
+    io::{Read as _, Write as _},
     net::{SocketAddr, TcpListener},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -46,50 +50,24 @@ mod traces;
 mod versions;
 
 struct Server {
-    child: Child,
+    _child: server::Process,
     urls: HashMap<String, String>,
 }
 
 impl Server {
     fn start(args: &[&str], env: &[(&str, &str)]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-        for (name, _) in std::env::vars_os() {
-            let upper = name.to_string_lossy().to_ascii_uppercase();
-            if upper.starts_with("AZUIFER_") || upper.starts_with("OTEL_") {
-                command.env_remove(name);
-            }
-        }
-        command.envs(env.iter().copied());
-        command.args([
-            "serve",
-            "--port",
-            "0",
-            "--admin-port",
-            "0",
-            "--shutdown-on-stdin-eof",
-        ]);
+        let mut command = server::command(&["OTEL_"]);
+        command
+            .envs(env.iter().copied())
+            .args(["serve", "--port", "0", "--admin-port", "0"]);
         if !args.contains(&"--location") {
             command.arg("--in-memory");
         }
-        command.args(args);
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().expect("piped stdout")).lines();
-        let mut urls = HashMap::new();
-        for line in lines.by_ref() {
-            let line = line.expect("startup line");
-            let (name, url) = line.split_once("_url=").expect("a listener URL line");
-            urls.insert(name.to_owned(), url.to_owned());
-            if name == "admin" {
-                break;
-            }
+        let (child, listeners) = server::spawn(command.args(args).stderr(Stdio::null()));
+        Self {
+            _child: child,
+            urls: listeners.urls.into_iter().collect(),
         }
-        std::thread::spawn(move || lines.for_each(drop));
-        Self { child, urls }
     }
 
     fn url(&self, name: &str) -> &str {
@@ -97,19 +75,8 @@ impl Server {
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
 fn client() -> Client {
-    Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap()
+    server::client(10)
 }
 
 fn status_json(client: &Client, server: &Server) -> serde_json::Value {
@@ -124,14 +91,11 @@ fn status_json(client: &Client, server: &Server) -> serde_json::Value {
 
 /// Shared Key authorization for a body-less GET at a path-style Blob endpoint.
 fn shared_key_get(key: &str, path: &str, canonical_query: &str) -> (String, String) {
-    use hmac::{Hmac, KeyInit as _, Mac as _};
     let date = httpdate::fmt_http_date(std::time::SystemTime::now());
     let string_to_sign = format!(
         "GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-date:{date}\nx-ms-version:2023-11-03\n/devstoreaccount1{path}\n{canonical_query}"
     );
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(key).unwrap()).unwrap();
-    mac.update(string_to_sign.as_bytes());
-    let signature = STANDARD.encode(mac.finalize().into_bytes());
+    let signature = crate::common::signing::sign(&STANDARD.decode(key).unwrap(), &string_to_sign);
     (date, format!("SharedKey devstoreaccount1:{signature}"))
 }
 

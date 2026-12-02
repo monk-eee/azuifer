@@ -4,7 +4,7 @@
 //! keep-alive retries, and rule CRUD.
 
 use super::*;
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use crate::common::signing::{KeyScheme, SharedKey};
 use serde_json::Value;
 
 const ACCOUNT: &str = "devstoreaccount1";
@@ -27,29 +27,22 @@ pub(super) fn sign_blob_put(
     for (name, value) in extra {
         headers.insert((*name).into(), (*value).into());
     }
-    let canonical_headers: String = headers
-        .iter()
-        .filter(|(name, _)| name.starts_with("x-ms-"))
-        .map(|(name, value)| format!("{name}:{value}\n"))
-        .collect();
     let length = if body_len == 0 {
         String::new()
     } else {
         body_len.to_string()
     };
-    let message = format!(
-        "PUT\n\n\n{length}\n\napplication/octet-stream\n\n\n\n\n\n\n{canonical_headers}/{ACCOUNT}{path}"
-    );
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&STANDARD.decode(DEV_KEY).unwrap()).unwrap();
-    mac.update(message.as_bytes());
-    headers.insert(
-        "authorization".into(),
-        format!(
-            "SharedKey {ACCOUNT}:{}",
-            STANDARD.encode(mac.finalize().into_bytes())
-        ),
-    );
     headers.insert("content-type".into(), "application/octet-stream".into());
+    let bytes = STANDARD.decode(DEV_KEY).unwrap();
+    let auth = SharedKey(ACCOUNT, &bytes).storage(
+        KeyScheme::Full,
+        "PUT",
+        path,
+        std::iter::empty::<(&str, &str)>(),
+        &headers,
+        &length,
+    );
+    headers.insert("authorization".into(), auth);
     headers.into_iter().collect()
 }
 

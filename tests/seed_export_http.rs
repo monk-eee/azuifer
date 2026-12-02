@@ -1,6 +1,10 @@
 //! `azuifer seed export` (ADR-0073): fill a persistent data directory through the built binary,
 //! export it, boot a new instance from the bundle and check that nothing changed.
 
+mod common;
+
+use crate::common::server;
+
 use base64::{
     Engine as _, engine::general_purpose::STANDARD, engine::general_purpose::URL_SAFE_NO_PAD,
 };
@@ -8,24 +12,15 @@ use reqwest::blocking::Client;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
-    time::Duration,
+    process::{Command, Output},
 };
 
 const ACCOUNT: &str = "exportacct";
 const OTHER: &str = "otheracct";
 
 fn binary() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
-    for (name, _) in std::env::vars_os() {
-        let upper = name.to_string_lossy().to_ascii_uppercase();
-        if upper.starts_with("AZUIFER_") || upper.starts_with("AZURITE_") {
-            command.env_remove(name);
-        }
-    }
-    command
+    server::command(&["AZURITE_"])
 }
 
 fn token() -> String {
@@ -48,52 +43,23 @@ fn token() -> String {
 }
 
 struct Server {
-    child: Child,
+    child: server::Process,
     urls: BTreeMap<String, String>,
     client: Client,
 }
 
 impl Server {
     fn start(config: &Path, location: &Path) -> Self {
-        let mut child = binary()
-            .args(["serve", "--config"])
-            .arg(config)
-            .arg("--location")
-            .arg(location)
-            .args([
-                "--port",
-                "0",
-                "--admin-port",
-                "0",
-                "--oauth",
-                "basic",
-                "--skip-api-version-check",
-                "--shutdown-on-stdin-eof",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start Azuifer");
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut urls = BTreeMap::new();
-        for line in lines.by_ref() {
-            let line = line.unwrap();
-            if let Some((name, url)) = line.split_once("_url=") {
-                urls.insert(name.to_owned(), url.to_owned());
-                if name == "admin" {
-                    break;
-                }
-            }
-        }
-        std::thread::spawn(move || lines.for_each(drop));
+        let mut command = server::serve(binary(), None, Some(location));
+        let (child, listeners) = server::spawn(command.arg("--config").arg(config).args([
+            "--oauth",
+            "basic",
+            "--skip-api-version-check",
+        ]));
         Self {
             child,
-            urls,
-            client: Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(20))
-                .build()
-                .unwrap(),
+            urls: listeners.urls.into_iter().collect(),
+            client: server::client(20),
         }
     }
 
@@ -136,8 +102,13 @@ impl Server {
     }
 
     fn stop(mut self) {
-        drop(self.child.stdin.take());
-        assert!(self.child.wait().unwrap().success());
+        assert!(
+            self.child
+                .shutdown()
+                .unwrap()
+                .expect("timely shutdown")
+                .success()
+        );
     }
 }
 
