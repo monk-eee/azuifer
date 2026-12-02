@@ -17,33 +17,26 @@ const PUT: Method = Method::PUT;
 const GET: Method = Method::GET;
 const HEAD: Method = Method::HEAD;
 
-const COPIED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-copy-id"],
-    exact: &["x-ms-copy-status", "content-length"],
-    body: Expect::Empty,
-};
-const PROPERTIES: Show<'static> = Show {
-    present: &[
+const COPIED: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-copy-id"],
+    &["x-ms-copy-status", "content-length"],
+);
+const PROPERTIES: Show<'static> = Show::empty_body(
+    &[
         "etag",
         "last-modified",
         "x-ms-copy-id",
         "x-ms-copy-progress",
         "x-ms-copy-source",
     ],
-    exact: &[
+    &[
         "content-length",
         "x-ms-blob-type",
         "x-ms-blob-sealed",
         "x-ms-blob-committed-block-count",
         "x-ms-copy-status",
     ],
-    body: Expect::Empty,
-};
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
+);
 const TAGS: &str =
     "<Tags><TagSet><Tag><Key>purpose</Key><Value>contract</Value></Tag></TagSet></Tags>";
 const STALE: &str =
@@ -152,7 +145,7 @@ impl Probe<'_> {
         self.step(
             "Get Blob Tags",
             Call::blob(GET, "/tagged-a?comp=tags"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "List Blobs including tags",
@@ -160,7 +153,7 @@ impl Probe<'_> {
                 GET,
                 "?restype=container&comp=list&include=tags&prefix=tagged-a",
             ),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.indexed(MATCH, 2)?;
         let first = self.step(
@@ -169,7 +162,7 @@ impl Probe<'_> {
                 GET,
                 &format!("?restype=container&comp=blobs&where={MATCH}&maxresults=1"),
             ),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Find Blobs by Tags that matches nothing",
@@ -177,7 +170,7 @@ impl Probe<'_> {
                 GET,
                 &format!("?restype=container&comp=blobs&where={NO_MATCH}"),
             ),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Set Blob Tags with a stale tag condition",
@@ -189,9 +182,11 @@ impl Probe<'_> {
         self.step(
             "Get Blob Tags is unchanged",
             Call::blob(GET, "/tagged-a?comp=tags"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
-        let marker = element(&first.bytes, "NextMarker").context("no continuation marker")?;
+        let marker = first
+            .element("NextMarker")
+            .context("no continuation marker")?;
         self.step(
             "Find Blobs by Tags resumes at the marker",
             Call::blob(
@@ -200,14 +195,14 @@ impl Probe<'_> {
                     "?restype=container&comp=blobs&where={MATCH}&maxresults=1&marker={marker}"
                 ),
             ),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         Ok(())
     }
 }
 
-const FROM_URL: Show<'static> = Show {
-    present: &[
+const FROM_URL: Show<'static> = Show::empty_body(
+    &[
         "content-md5",
         "etag",
         "last-modified",
@@ -215,9 +210,8 @@ const FROM_URL: Show<'static> = Show {
         "x-ms-blob-sequence-number",
         "x-ms-blob-append-offset",
     ],
-    exact: &["content-length", "x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
+    &["content-length", "x-ms-request-server-encrypted"],
+);
 const BLOCK: &str = "?comp=block&blockid=MDAwMQ%3D%3D";
 /// 16 and 8 bytes of base64 that no 512-byte source hashes to.
 const WRONG_MD5: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
@@ -283,7 +277,7 @@ impl Probe<'_> {
         self.step(
             "Get Block List of the uncommitted blocks",
             Call::blob(GET, "/staged?comp=blocklist&blocklisttype=uncommitted"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         let page = |call: Call| {
             from(call)
@@ -311,7 +305,7 @@ impl Probe<'_> {
         self.step(
             "Get Page Ranges",
             Call::blob(GET, "/page?comp=pagelist"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Append Block From URL with a matching source CRC64",
@@ -441,11 +435,4 @@ impl Probe<'_> {
         }
         Ok(())
     }
-}
-
-fn element(bytes: &[u8], name: &str) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let start = text.find(&format!("<{name}>"))? + name.len() + 2;
-    let end = text[start..].find(&format!("</{name}>"))?;
-    Some(text[start..start + end].to_owned())
 }

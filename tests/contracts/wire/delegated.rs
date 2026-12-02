@@ -21,17 +21,6 @@ const VERSION: &str = "2025-07-05";
 const FORMAT: &str = "application/json;odata=nometadata";
 const MESSAGE: &str = "<QueueMessage><MessageText>AZUIFER-</MessageText></QueueMessage>";
 
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
-const JSON: Show<'static> = Show {
-    present: &[],
-    exact: &[],
-    body: Expect::Rows("value"),
-};
-
 /// The parts of a user delegation key a SAS needs.
 struct Key {
     oid: String,
@@ -154,14 +143,6 @@ fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> Result<Stri
     Ok(format!("{query}&sig={signature}"))
 }
 
-fn element(bytes: &[u8], name: &str) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let open = format!("<{name}>");
-    let start = text.find(&open)? + open.len();
-    let end = text[start..].find(&format!("</{name}>"))? + start;
-    Some(text[start..end].to_owned())
-}
-
 impl Probe<'_> {
     /// Reads a delegation key for the service this probe's endpoint serves.
     fn delegation_key(&mut self, step: &str) -> Result<Key> {
@@ -179,7 +160,7 @@ impl Probe<'_> {
                     )
                     .as_bytes(),
                 ),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         parse_key(&reply)
     }
@@ -200,13 +181,13 @@ impl Probe<'_> {
         self.step(
             "Put Message with an add-scope SAS",
             Self::anon(POST, &format!("/messages?{add}")).body(MESSAGE.as_bytes()),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         let read = sign("r", "q")?;
         self.step(
             "Peek Messages with a read-scope SAS",
             Self::anon(GET, &format!("/messages?peekonly=true&{read}")),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Get Queue Metadata with a read-scope SAS",
@@ -217,10 +198,10 @@ impl Probe<'_> {
         let got = self.step(
             "Get Messages with a process-scope SAS",
             Self::anon(GET, &format!("/messages?{process}")),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
-        let id = element(&got.bytes, "MessageId").context("no message ID")?;
-        let receipt = element(&got.bytes, "PopReceipt").context("no pop receipt")?;
+        let id = got.element("MessageId").context("no message ID")?;
+        let receipt = got.element("PopReceipt").context("no pop receipt")?;
         let update = sign("u", "q")?;
         let updated = self.step(
             "Update Message with an update-scope SAS",
@@ -294,7 +275,7 @@ impl Probe<'_> {
                 GET,
                 &format!("()?%24filter=PartitionKey%20eq%20%27a%27&{read}"),
             )),
-            JSON,
+            Show::TABLE_ROWS,
         )?;
         let update = sas(&key, &in_range, "u", "t")?;
         let entity_path = |query: &str| format!("(PartitionKey='a',RowKey='r1')?{query}");
@@ -399,7 +380,7 @@ impl Probe<'_> {
         self.step(
             "List Directories and Files with a share-scoped SAS",
             call(GET, &format!("?restype=directory&comp=list&{list}")),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         let read = sas(&key, &on_file(Some("text/plain")), "r", "f")?;
         self.step(

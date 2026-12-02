@@ -8,7 +8,7 @@ use super::{
 use anyhow::{Context as _, Result, ensure};
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path};
+use std::fs::File;
 use uuid::Uuid;
 
 pub(super) const CASE: &str = "blob-account-read-only";
@@ -219,16 +219,9 @@ pub(super) fn observe(
 }
 
 pub(super) fn reviewed() -> Result<AccountCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("contracts")
-        .join("cassettes")
-        .join(format!("{CASE}.json"));
+    let path = super::replay::fixture_path(CASE);
     let file = File::open(path).context("could not open reviewed account read cassette")?;
-    let cassette: AccountCassette =
-        serde_json::from_slice(&read_bounded(file)?).map_err(|error| {
-            anyhow::anyhow!("invalid account read cassette at line {}", error.line())
-        })?;
+    let cassette: AccountCassette = super::replay::decode(file, "account read")?;
     ensure!(
         cassette.source == Source::Azure,
         "expected recorded Azure account reads"

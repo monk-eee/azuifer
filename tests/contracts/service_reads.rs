@@ -9,14 +9,14 @@ use super::{
     request_errors::{OdataXmlError, XmlError, project_xml_error},
     require_status, send, with_local_service,
 };
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Result, ensure};
 use reqwest::{
     Method, Url,
     blocking::{Client, RequestBuilder},
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path};
+use std::fs::File;
 use uuid::Uuid;
 
 const ORIGIN: &str = "https://azuifer-contract.invalid";
@@ -356,14 +356,9 @@ pub(super) fn observe(
 }
 
 pub(super) fn reviewed(case: Case) -> Result<ServiceReadCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{}.json", case.file_stem()));
-    let raw = read_bounded(
-        File::open(path).with_context(|| format!("could not open {}", case.file_stem()))?,
-    )?;
-    let cassette: ServiceReadCassette = serde_json::from_slice(&raw)
-        .map_err(|error| anyhow!("invalid service-read cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(case.file_stem());
+    let file = File::open(path).with_context(|| format!("could not open {}", case.file_stem()))?;
+    let cassette: ServiceReadCassette = super::replay::decode(file, "service-read")?;
     ensure!(
         cassette.source == Source::Azure && cassette.case == case,
         "expected the reviewed Azure service read"

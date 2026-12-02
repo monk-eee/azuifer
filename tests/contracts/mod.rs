@@ -11,6 +11,7 @@ mod live;
 mod mutations;
 mod query;
 mod queue_messages;
+mod replay;
 mod request_errors;
 mod sas_reads;
 mod service_reads;

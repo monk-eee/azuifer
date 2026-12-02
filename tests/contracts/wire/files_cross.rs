@@ -27,31 +27,17 @@ const FAR: &str = "2099-01-01T00:00:00Z";
 /// Azure serves a premium NFS share from this version.
 const NFS: &str = "2025-07-05";
 
-const COPY_STARTED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-copy-id"],
-    exact: &[],
-    body: Expect::Empty,
-};
-const COPIED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-copy-id"],
-    exact: &["x-ms-copy-status"],
-    body: Expect::Empty,
-};
-const RANGE_WRITTEN: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-content-crc64"],
-    exact: &["content-length", "x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
-const PROPERTIES: Show<'static> = Show {
-    present: &["etag", "last-modified"],
-    exact: &["content-length"],
-    body: Expect::Empty,
-};
-const CREATED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-file-id"],
-    exact: &["content-length"],
-    body: Expect::Empty,
-};
+const COPY_STARTED: Show<'static> =
+    Show::empty_body(&["etag", "last-modified", "x-ms-copy-id"], &[]);
+const COPIED: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-copy-id"],
+    &["x-ms-copy-status"],
+);
+const PROPERTIES: Show<'static> = Show::empty_body(&["etag", "last-modified"], &["content-length"]);
+const CREATED: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-file-id"],
+    &["content-length"],
+);
 
 const fn read(bytes: &'static [u8]) -> Show<'static> {
     Show {
@@ -210,7 +196,7 @@ impl Probe<'_> {
                 .header("x-ms-range", "bytes=0-7")
                 .header("x-ms-copy-source", &theirs)
                 .header("x-ms-source-range", "bytes=0-7"),
-            RANGE_WRITTEN,
+            Show::FILE_RANGE_WRITTEN,
         )?;
         let snapshot = self.snapshot(true)?;
         let sas = self.second_sas("theirs", "r")?;

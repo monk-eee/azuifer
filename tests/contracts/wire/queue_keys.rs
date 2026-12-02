@@ -1,7 +1,7 @@
 //! Queue journeys that sign with the account key or a service SAS (recording-plan row Q-05).
 
 use super::{
-    Expect, Show,
+    Show,
     probe::{Call, Probe},
 };
 use anyhow::{Context as _, Result};
@@ -17,11 +17,6 @@ const POST: Method = Method::POST;
 const ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>reader</Id><AccessPolicy><Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry><Permission>r</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
 const NO_ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers />";
 const MESSAGE: &str = "<QueueMessage><MessageText>AZUIFER-</MessageText></QueueMessage>";
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
 
 fn escape(text: &str) -> String {
     text.replace('+', "%2B")
@@ -69,7 +64,7 @@ impl Probe<'_> {
         self.step(
             "Get Queue ACL",
             Self::signed(Call::blob(GET, "?comp=acl")),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         let add = self.queue_sas(Some("a"), None)?;
         let read = self.queue_sas(Some("r"), None)?;
@@ -79,12 +74,12 @@ impl Probe<'_> {
             Call::blob(POST, &format!("/messages?{add}"))
                 .anonymous()
                 .body(MESSAGE.as_bytes()),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Peek Messages with a read-scope SAS",
             Call::blob(GET, &format!("/messages?peekonly=true&{read}")).anonymous(),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Get Messages with a read-only SAS",

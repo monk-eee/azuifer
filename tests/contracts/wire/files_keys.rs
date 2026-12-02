@@ -1,5 +1,6 @@
 //! FileREST journeys that sign with the account key (recording-plan row F-35).
 
+use super::projection::SMB_ENTRY_HEADERS;
 use super::{
     Expect, Show,
     probe::{Call, Probe},
@@ -27,20 +28,10 @@ pub(super) fn key_for(source: Source) -> Result<Vec<u8>> {
     STANDARD.decode(LOCAL_KEY).context("local key")
 }
 
-const PROPERTIES: Show<'static> = Show {
-    present: &[
-        "etag",
-        "last-modified",
-        "x-ms-file-change-time",
-        "x-ms-file-creation-time",
-        "x-ms-file-last-write-time",
-        "x-ms-file-permission-key",
-        "x-ms-file-id",
-        "x-ms-file-parent-id",
-    ],
-    exact: &["content-length", "x-ms-type", "x-ms-file-attributes"],
-    body: Expect::Empty,
-};
+const PROPERTIES: Show<'static> = Show::empty_body(
+    SMB_ENTRY_HEADERS,
+    &["content-length", "x-ms-type", "x-ms-file-attributes"],
+);
 
 impl Probe<'_> {
     /// Row F-35: how the `x-ms-file-request-intent` header behaves when the request is signed

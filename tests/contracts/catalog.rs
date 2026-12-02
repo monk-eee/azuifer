@@ -6,7 +6,7 @@ use super::{
     },
     finish_cleanup, read_bounded, request,
     request_errors::{XmlError, project_error},
-    require_status, send, with_local_service,
+    require_status, send,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use reqwest::{
@@ -16,7 +16,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs::File, path::Path};
+use std::{collections::BTreeMap, fs::File};
 use uuid::Uuid;
 
 const PURPOSE: &str = "x-ms-meta-purpose";
@@ -255,24 +255,12 @@ impl CatalogCassette {
 
     pub(super) fn compare(&self, observed: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.case == observed.case && self.exchanges.len() == observed.exchanges.len(),
-            "unexpected catalog lifecycle or exchange count"
-        );
-        let differences: Vec<_> = self
-            .exchanges
-            .iter()
-            .zip(&observed.exchanges)
-            .filter(|(expected, actual)| expected != actual)
-            .map(|(expected, actual)| {
-                format!(
-                    "{:?}: expected {expected:#?}, observed {actual:#?}",
-                    expected.step
-                )
-            })
-            .collect();
-        ensure!(differences.is_empty(), "{}", differences.join("\n"));
-        Ok(())
+        ensure!(self.case == observed.case, "unexpected catalog lifecycle");
+        super::replay::compare_exchanges(
+            self.case.file_stem(),
+            &self.exchanges,
+            &observed.exchanges,
+        )
     }
 }
 
@@ -706,23 +694,14 @@ pub(super) fn observe(
 }
 
 pub(super) fn observe_local(case: Case) -> Result<CatalogCassette> {
-    with_local_service(case.service(), |client, endpoint, bearer| {
-        observe(client, endpoint, bearer, Source::Synthetic, case)
-    })
+    super::replay::local_case(case.service(), &[], case, observe)
 }
 
 pub(super) fn reviewed(case: Case) -> Result<CatalogCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("contracts")
-        .join("cassettes")
-        .join(format!("{}.json", case.file_stem()));
-    let bytes = read_bounded(
-        File::open(path)
-            .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?,
-    )?;
-    let cassette: CatalogCassette = serde_json::from_slice(&bytes)
-        .map_err(|error| anyhow!("invalid catalog cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(case.file_stem());
+    let file = File::open(path)
+        .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?;
+    let cassette: CatalogCassette = super::replay::decode(file, "catalog")?;
     ensure!(
         cassette.source == Source::Azure && cassette.case == case,
         "expected the reviewed Azure catalog cassette"

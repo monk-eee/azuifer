@@ -2,6 +2,7 @@
 //! tampered source SAS), F-26 (binary permissions), F-27 (binary permission headers) and F-41
 //! (source CRC64 errors). All are signed with the account key.
 
+use super::projection::SMB_ENTRY_HEADERS;
 use super::{
     Expect, Show,
     probe::{Call, Probe},
@@ -34,38 +35,15 @@ const PROPERTIES_READ: Show<'static> = Show {
     exact: &["content-type"],
     body: Expect::LeavesWith(SETTINGS),
 };
-const ACCEPTED: Show<'static> = Show {
-    present: &[],
-    exact: &[],
-    body: Expect::Empty,
-};
-const KEYED: Show<'static> = Show {
-    present: &["x-ms-file-permission-key"],
-    exact: &[],
-    body: Expect::Empty,
-};
-const STORED: Show<'static> = Show {
-    present: &[
-        "etag",
-        "last-modified",
-        "x-ms-file-change-time",
-        "x-ms-file-creation-time",
-        "x-ms-file-last-write-time",
-        "x-ms-file-permission-key",
-        "x-ms-file-id",
-        "x-ms-file-parent-id",
-    ],
-    exact: &["x-ms-file-attributes"],
-    body: Expect::Empty,
-};
-const SOURCE_ERROR: Show<'static> = Show {
-    present: &[],
-    exact: &[
+const KEYED: Show<'static> = Show::empty_body(&["x-ms-file-permission-key"], &[]);
+const STORED: Show<'static> = Show::empty_body(SMB_ENTRY_HEADERS, &["x-ms-file-attributes"]);
+const SOURCE_ERROR: Show<'static> = Show::empty_body(
+    &[],
+    &[
         "x-ms-copy-source-status-code",
         "x-ms-copy-source-error-code",
     ],
-    body: Expect::Empty,
-};
+);
 const UNWRITTEN: Show<'static> = Show {
     present: &["etag", "last-modified"],
     exact: &["content-length", "x-ms-type"],
@@ -215,7 +193,7 @@ impl Probe<'_> {
                     .header("content-type", "application/xml")
                     .body(METRICS_ON.as_bytes()),
             ),
-            ACCEPTED,
+            Show::default(),
         )?;
         self.step(
             "Get File Service Properties shows the metrics",
@@ -229,7 +207,7 @@ impl Probe<'_> {
                     .header("content-type", "application/xml")
                     .body(METRICS_OFF.as_bytes()),
             ),
-            ACCEPTED,
+            Show::default(),
         )?;
         Ok(())
     }

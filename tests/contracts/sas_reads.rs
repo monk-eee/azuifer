@@ -14,7 +14,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path};
+use std::fs::File;
 use uuid::Uuid;
 
 mod list;
@@ -270,22 +270,8 @@ impl SasReadCassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.case == actual.case && self.exchanges.len() == actual.exchanges.len(),
-            "different SAS read scenario"
-        );
-        let differences: Vec<_> = self
-            .exchanges
-            .iter()
-            .zip(&actual.exchanges)
-            .filter(|(expected, observed)| expected != observed)
-            .collect();
-        ensure!(
-            differences.is_empty(),
-            "{}: differing exchanges (reviewed, observed):\n{differences:#?}",
-            self.case.file_stem()
-        );
-        Ok(())
+        ensure!(self.case == actual.case, "different SAS read scenario");
+        super::replay::compare_exchanges(self.case.file_stem(), &self.exchanges, &actual.exchanges)
     }
 }
 
@@ -377,15 +363,10 @@ pub(super) fn observe(
 }
 
 pub(super) fn reviewed(case: Case) -> Result<SasReadCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("contracts")
-        .join("cassettes")
-        .join(format!("{}.json", case.file_stem()));
+    let path = super::replay::fixture_path(case.file_stem());
     let file = File::open(path)
         .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?;
-    let value: SasReadCassette = serde_json::from_slice(&read_bounded(file)?)
-        .map_err(|error| anyhow::anyhow!("invalid SAS read cassette at line {}", error.line()))?;
+    let value: SasReadCassette = super::replay::decode(file, "SAS read")?;
     ensure!(
         value.source == Source::Azure && value.case == case,
         "expected the recorded Azure SAS read case"

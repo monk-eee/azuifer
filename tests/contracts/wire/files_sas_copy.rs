@@ -32,11 +32,6 @@ const READ: Show<'static> = Show {
     exact: &["content-length"],
     body: Expect::Bytes(SOURCE),
 };
-const RANGE_WRITTEN: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-content-crc64"],
-    exact: &["content-length", "x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
 
 fn escape(text: &str) -> String {
     text.replace('+', "%2B")
@@ -138,11 +133,7 @@ impl Probe<'_> {
         self.step(
             "Get Share Metadata",
             managed(GET, &path("&comp=metadata")),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &["x-ms-meta-purpose"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&["etag", "last-modified"], &["x-ms-meta-purpose"]),
         )?;
         self.step(
             "Set Share Properties",
@@ -155,11 +146,10 @@ impl Probe<'_> {
         self.step(
             "Get Share Properties",
             managed(GET, &path("")),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &["x-ms-share-quota", "x-ms-meta-purpose"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["etag", "last-modified"],
+                &["x-ms-share-quota", "x-ms-meta-purpose"],
+            ),
         )?;
         let prefix = self.share().to_owned();
         let first = self.step(
@@ -167,7 +157,9 @@ impl Probe<'_> {
             managed(GET, &format!("?comp=list&prefix={prefix}&maxresults=1")),
             SHARES,
         )?;
-        let marker = element(&first.bytes, "NextMarker").context("no continuation marker")?;
+        let marker = first
+            .element("NextMarker")
+            .context("no continuation marker")?;
         self.step(
             "List Shares resumes at the marker",
             managed(
@@ -198,11 +190,10 @@ impl Probe<'_> {
         self.step(
             "Copy File with a read-only source SAS",
             Self::sk(Call::new(PUT, "/dst").header("x-ms-copy-source", &url)),
-            Show {
-                present: &["etag", "last-modified", "x-ms-copy-id"],
-                exact: &["x-ms-copy-status", "content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["etag", "last-modified", "x-ms-copy-id"],
+                &["x-ms-copy-status", "content-length"],
+            ),
         )?;
         self.step(
             "Get File of the copy",
@@ -219,7 +210,7 @@ impl Probe<'_> {
         self.step(
             "Put Range From URL with a read-only source SAS",
             range(Call::new(PUT, "/rng?comp=range"), &url),
-            RANGE_WRITTEN,
+            Show::FILE_RANGE_WRITTEN,
         )?;
         self.step(
             "Get File after Put Range From URL",
@@ -269,7 +260,7 @@ impl Probe<'_> {
         self.step(
             "Put Range From URL with a matching source CRC64",
             range("x-ms-source-content-crc64", &crc),
-            RANGE_WRITTEN,
+            Show::FILE_RANGE_WRITTEN,
         )?;
         self.step(
             "Get File shows the range written",
@@ -279,7 +270,7 @@ impl Probe<'_> {
         self.step(
             "Put Range From URL with a matching source-if-match CRC64",
             range("x-ms-source-if-match-crc64", &crc),
-            RANGE_WRITTEN,
+            Show::FILE_RANGE_WRITTEN,
         )?;
         self.step(
             "Put Range From URL with a source MD5",
@@ -288,12 +279,4 @@ impl Probe<'_> {
         )?;
         Ok(())
     }
-}
-
-fn element(bytes: &[u8], name: &str) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let open = format!("<{name}>");
-    let start = text.find(&open)? + open.len();
-    let end = text[start..].find(&format!("</{name}>"))? + start;
-    Some(text[start..end].to_owned())
 }

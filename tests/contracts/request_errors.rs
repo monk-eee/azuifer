@@ -4,7 +4,7 @@ use super::{
         ApiVersion, ErrorCode, Header, Media, OdataError, Source, error_message, flat_xml, header,
         header_text, media,
     },
-    catalog, read_bounded, request, send, with_fresh_container, with_local_service,
+    catalog, read_bounded, request, send, with_fresh_container,
 };
 use anyhow::{Context as _, Result, ensure};
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
@@ -14,7 +14,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs::File, path::Path};
+use std::{collections::BTreeMap, fs::File};
 use uuid::Uuid;
 
 const BOUNDARY: &str = "azuifer-contract-batch";
@@ -541,17 +541,10 @@ fn table_error(case: Case, headers: &HeaderMap, bytes: &[u8], id: Option<&str>) 
 }
 
 pub(super) fn reviewed(case: Case) -> Result<Rejection> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("contracts")
-        .join("cassettes")
-        .join(format!("{}.json", case.file_stem()));
-    let raw = read_bounded(
-        File::open(path)
-            .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?,
-    )?;
-    let value: Rejection = serde_json::from_slice(&raw)
-        .map_err(|error| anyhow::anyhow!("invalid rejection cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(case.file_stem());
+    let file = File::open(path)
+        .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?;
+    let value: Rejection = super::replay::decode(file, "rejection")?;
     ensure!(
         value.source == Source::Azure && value.case == case,
         "expected the reviewed Azure rejection"
@@ -561,9 +554,7 @@ pub(super) fn reviewed(case: Case) -> Result<Rejection> {
 }
 
 pub(super) fn observe_local(case: Case) -> Result<Rejection> {
-    with_local_service(case.service(), |client, endpoint, bearer| {
-        observe(client, endpoint, bearer, Source::Synthetic, case)
-    })
+    super::replay::local_case(case.service(), &[], case, observe)
 }
 
 #[test]
