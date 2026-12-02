@@ -169,7 +169,7 @@ Use Rustup and a C compiler for bundled SQLite: Command Line Tools on macOS, GCC
 cargo run --locked -- serve --in-memory
 ```
 
-Native runs use the same ports. Use `--location ./data` for persistence. The [version policy](docs/adr.d/0045-data-driven-api-version-policy.md) admits published request versions through `2026-12-06` for Blob, `2026-10-06` for DFS, Files and Queue, and `2023-11-03` for Table. `--skip-api-version-check` is an escape hatch for a preview client above its service's ceiling, not a way to enable unimplemented features. SDKs that accept `UseDevelopmentStorage=true` can use it with the loopback endpoints.
+Native runs use the same ports. Use `--location ./data` for persistence. The [version policy](docs/adr.d/0045-data-driven-api-version-policy.md) admits published request versions through `2026-12-06` for Blob and DFS, `2026-10-06` for Files and Queue, and `2023-11-03` for Table. `--skip-api-version-check` is an escape hatch for a preview client above its service's ceiling, not a way to enable unimplemented features. SDKs that accept `UseDevelopmentStorage=true` can use it with the loopback endpoints.
 
 Request-header compatibility is separate from API-version admission; see the [Blob guide](docs/compatibility/blob.md) for the applicable rules.
 

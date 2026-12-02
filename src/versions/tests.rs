@@ -104,11 +104,15 @@ fn strict_mode_admits_published_sdk_versions_without_changing_the_reported_basel
             );
         }
     }
-    assert_eq!(
-        served(false, Service::Blob, "2026-12-06").as_deref(),
-        Some("2023-11-03")
-    );
-    for service in [Service::Dfs, Service::File, Service::Queue, Service::Table] {
+    for service in [Service::Blob, Service::Dfs] {
+        assert_eq!(
+            served(false, service, "2026-12-06").as_deref(),
+            Some("2023-11-03"),
+            "{}",
+            service.name()
+        );
+    }
+    for service in [Service::File, Service::Queue, Service::Table] {
         assert!(served(false, service, "2026-12-06").is_none());
     }
     assert!(served(false, Service::Table, "2024-02-04").is_none());

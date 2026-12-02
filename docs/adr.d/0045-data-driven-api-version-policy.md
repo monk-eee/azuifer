@@ -30,18 +30,18 @@
 
 ### Why the strict maxima differ
 
-The [Azure Storage versioning guide](https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services) identifies `2026-10-06` as the GA storage SDK default and `2027-03-07` as a beta version. The actual request header matters more than a package's release date. These are the versions observed in the repository's five-language SDK probe and in representative calls from the pinned tools, not SAS `sv` values:
+The [Azure Storage versioning guide](https://learn.microsoft.com/en-us/rest/api/storageservices/versioning-for-the-azure-storage-services) identifies `2026-10-06` as the GA storage SDK default and `2027-03-07` as a beta version. The actual request header matters more than a package's release date. These are client-default request versions observed in the repository's five-language workflows and in representative calls from the pinned tools, not SAS `sv` values:
 
 | Client | Blob | DFS | Files | Queue | Table |
 | --- | --- | --- | --- | --- | --- |
 | Python | 2026-10-06 | 2026-10-06 | 2026-10-06 | 2026-10-06 | 2019-02-02 |
 | .NET and Java | 2026-10-06 | 2026-10-06 | 2026-10-06 | 2026-10-06 | 2020-12-06 |
 | JavaScript | 2026-06-06 and 2026-10-06 | 2026-06-06 and 2026-10-06 | 2026-10-06 | 2026-04-06 | 2019-02-02 |
-| Go | 2026-06-06 and **2026-12-06** | 2026-06-06 | 2026-06-06 | 2024-08-04 | 2019-02-02 |
+| Go | 2026-06-06 and **2026-12-06** | 2026-06-06 and **2026-12-06** | 2026-06-06 | 2024-08-04 | 2019-02-02 |
 | Azure CLI 2.90.0–2.93.0 (container and filesystem listings) | 2026-04-06 | 2026-04-06 | — | — | — |
 | AzCopy 10.34.2 (Blob listing) | 2025-07-05 | — | — | — | — |
 
-Consequently strict mode admits published dates through **2026-12-06 for Blob** (the stable `azblob` v1.8.3 client already sends it), **2026-10-06 for DFS, Files and Queue**, and **2023-11-03 for Table**. The Table clients already fit its baseline. Raising a ceiling requires a published version and client evidence; the running machine's clock or a newly announced preview does not raise it automatically.
+Strict mode admits published dates through **2026-12-06 for Blob and DFS**. The stable Go `azblob` v1.8.3 client sends that date. `azdatalake` v1.7.1 also delegates file downloads and property reads to `azblob`: with a path-style endpoint its `GET` and `HEAD` reach the DFS listener with the December version, even though its native DFS requests use June. The strict ceilings are **2026-10-06 for Files and Queue** and **2023-11-03 for Table**, whose clients already fit its baseline. Raising a ceiling requires a published version and client evidence; the running machine's clock or a newly announced preview does not raise it automatically.
 
 ## Unverified
 

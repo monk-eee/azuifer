@@ -26,7 +26,7 @@ fn the_json_export_carries_the_version_policy() {
         assert_eq!(
             versions["services"][service]["strict_max"],
             match service {
-                "blob" => "2026-12-06",
+                "blob" | "dfs" => "2026-12-06",
                 "table" => "2023-11-03",
                 _ => "2026-10-06",
             },

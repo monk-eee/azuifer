@@ -78,6 +78,7 @@ fn strict_defaults_serve_current_sdk_requests() {
         ("blob", "?comp=list", "2026-10-06", BASELINE),
         ("blob", "?comp=list", "2026-12-06", BASELINE), // stable Go Blob client
         ("dfs", "?resource=account", "2026-10-06", BASELINE),
+        ("dfs", "?resource=account", "2026-12-06", BASELINE), // Go DFS file reads
         ("file", "?comp=list", "2026-10-06", BASELINE),
         ("queue", "?comp=list", "2026-10-06", BASELINE),
         ("table", "/Tables", "2019-02-02", "2019-02-02"),
@@ -136,7 +137,7 @@ fn strict_mode_serves_only_published_versions_within_each_services_ceiling() {
         }
     }
     for (service, served, _) in check(&server, "2026-12-06") {
-        assert_eq!(served, service == "blob", "{service} Go Blob ceiling");
+        assert_eq!(served, matches!(service, "blob" | "dfs"), "{service}");
     }
     for (service, served, _) in check(&server, "2026-10-06") {
         assert_eq!(served, service != "table", "{service} storage SDK ceiling");
