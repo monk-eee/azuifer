@@ -98,32 +98,34 @@ async fn disk_read_failure_stays_a_body_error_after_headers_are_sent() {
 }
 
 #[tokio::test]
-async fn failed_copy_and_sealed_page_properties_agree_in_headers_and_listing_xml() {
+async fn failed_copy_status_and_explicit_tier_agree_in_headers_and_listing_xml() {
     let mut info = info();
     info.kind = BlobKind::Page {
         sequence: 7,
-        sealed: true,
+        sealed: false,
     };
+    info.length = ContentLength(512);
     info.tier = Some((AccessTier::P4, 1));
     let description = "upstream & retry <denied>";
     info.copy = Some(CopyInfo {
         id: "synthetic-copy".into(),
         source: "https://source.invalid/blob?x=1&y=2".into(),
         completed: 1,
-        state: CopyState::pending(0, 4).ended(CopyStatus::Failed, description),
+        state: CopyState::pending(0, 512).ended(CopyStatus::Failed, description),
     });
     let mut headers = HeaderMap::new();
     blob_headers(&mut headers, &info, None).unwrap();
     assert_eq!(headers["x-ms-copy-status"], "failed");
     assert_eq!(headers["x-ms-copy-status-description"], description);
-    assert_eq!(headers["x-ms-copy-progress"], "0/4");
+    assert_eq!(headers["x-ms-copy-progress"], "0/512");
     assert_eq!(headers["x-ms-copy-completion-time"], http_date(1).unwrap());
     assert_eq!(headers["x-ms-access-tier"], "P4");
     assert_eq!(
         headers["x-ms-access-tier-change-time"],
         http_date(1).unwrap()
     );
-    assert_eq!(headers["x-ms-blob-sealed"], "true");
+    assert_eq!(headers["x-ms-blob-sequence-number"], "7");
+    assert!(!headers.contains_key("x-ms-blob-sealed"));
     let mut xml = Xml::root("Blob", &[]);
     blob_properties(&mut xml, &info, true, false, false, &[]).unwrap();
     let body = to_bytes(xml.finish("Blob", StatusCode::OK).into_body(), 8192)
@@ -131,7 +133,10 @@ async fn failed_copy_and_sealed_page_properties_agree_in_headers_and_listing_xml
         .unwrap();
     let root = xml_tree::parse(&body).unwrap();
     let properties = root.child("Properties").unwrap();
-    assert_eq!(properties.text_of("Sealed"), Some("true"));
+    assert_eq!(properties.text_of("BlobType"), Some("PageBlob"));
+    assert_eq!(properties.text_of("AccessTier"), Some("P4"));
+    assert_eq!(properties.text_of("x-ms-blob-sequence-number"), Some("7"));
+    assert!(properties.child("Sealed").is_none());
     assert_eq!(properties.text_of("CopyStatus"), Some("failed"));
     assert_eq!(
         properties.text_of("CopyStatusDescription"),
