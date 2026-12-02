@@ -271,7 +271,7 @@ impl<'a> Probe<'a> {
                 .context("no account key for Shared Key Lite")?;
             builder = builder.header(
                 "authorization",
-                shared_key_lite_header(&call, &url, &date, key)?,
+                shared_key_lite_header(call, &url, &date, key)?,
             );
         } else if !call.anonymous {
             builder = builder.bearer_auth(self.bearer);

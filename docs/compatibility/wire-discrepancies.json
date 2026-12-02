@@ -3277,6 +3277,64 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-114",
+      "service": "queue",
+      "operation": "Get Queue ACL and Set Queue ACL (Account SAS)",
+      "category": "undocumented_live",
+      "summary": "An Account SAS that permits every operation on every resource type (sp=rwdlacup, srt=sco, ss=q) is refused 403 AuthorizationPermissionMismatch for Get Queue ACL and for Set Queue ACL.",
+      "expected_by_docs_or_sdk": "The Queue manifest advertised Account SAS for both operations and Azuifer accepted a SAS with the read (Get) or write (Set) permission.",
+      "observed_behavior": "Azure refuses both, so no Account SAS permission grants the access-policy operations. Azuifer now answers the same 403 and the manifest no longer lists Account SAS for them.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-queue-acl",
+          "detail": "Lists the authorization for the operation and does not offer a shared access signature."
+        },
+        {
+          "kind": "live",
+          "reference": "16019345421a086c91f9554b9f2a18bb335fa63e:tests/contracts/cassettes/queue-grid-metadata-acl.json#Get%20Queue%20ACL%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403; AuthorizationPermissionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "16019345421a086c91f9554b9f2a18bb335fa63e:tests/contracts/cassettes/queue-grid-metadata-acl.json#Set%20Queue%20ACL%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403; AuthorizationPermissionMismatch."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-115",
+      "service": "queue",
+      "operation": "List Queues (MaxResults)",
+      "category": "undocumented_live",
+      "summary": "List Queues repeats MaxResults in EnumerationResults only when the request sent maxresults; without it the element is absent.",
+      "expected_by_docs_or_sdk": "Azuifer always wrote MaxResults, with the default of 5000, after Prefix and Marker.",
+      "observed_behavior": "A listing with only comp=list and a prefix has Prefix, Queues and NextMarker and no MaxResults, with Shared Key, Shared Key Lite and an Account SAS alike. Azuifer now omits it unless maxresults was sent; Q-01 already records it present when sent.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-queues1",
+          "detail": "Shows MaxResults in the example response for a request that set maxresults; does not say it is conditional."
+        },
+        {
+          "kind": "live",
+          "reference": "16019345421a086c91f9554b9f2a18bb335fa63e:tests/contracts/cassettes/queue-grid-service.json#List%20Queues%20with%20Shared%20Key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200; the listing has no MaxResults element."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
