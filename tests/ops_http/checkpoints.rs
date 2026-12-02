@@ -354,6 +354,50 @@ fn disk_restore_preserves_current_account_configuration() {
     );
 }
 
+fn images(dir: &Path) -> usize {
+    fs::read_dir(dir.join(".azuifer-checkpoints"))
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("image-")
+        })
+        .count()
+}
+
+#[test]
+fn disk_images_exist_only_for_named_checkpoints_after_restore_and_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(Some(dir.path()));
+    expect(
+        send_signed(
+            &server,
+            "blob",
+            "PUT",
+            "/devstoreaccount1/box1?restype=container",
+            &[],
+            None,
+            vec![],
+        ),
+        201,
+    );
+    put(&server, BLOB, b"one");
+    op(&server, Method::POST, "/keep", 201);
+    op(&server, Method::POST, "/drop", 201);
+    assert_eq!(images(dir.path()), 2);
+    op(&server, Method::POST, "/keep/restore", 204);
+    assert_eq!(
+        images(dir.path()),
+        2,
+        "restore left its rollback image behind"
+    );
+    op(&server, Method::DELETE, "/drop", 204);
+    assert_eq!(images(dir.path()), 1, "delete left the image on disk");
+    assert_eq!(list(&server).len(), 1);
+}
+
 #[test]
 fn disk_catalog_refuses_mismatched_services_and_offline_reset_requires_shutdown() {
     let dir = tempfile::tempdir().unwrap();

@@ -73,6 +73,27 @@ fn config_validate_checks_fixture_paths_types_and_limits_even_for_inactive_servi
 }
 
 #[test]
+fn config_validate_counts_metadata_keys_and_values_added_not_multiplied() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = key(3);
+    let config = |value: usize| {
+        write_cfg(
+            dir.path(),
+            "meta.toml",
+            &format!(
+                "[[accounts]]\nname = \"metaacct\"\nkeys = [\"{k}\"]\n\
+                 containers = [{{ name = 'box', metadata = {{ abcdefgh = '{}' }} }}]\n",
+                "v".repeat(value)
+            ),
+        )
+    };
+    let ok = validate(&config(8 * 1024 - 8), &[]);
+    assert!(ok.status.success(), "{}", stderr(&ok));
+    let over = validate(&config(8 * 1024 - 7), &[]);
+    assert!(!over.status.success() && stderr(&over).contains("metadata exceeds"));
+}
+
+#[test]
 fn config_validate_checks_seed_names_duplicates_service_limits_and_never_leaks_keys() {
     let dir = tempfile::tempdir().unwrap();
     let k = key(3);

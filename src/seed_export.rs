@@ -348,6 +348,74 @@ mod tests {
     }
 
     #[test]
+    fn the_summary_adds_up_every_account() {
+        use read::{Account, Blob, Container, File, Message, Queue, Share, Table};
+        let settings = || bundle::Settings {
+            name: "acct".into(),
+            hns: false,
+            versioning: false,
+            keys: vec![],
+        };
+        let blob = || Blob {
+            name: "b".into(),
+            content_type: String::new(),
+            metadata: Default::default(),
+            tags: Default::default(),
+            bytes: vec![],
+        };
+        let account = |scale: usize| Account {
+            containers: (0..scale)
+                .map(|_| Container {
+                    name: "c".into(),
+                    public_access: None,
+                    metadata: Default::default(),
+                    blobs: (0..2).map(|_| blob()).collect(),
+                })
+                .collect(),
+            queues: (0..scale)
+                .map(|_| Queue {
+                    name: "q".into(),
+                    metadata: Default::default(),
+                    messages: (0..3)
+                        .map(|_| Message {
+                            content: String::new(),
+                            ttl_seconds: -1,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            tables: (0..scale)
+                .map(|_| Table {
+                    name: "t".into(),
+                    entities: vec![String::new(); 4],
+                })
+                .collect(),
+            shares: (0..scale)
+                .map(|_| Share {
+                    name: "s".into(),
+                    quota_gib: None,
+                    nfs: false,
+                    metadata: Default::default(),
+                    files: (0..5)
+                        .map(|_| File {
+                            path: "f".into(),
+                            content_type: String::new(),
+                            metadata: Default::default(),
+                            bytes: vec![],
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
+        let summary = summarize(&[(settings(), account(2)), (settings(), account(3))]);
+        assert_eq!(
+            summary,
+            "2 accounts: 5 containers (10 blobs), 5 queues (15 messages), \
+             5 tables (20 entities), 5 shares (25 files)"
+        );
+    }
+
+    #[test]
     fn a_missing_or_empty_data_directory_and_a_bundle_inside_it_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let missing = check_location(&dir.path().join("absent"), &dir.path().join("out"));

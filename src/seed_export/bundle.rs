@@ -359,4 +359,25 @@ mod tests {
         fs::write(&file, "x").unwrap();
         assert!(prepare(&file, true).is_err());
     }
+
+    #[test]
+    fn a_missing_output_is_created_and_a_mismatched_owned_entry_is_left_for_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("new").join("bundle");
+        prepare(&out, false).unwrap();
+        assert!(out.join("fixtures").is_dir());
+        remove_owned(&dir.path().join("absent"), true).unwrap();
+        remove_owned(&dir.path().join("absent"), false).unwrap();
+
+        let shadow = dir.path().join("shadow");
+        fs::create_dir_all(shadow.join("azuifer.toml")).unwrap();
+        fs::write(shadow.join("fixtures"), "not a directory").unwrap();
+        let error = prepare(&shadow, true).unwrap_err().to_string();
+        assert!(error.contains("not a regular file"), "{error}");
+        assert!(shadow.join("azuifer.toml").is_dir());
+        fs::remove_dir(shadow.join("azuifer.toml")).unwrap();
+        let error = prepare(&shadow, true).unwrap_err().to_string();
+        assert!(error.contains("not a regular directory"), "{error}");
+        assert!(shadow.join("fixtures").is_file());
+    }
 }
