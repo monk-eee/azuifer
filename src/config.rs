@@ -320,12 +320,18 @@ impl Config {
         F: FnMut(&str) -> Result<Option<String>>,
     {
         let file = read_file(options.config.as_deref())?;
+        // A command-line value wins over the file's, which wins over the default.
+        macro_rules! pick {
+            ($name:ident, $default:expr) => {
+                options.$name.or(file.$name).unwrap_or($default)
+            };
+        }
         let binding = options
             .bind
             .or(file.bind)
             .unwrap_or(Ipv4Addr::LOCALHOST.into());
-        let port = options.port.or(file.port).unwrap_or(10000);
-        let admin_port = options.admin_port.or(file.admin_port).unwrap_or(10005);
+        let port = pick!(port, 10000);
+        let admin_port = pick!(admin_port, 10005);
         let services = Service::parse_list(
             &options
                 .services
@@ -409,7 +415,7 @@ impl Config {
                 .find_map(|(candidate, addr)| (*candidate == service).then_some(*addr))
                 .unwrap_or_else(|| SocketAddr::new(binding, 0))
         };
-        let in_memory = options.in_memory.or(file.in_memory).unwrap_or(false);
+        let in_memory = pick!(in_memory, false);
         let location = if in_memory {
             None
         } else {
@@ -420,51 +426,27 @@ impl Config {
                     .unwrap_or_else(|| "data".into()),
             )
         };
-        let memory_limit = options
-            .memory_limit
-            .or(file.memory_limit)
-            .unwrap_or(64 * MIB);
-        let max_blob_bytes = options
-            .max_blob_bytes
-            .or(file.max_blob_bytes)
-            .unwrap_or(256 * MIB);
-        let max_block_bytes = options
-            .max_block_bytes
-            .or(file.max_block_bytes)
-            .unwrap_or(5000 * MIB);
-        let max_assembled_blob_bytes = options
-            .max_assembled_blob_bytes
-            .or(file.max_assembled_blob_bytes)
-            .unwrap_or(512 * MIB);
-        ensure!(
-            (1..=5000 * MIB).contains(&max_blob_bytes),
-            "max-blob-bytes must be between 1 and 5242880000"
-        );
-        ensure!(
-            (1..=5000 * MIB).contains(&max_block_bytes),
-            "max-block-bytes must be between 1 and 5242880000"
-        );
-        ensure!(
-            memory_limit > 0 && memory_limit <= 16 * 1024 * MIB,
-            "memory-limit must be between 1 and 17179869184"
-        );
-        ensure!(
-            (1..=16 * 1024 * MIB).contains(&max_assembled_blob_bytes),
-            "max-assembled-blob-bytes must be between 1 and 17179869184"
-        );
-        let upload_timeout = options
-            .upload_timeout_seconds
-            .or(file.upload_timeout_seconds)
-            .unwrap_or(60);
-        ensure!(
-            (1..=600).contains(&upload_timeout),
-            "upload-timeout-seconds must be between 1 and 600"
-        );
+        let memory_limit = pick!(memory_limit, 64 * MIB);
+        let max_blob_bytes = pick!(max_blob_bytes, 256 * MIB);
+        let max_block_bytes = pick!(max_block_bytes, 5000 * MIB);
+        let max_assembled_blob_bytes = pick!(max_assembled_blob_bytes, 512 * MIB);
+        within("max-blob-bytes", max_blob_bytes, 1, 5000 * MIB)?;
+        within("max-block-bytes", max_block_bytes, 1, 5000 * MIB)?;
+        within("memory-limit", memory_limit, 1, 16 * 1024 * MIB)?;
+        within(
+            "max-assembled-blob-bytes",
+            max_assembled_blob_bytes,
+            1,
+            16 * 1024 * MIB,
+        )?;
+        let upload_timeout = within(
+            "upload-timeout-seconds",
+            pick!(upload_timeout_seconds, 60),
+            1,
+            600,
+        )?;
 
-        let allow_dev_key = options
-            .allow_dev_key_on_bind
-            .or(file.allow_dev_key_on_bind)
-            .unwrap_or(false);
+        let allow_dev_key = pick!(allow_dev_key_on_bind, false);
         let Accounts {
             keys: accounts,
             hns: account_hns,
@@ -516,63 +498,37 @@ impl Config {
                 .unwrap_or_default(),
         )
         .context("invalid allow-external-copy-sources")?;
-        let async_copy_delay_seconds = options
-            .async_copy_delay_seconds
-            .or(file.async_copy_delay_seconds)
-            .unwrap_or(0);
+        let async_copy_delay_seconds = pick!(async_copy_delay_seconds, 0);
         ensure!(
             async_copy_delay_seconds <= 14 * 24 * 3600,
             "async-copy-delay-seconds must be between 0 and 1209600 (14 days)"
         );
-        let share_retention_days = options
-            .share_retention_days
-            .or(file.share_retention_days)
-            .unwrap_or(0);
-        ensure!(
-            share_retention_days <= 365,
-            "share-retention-days must be between 0 and 365"
-        );
-        let test_clock = options.test_clock.or(file.test_clock).unwrap_or(false);
+        let share_retention_days = within(
+            "share-retention-days",
+            pick!(share_retention_days, 0),
+            0,
+            365,
+        )?;
+        let test_clock = pick!(test_clock, false);
         ensure!(
             !test_clock || all_loopback,
             "--test-clock requires loopback binding"
         );
-        let fault_injection = options
-            .fault_injection
-            .or(file.fault_injection)
-            .unwrap_or(false);
+        let fault_injection = pick!(fault_injection, false);
         ensure!(
             !fault_injection || all_loopback,
             "--fault-injection requires loopback binding"
         );
-        let admin_reset = options.admin_reset.or(file.admin_reset).unwrap_or(false);
-        let admin_checkpoints = options
-            .admin_checkpoints
-            .or(file.admin_checkpoints)
-            .unwrap_or(false);
-        let max_checkpoints = options
-            .max_checkpoints
-            .or(file.max_checkpoints)
-            .unwrap_or(8);
-        ensure!(
-            (1..=32).contains(&max_checkpoints),
-            "--max-checkpoints must be between 1 and 32"
-        );
-        let request_log_size = options
-            .request_log_size
-            .or(file.request_log_size)
-            .unwrap_or(0);
+        let admin_reset = pick!(admin_reset, false);
+        let admin_checkpoints = pick!(admin_checkpoints, false);
+        let max_checkpoints = within("--max-checkpoints", pick!(max_checkpoints, 8), 1, 32)?;
+        let request_log_size = pick!(request_log_size, 0);
         ensure!(
             request_log_size <= crate::request_log::MAX_ENTRIES,
             "--request-log-size is at most {}",
             crate::request_log::MAX_ENTRIES
         );
-        let versions = crate::versions::Versions::load(
-            options
-                .skip_api_version_check
-                .or(file.skip_api_version_check)
-                .unwrap_or(false),
-        )?;
+        let versions = crate::versions::Versions::load(pick!(skip_api_version_check, false))?;
         let api_version = ApiVersion::parse(versions.baseline(Service::Blob).as_str())
             .map_err(|_| anyhow::anyhow!("invalid Blob API version in the version manifest"))?;
         Ok(Self {
@@ -630,6 +586,19 @@ impl Config {
             )?,
         })
     }
+}
+
+fn within<T: PartialOrd + std::fmt::Display + Copy>(
+    name: &str,
+    value: T,
+    min: T,
+    max: T,
+) -> Result<T> {
+    ensure!(
+        (min..=max).contains(&value),
+        "{name} must be between {min} and {max}"
+    );
+    Ok(value)
 }
 
 fn account_list(
