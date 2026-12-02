@@ -8,7 +8,7 @@
 //! the definition rather than against its own comparison function.
 
 use super::*;
-use crate::table::{
+use crate::{
     filter,
     model::{PropertyName, etag},
 };

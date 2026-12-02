@@ -8,7 +8,7 @@ Azuifer already validates storage semantics with seven seeded state-machine mode
 
 Three test-strength gaps remain:
 
-1. **Coverage-guided wire-parser hardening:** `src/hostile.rs` splices a fixed dictionary of fragments into seed strings, which catches many edge cases deterministically but cannot explore arbitrary byte layouts, binary offsets, or grammar state transitions via coverage feedback (for example FileREST binary security descriptors in `src/files/sd.rs`, multipart batch framing in `src/blob/batch.rs` and `src/table/batch.rs`, OData filters in `src/table/filter.rs`, and Blob Query SQL in `src/blob/query/sql/`).
+1. **Coverage-guided wire-parser hardening:** `src/hostile.rs` splices a fixed dictionary of fragments into seed strings, which catches many edge cases deterministically but cannot explore arbitrary byte layouts, binary offsets, or grammar state transitions via coverage feedback (for example FileREST binary security descriptors in `src/files/sd.rs`, multipart batch framing in `src/blob/batch.rs` and `crates/azuifer-table/src/batch.rs`, OData filters in `crates/azuifer-table/src/filter.rs`, and Blob Query SQL in `src/blob/query/sql/`).
 2. **Silent logic regressions and exact-tick boundaries:** High test pass rates do not prove that boundary, precedence, or error-path mistakes in core pure-logic modules would fail a test. In addition, `Clock::now()` adds an offset to live `SystemTime::now()`, so sub-second boundary checks can drift against wall-clock time instead of pinning an exact millisecond.
 3. **Public, reproducible test-quality evidence without PR slowdown:** Contributors and users benefit from verifiable fuzzing and mutation-testing results, provided those campaigns stay off the pull-request critical path and never conflate test strength with Azure wire parity.
 
@@ -27,7 +27,7 @@ Keep Azuifer as a binary-only crate (`src/main.rs`) with no library fuzzing faca
 
 Measure test strength against mechanical AST mutations using the external `cargo-mutants` CLI rather than maintaining a parallel library of hand-edited `.patch` files.
 
-- Scope campaigns to high-value pure-logic modules (`crates/azuifer-core/src/conditions.rs`, `crates/azuifer-core/src/ranges.rs`, `crates/azuifer-core/src/lease.rs`, `src/files/lease.rs`, `crates/azuifer-core/src/sas.rs`, `crates/azuifer-core/src/auth.rs`, `crates/azuifer-core/src/posix.rs`, `src/table/filter.rs`, `src/blob/query/sql/eval.rs`, `src/files/sd.rs`) and run them on-demand locally or in scheduled nightly CI, never in normal `cargo test` or PR checks.
+- Scope campaigns to high-value pure-logic modules (`crates/azuifer-core/src/conditions.rs`, `crates/azuifer-core/src/ranges.rs`, `crates/azuifer-core/src/lease.rs`, `src/files/lease.rs`, `crates/azuifer-core/src/sas.rs`, `crates/azuifer-core/src/auth.rs`, `crates/azuifer-core/src/posix.rs`, `crates/azuifer-table/src/filter.rs`, `src/blob/query/sql/eval.rs`, `src/files/sd.rs`) and run them on-demand locally or in scheduled nightly CI, never in normal `cargo test` or PR checks.
 - Report caught, missed, timeout, and unviable counts per module. Do not enforce a single aggregate mutation-score gate, do not write tests that assert implementation details solely to kill compiler noise, and never cite mutation results as proof of Azure compatibility (live Azure cassettes remain the parity authority).
 
 ### 3. Deterministic exact-tick and interrupted-upload testing without `turmoil`

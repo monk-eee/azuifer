@@ -10,16 +10,12 @@ mod error;
 mod filter;
 mod handlers;
 mod model;
-pub(crate) use model::TableName;
+pub use model::TableName;
 mod protocol;
 mod service;
 mod store;
-pub(crate) use store::{SCHEMA_VERSION, Store, TableReset};
+pub use store::{SCHEMA_VERSION, Store, TableReset};
 
-use crate::{
-    config::{Config, Service},
-    telemetry,
-};
 use anyhow::Context as _;
 use axum::{
     Router,
@@ -28,10 +24,16 @@ use axum::{
     http::{HeaderValue, header::HOST, request::Parts},
     response::Response,
 };
-use azuifer_core::domain::ApiVersion;
-use azuifer_core::{auth::header, clock::Clock};
+use azuifer_core::{
+    auth::header,
+    clock::Clock,
+    domain::{AccountName, ApiVersion},
+    runtime::ServiceRuntime,
+    service::Service,
+    trace as telemetry,
+};
 use error::{Kind, Result, TableError};
-use std::{net::SocketAddr, sync::Arc, time::SystemTime};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::SystemTime};
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -39,7 +41,7 @@ use uuid::Uuid;
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
 
 struct App {
-    config: Arc<Config>,
+    config: Arc<ServiceRuntime>,
     clock: Clock,
     store: Store,
     address: SocketAddr,
@@ -48,17 +50,14 @@ struct App {
 #[derive(Clone, Copy)]
 struct NoDataServiceVersion;
 
-pub(crate) async fn open_store(config: &Config, clock: &Clock) -> anyhow::Result<Store> {
-    let location = config.location.clone();
-    let store = tokio::task::spawn_blocking(move || Store::open(location.as_deref()))
+pub async fn open_store(location: Option<PathBuf>) -> anyhow::Result<Store> {
+    tokio::task::spawn_blocking(move || Store::open(location.as_deref()))
         .await
-        .context("Table storage initialization did not complete")??;
-    seed_tables(&store, config, clock.now()).await?;
-    Ok(store)
+        .context("Table storage initialization did not complete")?
 }
 
-pub(crate) fn router_with_store(
-    config: Arc<Config>,
+pub fn router_with_store(
+    config: Arc<ServiceRuntime>,
     address: SocketAddr,
     clock: Clock,
     store: Store,
@@ -73,10 +72,10 @@ pub(crate) fn router_with_store(
 }
 
 #[derive(Clone)]
-pub(crate) struct SeedEntity(store::WriteOp);
+pub struct SeedEntity(store::WriteOp);
 
 impl SeedEntity {
-    pub(crate) fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
+    pub fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
         let op = protocol::insert_entity(bytes)
             .map_err(|error| anyhow::anyhow!("invalid fixture entity: {}", error.code()))?;
         model::check_entity_limits(&op.key, &op.properties)
@@ -84,68 +83,62 @@ impl SeedEntity {
         Ok(Self(op))
     }
 
-    pub(crate) fn keys(&self) -> (&str, &str) {
+    pub fn keys(&self) -> (&str, &str) {
         (self.0.key.partition.as_str(), self.0.key.row.as_str())
     }
 }
 
-pub(crate) async fn seed_tables(
+pub async fn seed_table(
     store: &Store,
-    config: &Config,
+    account: AccountName,
+    name: &TableName,
+    entities: &[SeedEntity],
     now: SystemTime,
 ) -> anyhow::Result<()> {
-    for (account, seeds) in config.seeds.accounts() {
-        if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
-            continue;
+    match store.create_table(account.clone(), name.clone()).await {
+        Ok(()) => tracing::info!(
+            account = account.as_str(),
+            table = name.as_str(),
+            "seeded table"
+        ),
+        Err(error) if error.kind() == Kind::TableAlreadyExists => tracing::debug!(
+            account = account.as_str(),
+            table = name.as_str(),
+            "seeded table already exists; preserving state"
+        ),
+        Err(error) => {
+            return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
+                format!(
+                    "failed to seed table `{}` for account `{}`",
+                    name.as_str(),
+                    account.as_str()
+                )
+            });
         }
-        for seed in &seeds.tables {
-            let name = &seed.name;
-            match store.create_table(account.clone(), name.clone()).await {
-                Ok(()) => tracing::info!(
-                    account = account.as_str(),
-                    table = name.as_str(),
-                    "seeded table"
-                ),
-                Err(error) if error.kind() == Kind::TableAlreadyExists => tracing::debug!(
-                    account = account.as_str(),
-                    table = name.as_str(),
-                    "seeded table already exists; preserving state"
-                ),
-                Err(error) => {
-                    return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
-                        format!(
-                            "failed to seed table `{}` for account `{}`",
-                            name.as_str(),
-                            account.as_str()
-                        )
-                    });
-                }
-            }
-            for entity in &seed.entities {
-                if let Err(failure) = store
-                    .apply(
-                        account.clone(),
-                        name.clone(),
-                        vec![entity.0.clone()],
-                        datetime::Ticks::from_system(now),
-                    )
-                    .await
-                    && failure.error.kind() != Kind::EntityAlreadyExists
-                {
-                    anyhow::bail!(
-                        "failed to seed entity in table `{}`: {}",
-                        name.as_str(),
-                        failure.error.code()
-                    );
-                }
-            }
+    }
+    for entity in entities {
+        if let Err(failure) = store
+            .apply(
+                account.clone(),
+                name.clone(),
+                vec![entity.0.clone()],
+                datetime::Ticks::from_system(now),
+            )
+            .await
+            && failure.error.kind() != Kind::EntityAlreadyExists
+        {
+            anyhow::bail!(
+                "failed to seed entity in table `{}`: {}",
+                name.as_str(),
+                failure.error.code()
+            );
         }
     }
     Ok(())
 }
 
 /// The version echoed in `x-ms-version`: the requested one when supported, else the baseline.
-fn effective_version(parts: &Parts, config: &Config) -> Result<String> {
+fn effective_version(parts: &Parts, config: &ServiceRuntime) -> Result<String> {
     // A preflight is anonymous and answered from the rules alone, whatever version it names.
     let preflight = parts.method == axum::http::Method::OPTIONS;
     let requested = header(&parts.headers, "x-ms-version")?.filter(|_| !preflight);
@@ -257,7 +250,7 @@ async fn handle(
         table: target.table(),
         batch: matches!(target, protocol::Target::Batch),
         now,
-        https: app.config.tls.is_some(),
+        https: app.config.https,
         client_ip: azuifer_core::sas::peer_ip(parts),
     };
     let authenticate = telemetry::authenticate_span();
@@ -359,8 +352,8 @@ async fn handle(
 }
 
 /// Test-only entry points for Bolero fuzzing of Table OData, entity, and batch parsers (ADR-0069).
-#[cfg(test)]
-pub(crate) fn fuzz_odata_filter(text: &str) {
+#[cfg(any(test, feature = "test-util"))]
+pub fn fuzz_odata_filter(text: &str) {
     if let Ok(expr) = filter::parse(text) {
         let _ = expr.key_bounds();
         let pk = model::Value::String("p1".to_owned());
@@ -377,8 +370,8 @@ pub(crate) fn fuzz_odata_filter(text: &str) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn fuzz_table_batch(content_type: &str, body: &[u8]) -> bool {
+#[cfg(any(test, feature = "test-util"))]
+pub fn fuzz_table_batch(content_type: &str, body: &[u8]) -> bool {
     let policy = azuifer_core::compat::Policy::default();
     let relax = azuifer_core::compat::Relax::new(&policy, "table", "fuzz");
     match batch::parse(content_type, body, "testaccount", &relax) {
@@ -392,7 +385,7 @@ pub(crate) fn fuzz_table_batch(content_type: &str, body: &[u8]) -> bool {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn fuzz_table_entity(body: &[u8]) {
+#[cfg(any(test, feature = "test-util"))]
+pub fn fuzz_table_entity(body: &[u8]) {
     let _ = edm::parse_entity(body);
 }

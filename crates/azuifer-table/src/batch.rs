@@ -631,7 +631,7 @@ mod tests {
                     POST /acct/tbl HTTP/1.1\r\nContent-Type: application/json\r\nAccept: application/json;odata=nometadata\r\n\r\n\
                     {\"PartitionKey\":\"p\",\"RowKey\":\"r\",\"V\":1}\r\n--changeset_1--\r\n--batch_1--\r\n";
         assert!(strict_parse("multipart/mixed; boundary=batch_1", seed.as_bytes(), "acct").is_ok());
-        crate::hostile::sweep(
+        azuifer_core::hostile_sweep::sweep(
             &[seed],
             (
                 "--batch_1\r\nContent-Type: multipart/mixed; boundary=batch_1\r\n\r\n",
@@ -641,7 +641,7 @@ mod tests {
                 let _ = strict_parse("multipart/mixed; boundary=batch_1", text.as_bytes(), "acct");
             },
         );
-        crate::hostile::sweep(
+        azuifer_core::hostile_sweep::sweep(
             &["multipart/mixed; boundary=\"batch_1\""],
             (";", "="),
             |text| {

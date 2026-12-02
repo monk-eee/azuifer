@@ -256,7 +256,7 @@ impl Catalog {
                 s.with_db(|db| image.capture(Engine::Queue, db, None))?;
             }
             if let Some(s) = &h.table {
-                s.capture_checkpoint(&mut image)?;
+                s.with_db(|db| image.capture(Engine::Table, db, None))?;
             }
             if let Some(s) = &h.files {
                 s.capture_checkpoint(&mut image)?;
@@ -371,7 +371,7 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         s.with_db(|db| image.restore(Engine::Queue, db, None))?;
     }
     if let Some(s) = &h.table {
-        s.restore_checkpoint(image)?;
+        s.with_db(|db| image.restore(Engine::Table, db, None))?;
     }
     if let Some(s) = &h.files {
         s.restore_checkpoint(image)?;

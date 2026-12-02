@@ -151,7 +151,7 @@ async fn a_stored_access_policy_supplies_the_fields_the_token_leaves_out() {
         .create_table(account.clone(), table.clone())
         .await
         .unwrap();
-    let policy = |id: &str| crate::table::service::AccessPolicy {
+    let policy = |id: &str| crate::service::AccessPolicy {
         id: id.into(),
         start: None,
         expiry: Some("2030-01-01T00:00:00Z".into()),

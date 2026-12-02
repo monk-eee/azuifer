@@ -20,7 +20,6 @@ mod seed;
 mod seed_export;
 mod server;
 mod store;
-mod table;
 mod telemetry;
 
 use anyhow::{Context as _, Result};

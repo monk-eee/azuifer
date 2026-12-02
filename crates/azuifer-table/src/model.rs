@@ -28,7 +28,7 @@ const MAX_PROPERTY_NAME: usize = 255;
 /// A table name: 3-63 ASCII alphanumerics starting with a letter. Names keep their case
 /// but are unique and looked up case-insensitively.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TableName(String);
+pub struct TableName(String);
 
 impl TableName {
     pub(super) fn parse(value: &str) -> Result<Self> {
@@ -43,16 +43,16 @@ impl TableName {
         Ok(Self(value.to_owned()))
     }
 
-    pub(crate) fn parse_checked(value: &str) -> Option<Self> {
+    pub fn parse_checked(value: &str) -> Option<Self> {
         Self::parse(value).ok()
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 
     /// The case-folded identity used for storage and SAS canonicalization.
-    pub(crate) fn key(&self) -> String {
+    pub fn key(&self) -> String {
         self.0.to_ascii_lowercase()
     }
 }

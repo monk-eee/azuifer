@@ -71,7 +71,7 @@ pub(crate) fn layouts(location: &Path) -> [Layout; 4] {
             database: "table.sqlite3",
             lock: "table.lock",
             content: None,
-            supported: crate::table::SCHEMA_VERSION,
+            supported: azuifer_table::SCHEMA_VERSION,
         },
     ]
 }
