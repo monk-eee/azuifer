@@ -463,7 +463,7 @@ impl Probe<'_> {
     }
 }
 
-/// Steps where Azure takes a share snapshot as a copy source and Azuifer refuses it (WD-100, WD-101).
+/// Steps where Azure takes a share snapshot as a copy source and Azuifer refuses it (WD-103).
 pub(super) const CROSS_GAPS: &[&str] = &["Copy File from a share snapshot of the second account"];
 pub(super) const SNAPSHOT_GAPS: &[&str] = &[
     "Copy File from a share snapshot into another share",

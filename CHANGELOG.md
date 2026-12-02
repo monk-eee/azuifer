@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Live FileREST copy, name, CORS and trailing-dot cassettes** (F-29, F-30, F-31, F-32, F-34): copies from a second account and from share snapshots, names with U+FFFE and U+FFFF, File service CORS, and the trailing-dot headers ending on a premium NFS share. F-29 and F-30 are recorded as gaps (WD-103).
 - **Live FileREST SMB cassettes** (F-03, F-25, F-26, F-27, F-41): File service properties, copy-source diagnostics, binary security descriptors, the binary permission header and the source CRC64 errors, recorded from Azure and replayed offline. F-26 is recorded as a gap (WD-094, WD-095).
 - **Oxidizer JWKS resilience** ([ADR-0075](docs/adr.d/0075-adopt-microsoft-oxidizer-crates.md)): coalesce concurrent signing-key refreshes with `uniflight` and bound transient retries with `seatbelt`/`recoverable`, retaining cached keys and existing Azure authentication errors.
 - **Oxidizer Phase 1** ([ADR-0075](docs/adr.d/0075-adopt-microsoft-oxidizer-crates.md)): classified credential formatting and shared redaction with `data_privacy`, runtime-free `tick` time sources preserving clock/checkpoint offsets, and deterministic download-permit tests with dev-only `future_assert`.
@@ -18,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **FileREST wire differences found by the new recordings**: a new account reports both File service metrics as disabled and writes the multichannel element as `SMB`; a copy source refused for its SAS reports `x-ms-copy-source-status-code`, `x-ms-copy-source-error-code` and the `CopySource*` elements from 2024-02-04; Put Range From URL answers `Crc64ConditionNotMet` and names `ServerCalculatedCrc` and `UserSpecifiedCrc`; `x-ms-file-permission-format` is read from 2024-11-04, a header above 8 KiB is `OutOfRangeInput`, an object ACE is `FileInvalidPermission` and an unknown permission format is `InvalidJsonNodeValue`.
+- **FileREST wire differences found by the copy and CORS recordings**: a copy source in another account with no SAS is `401`, a source SAS is checked against the name the request resolves (a trailing dot it did not keep is not signed), and a refused Files preflight carries the request ID, time and `MessageDetails` while an allowed one sends no `Vary`.
 - **Deleted version roots and NFS Premium properties** ([ADR-0074](docs/adr.d/0074-close-live-azure-version-and-nfs-share-gaps.md)): List Blobs preserves a metadata-only root briefly after the final version is purged, and NFS share reads report Premium provisioning metadata in the recorded order, matching B-55 and F-22 without claiming Azure cleanup timing or exact provisioning values.
 - The request inspector and request telemetry now mask Queue `popreceipt` query values on message updates and deletes; other query fields remain visible.
 - Data Lake SDKs can restore paths using a deletion ID alone, and Java can restore CPK-protected paths without rejecting an unsolicited key-digest response header.### Changed

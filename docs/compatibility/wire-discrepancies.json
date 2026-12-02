@@ -2922,6 +2922,162 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-103",
+      "service": "file",
+      "operation": "Copy File and Put Range From URL (share snapshot source)",
+      "category": "live_vs_docs",
+      "summary": "Azure takes a share snapshot as a copy source across shares and accounts, and with a SAS on one side only; Azuifer refuses these with the documented snapshot errors.",
+      "expected_by_docs_or_sdk": "The error codes page lists SnapshotAcrossSharesNotSupported and FileSnapshotSourceSignedAccessNotSupported, which Azuifer returns (ADR-0037, ADR-0046).",
+      "observed_behavior": "At 2023-11-03 with Shared Key, Copy File from a snapshot into another share, into a share of another account (with the source SAS), and from a snapshot with a source SAS to a Shared Key destination are all 202, and the Put Range From URL equivalent with a source SAS is 201. A snapshot source with no source SAS is 401 CannotVerifyCopySource for Put Range From URL and for Copy File to a SAS destination. Copy File with a SAS on both sides copies the snapshot bytes. The state of the asynchronous copies after the 202 was not read.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/file-service-error-codes",
+          "detail": "Lists SnapshotAcrossSharesNotSupported and FileSnapshotSourceSignedAccessNotSupported."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-snapshot-copies.json#Copy%20File%20from%20a%20share%20snapshot%20into%20another%20share",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=202."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-snapshot-copies.json#Put%20Range%20From%20URL%20from%20a%20snapshot%20with%20a%20source%20SAS%20to%20a%20Shared%20Key%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-snapshot-copies.json#Copy%20File%20from%20a%20snapshot%20with%20no%20source%20SAS%20to%20a%20SAS%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=401 CannotVerifyCopySource."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-cross-account-copy.json#Copy%20File%20from%20a%20share%20snapshot%20of%20the%20second%20account",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=202."
+        }
+      ],
+      "status": "open_gap"
+    },
+    {
+      "id": "WD-104",
+      "service": "file",
+      "operation": "Copy File (source in another account without a SAS)",
+      "category": "undocumented_live",
+      "summary": "A copy source in another account that carries no SAS is 401 CannotVerifyCopySource, not 403.",
+      "expected_by_docs_or_sdk": "Azuifer answered 403 CannotVerifyCopySource, as it does for a SAS that does not verify.",
+      "observed_behavior": "At 2023-11-03 Copy File from a file of a second account without a SAS is 401 CannotVerifyCopySource. A SAS signed by the destination account's key is 403 CannotVerifyCopySource. A read SAS of the source account copies the bytes asynchronously (202).",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/copy-file",
+          "detail": "Says a source in another account needs a SAS and does not name the status of a refused source."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-cross-account-copy.json#Copy%20File%20from%20the%20second%20account%20without%20a%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=401 CannotVerifyCopySource."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-cross-account-copy.json#Copy%20File%20from%20the%20second%20account%20with%20a%20SAS%20signed%20by%20the%20destination%20account",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=403 CannotVerifyCopySource."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-105",
+      "service": "file",
+      "operation": "Preflight File Request",
+      "category": "undocumented_live",
+      "summary": "A refused Files preflight carries the request ID and time in its message and a MessageDetails element, and an allowed one sends no Vary header.",
+      "expected_by_docs_or_sdk": "Azuifer sent an uncorrelated message with no detail element and added Vary: Origin to an allowed preflight.",
+      "observed_behavior": "A preflight from a denied origin, for a denied method or with a denied request header is 403 CorsPreflightFailure with RequestId and Time lines and MessageDetails. One without Origin or without Access-Control-Request-Method is 400 InvalidHeaderValue with MessageDetails. An allowed preflight returns the Access-Control headers and no Vary. A List Shares with an Origin returns Vary: Origin. Set File Service Properties with a bearer token is accepted at 2024-11-04.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/cross-origin-resource-sharing--cors--support-for-the-azure-storage-services",
+          "detail": "Describes the Access-Control response headers and Vary on actual requests."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-service-cors.json#Preflight%20File%20Request%20that%20matches%20the%20rule",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=200 with no Vary header."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-service-cors.json#Preflight%20File%20Request%20from%20a%20denied%20origin",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=403 CorsPreflightFailure with MessageDetails."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-service-cors.json#Set%20File%20Service%20Properties%20with%20one%20CORS%20rule",
+          "source": "azure",
+          "api_version": "2024-11-04",
+          "auth_mode": "bearer",
+          "detail": "status=202."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-106",
+      "service": "file",
+      "operation": "Put Range From URL (source SAS and trailing dots)",
+      "category": "undocumented_live",
+      "summary": "A source SAS is verified against the name the request resolves, so a trailing dot that x-ms-source-allow-trailing-dot does not keep is not signed.",
+      "expected_by_docs_or_sdk": "Azuifer verified the SAS against the name as sent in the URL.",
+      "observed_behavior": "At 2023-11-03 a SAS signed for src. is 403 CannotVerifyCopySource when only x-ms-allow-trailing-dot is sent, because the source resolves to src, and the range is written when x-ms-source-allow-trailing-dot is sent.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-range-from-url",
+          "detail": "Lists x-ms-source-allow-trailing-dot and does not say which name a source SAS covers."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-trailing-dot-headers.json#Put%20Range%20From%20URL%20with%20only%20the%20destination%20header",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=403 CannotVerifyCopySource."
+        },
+        {
+          "kind": "live",
+          "reference": "8c8eb2e263a7dd727ca04b6f24eb567c80dde0f8:tests/contracts/cassettes/files-trailing-dot-headers.json#Put%20Range%20From%20URL%20with%20only%20the%20source%20header",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=201."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
