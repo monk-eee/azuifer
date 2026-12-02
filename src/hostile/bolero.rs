@@ -480,7 +480,6 @@ fn fuzz_request_log_filter_parser() {
 /// the request inspector applies to every recorded query (ADR-0070).
 #[test]
 fn prop_request_log_query_redaction_never_keeps_a_signature() {
-    let redactor = Redactor::new([]);
     bolero::check!()
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
@@ -488,12 +487,17 @@ fn prop_request_log_query_redaction_never_keeps_a_signature() {
             let Ok(text) = std::str::from_utf8(input) else {
                 return;
             };
-            for name in ["sig", "SIG", "%73ig", "Signature", "token", "access_token"] {
-                let query = format!("{text}&{name}=TOPSECRET9");
-                assert!(
-                    !redactor.query(&query).contains("TOPSECRET9"),
-                    "{query:?} kept the secret"
-                );
-            }
+            assert_query_signature_redacted(text);
         });
+}
+
+pub(super) fn assert_query_signature_redacted(text: &str) {
+    let redactor = Redactor::new([]);
+    for name in ["sig", "SIG", "%73ig", "Signature", "token", "access_token"] {
+        let query = format!("{text}&{name}=TOPSECRET9");
+        assert!(
+            !redactor.query(&query).contains("TOPSECRET9"),
+            "{query:?} kept the secret"
+        );
+    }
 }

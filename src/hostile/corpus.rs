@@ -141,6 +141,13 @@ fn replay_table_batch_and_shared_headers_corpus() {
 }
 
 #[test]
+fn redaction_property_distinguishes_public_text_from_its_appended_secret() {
+    for prefix in [".fTOPSECRET9\u{b}", "public=TOPSECRET99", ""] {
+        super::bolero::assert_query_signature_redacted(prefix);
+    }
+}
+
+#[test]
 fn nested_seed_and_checkpoint_documents_are_rejected_on_a_small_stack() {
     super::on_small_stack(|| {
         let root = tempfile::tempdir().unwrap();
