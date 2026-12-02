@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.3.0] - 2026-12-02
 
-Highlights: Microsoft Oxidizer adoption (ADR-0075, phases 1 and 2), declarative disk fixtures (ADR-0071), named local checkpoints (ADR-0072), `azuifer seed export` (ADR-0073), the [Azurite migration guide](docs/migrating-from-azurite.md), a second wave of Bolero fuzzing with nightly corpus caching, wall-clock flake fixes in the test suite, a net reduction of 2,393 lines of code through consolidation, and live Azure recordings that now match 950 of 1,610 planned exchanges with 104 empirical wire discrepancies tracked in the ledger.
+Highlights: Microsoft Oxidizer adoption (ADR-0075, phases 1 and 2), declarative disk fixtures (ADR-0071), named local checkpoints (ADR-0072), `azuifer seed export` (ADR-0073), the [Azurite migration guide](docs/migrating-from-azurite.md), a second wave of Bolero fuzzing with nightly corpus caching, wall-clock flake fixes in the test suite, a net reduction of about 3,279 lines of code through consolidation, and live Azure recordings that now match 950 of 1,610 planned exchanges with 104 empirical wire discrepancies tracked in the ledger.
 
 ### Added
 
