@@ -15,10 +15,10 @@ use super::{
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write, check_read},
     blob::expiry::ExpiryOption,
-    conditions::Guard,
     domain::BlobRead,
     store::LeaseResult,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     checksum::Hasher,
     domain::{
@@ -591,7 +591,7 @@ impl Store {
         &self,
         key: BlobKey,
         action: LeaseAction,
-        conditions: crate::conditions::Conditions,
+        conditions: azuifer_core::conditions::Conditions,
     ) -> PathResult<LeaseResult> {
         let directory = {
             let key = key.clone();

@@ -10,11 +10,9 @@ use super::{
     service::{self, AccessPolicy},
     store::{WriteKind, WriteOp},
 };
-use crate::{
-    auth::{Query, header},
-    compat::{self, Relax},
-};
+use crate::compat::{self, Relax};
 use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::auth::{Query, header};
 use azuifer_core::{address, domain::AccountName};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use percent_encoding::percent_decode_str;

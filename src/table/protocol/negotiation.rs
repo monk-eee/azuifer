@@ -1,14 +1,12 @@
 //! Negotiates Table response metadata and validates the request media type.
 
 use super::Format;
-use crate::{
-    auth::{Query, header},
-    table::{
-        edm::Metadata,
-        error::{Kind, OdataErrorFormat, Result, TableError},
-    },
+use crate::table::{
+    edm::Metadata,
+    error::{Kind, OdataErrorFormat, Result, TableError},
 };
 use axum::http::HeaderMap;
+use azuifer_core::auth::{Query, header};
 
 fn level_from_media(value: &str) -> Option<Metadata> {
     let mut parts = value.split(';').map(str::trim);

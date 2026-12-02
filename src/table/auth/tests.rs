@@ -43,7 +43,7 @@ pub(super) fn request<'a>(
         headers,
         table,
         batch: false,
-        now: crate::sas::parse_time("2025-06-01").unwrap(),
+        now: azuifer_core::sas::parse_time("2025-06-01").unwrap(),
         https: false,
         client_ip: None,
     }
@@ -334,7 +334,7 @@ async fn user_delegation_sas_verifies_key_range_batch_and_rejects_cross_service(
     let keys = vec![KEY.to_vec()];
     let oauth = OAuth::default();
     let delegation = delegation::Keys::default();
-    let now = crate::sas::parse_time("2025-06-01").unwrap();
+    let now = azuifer_core::sas::parse_time("2025-06-01").unwrap();
     let start_iso = "2025-05-31T23:59:00Z";
     let expiry_iso = "2025-06-01T01:00:00Z";
     let mut principal = Principal::default();
@@ -346,8 +346,8 @@ async fn user_delegation_sas_verifies_key_range_batch_and_rejects_cross_service(
             SignedService::Table,
             &principal,
             (
-                crate::sas::parse_time(start_iso).unwrap(),
-                crate::sas::parse_time(expiry_iso).unwrap(),
+                azuifer_core::sas::parse_time(start_iso).unwrap(),
+                azuifer_core::sas::parse_time(expiry_iso).unwrap(),
             ),
             None,
             now,

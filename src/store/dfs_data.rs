@@ -20,10 +20,10 @@ use super::{
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
-    conditions::Guard,
     domain::BlobWrite,
 };
 use assemble::{Assembled, assemble, link_extent};
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContentLength, Entity, Error, Result},
     lease::{LeaseAction, LeaseDuration, LeaseId, LeaseNeed, LeaseOwner, StoredLease},

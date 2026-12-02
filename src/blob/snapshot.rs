@@ -4,15 +4,17 @@
 
 use crate::blob;
 use crate::{
-    auth::{Query, header},
     blob::exec::Context,
     protocol::Operation,
     respond::{self, blob_properties, empty, entity_response, http_date, set},
     server::App,
     store::{Deletion, ExtendedListing, Listed, Selected},
-    wire::Xml,
 };
 use axum::{body::Body, http::HeaderMap, http::StatusCode, response::Response};
+use azuifer_core::{
+    auth::{Query, header},
+    wire::Xml,
+};
 use azuifer_core::{
     domain::{ContainerKey, Error, Include, ListRequest, Result},
     lease::LeaseId,

@@ -266,7 +266,7 @@ class QualityTests(unittest.TestCase):
 
     def test_mutation_native_counts_and_failure_exit_are_preserved(self) -> None:
         def fake_run(command: list[str], log: Path) -> int:
-            self.assertIn("src/conditions.rs", command)
+            self.assertIn("crates/azuifer-core/src/conditions.rs", command)
             self.assertIn("--cargo-arg=--locked", command)
             output = log.parent / "mutants.out"
             output.mkdir()
@@ -276,7 +276,7 @@ class QualityTests(unittest.TestCase):
             }), encoding="utf-8")
             return 2
 
-        os.environ["MUTATION_MODULE"] = "src/conditions.rs"
+        os.environ["MUTATION_MODULE"] = "crates/azuifer-core/src/conditions.rs"
         with patch.object(quality, "run", side_effect=fake_run):
             self.assertEqual(quality.mutants(self.folder), 2)
         report = json.loads((self.folder / "summary.json").read_text())

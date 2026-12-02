@@ -1,12 +1,10 @@
 use crate::{
-    auth::{Query, header},
     blob::auth::{Credentials, Presented, Target},
     blob::copy::{CopySource, SourceBearer},
     blob::sas::{Need, Public, ScopePolicy},
     blob::snapshot::{Removal, Selector},
     blob::tags::TagFilter,
     compat::Relax,
-    conditions::{Conditions, Guard},
     config::{Config, Service},
     domain::{BlobRead, BlobWrite, ContainerCreate},
 };
@@ -21,6 +19,10 @@ use azuifer_core::{
     },
     lease::{LeaseAction, LeaseId},
     stamp::Ticks,
+};
+use azuifer_core::{
+    auth::{Query, header},
+    conditions::{Conditions, Guard},
 };
 use std::time::SystemTime;
 

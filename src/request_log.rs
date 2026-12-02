@@ -5,7 +5,7 @@
 //! same credential redaction it applies to span attributes; no body and no header other than
 //! the two request IDs and `x-ms-error-code` is ever read.
 
-use crate::{config::Service, sas};
+use crate::config::Service;
 use axum::{
     Json, Router,
     extract::{RawQuery, State},
@@ -13,6 +13,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::get,
 };
+use azuifer_core::sas;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use std::{

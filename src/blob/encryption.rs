@@ -5,8 +5,8 @@
 //! immediately. [`CustomerKey`] stores only the Base64-encoded SHA-256 digest so raw key
 //! material is never logged, stored in SQLite, or echoed in responses.
 
-use crate::auth::header;
 use axum::http::{HeaderMap, HeaderValue};
+use azuifer_core::auth::header;
 use azuifer_core::domain::{Error, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};

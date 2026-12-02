@@ -9,10 +9,10 @@ use crate::{
     respond::{entity_headers, entity_response, set, write_response},
     server::App,
     store::{Appended, PageRanges, PageWritten},
-    wire::Xml,
 };
 use axum::{body::Body, http::StatusCode, response::Response};
 use azuifer_core::domain::{BlobKey, Error, Result};
+use azuifer_core::wire::Xml;
 
 pub(super) async fn execute(
     app: &App,

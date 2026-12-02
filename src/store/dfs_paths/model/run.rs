@@ -6,8 +6,6 @@ use crate::{
     blob::immutability::{PolicyMode, PolicyRequest},
     blob::snapshot::{DeleteSnapshots, Removal},
     blob::tags::Tags,
-    clock::Clock,
-    conditions::Guard,
     domain::{BlobRead, BlobWrite, ContainerCreate},
     store::{
         Payload, Store,
@@ -17,6 +15,7 @@ use crate::{
         dfs_tree::Rename,
     },
 };
+use azuifer_core::{clock::Clock, conditions::Guard};
 use azuifer_core::{
     domain::{
         AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentHeaders, ContentLength,

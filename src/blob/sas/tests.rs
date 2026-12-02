@@ -1,7 +1,7 @@
 //! Unit tests for Blob SAS string-to-sign, snapshot/version scopes, and user-delegation bindings.
 
 use super::*;
-use crate::oauth::Principal;
+use azuifer_core::oauth::Principal;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;

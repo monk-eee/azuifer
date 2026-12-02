@@ -18,12 +18,12 @@ use super::{
     },
     time, xml,
 };
-use crate::versions::{Feature, feature_enabled};
 use axum::{
     body::{Body, Bytes, to_bytes},
     http::StatusCode,
     response::Response,
 };
+use azuifer_core::versions::{Feature, feature_enabled};
 use std::{net::IpAddr, sync::Arc};
 
 const MAX_XML_BYTES: u64 = 1024 * 1024;
@@ -49,7 +49,7 @@ pub(super) struct Context<'a> {
     pub(super) overrides: Overrides,
     /// Whether the destination request itself was authorized with a SAS token.
     pub(super) is_sas: bool,
-    pub(super) principal: Option<crate::oauth::Principal>,
+    pub(super) principal: Option<azuifer_core::oauth::Principal>,
     pub(super) request_id: &'a str,
     pub(super) client_ip: Option<IpAddr>,
 }

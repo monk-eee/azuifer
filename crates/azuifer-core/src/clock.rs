@@ -1,42 +1,50 @@
-use crate::respond::error_response;
+use crate::{
+    domain::{Error, Result},
+    wire::xml_error,
+};
 use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderValue, Method, request::Parts},
+    http::{HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
     routing::any,
 };
-use azuifer_core::domain::{Error, Result};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Time source for TTLs, visibility, leases, and SAS validity (ADR-0012).
 ///
 /// The system clock is used unless `--test-clock` enables a manual offset.
 #[derive(Clone)]
-pub(crate) struct Clock(std::sync::Arc<ClockState>);
+pub struct Clock(std::sync::Arc<ClockState>);
 
 struct ClockState {
     source: tick::SimpleClock,
     offset: std::sync::atomic::AtomicI64,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     fixed: bool,
 }
 
+impl Default for Clock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Clock {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self(std::sync::Arc::new(ClockState {
             source: tick::SimpleClock::new_system(),
             offset: std::sync::atomic::AtomicI64::new(0),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-util"))]
             fixed: false,
         }))
     }
 
     /// A frozen test clock starting at `at` that moves only when [`Self::advance`] is called
     /// (ADR-0069).
-    #[cfg(test)]
-    pub(crate) fn fixed(at: SystemTime) -> Self {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn fixed(at: SystemTime) -> Self {
         Self(std::sync::Arc::new(ClockState {
             source: tick::ClockControl::new_at(at).to_simple_clock(),
             offset: std::sync::atomic::AtomicI64::new(0),
@@ -44,9 +52,9 @@ impl Clock {
         }))
     }
 
-    pub(crate) fn now(&self) -> SystemTime {
+    pub fn now(&self) -> SystemTime {
         let offset = self.0.offset.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-util"))]
         if self.0.fixed {
             let total = to_millis(self.0.source.system_time()).saturating_add(offset);
             let shift = Duration::from_millis(total.unsigned_abs());
@@ -66,11 +74,11 @@ impl Clock {
     }
 
     /// Unix milliseconds, the form persisted in every store.
-    pub(crate) fn now_millis(&self) -> i64 {
+    pub fn now_millis(&self) -> i64 {
         to_millis(self.now())
     }
 
-    pub(crate) fn advance(&self, by: Duration) {
+    pub fn advance(&self, by: Duration) {
         let millis = i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
         self.0
             .offset
@@ -79,15 +87,15 @@ impl Clock {
 
     /// Resets any manual `--test-clock` offset back to zero (real system time, or the initial
     /// instant for a fixed test clock).
-    pub(crate) fn reset(&self) {
+    pub fn reset(&self) {
         self.set_offset(0);
     }
 
-    pub(crate) fn offset(&self) -> i64 {
+    pub fn offset(&self) -> i64 {
         self.0.offset.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub(crate) fn set_offset(&self, millis: i64) {
+    pub fn set_offset(&self, millis: i64) {
         self.0
             .offset
             .store(millis, std::sync::atomic::Ordering::Relaxed);
@@ -97,7 +105,7 @@ impl Clock {
 /// `--test-clock`: read the clock with `GET /_azuifer/clock` and move it with
 /// `POST /_azuifer/clock/advance?seconds=N` (or `ms=N`), so leases, visibility,
 /// TTLs, and SAS expiry can be tested without sleeping (ADR-0012).
-pub(crate) fn endpoint(clock: &Clock, parts: &Parts) -> Response {
+pub fn endpoint(clock: &Clock, parts: &Parts) -> Response {
     let path = parts.uri.path();
     if parts.method == Method::POST && path == "/_azuifer/clock/advance" {
         let amount = parts
@@ -116,10 +124,20 @@ pub(crate) fn endpoint(clock: &Clock, parts: &Parts) -> Response {
             });
         match amount {
             Some(amount) => clock.advance(amount),
-            None => return error_response(Error::InvalidQuery),
+            None => {
+                return xml_error(
+                    StatusCode::BAD_REQUEST,
+                    "InvalidQueryParameterValue",
+                    "A query parameter is invalid.",
+                );
+            }
         }
     } else if !(parts.method == Method::GET && path == "/_azuifer/clock") {
-        return error_response(Error::Unsupported);
+        return xml_error(
+            StatusCode::NOT_IMPLEMENTED,
+            "NotImplemented",
+            "This operation or option is not implemented.",
+        );
     }
     let mut response = Response::new(Body::from(format!(
         "{{\"unix_ms\":{}}}",
@@ -132,7 +150,7 @@ pub(crate) fn endpoint(clock: &Clock, parts: &Parts) -> Response {
 }
 
 /// The test-clock endpoints for the admin listener.
-pub(crate) fn router(clock: Clock) -> Router {
+pub fn router(clock: Clock) -> Router {
     async fn handle(State(clock): State<Clock>, request: Request) -> Response {
         endpoint(&clock, &request.into_parts().0)
     }
@@ -142,7 +160,7 @@ pub(crate) fn router(clock: Clock) -> Router {
         .with_state(clock)
 }
 
-pub(crate) fn to_millis(time: SystemTime) -> i64 {
+pub fn to_millis(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
         Err(before) => -i64::try_from(before.duration().as_millis()).unwrap_or(i64::MAX),
@@ -152,7 +170,7 @@ pub(crate) fn to_millis(time: SystemTime) -> i64 {
 /// The inverse of [`to_millis`]. Blob stores times as milliseconds and never
 /// needs the reverse; the Queue and Table services convert stored times back.
 #[allow(dead_code)]
-pub(crate) fn from_millis(millis: i64) -> Result<SystemTime> {
+pub fn from_millis(millis: i64) -> Result<SystemTime> {
     let shift = Duration::from_millis(millis.unsigned_abs());
     if millis >= 0 {
         UNIX_EPOCH.checked_add(shift)

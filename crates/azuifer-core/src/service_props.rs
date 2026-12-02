@@ -3,7 +3,7 @@
 //! such as metrics collection and retention, are accepted and stored only.
 
 use crate::wire::Xml;
-use azuifer_core::{
+use crate::{
     domain::{Error, Result, xml_safe},
     xml_tree::{self, Node},
 };
@@ -15,62 +15,62 @@ const METHODS: [&str; 8] = [
 ];
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct Retention {
-    pub(crate) enabled: bool,
-    pub(crate) days: Option<u32>,
-    pub(crate) allow_permanent_delete: Option<bool>,
+pub struct Retention {
+    pub enabled: bool,
+    pub days: Option<u32>,
+    pub allow_permanent_delete: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct Logging {
-    pub(crate) version: String,
-    pub(crate) delete: bool,
-    pub(crate) read: bool,
-    pub(crate) write: bool,
-    pub(crate) retention: Retention,
+pub struct Logging {
+    pub version: String,
+    pub delete: bool,
+    pub read: bool,
+    pub write: bool,
+    pub retention: Retention,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct Metrics {
-    pub(crate) version: String,
-    pub(crate) enabled: bool,
-    pub(crate) include_apis: Option<bool>,
-    pub(crate) retention: Retention,
+pub struct Metrics {
+    pub version: String,
+    pub enabled: bool,
+    pub include_apis: Option<bool>,
+    pub retention: Retention,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct CorsRule {
-    pub(crate) allowed_origins: String,
-    pub(crate) allowed_methods: String,
-    pub(crate) allowed_headers: String,
-    pub(crate) exposed_headers: String,
-    pub(crate) max_age_seconds: u32,
+pub struct CorsRule {
+    pub allowed_origins: String,
+    pub allowed_methods: String,
+    pub allowed_headers: String,
+    pub exposed_headers: String,
+    pub max_age_seconds: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct StaticWebsite {
-    pub(crate) enabled: bool,
-    pub(crate) index_document: Option<String>,
-    pub(crate) error_document404_path: Option<String>,
-    pub(crate) default_index_document_path: Option<String>,
+pub struct StaticWebsite {
+    pub enabled: bool,
+    pub index_document: Option<String>,
+    pub error_document404_path: Option<String>,
+    pub default_index_document_path: Option<String>,
 }
 
 /// Each field is `None` when the account never set it (or, in an update, when
 /// the request leaves it unchanged).
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct ServiceProperties {
-    pub(crate) logging: Option<Logging>,
-    pub(crate) hour_metrics: Option<Metrics>,
-    pub(crate) minute_metrics: Option<Metrics>,
-    pub(crate) cors: Option<Vec<CorsRule>>,
-    pub(crate) default_service_version: Option<String>,
-    pub(crate) delete_retention: Option<Retention>,
-    pub(crate) static_website: Option<StaticWebsite>,
+pub struct ServiceProperties {
+    pub logging: Option<Logging>,
+    pub hour_metrics: Option<Metrics>,
+    pub minute_metrics: Option<Metrics>,
+    pub cors: Option<Vec<CorsRule>>,
+    pub default_service_version: Option<String>,
+    pub delete_retention: Option<Retention>,
+    pub static_website: Option<StaticWebsite>,
 }
 
 impl ServiceProperties {
     /// What a new account reports before anything is set.
-    pub(crate) fn defaults() -> Self {
+    pub fn defaults() -> Self {
         let off = Retention::default();
         Self {
             logging: Some(Logging {
@@ -101,7 +101,7 @@ impl ServiceProperties {
     }
 
     /// Applies an update: only the elements present in it replace stored ones.
-    pub(crate) fn merged(self, update: Self) -> Self {
+    pub fn merged(self, update: Self) -> Self {
         Self {
             logging: update.logging.or(self.logging),
             hour_metrics: update.hour_metrics.or(self.hour_metrics),
@@ -115,7 +115,7 @@ impl ServiceProperties {
         }
     }
 
-    pub(crate) fn parse(body: &[u8]) -> Result<Self> {
+    pub fn parse(body: &[u8]) -> Result<Self> {
         let root = xml_tree::parse(body)?;
         if root.name != "StorageServiceProperties" {
             return Err(Error::InvalidXml);
@@ -135,14 +135,14 @@ impl ServiceProperties {
         if properties
             .default_service_version
             .as_deref()
-            .is_some_and(|version| azuifer_core::domain::ApiVersion::parse(version).is_err())
+            .is_some_and(|version| crate::domain::ApiVersion::parse(version).is_err())
         {
             return Err(Error::InvalidXml);
         }
         Ok(properties)
     }
 
-    pub(crate) fn to_xml(&self) -> Xml {
+    pub fn to_xml(&self) -> Xml {
         let mut xml = Xml::root("StorageServiceProperties", &[]);
         if let Some(logging) = &self.logging {
             xml.open("Logging");
@@ -195,7 +195,7 @@ impl ServiceProperties {
     }
 }
 
-pub(crate) fn write_metrics(xml: &mut Xml, tag: &str, metrics: &Metrics) {
+pub fn write_metrics(xml: &mut Xml, tag: &str, metrics: &Metrics) {
     xml.open(tag);
     xml.element("Version", &metrics.version);
     xml.element("Enabled", bool_text(metrics.enabled));
@@ -206,7 +206,7 @@ pub(crate) fn write_metrics(xml: &mut Xml, tag: &str, metrics: &Metrics) {
     xml.close(tag);
 }
 
-pub(crate) fn write_cors(xml: &mut Xml, rules: &[CorsRule]) {
+pub fn write_cors(xml: &mut Xml, rules: &[CorsRule]) {
     xml.open("Cors");
     for rule in rules {
         xml.open("CorsRule");
@@ -263,7 +263,7 @@ fn parse_logging(node: &Node) -> Result<Logging> {
     })
 }
 
-pub(crate) fn parse_metrics(node: &Node) -> Result<Metrics> {
+pub fn parse_metrics(node: &Node) -> Result<Metrics> {
     let enabled = node.flag("Enabled")?.ok_or(Error::InvalidXml)?;
     let include_apis = node.flag("IncludeAPIs")?;
     if enabled && include_apis.is_none() {
@@ -285,7 +285,7 @@ fn items(text: &str) -> Vec<&str> {
     text.split(',').map(str::trim).collect()
 }
 
-pub(crate) fn parse_cors(node: &Node) -> Result<Vec<CorsRule>> {
+pub fn parse_cors(node: &Node) -> Result<Vec<CorsRule>> {
     let rules = node
         .named("CorsRule")
         .map(|rule| {
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn hostile_documents_are_answered_without_panic() {
         let seed = "<StorageServiceProperties><Logging><Version>1.0</Version><Delete>true</Delete><Read>true</Read><Write>true</Write><RetentionPolicy><Enabled>true</Enabled><Days>7</Days></RetentionPolicy></Logging><HourMetrics><Version>1.0</Version><Enabled>true</Enabled><IncludeAPIs>true</IncludeAPIs></HourMetrics><Cors><CorsRule><AllowedOrigins>https://a.example</AllowedOrigins><AllowedMethods>GET,PUT</AllowedMethods><AllowedHeaders>x-ms-*</AllowedHeaders><ExposedHeaders>*</ExposedHeaders><MaxAgeInSeconds>60</MaxAgeInSeconds></CorsRule></Cors><DefaultServiceVersion>2023-11-03</DefaultServiceVersion><StaticWebsite><Enabled>true</Enabled><IndexDocument>i.html</IndexDocument></StaticWebsite></StorageServiceProperties>";
-        crate::hostile::sweep(&[seed], ("<CorsRule>", "</CorsRule>"), |text| {
+        crate::hostile_sweep::sweep(&[seed], ("<CorsRule>", "</CorsRule>"), |text| {
             let _ = ServiceProperties::parse(text.as_bytes());
         });
     }

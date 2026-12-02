@@ -3,12 +3,10 @@
 
 use crate::blob;
 use crate::{
-    auth::Query,
     blob::auth::{Authorization, Credentials, Target},
     blob::sas::{Connection, Need, Public, Resource, ScopePolicy, Token, VerifyRequest},
     blob::snapshot::Selector,
     config::{Config, Service},
-    oauth,
     protocol::parse_query,
     store::Store,
 };
@@ -17,6 +15,7 @@ use azuifer_core::{
     address,
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Error, Result},
 };
+use azuifer_core::{auth::Query, oauth};
 use percent_encoding::percent_decode_str;
 
 const READ: Need = Need {

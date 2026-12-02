@@ -1,5 +1,5 @@
+use crate::domain::{AccountName, Error, Result};
 use axum::http::{HeaderMap, Method};
-use azuifer_core::domain::{AccountName, Error, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
@@ -22,9 +22,9 @@ const SIGNED_HEADERS: [&str; 11] = [
     "range",
 ];
 
-pub(crate) type Query = BTreeMap<String, String>;
+pub type Query = BTreeMap<String, String>;
 
-pub(crate) fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
+pub fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
     let mut values = headers.get_all(name).iter();
     let first = values.next();
     if values.next().is_some() {
@@ -35,7 +35,7 @@ pub(crate) fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'
         .transpose()
 }
 
-pub(crate) fn key_credentials<'a>(
+pub fn key_credentials<'a>(
     account: &AccountName,
     credentials: &'a str,
     headers: &'a HeaderMap,
@@ -54,7 +54,7 @@ pub(crate) fn key_credentials<'a>(
     Ok((date, signature))
 }
 
-pub(crate) fn oauth_request<'a>(
+pub fn oauth_request<'a>(
     account: &'a AccountName,
     headers: &'a HeaderMap,
     now: SystemTime,
@@ -66,7 +66,7 @@ pub(crate) fn oauth_request<'a>(
     })
 }
 
-pub(crate) fn verify(
+pub fn verify(
     account: &AccountName,
     keys: &[Vec<u8>],
     method: &Method,
@@ -80,7 +80,7 @@ pub(crate) fn verify(
 
 /// Like [`verify`], and on a `-secondary` path-style request also accepts a
 /// signature built from the primary-account path (without `-secondary`).
-pub(crate) fn verify_secondary(
+pub fn verify_secondary(
     account: &AccountName,
     keys: &[Vec<u8>],
     method: &Method,
@@ -89,7 +89,7 @@ pub(crate) fn verify_secondary(
     headers: &HeaderMap,
     now: SystemTime,
 ) -> Result<()> {
-    if let Some(primary) = azuifer_core::address::primary_signing_path(account, raw_path) {
+    if let Some(primary) = crate::address::primary_signing_path(account, raw_path) {
         verify_paths(
             account,
             keys,
@@ -131,7 +131,7 @@ fn verify_paths(
 }
 
 /// Rejects a request date more than 15 minutes away from `now`.
-pub(crate) fn check_skew(date: &str, now: SystemTime) -> Result<()> {
+pub fn check_skew(date: &str, now: SystemTime) -> Result<()> {
     let date = httpdate::parse_http_date(date).map_err(|_| Error::AuthenticationFailed)?;
     if now
         .duration_since(date)
@@ -146,7 +146,7 @@ pub(crate) fn check_skew(date: &str, now: SystemTime) -> Result<()> {
 
 /// Checks a Base64 HMAC-SHA256 signature of `message` against any account key
 /// in constant time, so either of two rotating keys validates.
-pub(crate) fn verify_signature(keys: &[Vec<u8>], message: &str, signature: &str) -> Result<()> {
+pub fn verify_signature(keys: &[Vec<u8>], message: &str, signature: &str) -> Result<()> {
     let signature = STANDARD
         .decode(signature)
         .map_err(|_| Error::AuthenticationFailed)?;
@@ -162,7 +162,7 @@ pub(crate) fn verify_signature(keys: &[Vec<u8>], message: &str, signature: &str)
     Ok(())
 }
 
-pub(crate) fn canonical(
+pub fn canonical(
     account: &AccountName,
     method: &Method,
     raw_path: &str,
@@ -195,7 +195,7 @@ pub(crate) fn canonical(
 
 /// Blob and Queue Shared Key Lite sign only `comp` from the query; Table uses
 /// a different date and header layout and keeps its own canonicalization.
-pub(crate) fn canonical_lite(
+pub fn canonical_lite(
     account: &AccountName,
     method: &Method,
     raw_path: &str,
@@ -226,7 +226,7 @@ pub(crate) fn canonical_lite(
 
 /// The canonicalized `x-ms-*` header block shared by Shared Key and Shared Key
 /// Lite: lowercase names in order, folded values, one line each.
-pub(crate) fn canonical_headers(headers: &HeaderMap) -> Result<String> {
+pub fn canonical_headers(headers: &HeaderMap) -> Result<String> {
     let mut extension_headers = BTreeMap::new();
     for (name, value) in headers {
         let name = name.as_str();
@@ -247,7 +247,7 @@ pub(crate) fn canonical_headers(headers: &HeaderMap) -> Result<String> {
     Ok(text)
 }
 
-pub(crate) fn fold_whitespace(value: &str) -> String {
+pub fn fold_whitespace(value: &str) -> String {
     let mut out = String::new();
     let mut quoted = false;
     let mut escaped = false;

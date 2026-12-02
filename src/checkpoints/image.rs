@@ -1,8 +1,9 @@
 //! A private, immutable set of online SQLite backups and their external content.
 
-use crate::{config::Service, faults::SavedRules, store::guard};
+use crate::{config::Service, store::guard};
 use anyhow::{Context as _, Result, ensure};
 use azuifer_core::extent_readers::Readers;
+use azuifer_core::faults::SavedRules;
 use rusqlite::{
     Connection, OpenFlags,
     backup::{Backup, StepResult},
@@ -191,7 +192,7 @@ impl Image {
                 faults: None,
                 held: Vec::new(),
                 summary: Summary {
-                    created_at: crate::sas::format_time(SystemTime::now()),
+                    created_at: azuifer_core::sas::format_time(SystemTime::now()),
                     services: services.iter().map(|s| s.name().to_owned()).collect(),
                     sqlite_bytes: 0,
                     extent_count: 0,

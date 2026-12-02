@@ -2,13 +2,13 @@
 
 use crate::{
     auth::header,
-    blob::tags::{TagFilter, Tags},
+    tags::{TagFilter, Tags},
 };
-use axum::http::HeaderMap;
-use azuifer_core::{
+use crate::{
     domain::{ETag, Entity, Error, Result},
     lease::LeaseId,
 };
+use axum::http::HeaderMap;
 use std::time::UNIX_EPOCH;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,7 +37,7 @@ impl TagMatch {
 
 /// The four standard conditional headers; both ETag conditions may be combined.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Conditions {
+pub struct Conditions {
     if_match: Option<TagMatch>,
     if_none_match: Option<TagMatch>,
     if_modified_since: Option<u64>,
@@ -46,15 +46,15 @@ pub(crate) struct Conditions {
 }
 
 /// Header names for one set of conditions, e.g. the destination or the copy source.
-pub(crate) struct ConditionHeaders {
-    pub(crate) if_match: &'static str,
-    pub(crate) if_none_match: &'static str,
-    pub(crate) if_modified_since: &'static str,
-    pub(crate) if_unmodified_since: &'static str,
-    pub(crate) if_tags: &'static str,
+pub struct ConditionHeaders {
+    pub if_match: &'static str,
+    pub if_none_match: &'static str,
+    pub if_modified_since: &'static str,
+    pub if_unmodified_since: &'static str,
+    pub if_tags: &'static str,
 }
 
-pub(crate) const STANDARD: ConditionHeaders = ConditionHeaders {
+pub const STANDARD: ConditionHeaders = ConditionHeaders {
     if_match: "if-match",
     if_none_match: "if-none-match",
     if_modified_since: "if-modified-since",
@@ -62,7 +62,7 @@ pub(crate) const STANDARD: ConditionHeaders = ConditionHeaders {
     if_tags: "x-ms-if-tags",
 };
 
-pub(crate) const SOURCE: ConditionHeaders = ConditionHeaders {
+pub const SOURCE: ConditionHeaders = ConditionHeaders {
     if_match: "x-ms-source-if-match",
     if_none_match: "x-ms-source-if-none-match",
     if_modified_since: "x-ms-source-if-modified-since",
@@ -79,7 +79,7 @@ fn http_seconds(value: &str) -> Result<u64> {
 }
 
 impl Conditions {
-    pub(crate) fn parse(headers: &HeaderMap, names: &ConditionHeaders) -> Result<Self> {
+    pub fn parse(headers: &HeaderMap, names: &ConditionHeaders) -> Result<Self> {
         let tag = |name| header(headers, name)?.map(TagMatch::parse).transpose();
         let date = |name| header(headers, name)?.map(http_seconds).transpose();
         Ok(Self {
@@ -94,7 +94,7 @@ impl Conditions {
     }
 
     /// Evaluates `x-ms-if-tags` against the blob's tags; `None` means the blob is absent.
-    pub(crate) fn check_tags(&self, tags: Option<&Tags>) -> Result<()> {
+    pub fn check_tags(&self, tags: Option<&Tags>) -> Result<()> {
         match (&self.if_tags, tags) {
             (None, _) => Ok(()),
             (Some(filter), Some(tags)) if filter.matches(tags) => Ok(()),
@@ -103,14 +103,14 @@ impl Conditions {
     }
 
     /// True for `If-None-Match: *`, which Put Blob answers with `BlobAlreadyExists`.
-    pub(crate) fn requires_absence(&self) -> bool {
+    pub fn requires_absence(&self) -> bool {
         self.if_none_match == Some(TagMatch::Any)
     }
 
     /// Evaluates the conditions against the current resource. A failed
     /// `If-None-Match` or `If-Modified-Since` is `NotModified` for reads and
     /// `ConditionNotMet` for writes; every other failure is `ConditionNotMet`.
-    pub(crate) fn check(&self, current: Option<Entity>, reading: bool) -> Result<()> {
+    pub fn check(&self, current: Option<Entity>, reading: bool) -> Result<()> {
         if self
             .if_match
             .as_ref()
@@ -143,13 +143,13 @@ impl Conditions {
 
 /// The preconditions of one operation: HTTP conditions plus `x-ms-lease-id`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Guard {
-    pub(crate) conditions: Conditions,
-    pub(crate) lease: Option<LeaseId>,
+pub struct Guard {
+    pub conditions: Conditions,
+    pub lease: Option<LeaseId>,
 }
 
 impl Guard {
-    pub(crate) fn parse(headers: &HeaderMap) -> Result<Self> {
+    pub fn parse(headers: &HeaderMap) -> Result<Self> {
         Ok(Self {
             conditions: Conditions::parse(headers, &STANDARD)?,
             lease: lease_id(headers, "x-ms-lease-id")?,
@@ -157,7 +157,7 @@ impl Guard {
     }
 }
 
-pub(crate) fn lease_id(headers: &HeaderMap, name: &str) -> Result<Option<LeaseId>> {
+pub fn lease_id(headers: &HeaderMap, name: &str) -> Result<Option<LeaseId>> {
     header(headers, name)?.map(LeaseId::parse).transpose()
 }
 

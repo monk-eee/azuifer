@@ -10,11 +10,11 @@ Microsoft Learn officially specifies `Get User Delegation Key` and User Delegati
 
 ## Decision and scope
 
-**One shared delegation primitive (`src/delegation.rs`, `src/oauth.rs`).**
+**One shared delegation primitive (`src/delegation.rs`, `crates/azuifer-core/src/oauth.rs`).**
 
 - Tag every issued user delegation key with its `SignedService` (`Blob` -> `"b"`, `Queue` -> `"q"`, `Table` -> `"t"`, `File` -> `"f"`) in `delegation::Keys` (`config.delegation`, already shared across all five listeners).
 - Emit `<SignedService>{b|q|t|f}</SignedService>` in `<UserDelegationKey>` via `delegation::respond_for_service` (preserving `<KeyInfo><Start/><Expiry/><DelegatedUserTid?/></KeyInfo>` parsing, 7-day maximum lifetime, `Expiry > now`, `Expiry > Start`, and `400 InvalidXmlNodeValue` / `InvalidInput` / `InvalidXml` diagnostics).
-- Add `Principal::permits_delegation(&self, service: Service)` in `src/oauth.rs` so `--oauth jwks` tokens with service-specific delegator roles (`Storage Blob|Queue|Table|File Delegator`), account-level `Contributor` / `Storage Account Contributor`, or data roles for that service may request a user delegation key, while unrelated roles fail with `403 AuthorizationPermissionMismatch` / `AuthorizationFailure`. Tokens without a `roles` claim (and `--oauth basic` tokens) remain permitted.
+- Add `Principal::permits_delegation(&self, service: Service)` in `crates/azuifer-core/src/oauth.rs` so `--oauth jwks` tokens with service-specific delegator roles (`Storage Blob|Queue|Table|File Delegator`), account-level `Contributor` / `Storage Account Contributor`, or data roles for that service may request a user delegation key, while unrelated roles fail with `403 AuthorizationPermissionMismatch` / `AuthorizationFailure`. Tokens without a `roles` claim (and `--oauth basic` tokens) remain permitted.
 - Share `delegation::verify_delegated_user` (`sduoid` + `skdutid` user-bound Bearer + SAS validation for `sv >= 2025-07-05`) and `delegation::verify_delegated_sas` across Queue, Table, and FileREST so signature verification, key lookup, key-window expiry enforcement, `sks` service matching, `sip` IP range checks, and `spr` protocol checks live in one place.
 - Enforce strict service isolation on both axes:
   - A mismatched `sks` value (for example a Blob `sks=b` token replayed against Queue, Table, or FileREST) fails with `403 AuthorizationServiceMismatch`.
@@ -54,6 +54,6 @@ No live Azure cassettes have been recorded yet for Queue, Table, or FileREST `Ge
 
 ## Verification criteria
 
-- Unit tests in `src/delegation.rs`, `src/oauth.rs`, `src/queue/auth.rs`, `src/table/auth.rs`, and `src/files/auth.rs` verify all three StringToSign layouts, `SignedService` isolation, `sduoid`/`skdutid` binding, delegator RBAC roles, 7-day key expiry, `si` refusal, and `sks` mismatch rejection.
+- Unit tests in `src/delegation.rs`, `crates/azuifer-core/src/oauth.rs`, `src/queue/auth.rs`, `src/table/auth.rs`, and `src/files/auth.rs` verify all three StringToSign layouts, `SignedService` isolation, `sduoid`/`skdutid` binding, delegator RBAC roles, 7-day key expiry, `si` refusal, and `sks` mismatch rejection.
 - End-to-end HTTP tests in `tests/tls_auth_http/delegation_sas.rs` run the built binary with `--oauth basic` and `--oauth jwks` across Queue, Table, and FileREST (including TLS + `spr=https`, `--test-clock` key expiration, Shared Key refusal on `comp=userdelegationkey`, cross-service `sks` replay returning `403 AuthorizationServiceMismatch`, forged `sks` returning `403 AuthenticationFailed`, permission/range/resource refusals, user-bound `sduoid` + Bearer, and FileREST `rsct` response overrides + copy-source SAS).
 - Conformance manifests, compatibility docs, and `docs/compatibility/azure-recording-plan.md` pass `scripts/audit-docs.py`, `scripts/audit-azure-recording-plan.py`, and `scripts/audit-wire-discrepancies.py`.

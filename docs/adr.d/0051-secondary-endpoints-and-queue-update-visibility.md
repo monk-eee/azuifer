@@ -12,13 +12,13 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 
 ## Decision and scope
 
-### 1. One shared `-secondary` addressing and signing helper (`crates/azuifer-core/src/address.rs`, `src/auth.rs`)
+### 1. One shared `-secondary` addressing and signing helper (`crates/azuifer-core/src/address.rs`, `crates/azuifer-core/src/auth.rs`)
 
 - Add `address::Resolved { path, host, secondary }` and `address::resolve_endpoint(service, parts)` in `crates/azuifer-core/src/address.rs`:
   - Host-style `{account}-secondary.{service}.{domain}` strips `-secondary` from the first DNS label, sets `secondary = true`, keeps `host`, and builds `/{account}{uri_path}`.
   - Path-style `/{account}-secondary/...` strips `-secondary` from the first path segment only (never consuming a second segment that may legitimately name a container or queue with the same name as the account) and sets `secondary = true`.
 - Add `address::account_of_or_secondary(service, parts)` and reuse it in `src/account_guard.rs`, `src/server.rs` (Blob CORS), and `src/queue/protocol.rs` (Queue CORS).
-- Add `address::primary_signing_path(account, raw_path)` and `auth::verify_endpoint(..., secondary)` in `src/auth.rs`: when `secondary` is true and a path-style URI carries `/{account}-secondary/...`, Shared Key and Shared Key Lite accept signatures over either the raw URI path (as Track 2 SDKs sign path-style URLs) or the primary-account path (with `-secondary` stripped), while always verifying against the primary account's keys.
+- Add `address::primary_signing_path(account, raw_path)` and `auth::verify_endpoint(..., secondary)` in `crates/azuifer-core/src/auth.rs`: when `secondary` is true and a path-style URI carries `/{account}-secondary/...`, Shared Key and Shared Key Lite accept signatures over either the raw URI path (as Track 2 SDKs sign path-style URLs) or the primary-account path (with `-secondary` stripped), while always verifying against the primary account's keys.
 
 ### 2. Enforce read-only `-secondary` semantics on Blob and Queue
 

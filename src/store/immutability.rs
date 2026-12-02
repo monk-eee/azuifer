@@ -12,8 +12,8 @@ use crate::{
     blob::immutability::{PolicyMode, PolicyRequest, Protection},
     blob::lifecycle::LifecycleError,
     blob::snapshot::Selector,
-    conditions::Guard,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContainerKey, Entity, Error, Result},
     stamp::Ticks,

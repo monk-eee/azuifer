@@ -148,7 +148,7 @@ pub(super) struct CorsRule {
     pub(super) allowed_headers: String,
 }
 
-impl crate::cors::Rule for CorsRule {
+impl azuifer_core::cors::Rule for CorsRule {
     fn allowed_origins(&self) -> &str {
         &self.allowed_origins
     }
@@ -238,12 +238,12 @@ impl PropertiesPatch {
 mod tests {
     use super::super::{cors_preflight as preflight, protocol::Preflight};
     use super::*;
-    use crate::cors;
     use axum::{
         body::Body,
         http::{HeaderMap, HeaderValue},
         response::Response,
     };
+    use azuifer_core::cors;
 
     fn cors_rule(origins: &str, methods: &str, headers: &str) -> CorsRule {
         CorsRule {

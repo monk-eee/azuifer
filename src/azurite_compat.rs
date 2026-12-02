@@ -6,9 +6,9 @@
 use crate::{
     compat,
     config::{Options, ServiceHosts},
-    oauth,
 };
 use anyhow::{Context as _, Result, bail, ensure};
+use azuifer_core::oauth;
 use clap::{ArgAction, CommandFactory as _, FromArgMatches as _, Parser};
 use std::{
     collections::HashSet,

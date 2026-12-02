@@ -15,10 +15,8 @@ mod time;
 mod xml;
 
 use crate::{
-    auth::header,
-    clock::Clock,
     config::{Config, Service},
-    cors, telemetry,
+    telemetry,
 };
 use anyhow::Context as _;
 use axum::{
@@ -29,6 +27,7 @@ use axum::{
     response::Response,
 };
 use azuifer_core::domain::{ApiVersion, Page};
+use azuifer_core::{auth::header, clock::Clock, cors};
 use error::{QueueError, Result};
 use model::{MAX_MESSAGE_BYTES, Metadata};
 use protocol::Operation;
@@ -181,7 +180,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
     };
     let headers = response.headers_mut();
     headers.insert("x-ms-version", app.version.clone());
-    if crate::wire::request_headers(headers, &request_id, app.clock.now()).is_err() {
+    if azuifer_core::wire::request_headers(headers, &request_id, app.clock.now()).is_err() {
         return QueueError::Internal.into_response(&request_id, app.clock.now_millis());
     }
     if let Some(client_id) = parts
@@ -289,7 +288,7 @@ async fn execute(
     app: &App,
     request: protocol::Request,
     body: Body,
-    principal: Option<crate::oauth::Principal>,
+    principal: Option<azuifer_core::oauth::Principal>,
     request_id: &str,
 ) -> Result<Response> {
     if request.secondary && !request.operation.is_read_only() {

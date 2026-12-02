@@ -12,10 +12,10 @@
 //! the Azure data roles it names (see [`Principal::permits`]); a token without one
 //! is allowed everything.
 
-use crate::config::Service;
+use crate::jwt::{Jwt, JwtError, KeySet};
+use crate::service::Service;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use axum::{http::Method, response::Response};
-use azuifer_core::jwt::{Jwt, JwtError, KeySet};
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use std::{
@@ -38,7 +38,7 @@ mod jwks;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, ValueEnum)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Mode {
+pub enum Mode {
     /// Reject bearer tokens.
     #[default]
     Off,
@@ -49,10 +49,10 @@ pub(crate) enum Mode {
 }
 
 #[derive(Args, Default)]
-pub(crate) struct OAuthOptions {
+pub struct OAuthOptions {
     /// Bearer token validation: off, basic (claims only, loopback only), or jwks.
     #[arg(long = "oauth", env = "AZUIFER_OAUTH", global = true, value_enum)]
-    pub(crate) mode: Option<Mode>,
+    pub mode: Option<Mode>,
     /// JWKS file or HTTPS URL holding the RS256 verification keys (`--oauth jwks`).
     #[arg(long = "oauth-jwks", env = "AZUIFER_OAUTH_JWKS", global = true)]
     jwks: Option<String>,
@@ -67,7 +67,7 @@ pub(crate) struct OAuthOptions {
 /// The `[oauth]` table of the TOML configuration.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct FileSettings {
+pub struct FileSettings {
     mode: Option<Mode>,
     jwks: Option<String>,
     issuer: Option<String>,
@@ -80,7 +80,7 @@ enum Source {
 }
 
 #[derive(Default)]
-pub(crate) struct OAuth {
+pub struct OAuth {
     mode: Mode,
     source: Option<Source>,
     issuers: Vec<String>,
@@ -91,33 +91,29 @@ pub(crate) struct OAuth {
 }
 
 /// The facts of a request that decide which audiences are acceptable.
-pub(crate) struct Request<'a> {
-    pub(crate) account: &'a str,
+pub struct Request<'a> {
+    pub account: &'a str,
     /// The `Host` the client addressed.
-    pub(crate) host: Option<&'a str>,
-    pub(crate) now: SystemTime,
+    pub host: Option<&'a str>,
+    pub now: SystemTime,
 }
 
 /// A bearer token that failed validation. The reason is for diagnostics only; the
 /// client always receives the same Azure error.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Rejected(pub(crate) &'static str);
+pub struct Rejected(pub &'static str);
 
 /// The caller a validated token identifies.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Principal {
-    pub(crate) oid: Option<String>,
-    pub(crate) tid: Option<String>,
+pub struct Principal {
+    pub oid: Option<String>,
+    pub tid: Option<String>,
     /// Set only in `jwks` mode, from the token's `roles` claim.
     roles: Option<Vec<String>>,
 }
 
 impl OAuth {
-    pub(crate) fn resolve(
-        options: OAuthOptions,
-        file: FileSettings,
-        loopback: bool,
-    ) -> Result<Self> {
+    pub fn resolve(options: OAuthOptions, file: FileSettings, loopback: bool) -> Result<Self> {
         let mode = options.mode.or(file.mode).unwrap_or_default();
         let jwks = options.jwks.or(file.jwks);
         let issuer = options.issuer.or(file.issuer);
@@ -162,7 +158,7 @@ impl OAuth {
 
     /// Loads the JWKS. Startup fails when it cannot be read, so validated mode
     /// never runs without keys.
-    pub(crate) async fn load_keys(&self) -> Result<()> {
+    pub async fn load_keys(&self) -> Result<()> {
         let Some(source) = &self.source else {
             return Ok(());
         };
@@ -229,12 +225,12 @@ impl OAuth {
         matches!(self.source, Some(Source::Url(_)))
     }
 
-    pub(crate) async fn authenticate(
+    pub async fn authenticate(
         &self,
         token: &str,
         request: &Request<'_>,
     ) -> Result<Principal, Rejected> {
-        let token = azuifer_core::privacy::Credential::new(token);
+        let token = crate::privacy::Credential::new(token);
         let outcome = self.check(token.expose(), request).await;
         if let Err(Rejected(reason)) = &outcome {
             tracing::info!(reason, "bearer token rejected");
@@ -340,8 +336,8 @@ impl OAuth {
 
 /// Reloads a remote JWKS periodically until `stop`; a failed refresh keeps the
 /// keys already loaded.
-pub(crate) async fn refresh_keys(config: Arc<crate::config::Config>, stop: CancellationToken) {
-    if !config.oauth.refreshes() {
+pub async fn refresh_keys(oauth: &OAuth, stop: CancellationToken) {
+    if !oauth.refreshes() {
         return;
     }
     loop {
@@ -349,7 +345,7 @@ pub(crate) async fn refresh_keys(config: Arc<crate::config::Config>, stop: Cance
             () = stop.cancelled() => return,
             () = tokio::time::sleep(REFRESH_INTERVAL) => {}
         }
-        if let Err(error) = config.oauth.load_keys().await {
+        if let Err(error) = oauth.load_keys().await {
             tracing::warn!(%error, "could not refresh the JWKS; keeping the previous keys");
         }
     }
@@ -398,7 +394,7 @@ fn source(value: &str) -> Result<Source> {
 impl Principal {
     /// Whether the token names data roles (`jwks` mode); DFS lets such a token bypass
     /// the POSIX ACLs, as an Azure role assignment does.
-    pub(crate) fn has_roles(&self) -> bool {
+    pub fn has_roles(&self) -> bool {
         self.roles.is_some()
     }
 
@@ -409,7 +405,7 @@ impl Principal {
     /// `Storage Queue Data Contributor|Reader`, `Storage Table Data Contributor|Reader`,
     /// and `Storage File Data Privileged Contributor|Reader` plus the
     /// `SMB Share Contributor|Elevated Contributor|Reader` roles (Files).
-    pub(crate) fn permits(&self, service: Service, write: bool) -> bool {
+    pub fn permits(&self, service: Service, write: bool) -> bool {
         let Some(roles) = &self.roles else {
             return true;
         };
@@ -439,7 +435,7 @@ impl Principal {
     /// Whether the token's roles allow `Get User Delegation Key` for `service` (ADR-0066).
     /// Grants access to the service's `Storage <Service> Delegator` role, account-level
     /// `Contributor` / `Storage Account Contributor`, or any data role on `service`.
-    pub(crate) fn permits_delegation(&self, service: Service) -> bool {
+    pub fn permits_delegation(&self, service: Service) -> bool {
         let Some(roles) = &self.roles else {
             return true;
         };
@@ -460,19 +456,19 @@ impl Principal {
 }
 
 /// The token of an `Authorization: Bearer <token>` header.
-pub(crate) fn bearer(authorization: &str) -> Option<&str> {
+pub fn bearer(authorization: &str) -> Option<&str> {
     let (scheme, token) = authorization.split_once(' ')?;
     let token = token.trim();
     (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
 }
 
 /// Whether the method only reads. Everything else needs a writer role.
-pub(crate) fn is_write(method: &Method) -> bool {
+pub fn is_write(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
 /// Adds the `WWW-Authenticate` challenge Azure sends with a 401, once for all services.
-pub(crate) async fn add_challenge(mut response: Response) -> Response {
+pub async fn add_challenge(mut response: Response) -> Response {
     if response.status() == axum::http::StatusCode::UNAUTHORIZED {
         response.headers_mut().insert(
             "www-authenticate",

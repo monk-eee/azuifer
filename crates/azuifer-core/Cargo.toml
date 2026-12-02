@@ -9,28 +9,45 @@ description = "Shared domain types, primitives, and storage foundations for Azui
 publish = false
 
 [features]
-test-util = []
+test-util = ["tick/test-util"]
 
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+clap.workspace = true
 crc.workspace = true
 data_privacy.workspace = true
 futures-util.workspace = true
+hmac.workspace = true
+httpdate.workspace = true
+layered.workspace = true
 md-5.workspace = true
+p12-keystore.workspace = true
 percent-encoding.workspace = true
 quick-xml.workspace = true
+rcgen.workspace = true
+recoverable.workspace = true
+reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
+rustls.workspace = true
+seatbelt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tick.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
+uniflight.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+future_assert.workspace = true
+tick = { version = "0.10", default-features = false, features = ["test-util"] }
 
 [lints]
 workspace = true

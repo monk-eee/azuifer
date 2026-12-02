@@ -45,7 +45,7 @@ fn request<'a>(
         raw_path: path,
         query,
         headers,
-        now: crate::sas::parse_time("2015-06-26T23:40:00Z").unwrap(),
+        now: azuifer_core::sas::parse_time("2015-06-26T23:40:00Z").unwrap(),
         https: false,
         principal: None,
         share: Some("music"),
@@ -133,7 +133,7 @@ fn shared_key_lite_signs_only_comp_from_the_query() {
     let keys = vec![KEY.to_vec()];
     let method = Method::PUT;
     let request = Signed {
-        now: crate::sas::parse_time("2009-09-20T20:40:00Z").unwrap(),
+        now: azuifer_core::sas::parse_time("2009-09-20T20:40:00Z").unwrap(),
         ..request(
             &account,
             &keys,
@@ -432,7 +432,7 @@ fn response_overrides_are_collected() {
 fn user_delegation_sas_verifies_file_share_overrides_and_rejects_cross_service() {
     let account = AccountName::parse("myaccount").unwrap();
     let delegation = delegation::Keys::default();
-    let now = crate::sas::parse_time("2025-06-01T00:00:00Z").unwrap();
+    let now = azuifer_core::sas::parse_time("2025-06-01T00:00:00Z").unwrap();
     let start_iso = "2025-05-31T23:59:00Z";
     let expiry_iso = "2025-06-01T01:00:00Z";
     let mut principal = Principal::default();
@@ -444,8 +444,8 @@ fn user_delegation_sas_verifies_file_share_overrides_and_rejects_cross_service()
             SignedService::File,
             &principal,
             (
-                crate::sas::parse_time(start_iso).unwrap(),
-                crate::sas::parse_time(expiry_iso).unwrap(),
+                azuifer_core::sas::parse_time(start_iso).unwrap(),
+                azuifer_core::sas::parse_time(expiry_iso).unwrap(),
             ),
             None,
             now,

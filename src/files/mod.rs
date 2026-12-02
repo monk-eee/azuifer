@@ -21,10 +21,8 @@ mod time;
 mod xml;
 
 use crate::{
-    clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
     telemetry::{self, CopyTrace},
-    versions::{Feature, feature_enabled},
 };
 use anyhow::Context as _;
 use auth::{Credentials, Signed};
@@ -36,6 +34,10 @@ use axum::{
     response::Response,
 };
 use azuifer_core::{address, domain::ApiVersion};
+use azuifer_core::{
+    clock::Clock,
+    versions::{Feature, feature_enabled},
+};
 use error::{Error, Result};
 use futures_util::StreamExt as _;
 use model::RootSquash;
@@ -255,7 +257,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
     let (path, host) = address::resolve("file", parts);
     let allow_trailing_dot = headers.flag("x-ms-allow-trailing-dot")?;
     let raw = RawTarget::parse(&path)?;
-    let client_ip = crate::sas::peer_ip(parts);
+    let client_ip = azuifer_core::sas::peer_ip(parts);
     let version = headers
         .get("x-ms-version")?
         .or_else(|| query.get("sv"))

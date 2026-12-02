@@ -2,10 +2,8 @@
 //! and `x-ms-if-tags` never touch content rows.
 
 use super::{BlobRow, Store, blob, blob_params, container, db_error, require_blob, snapshots};
-use crate::{
-    blob::tags::{TagFilter, Tags, Term},
-    conditions::Guard,
-};
+use crate::blob::tags::{TagFilter, Tags, Term};
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContainerKey, Error, Page, PageRequest, Result},
     lease::{LeaseNeed, LeaseOwner},

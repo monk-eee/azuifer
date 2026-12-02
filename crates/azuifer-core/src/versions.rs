@@ -5,9 +5,9 @@
 //! `specs/versions.json`, embedded at compile time and validated before the first
 //! request. Handlers ask this module; none of them holds a version literal of its own.
 
-use crate::config::Service;
+use crate::domain::ApiVersion;
+use crate::service::Service;
 use anyhow::{Context as _, Result, bail, ensure};
-use azuifer_core::domain::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -15,7 +15,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-const MANIFEST: &str = include_str!("../specs/versions.json");
+const MANIFEST: &str = include_str!("../../../specs/versions.json");
 
 /// How many distinct (service, newer version) pairs are warned about, so a client that
 /// invents versions cannot grow the log or the set without bound.
@@ -24,7 +24,7 @@ const WARNED_LIMIT: usize = 64;
 /// A feature that exists only from some `x-ms-version` on. Each names a key in the
 /// manifest's `file.features`.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum Feature {
+pub enum Feature {
     RequestIntent,
     BearerShareManagement,
     BinaryPermissionCreate,
@@ -234,7 +234,7 @@ fn document() -> Result<&'static Document> {
 
 /// Whether `version` (a request's `x-ms-version`) is at or above the version where
 /// `feature` starts. False only if the manifest is unreadable, which startup rejects first.
-pub(crate) fn feature_enabled(feature: Feature, version: &str) -> bool {
+pub fn feature_enabled(feature: Feature, version: &str) -> bool {
     document()
         .ok()
         .and_then(|document| document.services.get(&Service::File))
@@ -243,20 +243,20 @@ pub(crate) fn feature_enabled(feature: Feature, version: &str) -> bool {
 }
 
 /// The baseline the manifest sets for `service`.
-pub(crate) fn baseline_of(service: Service) -> Result<&'static str> {
+pub fn baseline_of(service: Service) -> Result<&'static str> {
     Ok(document()?.services[&service].baseline.as_str())
 }
 
 /// The policy a running process applies: the manifest plus the `--skip-api-version-check`
 /// setting.
-pub(crate) struct Versions {
+pub struct Versions {
     document: &'static Document,
     skip_newer: bool,
     warned: Mutex<BTreeSet<(Service, String)>>,
 }
 
 impl Versions {
-    pub(crate) fn load(skip_newer: bool) -> Result<Self> {
+    pub fn load(skip_newer: bool) -> Result<Self> {
         Ok(Self {
             document: document()?,
             skip_newer,
@@ -265,7 +265,7 @@ impl Versions {
     }
 
     /// The version whose behavior `service` runs and, for most services, reports.
-    pub(crate) fn baseline(&self, service: Service) -> &ApiVersion {
+    pub fn baseline(&self, service: Service) -> &ApiVersion {
         // Every service is present: `Document::parse` refuses a manifest without one.
         &self.document.services[&service].baseline
     }
@@ -275,11 +275,7 @@ impl Versions {
     /// Strict admission is separate from the behavior baseline: published versions through
     /// this service's ceiling are admitted, but do not change its response stamp. Only a
     /// well-formed version above the ceiling can take the explicit preview fallback.
-    pub(crate) fn admit<'a>(
-        &'a self,
-        service: Service,
-        requested: &'a ApiVersion,
-    ) -> Option<&'a str> {
+    pub fn admit<'a>(&'a self, service: Service, requested: &'a ApiVersion) -> Option<&'a str> {
         let policy = &self.document.services[&service];
         if *requested > policy.strict_max {
             if !self.skip_newer {
@@ -316,7 +312,7 @@ impl Versions {
 
 /// The policy as `azuifer conformance export` reports it.
 #[derive(Serialize)]
-pub(crate) struct Description {
+pub struct Description {
     source: &'static str,
     published: &'static [String],
     rules: [&'static str; 3],
@@ -331,7 +327,7 @@ struct ServiceDescription {
     features: BTreeMap<&'static str, &'static str>,
 }
 
-pub(crate) fn describe() -> Result<Description> {
+pub fn describe() -> Result<Description> {
     let document = document()?;
     Ok(Description {
         source: &document.source,
@@ -364,7 +360,7 @@ pub(crate) fn describe() -> Result<Description> {
 }
 
 impl Description {
-    pub(crate) fn write_markdown(&self, output: &mut impl Write) -> io::Result<()> {
+    pub fn write_markdown(&self, output: &mut impl Write) -> io::Result<()> {
         writeln!(output, "\n## API versions\n")?;
         writeln!(
             output,

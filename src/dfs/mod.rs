@@ -17,13 +17,10 @@ use crate::{
     blob::auth::{Authorization, Credentials},
     blob::encryption::{EncryptionRequest, write_response_headers},
     blob::sas::Connection,
-    clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
-    cors,
     domain::ContainerCreate,
     store::{Append, Caller, PathError, Store},
     telemetry,
-    wire::{self, empty, entity_response, set},
 };
 use anyhow::Context as _;
 use axum::{
@@ -34,6 +31,11 @@ use axum::{
     response::Response,
 };
 use azuifer_core::domain::{Error, Metadata, PublicAccess, Result};
+use azuifer_core::{
+    clock::Clock,
+    cors,
+    wire::{self, empty, entity_response, set},
+};
 use error::{DfsError, error_response};
 use futures_util::StreamExt as _;
 use request::{DELETE_BATCH, Operation, View};
@@ -181,7 +183,7 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
 
 /// The CORS rules of the account's Blob service, which the Data Lake endpoint reads: it
 /// has no rules of its own (ADR-0048). Empty when the account has none.
-async fn cors_rules(app: &App, parts: &Parts) -> Vec<crate::service_props::CorsRule> {
+async fn cors_rules(app: &App, parts: &Parts) -> Vec<azuifer_core::service_props::CorsRule> {
     let Some(account) = cors::account_of("dfs", parts) else {
         return Vec::new();
     };
@@ -238,7 +240,7 @@ async fn handle(
         let parsed = request::parse(parts, &authenticated, &app.config, &caller, request_id)?;
         let connection = Connection {
             now,
-            client_ip: crate::sas::peer_ip(parts),
+            client_ip: azuifer_core::sas::peer_ip(parts),
             https: app.config.tls.is_some(),
         };
         blob::auth::authorize(

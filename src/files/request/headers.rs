@@ -1,6 +1,5 @@
 //! Typed access to request headers: the values handlers receive instead of raw strings.
 
-use crate::auth;
 use crate::files::{
     error::{Error, Result},
     lease,
@@ -12,8 +11,9 @@ use crate::files::{
     store::{CopyBy, NfsCopy},
     time,
 };
-use crate::versions::{Feature, feature_enabled};
 use axum::http::HeaderMap;
+use azuifer_core::auth;
+use azuifer_core::versions::{Feature, feature_enabled};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024 * 1024;
@@ -262,7 +262,7 @@ impl Headers<'_> {
                 .map(|value| {
                     httpdate::parse_http_date(value)
                         .ok()
-                        .map(crate::clock::to_millis)
+                        .map(azuifer_core::clock::to_millis)
                         .ok_or(Error::InvalidHeaderValue)
                 })
                 .transpose()

@@ -2,15 +2,14 @@
 //! conditions, and the typed operations parsed from requests (ADR-0015).
 
 use crate::{
-    auth::header,
     blob::encryption::EncryptionRequest,
     blob::sas::{Need, Public, ScopePolicy},
-    conditions::Guard,
     domain::BlobWrite,
     protocol::{SourceRequest, UploadOptions},
 };
 use axum::http::HeaderMap;
 use azuifer_core::domain::{AccessTier, BlobKey, ByteRange, Error, Result};
+use azuifer_core::{auth::header, conditions::Guard};
 use std::ops::Range;
 
 pub(crate) const PAGE_SIZE: u64 = 512;

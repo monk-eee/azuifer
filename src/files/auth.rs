@@ -2,7 +2,7 @@
 //! service SAS, and user-delegation SAS.
 //!
 //! The signature primitives, window checks, and constant-time comparison live in
-//! [`crate::auth`], [`crate::sas`], and [`crate::delegation`]; this module owns only what
+//! [`azuifer_core::auth`], [`azuifer_core::sas`], and [`crate::delegation`]; this module owns only what
 //! differs for the File service (string-to-sign layouts, resource canonicalisation, and
 //! permission scopes).
 
@@ -12,14 +12,16 @@ use super::{
     request::Query,
 };
 use crate::{
-    auth::{self, canonical, fold_whitespace},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
-    oauth::{self, OAuth, Principal},
-    sas::Sas,
 };
 use axum::http::{HeaderMap, Method};
 use azuifer_core::domain::AccountName;
+use azuifer_core::{
+    auth::{self, canonical, fold_whitespace},
+    oauth::{self, OAuth, Principal},
+    sas::Sas,
+};
 use std::{collections::BTreeMap, net::IpAddr, time::SystemTime};
 
 /// How a request is credentialed, before any signature is checked.

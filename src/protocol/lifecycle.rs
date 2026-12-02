@@ -5,14 +5,13 @@
 use super::{CONDITIONS, LEASE, Request, blob_write};
 use crate::blob;
 use crate::{
-    auth::header,
     blob::expiry::ExpiryOption,
     blob::immutability::{PolicyRequest, parse_legal_hold},
     blob::lifecycle::{IncrementalCopy, LifecycleOperation},
-    conditions::Guard,
 };
 use axum::http::Method;
 use azuifer_core::domain::{BlobKey, ContainerKey, Error, Result};
+use azuifer_core::{auth::header, conditions::Guard};
 
 const POLICY_HEADERS: &[&str] = &[
     "x-ms-immutability-policy-until-date",

@@ -1,12 +1,12 @@
 use crate::auth::{self, Query};
+use crate::{
+    domain::{AccountName, Error, Result},
+    privacy::Credential,
+};
 use axum::{
     extract::{ConnectInfo, connect_info::Connected},
     http::request::Parts,
     serve::IncomingStream,
-};
-use azuifer_core::{
-    domain::{AccountName, Error, Result},
-    privacy::Credential,
 };
 use std::{
     net::{IpAddr, SocketAddr},
@@ -15,7 +15,7 @@ use std::{
 
 /// Peer IP attached to requests by both plain-TCP and TLS Axum listeners (ADR-0047).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Peer(pub(crate) IpAddr);
+pub struct Peer(pub IpAddr);
 
 impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
     fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
@@ -30,7 +30,7 @@ impl Connected<IncomingStream<'_, crate::tls::TlsListener>> for Peer {
 }
 
 /// Extracts the caller's peer IP address from Axum's `ConnectInfo` extension.
-pub(crate) fn peer_ip(parts: &Parts) -> Option<IpAddr> {
+pub fn peer_ip(parts: &Parts) -> Option<IpAddr> {
     parts
         .extensions
         .get::<ConnectInfo<Peer>>()
@@ -47,7 +47,7 @@ pub(crate) fn peer_ip(parts: &Parts) -> Option<IpAddr> {
 ///
 /// Each service builds its own string-to-sign from the raw fields and then
 /// calls [`Sas::verify`]; the window, permission, and signature checks are shared.
-pub(crate) struct Sas {
+pub struct Sas {
     fields: Query,
     signature: Credential<String>,
     start: Option<SystemTime>,
@@ -58,7 +58,7 @@ impl Sas {
     /// Returns `None` when the query carries no `sig`, so the caller falls back
     /// to header authentication. A stored access policy may supply `se`, so its
     /// absence is only an error when [`Sas::check_window`] needs it.
-    pub(crate) fn from_query(query: &Query) -> Result<Option<Self>> {
+    pub fn from_query(query: &Query) -> Result<Option<Self>> {
         if !query.contains_key("sig") {
             return Ok(None);
         }
@@ -73,60 +73,60 @@ impl Sas {
         }))
     }
 
-    pub(crate) fn start(&self) -> Option<SystemTime> {
+    pub fn start(&self) -> Option<SystemTime> {
         self.start
     }
 
-    pub(crate) fn expiry(&self) -> Option<SystemTime> {
+    pub fn expiry(&self) -> Option<SystemTime> {
         self.expiry
     }
 
     /// The field exactly as sent, or an empty string. String-to-sign values must
     /// echo the client's text, not a re-serialised form.
-    pub(crate) fn field(&self, name: &str) -> &str {
+    pub fn field(&self, name: &str) -> &str {
         if name == "sig" {
             return self.signature();
         }
         self.fields.get(name).map_or("", String::as_str)
     }
 
-    pub(crate) fn has(&self, name: &str) -> bool {
+    pub fn has(&self, name: &str) -> bool {
         name == "sig" || self.fields.contains_key(name)
     }
 
     /// Validity window of this token; used by the Queue and Table services.
-    pub(crate) fn check_window(&self, now: SystemTime) -> Result<()> {
+    pub fn check_window(&self, now: SystemTime) -> Result<()> {
         check_window(self.start, self.expiry, now)
     }
 
     /// Enforces `sip` against the caller's peer address (ADR-0047).
-    pub(crate) fn check_ip(&self, client_ip: Option<IpAddr>) -> Result<()> {
+    pub fn check_ip(&self, client_ip: Option<IpAddr>) -> Result<()> {
         check_ip(self.field("sip"), client_ip)
     }
 
     /// True when `sp` grants every letter in `required`.
-    pub(crate) fn allows(&self, required: &str) -> bool {
+    pub fn allows(&self, required: &str) -> bool {
         let granted = self.field("sp");
         required.chars().all(|letter| granted.contains(letter))
     }
 
-    pub(crate) fn signature(&self) -> &str {
+    pub fn signature(&self) -> &str {
         self.signature.expose()
     }
 
-    pub(crate) fn account_string(&self, account: &AccountName) -> String {
+    pub fn account_string(&self, account: &AccountName) -> String {
         account_string(account.as_str(), &self.fields)
     }
 
     /// Checks the signature against any configured key.
-    pub(crate) fn verify(&self, keys: &[Vec<u8>], string_to_sign: &str) -> Result<()> {
+    pub fn verify(&self, keys: &[Vec<u8>], string_to_sign: &str) -> Result<()> {
         auth::verify_signature(keys, string_to_sign, self.signature())
     }
 }
 
 /// Account SAS signing is shared across services; encryption scope joined the
 /// signed fields in version 2020-12-06, including its trailing newline.
-pub(crate) fn account_string(account: &str, query: &Query) -> String {
+pub fn account_string(account: &str, query: &Query) -> String {
     let field = |name| query.get(name).map_or("", String::as_str);
     let mut text = format!(
         "{account}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
@@ -147,7 +147,7 @@ pub(crate) fn account_string(account: &str, query: &Query) -> String {
 }
 
 /// A token is valid from `start` (inclusive) until `expiry` (exclusive); an expiry is required.
-pub(crate) fn check_window(
+pub fn check_window(
     start: Option<SystemTime>,
     expiry: Option<SystemTime>,
     now: SystemTime,
@@ -166,7 +166,7 @@ pub(crate) fn check_window(
 /// fail with [`Error::AuthenticationFailed`] even when `client_ip` is absent. A valid
 /// `sip` that excludes `client_ip` fails with [`Error::SourceIpMismatch`]. IPv4-mapped
 /// IPv6 addresses (`::ffff:a.b.c.d`) are canonicalized to IPv4 before comparison.
-pub(crate) fn check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()> {
+pub fn check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()> {
     if sip.is_empty() {
         return Ok(());
     }
@@ -200,7 +200,7 @@ pub(crate) fn check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()> {
 
 /// Parses the ISO 8601 UTC forms SAS tokens use: `YYYY-MM-DD`,
 /// `YYYY-MM-DDThh:mmZ`, and `YYYY-MM-DDThh:mm:ss[.fff]Z`.
-pub(crate) fn parse_time(value: &str) -> Result<SystemTime> {
+pub fn parse_time(value: &str) -> Result<SystemTime> {
     let bad = Error::AuthenticationFailed;
     let (date, time) = match value.split_once('T') {
         Some((date, time)) => (date, Some(time.strip_suffix('Z').ok_or(bad)?)),
@@ -276,7 +276,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Formats a time as `YYYY-MM-DDThh:mm:ssZ`, dropping fractions of a second.
-pub(crate) fn format_time(time: SystemTime) -> String {
+pub fn format_time(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
@@ -310,7 +310,7 @@ pub(crate) fn format_time(time: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hostile;
+    use crate::hostile_sweep as hostile;
 
     fn secs(value: &str) -> u64 {
         parse_time(value)

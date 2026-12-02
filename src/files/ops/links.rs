@@ -6,8 +6,8 @@ use crate::files::{
     model::Posix,
     response::{self, set},
 };
-use crate::versions::Feature;
 use axum::{http::StatusCode, response::Response};
+use azuifer_core::versions::Feature;
 
 /// A share snapshot is read-only; the link operations that write refuse one.
 fn refuse_snapshot(ctx: &Context<'_>) -> Result<()> {

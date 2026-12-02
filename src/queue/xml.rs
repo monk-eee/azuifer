@@ -6,8 +6,8 @@ use super::{
     },
     time,
 };
-use crate::{clock, sas, wire::Xml};
 use axum::{http::StatusCode, response::Response};
+use azuifer_core::{clock, sas, wire::Xml};
 use quick_xml::{Reader, events::Event};
 
 const MAX_DEPTH: usize = 16;

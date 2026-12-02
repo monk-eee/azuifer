@@ -10,10 +10,10 @@ use crate::{
     },
     blob::page::PropertyChange,
     blob::snapshot::Removal,
-    conditions::{Conditions, Guard},
     domain::{BlobRead, BlobWrite},
     store::{Deletion, LeaseResult},
 };
+use azuifer_core::conditions::{Conditions, Guard};
 use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ContentHeaders, Entity, Error, Metadata, RangeChecksum, Result},

@@ -35,23 +35,23 @@ fn every_service_baseline_matches_its_conformance_manifest() {
     let manifests = [
         (
             Service::Blob,
-            include_str!("../../specs/conformance/blob.json"),
+            include_str!("../../../../specs/conformance/blob.json"),
         ),
         (
             Service::Dfs,
-            include_str!("../../specs/conformance/dfs.json"),
+            include_str!("../../../../specs/conformance/dfs.json"),
         ),
         (
             Service::File,
-            include_str!("../../specs/conformance/file.json"),
+            include_str!("../../../../specs/conformance/file.json"),
         ),
         (
             Service::Queue,
-            include_str!("../../specs/conformance/queue.json"),
+            include_str!("../../../../specs/conformance/queue.json"),
         ),
         (
             Service::Table,
-            include_str!("../../specs/conformance/table.json"),
+            include_str!("../../../../specs/conformance/table.json"),
         ),
     ];
     let versions = Versions::load(false).unwrap_or_else(|_| unreachable!("embedded manifest"));

@@ -5,13 +5,13 @@ use crate::{
     blob::sas::Overrides,
     domain::{BlobInfo, BlobListing, ContainerInfo, ListEntry},
     store::{Download, Payload},
-    wire::Xml,
 };
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
+use azuifer_core::wire::Xml;
 use azuifer_core::{
     domain::{
         AccessTier, ContentHeaders, ContentLength, Entity, Error, Include, ListRequest, Metadata,
@@ -61,6 +61,65 @@ pub(crate) fn entity_response(status: StatusCode, entity: Entity) -> Result<Resp
     let mut response = empty(status);
     entity_headers(response.headers_mut(), entity)?;
     Ok(response)
+}
+
+/// A directory as the Blob API shows it: the user-defined properties as metadata,
+/// plus the `hdi_isfolder` marker Data Lake directories carry.
+pub(crate) fn blob_directory_response(
+    status: StatusCode,
+    entity: Entity,
+    mut metadata: Metadata,
+    encryption: &crate::blob::encryption::BlobEncryption,
+) -> Result<Response> {
+    let mut response = azuifer_core::wire::directory_response(status, entity)?;
+    crate::blob::encryption::read_response_headers(response.headers_mut(), encryption);
+    metadata.insert("hdi_isfolder".to_owned(), "true".to_owned());
+    metadata_headers(response.headers_mut(), metadata)?;
+    Ok(response)
+}
+
+pub(crate) fn raw_download_response(download: Download) -> Result<(Response, Metadata)> {
+    let Download {
+        info,
+        range,
+        payload,
+        ..
+    } = download;
+    let status = if range.is_some() {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let mut response = azuifer_core::wire::entity_response(status, info.entity)?;
+    let headers = response.headers_mut();
+    let size = if let Some(range) = range {
+        set(
+            headers,
+            "content-range",
+            &format!("bytes {}-{}/{}", range.start, range.end - 1, info.length.0),
+        )?;
+        range.end - range.start
+    } else {
+        if let Some(md5) = &info.md5 {
+            set(headers, "content-md5", md5)?;
+        }
+        info.length.0
+    };
+    set(headers, "content-length", &size.to_string())?;
+    set(headers, "content-type", &info.headers.content_type)?;
+    headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
+    *response.body_mut() = match payload {
+        Some(Payload::Disk(file)) => {
+            let reader = tokio::fs::File::from_std(file).take(size);
+            Body::from_stream(ReaderStream::new(reader).inspect_err(|error| {
+                tracing::error!(kind = ?error.kind(), "content read failed");
+            }))
+        }
+        Some(Payload::Memory(bytes)) => Body::from(bytes),
+        Some(Payload::Ranges(body)) => Body::from_stream(body.into_stream()),
+        None => Body::empty(),
+    };
+    Ok((response, info.metadata))
 }
 
 pub(crate) fn entity_headers(headers: &mut HeaderMap, entity: Entity) -> Result<()> {
@@ -605,32 +664,4 @@ pub(crate) fn tier_elements(
         None => (),
     }
     Ok(())
-}
-
-impl Xml {
-    pub(crate) fn entity(&mut self, entity: Entity) -> Result<()> {
-        self.entity_properties(entity.modified, entity.etag().as_str())
-    }
-
-    fn entity_properties(&mut self, modified: u64, etag: &str) -> Result<()> {
-        self.element("Last-Modified", &http_date(modified)?);
-        self.element("Etag", etag);
-        Ok(())
-    }
-
-    pub(crate) fn metadata(&mut self, metadata: Metadata) {
-        self.open("Metadata");
-        for (name, value) in metadata {
-            self.element(&name, &value);
-        }
-        self.close("Metadata");
-    }
-
-    pub(crate) fn blob_metadata(&mut self, metadata: Metadata, cpk: bool) {
-        if cpk && !metadata.is_empty() {
-            self.element_with("Metadata", &[("Encrypted", "true")], "");
-        } else {
-            self.metadata(metadata);
-        }
-    }
 }

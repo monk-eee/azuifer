@@ -11,12 +11,10 @@ use super::{
     token::Continuation,
 };
 use crate::{
-    auth::{Query, header},
     blob::auth::Target,
     blob::encryption::{CONTAINER_HEADERS, ContainerEncryption, CustomerKey, EncryptionRequest},
     blob::sas::{Need as SasNeed, Public, ScopePolicy},
     compat::Relax,
-    conditions::{Conditions, Guard},
     config::Config,
     domain::BlobRead,
     protocol::{self, UploadOptions},
@@ -26,6 +24,10 @@ use crate::{
     },
 };
 use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::{
+    auth::{Query, header},
+    conditions::{Conditions, Guard},
+};
 use azuifer_core::{
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, Error, Metadata, PageRequest, Result},
     lease::LeaseAction,

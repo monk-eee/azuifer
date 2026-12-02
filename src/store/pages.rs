@@ -17,9 +17,9 @@ use crate::{
         BlobKind, Creation, PageError, PageWrite, PropertyChange, check_tier, check_within,
     },
     blob::snapshot::Selector,
-    conditions::Guard,
     domain::{BlobInfo, BlobWrite},
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContentLength, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},

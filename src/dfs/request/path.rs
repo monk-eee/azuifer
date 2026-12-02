@@ -6,9 +6,7 @@ use super::{
     Operation, POSIX, PROPERTIES, Parsed, SOURCE, View, sas,
 };
 use crate::{
-    auth::header,
     blob::encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
-    conditions::{self, Conditions, Guard, STANDARD as CONDITION_HEADERS},
     dfs::{
         error::DfsError,
         headers::{boolean, content_update, creation, expiry, lease_use, properties, read_range},
@@ -20,6 +18,10 @@ use crate::{
     store::{CreatePath, Flush, LeaseUse, Need, Rename},
 };
 use axum::http::Method;
+use azuifer_core::{
+    auth::header,
+    conditions::{self, Conditions, Guard, STANDARD as CONDITION_HEADERS},
+};
 use azuifer_core::{
     domain::{BlobKey, ContentHeaders, Error},
     lease::{LeaseDuration, LeaseId},

@@ -11,14 +11,16 @@ use super::{
 };
 use crate::blob;
 use crate::{
-    auth::header,
     blob::copy::CopySource,
     blob::encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
     blob::snapshot::Selector,
-    conditions::{self, Conditions, Guard, lease_id},
     domain::BlobRead,
 };
 use axum::http::{HeaderMap, Method};
+use azuifer_core::{
+    auth::header,
+    conditions::{self, Conditions, Guard, lease_id},
+};
 use azuifer_core::{
     domain::{AccessTier, BlobKey, BlockId, BlockListKind, ByteRange, Error, Result},
     stamp::Ticks,
