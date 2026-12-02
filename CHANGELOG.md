@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **Browser SDK requests work in the default `strict` mode** ([ADR-0040](docs/adr.d/0040-strict-unknown-headers-across-all-services.md)): `x-ms-useragent`, which the browser and React Native builds of the Azure JavaScript SDK send on every request, is accepted by Blob, Data Lake, Queue, Table and Files without `--compatibility-mode lenient`. Any other unknown `x-ms-*` header is still refused with `501 NotImplemented`, even beside it. `lenient` now ignores only the names you list, so `/status`, `azuifer status` and `conformance export` no longer report `x-ms-useragent` as an ignored header.
+- **Table accepts a service SAS on `$batch`**: a service SAS that names its table in `tn` and permits the operations in the change set now authorizes Entity Group Transactions, as a live Azure recording shows; before, only an Account SAS or a user delegation SAS could drive a batch. Twenty-one Table cassettes now match 127 of 136 planned exchanges.
 - **Queue answers match a live Azure recording of the authorization grid**: List Queues repeats `MaxResults` only when the request sent `maxresults`, and an Account SAS no longer authorizes Get Queue ACL or Set Queue ACL; Azure refuses both with `403 AuthorizationPermissionMismatch` whatever the SAS permits, so the Queue manifest no longer lists Account SAS for them. Sixteen Queue cassettes now match 111 of 114 planned exchanges.
 
 ## [0.3.0] - 2026-12-02

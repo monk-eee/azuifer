@@ -3335,6 +3335,31 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-116",
+      "service": "table",
+      "operation": "Entity Group Transactions (service SAS)",
+      "category": "undocumented_live",
+      "summary": "A Table service SAS that names its table in tn and permits insert (sp=a) authorizes a POST to $batch whose change set inserts into that table: 202, and the part is 204.",
+      "expected_by_docs_or_sdk": "Azuifer authorized a service SAS only when the request path named a table, so a $batch carrying one answered 403 AuthorizationFailure; only an Account SAS or a user delegation SAS could drive a batch.",
+      "observed_behavior": "Azure takes the table from tn for a $batch and checks each part against the SAS's table and permissions. Azuifer now does the same; a SAS without a valid tn, or used outside a batch, is still refused.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/performing-entity-group-transactions",
+          "detail": "Describes the batch request and its authorization without saying how a service SAS names its table."
+        },
+        {
+          "kind": "live",
+          "reference": "0edc77b6ec61d7ca92adaad1a86ac22e5376319e:tests/contracts/cassettes/table-grid-read.json#Entity%20Group%20Transactions%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=202; the change set's insert succeeded."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
