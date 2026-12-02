@@ -21,7 +21,7 @@ mod time;
 mod xml;
 
 use crate::{
-    config::{Config, PERMIT_WAIT, Service},
+    config::{Config, PERMIT_WAIT},
     telemetry::{self, CopyTrace},
 };
 use anyhow::Context as _;
@@ -33,6 +33,7 @@ use axum::{
     http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
+use azuifer_core::service::Service;
 use azuifer_core::{address, domain::ApiVersion};
 use azuifer_core::{
     clock::Clock,
@@ -138,13 +139,15 @@ pub(crate) async fn seed_shares(store: &Store, config: &Config) -> anyhow::Resul
                 }
             }
             for file in &seed.files {
-                seed_file(store, &target, file).await.map_err(|error| {
-                    anyhow::anyhow!(
-                        "failed to seed file `{}` in share `{}`: {error:?}",
-                        file.path.joined(),
-                        seed.name.as_str()
-                    )
-                })?;
+                seed_file(store, &target, file.as_seed_file())
+                    .await
+                    .map_err(|error| {
+                        anyhow::anyhow!(
+                            "failed to seed file `{}` in share `{}`: {error:?}",
+                            file.path.joined(),
+                            seed.name.as_str()
+                        )
+                    })?;
             }
         }
     }
@@ -152,7 +155,15 @@ pub(crate) async fn seed_shares(store: &Store, config: &Config) -> anyhow::Resul
     Ok(())
 }
 
-async fn seed_file(store: &Store, share: &ShareRef, file: &crate::seed::FileSeed) -> Result<()> {
+/// A file the fixtures place in a seeded share.
+pub(crate) struct SeedFile<'a> {
+    pub(crate) path: &'a EntryPath,
+    pub(crate) bytes: &'a [u8],
+    pub(crate) content_type: Option<&'a str>,
+    pub(crate) metadata: &'a azuifer_core::domain::Metadata,
+}
+
+async fn seed_file(store: &Store, share: &ShareRef, file: SeedFile<'_>) -> Result<()> {
     for parent in file.path.parents() {
         match store
             .create_directory(
@@ -168,18 +179,18 @@ async fn seed_file(store: &Store, share: &ShareRef, file: &crate::seed::FileSeed
             Err(error) => return Err(error),
         }
     }
-    let length = file.data.bytes.len() as u64;
+    let length = file.bytes.len() as u64;
     let mut upload = store.begin_upload(length).await?;
-    upload.append(&file.data.bytes).await?;
+    upload.append(file.bytes).await?;
     let new = store::NewFile {
         length,
         http: model::HttpProperties {
-            content_type: file.data.content_type.clone(),
+            content_type: file.content_type.map(str::to_owned),
             ..Default::default()
         },
         smb: model::SmbProperties::for_create(),
         posix: Default::default(),
-        metadata: file.data.metadata.clone(),
+        metadata: file.metadata.clone(),
     };
     store
         .ensure_file(

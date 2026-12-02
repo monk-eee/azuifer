@@ -205,7 +205,7 @@ async fn verify_source_sas(
         .filter(|_| {
             ctx.app
                 .config
-                .serves(crate::config::Service::File, &source.account)
+                .serves(azuifer_core::service::Service::File, &source.account)
         })
         .ok_or(Error::CopySourceNotAuthorized)?;
     let policy = stored_policy(ctx.app, source, query)

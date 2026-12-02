@@ -49,7 +49,7 @@ pub(super) async fn get_user_delegation_key(ctx: &Context<'_>, body: Body) -> Re
         .app
         .config
         .versions
-        .baseline(crate::config::Service::File)
+        .baseline(azuifer_core::service::Service::File)
         .as_str();
     azuifer_core::delegation::respond_for_service(
         &ctx.app.config.delegation,
