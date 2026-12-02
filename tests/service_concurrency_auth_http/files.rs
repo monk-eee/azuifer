@@ -281,7 +281,7 @@ fn files_link_writes_deletes_and_snapshots_keep_exact_references_after_restart()
         } else if i == 2 * CLIENTS + 3 {
             response.status(202);
         } else {
-            response.error(403, "XNfs4ShareDeniedException");
+            response.error(400, "InvalidQueryParameterValue");
         }
     }
     let final_snapshot = snapshot(&server);

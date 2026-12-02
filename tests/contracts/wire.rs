@@ -148,6 +148,8 @@ pub(super) enum Case {
     FilesNfsShareProperties,
     FilesNfsHeaderModels,
     FilesNfsCopyPosix,
+    FilesNfsProtocolGate,
+    FilesNfsVersionGate,
     FilesNfsLinkOperations,
     QueueDelegation,
     TableDelegation,
@@ -197,6 +199,8 @@ impl Case {
                 | Self::FilesNfsShareProperties
                 | Self::FilesNfsHeaderModels
                 | Self::FilesNfsCopyPosix
+                | Self::FilesNfsProtocolGate
+                | Self::FilesNfsVersionGate
                 | Self::FilesNfsLinkOperations
         )
     }
@@ -245,6 +249,8 @@ impl Case {
             Self::FilesNfsShareProperties => "files-nfs-share-properties",
             Self::FilesNfsHeaderModels => "files-nfs-header-models",
             Self::FilesNfsCopyPosix => "files-nfs-copy-posix",
+            Self::FilesNfsProtocolGate => "files-nfs-protocol-gate",
+            Self::FilesNfsVersionGate => "files-nfs-version-gate",
             Self::FilesNfsLinkOperations => "files-nfs-link-operations",
             Self::QueueDelegation => "queue-user-delegation-sas",
             Self::TableDelegation => "table-user-delegation-sas",
@@ -773,6 +779,8 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::FilesNfsLinkOperations => probe.nfs_link_operations()?,
         Case::FilesNfsHeaderModels => probe.nfs_header_models()?,
         Case::FilesNfsCopyPosix => probe.nfs_copy_posix()?,
+        Case::FilesNfsProtocolGate => probe.nfs_protocol_gate()?,
+        Case::FilesNfsVersionGate => probe.nfs_version_gate()?,
         Case::QueueDelegation => probe.queue_delegation()?,
         Case::TableDelegation => probe.table_delegation()?,
         Case::FilesDelegation => probe.files_delegation()?,
@@ -1092,6 +1100,16 @@ fn replay_files_nfs_link_operations() -> Result<()> {
 }
 
 #[test]
+fn replay_files_nfs_protocol_gate() -> Result<()> {
+    reviewed(Case::FilesNfsProtocolGate)?.compare(&local(Case::FilesNfsProtocolGate)?)
+}
+
+#[test]
+fn replay_files_nfs_version_gate() -> Result<()> {
+    reviewed(Case::FilesNfsVersionGate)?.compare(&local(Case::FilesNfsVersionGate)?)
+}
+
+#[test]
 fn replay_files_nfs_copy_posix() -> Result<()> {
     reviewed(Case::FilesNfsCopyPosix)?.compare(&local(Case::FilesNfsCopyPosix)?)
 }
@@ -1188,6 +1206,8 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesNfsShareProperties,
         Case::FilesNfsHeaderModels,
         Case::FilesNfsCopyPosix,
+        Case::FilesNfsProtocolGate,
+        Case::FilesNfsVersionGate,
         Case::FilesNfsLinkOperations,
         Case::QueueDelegation,
         Case::TableDelegation,

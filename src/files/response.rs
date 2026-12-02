@@ -127,6 +127,15 @@ pub(super) fn correlated_error_response(
                 ),
             ],
         ),
+        Error::RenameOnNfs => xml_error_with_details(
+            status,
+            code,
+            &message,
+            &[
+                ("QueryParameterName", "comp"),
+                ("QueryParameterValue", "rename"),
+            ],
+        ),
         Error::SasKeyTargetService => xml_error_with_details(
             status,
             code,

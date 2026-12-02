@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_version_gate",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get File Properties on NFS at 2025-05-05",
+      "version": "2025-05-05",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "8"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-file-change-time": "present",
+        "x-ms-file-creation-time": "present",
+        "x-ms-file-file-type": {
+          "is": "Regular"
+        },
+        "x-ms-file-id": "present",
+        "x-ms-file-last-write-time": "present",
+        "x-ms-file-parent-id": "present",
+        "x-ms-group": "present",
+        "x-ms-mode": "present",
+        "x-ms-owner": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Symbolic Link at 2025-05-05",
+      "version": "2025-05-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Read Symbolic Link at 2025-05-05",
+      "version": "2025-05-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

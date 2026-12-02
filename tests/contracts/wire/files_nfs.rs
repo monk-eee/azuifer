@@ -398,4 +398,81 @@ impl Probe<'_> {
         )?;
         Ok(())
     }
+
+    /// Row F-14: SMB-only and NFS-only operations on the wrong protocol. Azure drops the
+    /// connection for Create Hard Link and Create Symbolic Link on an SMB share, so neither is here.
+    pub(super) fn nfs_protocol_gate(&mut self) -> Result<()> {
+        self.nfs_file("/src.txt", "8")?;
+        self.step(
+            "Try Get Share ACL on NFS",
+            call(GET, "?restype=share&comp=acl"),
+            Show::default(),
+        )?;
+        let from = format!("/{}/src.txt", self.share());
+        self.step(
+            "Try Rename File on NFS",
+            call(PUT, "/renamed.txt?comp=rename").header("x-ms-file-rename-source", &from),
+            Show::default(),
+        )?;
+        let smb = self.smb_share()?;
+        self.setup(
+            Call::new(PUT, &format!("{smb}/data.txt"))
+                .version("2024-11-04")
+                .account()
+                .header("x-ms-type", "file")
+                .header("x-ms-content-length", "8"),
+            201,
+            "create the SMB file",
+        )?;
+        self.step(
+            "Try Set Share Properties with x-ms-root-squash on SMB",
+            call(PUT, &format!("{smb}?restype=share&comp=properties"))
+                .account()
+                .header("x-ms-root-squash", "NoRootSquash"),
+            Show::default(),
+        )?;
+        self.step(
+            "Get Share Properties of the SMB share",
+            call(GET, &format!("{smb}?restype=share")).account(),
+            Show {
+                present: &["etag", "last-modified"],
+                exact: &["x-ms-share-quota", "x-ms-root-squash"],
+                body: Expect::Empty,
+            },
+        )?;
+        self.drop_smb_share(&smb)
+    }
+
+    /// Row F-15: NFS operations at the versions that know them. Azure drops the connection for
+    /// any request to an NFS share at 2023-11-03, so none is recorded there.
+    pub(super) fn nfs_version_gate(&mut self) -> Result<()> {
+        self.nfs_file("/data.txt", "8")?;
+        self.setup(
+            self.nfs_symlink("/seeded", "data.txt"),
+            201,
+            "seed a link at 2025-07-05",
+        )?;
+        self.step(
+            "Get File Properties on NFS at 2025-05-05",
+            call(HEAD, "/data.txt").version("2025-05-05"),
+            Show {
+                present: NODE,
+                exact: &["x-ms-file-file-type", "content-length"],
+                body: Expect::Empty,
+            },
+        )?;
+        self.step(
+            "Create Symbolic Link at 2025-05-05",
+            call(PUT, "/sym2?restype=symboliclink")
+                .version("2025-05-05")
+                .header("x-ms-link-text", "data.txt"),
+            Show::default(),
+        )?;
+        self.step(
+            "Read Symbolic Link at 2025-05-05",
+            call(GET, "/seeded?restype=symboliclink").version("2025-05-05"),
+            Show::default(),
+        )?;
+        Ok(())
+    }
 }

@@ -8,10 +8,10 @@ The target is the five Azure Storage REST services, using the operations and aut
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 303 | 1 | 396 | 244 | 640 |
 | DFS | 20 | 118 | 0 | 188 | 97 | 285 |
-| FileREST | 46 | 223 | 0 | 269 | 169 | 438 |
+| FileREST | 46 | 223 | 0 | 265 | 169 | 434 |
 | Queue | 18 | 79 | 0 | 62 | 52 | 114 |
 | Table | 20 | 81 | 1 | 82 | 54 | 136 |
-| **Total** | **159** | **804** | **2** | **997** | **616** | **1,613** |
+| **Total** | **159** | **804** | **2** | **993** | **616** | **1,609** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,613-exchange**
+target can record, not Azuifer's advertised scope or the full **1,609-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -212,8 +212,8 @@ from the baseline.
 | F-11 | files-history | Bearer | `Snapshot Share`; overwrite primary file; read snapshot contents; list snapshots; delete with snapshot option; list soft-deleted shares; `Restore Share`; read restored file; reject wrong restore generation | 9 | [fixture](../../tests/contracts/cassettes/files-share-snapshots-and-soft-delete.json) |
 | F-12 | files-handles | Bearer | `List Handles` first page; resume; `Force Close Handles` single; close recursive; verify no matching handles remain | 5 | pending |
 | F-13 | files-nfs | Bearer | `Create Hard Link` to a regular file; `Create Symbolic Link` with synthetic link text; `Read Symbolic Link` and verify the returned text | 3 | [fixture](../../tests/contracts/cassettes/files-nfs-links.json) |
-| F-14 | files-nfs + keys | SharedKey | Try Get Share ACL on NFS; try Rename File on NFS; try Create Hard Link on SMB; try Create Symbolic Link on SMB; try Set Share Properties with x-ms-root-squash on SMB; read the SMB share settings afterward | 6 | pending |
-| F-15 | files-nfs | Bearer | Get File Properties on NFS at 2023-11-03; read the same file at 2025-05-05; try Create Hard Link at 2023-11-03; try Create Symbolic Link at 2025-05-05; try Read Symbolic Link at 2025-05-05 on a link seeded at 2025-07-05 | 5 | pending |
+| F-14 | files-nfs + keys | Bearer | Try Get Share ACL on NFS; try Rename File on NFS; try Set Share Properties with x-ms-root-squash on SMB; read the SMB share settings afterward | 4 | [fixture](../../tests/contracts/cassettes/files-nfs-protocol-gate.json) |
+| F-15 | files-nfs | Bearer | Get File Properties on NFS at 2025-05-05; try Create Symbolic Link at 2025-05-05; try Read Symbolic Link at 2025-05-05 on a link seeded at 2025-07-05 | 3 | [fixture](../../tests/contracts/cassettes/files-nfs-version-gate.json) |
 | F-16 | files-nfs | SharedKey | Create a file with SMB-only attribute and permission headers on NFS; read the resulting NFS properties; create a file with POSIX mode and owner headers on SMB; read the resulting SMB properties | 4 | [fixture](../../tests/contracts/cassettes/files-nfs-header-models.json) |
 | F-17 | files-nfs + copy | Bearer | Try Get File on a symbolic link; Put Range on a fresh link; Put Range From URL with a link as source and no source authorization; Put Range From URL with a link as destination and no source authorization; List Ranges on a link; Copy File from a link; Copy File over a fresh link; Create File over a fresh link; resize a fresh link with Set File Properties; try a hard link to a symbolic link; try a hard link to a directory; read back the symbolic-link target of the attempted hard link | 12 | [fixture](../../tests/contracts/cassettes/files-nfs-link-operations.json) |
 | F-18 | files-nfs | Bearer | Create a symbolic link without a mode; Get File Properties for default mode and file-type casing; Get Directory Properties for link-count header presence | 3 | [fixture](../../tests/contracts/cassettes/files-nfs-symlink-defaults.json) |

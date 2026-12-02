@@ -3078,6 +3078,122 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-107",
+      "service": "file",
+      "operation": "Get Share ACL (NFS share)",
+      "category": "undocumented_live",
+      "summary": "Get Share ACL is served on a Premium NFS share: 200 with an empty identifier list.",
+      "expected_by_docs_or_sdk": "Azuifer refused it with 403 XNfs4ShareDeniedException.",
+      "observed_behavior": "Get Share ACL on a Premium NFS share at 2025-07-05 returned 200. Set Share ACL on NFS is unrecorded and stays refused.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-share-acl",
+          "detail": "Lists the operation without an NFS exclusion."
+        },
+        {
+          "kind": "live",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Get%20Share%20ACL%20on%20NFS",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-108",
+      "service": "file",
+      "operation": "Rename File (NFS share)",
+      "category": "undocumented_live",
+      "summary": "Rename File on an NFS share is refused 400 InvalidQueryParameterValue naming comp=rename.",
+      "expected_by_docs_or_sdk": "Azuifer refused it with 403 XNfs4ShareDeniedException.",
+      "observed_behavior": "Rename File on a Premium NFS share returned 400 InvalidQueryParameterValue with QueryParameterName comp and QueryParameterValue rename, before it validated the source. Rename Directory on NFS is unrecorded and keeps the 403.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/rename-file",
+          "detail": "Does not say what an NFS share answers."
+        },
+        {
+          "kind": "live",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Rename%20File%20on%20NFS",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidQueryParameterValue."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-109",
+      "service": "file",
+      "operation": "Set Share Properties (x-ms-root-squash on SMB)",
+      "category": "undocumented_live",
+      "summary": "Set Share Properties accepts x-ms-root-squash on an SMB share and ignores it.",
+      "expected_by_docs_or_sdk": "Azuifer refused it with 400 InvalidHeaderValue.",
+      "observed_behavior": "Set Share Properties with x-ms-root-squash on an SMB share returned 200, and Get Share Properties afterwards carried no x-ms-root-squash. Create Share with the header on SMB is unrecorded and keeps the 400.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/set-share-properties",
+          "detail": "Marks the header NFS-only without saying that SMB refuses it."
+        },
+        {
+          "kind": "live",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Try%20Set%20Share%20Properties%20with%20x-ms-root-squash%20on%20SMB",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200."
+        },
+        {
+          "kind": "live",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-protocol-gate.json#Get%20Share%20Properties%20of%20the%20SMB%20share",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200; x-ms-root-squash absent."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-110",
+      "service": "file",
+      "operation": "Create Symbolic Link and Read Symbolic Link (version)",
+      "category": "undocumented_live",
+      "summary": "Symbolic links work from 2025-05-05, not only from 2025-07-05.",
+      "expected_by_docs_or_sdk": "Azuifer refused both at 2025-05-05 with 400 InvalidQueryParameterValue.",
+      "observed_behavior": "At 2025-05-05 Create Symbolic Link returned 201 and Read Symbolic Link returned 200 on a Premium NFS share. Azuifer now enables the feature from 2025-05-05. Requests to an NFS share at 2023-11-03, and Create Hard Link or Create Symbolic Link on an SMB share, made Azure close the connection with no HTTP response, so no cassette holds them.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-symbolic-link",
+          "detail": "Gives 2025-05-05 or later, but the Azuifer manifest used 2025-07-05."
+        },
+        {
+          "kind": "live",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-version-gate.json#Try%20Create%20Symbolic%20Link%20at%202025-05-05",
+          "source": "azure",
+          "api_version": "2025-05-05",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "a499fb50a2c29edbc9f7061813a45751b588cc24:tests/contracts/cassettes/files-nfs-version-gate.json#Read%20Symbolic%20Link%20at%202025-05-05",
+          "source": "azure",
+          "api_version": "2025-05-05",
+          "auth_mode": "bearer",
+          "detail": "status=200."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

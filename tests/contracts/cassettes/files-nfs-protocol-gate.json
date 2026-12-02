@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_protocol_gate",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Try Get Share ACL on NFS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Try Rename File on NFS",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvalidQueryParameterValue"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvalidQueryParameterValue",
+        "message": "Value for one of the query parameters specified in the request URI is invalid.",
+        "correlation": "matches",
+        "extras": {
+          "QueryParameterName": "comp",
+          "QueryParameterValue": "rename"
+        }
+      }
+    },
+    {
+      "step": "Try Set Share Properties with x-ms-root-squash on SMB",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Share Properties of the SMB share",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-root-squash": "missing",
+        "x-ms-share-quota": {
+          "is": "100"
+        },
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

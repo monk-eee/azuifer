@@ -261,10 +261,10 @@ def workflow(server):
           and code_of(lambda: nfs.get_file_client("dotted./copied").get_file_properties()) == "ResourceNotFound")
 
     CURRENT["step"] = "refused operations"
-    check("Get Share ACL is refused on an NFS share", code_of(nfs.get_share_access_policy) == "XNfs4ShareDeniedException")
-    check("Rename File is refused on an NFS share",
+    check("Get Share ACL is served on an NFS share, as in Azure", code_of(nfs.get_share_access_policy) is None)
+    check("Rename File is a bad comp on an NFS share, as in Azure",
           code_of(lambda: nfs.get_file_client("plain/copied.txt").rename_file("plain/renamed.txt"))
-          == "XNfs4ShareDeniedException")
+          == "InvalidQueryParameterValue")
     check("Get Share ACL still works on an SMB share", smb.get_share_access_policy() is not None)
 
 

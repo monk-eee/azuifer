@@ -41,6 +41,7 @@ errors! {
     InvalidRenameSource(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
     InvalidRequestIntent(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
     InvalidQueryParameterValue(StatusCode::BAD_REQUEST, "InvalidQueryParameterValue", "Value for one of the query parameters specified in the request URI is invalid."),
+    RenameOnNfs(StatusCode::BAD_REQUEST, "InvalidQueryParameterValue", "Value for one of the query parameters specified in the request URI is invalid."),
     InvalidPermissionFormat(StatusCode::BAD_REQUEST, "InvalidHeaderValue", "The value for one of the HTTP headers is not in the correct format."),
     InvalidJsonNodeValue(StatusCode::BAD_REQUEST, "InvalidJsonNodeValue", "The value for the JSON node 'format' is invalid."),
     PermissionHeaderTooLarge(StatusCode::BAD_REQUEST, "OutOfRangeInput", "The permission header size exceeds the maximum permissible limit (8KiB)."),
