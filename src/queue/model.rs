@@ -146,6 +146,24 @@ pub(super) struct CorsRule {
     pub(super) allowed_headers: String,
 }
 
+impl crate::cors::Rule for CorsRule {
+    fn allowed_origins(&self) -> &str {
+        &self.allowed_origins
+    }
+    fn allowed_methods(&self) -> &str {
+        &self.allowed_methods
+    }
+    fn allowed_headers(&self) -> &str {
+        &self.allowed_headers
+    }
+    fn exposed_headers(&self) -> &str {
+        &self.exposed_headers
+    }
+    fn max_age_seconds(&self) -> u32 {
+        self.max_age
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct ServiceProperties {
     pub(super) logging: Logging,
@@ -216,7 +234,97 @@ impl PropertiesPatch {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{cors_preflight as preflight, protocol::Preflight};
     use super::*;
+    use crate::cors;
+    use axum::{
+        body::Body,
+        http::{HeaderMap, HeaderValue},
+        response::Response,
+    };
+
+    fn cors_rule(origins: &str, methods: &str, headers: &str) -> CorsRule {
+        CorsRule {
+            allowed_origins: origins.into(),
+            allowed_methods: methods.into(),
+            max_age: 60,
+            exposed_headers: "x-ms-*".into(),
+            allowed_headers: headers.into(),
+        }
+    }
+
+    fn cors_request(origin: &str, method: &str, headers: &[&str]) -> Preflight {
+        Preflight {
+            origin: origin.into(),
+            method: method.into(),
+            headers: (!headers.is_empty()).then(|| headers.join(",")),
+        }
+    }
+
+    #[test]
+    fn preflight_matches_origin_method_and_header_patterns() {
+        let rules = [cors_rule(
+            "http://a.example",
+            "GET,PUT",
+            "x-ms-meta-*,content-type",
+        )];
+        let ok = preflight(
+            &rules,
+            &cors_request(
+                "http://a.example",
+                "put",
+                &["X-MS-META-foo", "Content-Type"],
+            ),
+        )
+        .unwrap();
+        assert_eq!(ok.status(), 200);
+        assert_eq!(
+            ok.headers()["access-control-allow-origin"],
+            "http://a.example"
+        );
+        assert_eq!(ok.headers()["access-control-max-age"], "60");
+        assert_eq!(ok.headers()["access-control-allow-credentials"], "true");
+        for bad in [
+            cors_request("http://b.example", "GET", &[]),
+            cors_request("HTTP://A.example", "GET", &[]),
+            cors_request("http://a.example", "DELETE", &[]),
+            cors_request("http://a.example", "GET", &["authorization"]),
+        ] {
+            assert_eq!(
+                preflight(&rules, &bad).err(),
+                Some(QueueError::CorsPreflightFailure)
+            );
+        }
+        assert_eq!(
+            preflight(&[], &cors_request("http://a.example", "GET", &[])).err(),
+            Some(QueueError::CorsPreflightFailure)
+        );
+    }
+
+    #[test]
+    fn wildcard_origin_answers_star_without_credentials() {
+        let rules = [cors_rule("*", "GET", "")];
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", HeaderValue::from_static("http://any.example"));
+        let mut response = Response::new(Body::empty());
+        response
+            .headers_mut()
+            .insert("x-ms-request-id", HeaderValue::from_static("id"));
+        cors::decorate(&rules, &headers, "GET", response.headers_mut());
+        assert_eq!(response.headers()["access-control-allow-origin"], "*");
+        assert_eq!(
+            response.headers()["access-control-expose-headers"],
+            "x-ms-request-id"
+        );
+        assert!(
+            !response
+                .headers()
+                .contains_key("access-control-allow-credentials")
+        );
+        let mut untouched = Response::new(Body::empty());
+        cors::decorate(&rules, &headers, "DELETE", untouched.headers_mut());
+        assert!(untouched.headers().is_empty());
+    }
 
     #[test]
     fn credential_privacy_regression_hides_parsed_and_stored_receipts() {

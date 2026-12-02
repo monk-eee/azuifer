@@ -7,7 +7,7 @@ use super::{
     store::Store,
 };
 use crate::{
-    auth::{Query, check_skew, header, verify_signature},
+    auth::{self, Query, header, verify_signature},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
     domain::AccountName,
@@ -16,6 +16,8 @@ use crate::{
 };
 use axum::http::{HeaderMap, Method};
 use std::{net::IpAddr, time::SystemTime};
+
+pub(super) use crate::sas::account_string as account_sas_string_to_sign;
 
 /// What a request is allowed to do, established once the signature is verified.
 #[derive(Debug)]
@@ -195,11 +197,7 @@ pub(super) async fn bearer(oauth: &OAuth, request: &Presented<'_>) -> Result<Opt
     let principal = oauth
         .authenticate(
             token,
-            &oauth::Request {
-                account: request.account.as_str(),
-                host: header(request.headers, "host")?,
-                now: request.now,
-            },
+            &auth::oauth_request(request.account, request.headers, request.now)?,
         )
         .await
         .map_err(|_| TableError::new(Kind::InvalidBearer))?;
@@ -219,11 +217,7 @@ pub(super) async fn authenticate(store: &Store, request: &Presented<'_>) -> Resu
                 .oauth
                 .authenticate(
                     token,
-                    &oauth::Request {
-                        account: request.account.as_str(),
-                        host: header(request.headers, "host")?,
-                        now: request.now,
-                    },
+                    &auth::oauth_request(request.account, request.headers, request.now)?,
                 )
                 .await
                 .map_err(|_| TableError::new(Kind::AuthenticationFailed))?;
@@ -246,14 +240,8 @@ pub(super) async fn authenticate(store: &Store, request: &Presented<'_>) -> Resu
 
 fn shared_key(request: &Presented<'_>, lite: bool, credentials: &str) -> Result<Credential> {
     let failed = || TableError::new(Kind::AuthenticationFailed);
-    let (name, signature) = credentials.split_once(':').ok_or_else(failed)?;
-    if name != request.account.as_str() {
-        return Err(failed());
-    }
-    let date = header(request.headers, "x-ms-date")?
-        .or(header(request.headers, "date")?)
-        .ok_or_else(failed)?;
-    check_skew(date, request.now)?;
+    let (date, signature) =
+        auth::key_credentials(request.account, credentials, request.headers, request.now)?;
     let comp = request.query.get("comp").map(String::as_str);
     let md5 = header(request.headers, "content-md5")?.unwrap_or_default();
     let content_type = header(request.headers, "content-type")?.unwrap_or_default();
@@ -325,26 +313,6 @@ pub(super) fn shared_key_lite_string_to_sign(
 
 fn field<'a>(query: &'a Query, name: &str) -> &'a str {
     query.get(name).map_or("", String::as_str)
-}
-
-/// Account SAS string-to-sign for service versions 2015-04-05 and later.
-pub(super) fn account_sas_string_to_sign(account: &str, query: &Query) -> String {
-    let mut text = format!(
-        "{account}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
-        field(query, "sp"),
-        field(query, "ss"),
-        field(query, "srt"),
-        field(query, "st"),
-        field(query, "se"),
-        field(query, "sip"),
-        field(query, "spr"),
-        field(query, "sv"),
-    );
-    if field(query, "sv") >= "2020-12-06" {
-        text.push_str(field(query, "ses"));
-        text.push('\n');
-    }
-    text
 }
 
 /// Service SAS string-to-sign for a table. The resource names the lower-cased table.

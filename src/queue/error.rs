@@ -1,6 +1,6 @@
 use super::time;
-use crate::{domain, wire::Xml};
-use axum::{http::HeaderValue, http::StatusCode, response::Response};
+use crate::{domain, wire};
+use axum::{http::StatusCode, response::Response};
 
 pub(super) type Result<T> = std::result::Result<T, QueueError>;
 
@@ -261,23 +261,20 @@ impl QueueError {
 
     pub(super) fn into_response(self, request_id: &str, now_millis: i64) -> Response {
         let (status, code, message) = self.parts();
-        let mut xml = Xml::root("Error", &[]);
-        xml.element("Code", code);
-        xml.element(
-            "Message",
+        let owned_details = self.details();
+        let details: Vec<_> = owned_details
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        wire::xml_error_with_details(
+            status,
+            code,
             &format!(
                 "{message}\nRequestId:{request_id}\nTime:{}",
                 time::iso8601(now_millis)
             ),
-        );
-        for (name, value) in self.details() {
-            xml.element(name, &value);
-        }
-        let mut response = xml.finish("Error", status);
-        response
-            .headers_mut()
-            .insert("x-ms-error-code", HeaderValue::from_static(code));
-        response
+            &details,
+        )
     }
 }
 

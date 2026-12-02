@@ -3,7 +3,10 @@
 //! `Origin` header is untouched.
 
 use crate::service_props::CorsRule;
-use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use axum::{
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
+    response::Response,
+};
 
 /// A stored CORS rule. Each service keeps its rules in its own record, so the matcher
 /// reads them through this instead of fixing one layout.
@@ -67,6 +70,15 @@ impl<'a> Preflight<'a> {
             method: text("access-control-request-method").ok_or(Missing::RequestMethod)?,
             headers: text("access-control-request-headers"),
         })
+    }
+
+    pub(crate) fn response<R: Rule>(&self, rules: &[R]) -> Option<Response> {
+        let rule = find(rules, self.origin, self.method, self.headers)?;
+        let mut response = crate::wire::empty(StatusCode::OK);
+        response
+            .headers_mut()
+            .extend(preflight(rule, self.origin, self.method, self.headers));
+        Some(response)
     }
 }
 
@@ -202,6 +214,13 @@ pub(crate) fn answer<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Header
     let ask = Preflight::parse(headers).map_err(Refusal::Malformed)?;
     let rule = find(rules, ask.origin, ask.method, ask.headers).ok_or(Refusal::NoRule)?;
     Ok(preflight(rule, ask.origin, ask.method, ask.headers))
+}
+
+pub(crate) fn respond<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Response, Refusal> {
+    Preflight::parse(headers)
+        .map_err(Refusal::Malformed)?
+        .response(rules)
+        .ok_or(Refusal::NoRule)
 }
 
 /// Adds the headers a rule allows to the response of an actual request. A request without

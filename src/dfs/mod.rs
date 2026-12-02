@@ -160,10 +160,7 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     if let Some(id) = client_request_id {
         headers.insert("x-ms-client-request-id", id);
     }
-    if set(headers, "x-ms-request-id", &request_id)
-        .and_then(|()| set(headers, "date", &httpdate::fmt_http_date(app.clock.now())))
-        .is_err()
-    {
+    if wire::request_headers(headers, &request_id, app.clock.now()).is_err() {
         return error_response(Error::Internal.into(), &request_id, now);
     }
     // After the standard headers, so an exposed `x-ms-*` pattern covers them.
@@ -200,12 +197,8 @@ async fn cors_preflight(
     now: std::time::SystemTime,
 ) -> Response {
     let rules = cors_rules(app, parts).await;
-    match cors::answer(&parts.headers, &rules) {
-        Ok(headers) => {
-            let mut response = empty(StatusCode::OK);
-            response.headers_mut().extend(headers);
-            response
-        }
+    match cors::respond(&parts.headers, &rules) {
+        Ok(response) => response,
         Err(cors::Refusal::Malformed(_)) => {
             error_response(Error::CorsHeaderMissing.into(), request_id, now)
         }

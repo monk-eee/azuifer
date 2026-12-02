@@ -198,14 +198,15 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     if let Some(value) = client_request_id {
         headers.insert("x-ms-client-request-id", value);
     }
-    for (name, value) in [
-        ("x-ms-request-id", request_id.as_str()),
-        ("x-ms-version", version.as_str()),
-        ("date", httpdate::fmt_http_date(now).as_str()),
-    ] {
-        if let Ok(value) = HeaderValue::from_str(value) {
-            headers.insert(name, value);
-        }
+    if crate::wire::set(headers, "x-ms-version", &version)
+        .and_then(|()| crate::wire::request_headers(headers, &request_id, now))
+        .is_err()
+    {
+        return handlers::request_error_response(
+            &TableError::new(Kind::Internal),
+            &request_id,
+            now,
+        );
     }
     // After the standard headers, so exposed headers such as x-ms-request-id are present.
     if parts.method != axum::http::Method::OPTIONS {
