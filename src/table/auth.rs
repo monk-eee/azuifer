@@ -363,10 +363,14 @@ async fn sas(store: &Store, request: &Presented<'_>) -> Result<Credential> {
     if query.contains_key("ss") {
         return account_sas(request);
     }
-    let table = request.table.ok_or_else(denied)?;
-    if !field(query, "tn").eq_ignore_ascii_case(table.as_str()) {
-        return Err(denied());
-    }
+    // A `$batch` names no table in its path, so the SAS's `tn` does; each part is then checked
+    // against the SAS's table and permissions like a request of its own.
+    let table = match request.table {
+        Some(table) if field(query, "tn").eq_ignore_ascii_case(table.as_str()) => table.clone(),
+        Some(_) => return Err(denied()),
+        None if request.batch => TableName::parse(field(query, "tn")).map_err(|_| denied())?,
+        None => return Err(denied()),
+    };
     let mut effective = query.clone();
     if let Some(identifier) = query.get("si") {
         let policies = store

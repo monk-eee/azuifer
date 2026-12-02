@@ -263,3 +263,48 @@ async fn a_user_bound_sas_with_a_bearer_header_needs_a_token_the_instance_accept
         Kind::AuthenticationFailed
     );
 }
+
+#[tokio::test]
+async fn a_service_sas_authorizes_a_batch_for_the_table_it_names_and_nothing_else() {
+    let (store, account, keys, oauth, delegation, headers) = fixture();
+    let table = TableName::parse("Employees").unwrap();
+    let mut q = query(&[
+        ("sv", "2023-11-03"),
+        ("tn", "Employees"),
+        ("sp", "a"),
+        ("se", "2030-01-01T00:00:00Z"),
+    ]);
+    q.insert(
+        "sig".into(),
+        sign(&service_sas_string_to_sign("acct", "employees", &q)),
+    );
+    let mut batch = request(&account, &keys, &oauth, &delegation, &q, &headers, None);
+    batch.batch = true;
+    let credential = authenticate(&store, &batch).await.unwrap();
+    assert!(
+        credential
+            .authorize(Access::EntityAdd, Some(&table), None)
+            .is_ok()
+    );
+    assert!(
+        credential
+            .authorize(Access::EntityDelete, Some(&table), None)
+            .is_err()
+    );
+    let other = TableName::parse("Other").unwrap();
+    assert!(
+        credential
+            .authorize(Access::EntityAdd, Some(&other), None)
+            .is_err()
+    );
+
+    // Outside a batch the same token names no table in its path, so it is refused.
+    batch.batch = false;
+    assert!(authenticate(&store, &batch).await.is_err());
+    // A `tn` that is not a table name is refused rather than trusted.
+    let mut bad = q.clone();
+    bad.insert("tn".into(), "not a table!".into());
+    let mut presented = request(&account, &keys, &oauth, &delegation, &bad, &headers, None);
+    presented.batch = true;
+    assert!(authenticate(&store, &presented).await.is_err());
+}

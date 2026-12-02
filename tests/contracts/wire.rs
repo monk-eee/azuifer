@@ -39,6 +39,7 @@ mod probe;
 mod projection;
 mod queue_grid;
 mod queue_keys;
+mod table_grid;
 mod table_keys;
 
 use probe::Store;
@@ -118,6 +119,10 @@ pub(super) enum Case {
     QueueGridRead,
     QueueGridWrite,
     TableAclAndSas,
+    TableGridService,
+    TableGridUpsert,
+    TableGridModify,
+    TableGridRead,
     DfsPathSoftDelete,
     DfsPathDelete,
     DfsPathExpiry,
@@ -164,7 +169,13 @@ impl Case {
             | Self::QueueGridRead
             | Self::QueueGridWrite
             | Self::QueueDelegation => Service::Queue,
-            Self::TableAclAndSas | Self::TableDelegation | Self::TableKeyOrder => Service::Table,
+            Self::TableAclAndSas
+            | Self::TableGridService
+            | Self::TableGridUpsert
+            | Self::TableGridModify
+            | Self::TableGridRead
+            | Self::TableDelegation
+            | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas
             | Self::BlobPendingCopyAbort
             | Self::BlobPendingCopyVersioning => Service::Blob,
@@ -237,6 +248,10 @@ impl Case {
             Self::QueueGridRead => "queue-grid-read",
             Self::QueueGridWrite => "queue-grid-write",
             Self::TableAclAndSas => "table-acl-and-service-sas",
+            Self::TableGridService => "table-grid-service",
+            Self::TableGridUpsert => "table-grid-upsert",
+            Self::TableGridModify => "table-grid-modify",
+            Self::TableGridRead => "table-grid-read",
             Self::DfsPathSoftDelete => "dfs-path-soft-delete",
             Self::DfsPathDelete => "dfs-path-delete",
             Self::DfsPathExpiry => "dfs-path-expiry",
@@ -485,6 +500,10 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::QueueGridRead => probe.queue_grid_read()?,
         Case::QueueGridWrite => probe.queue_grid_write()?,
         Case::TableAclAndSas => probe.table_acl_and_sas()?,
+        Case::TableGridService => probe.table_grid_service()?,
+        Case::TableGridUpsert => probe.table_grid_upsert()?,
+        Case::TableGridModify => probe.table_grid_modify()?,
+        Case::TableGridRead => probe.table_grid_read()?,
         Case::DfsPathSoftDelete
         | Case::DfsPathDelete
         | Case::DfsPathExpiry
@@ -545,6 +564,10 @@ pub(super) fn observe(
                 | Case::QueueGridRead
                 | Case::QueueGridWrite
                 | Case::TableAclAndSas
+                | Case::TableGridService
+                | Case::TableGridUpsert
+                | Case::TableGridModify
+                | Case::TableGridRead
                 | Case::BlobCreateOnlySas
                 | Case::FilesCopySourceSas
                 | Case::FilesRangeChecksums
@@ -656,6 +679,10 @@ macro_rules! wire_case_tests {
             QueueGridRead: replay_queue_grid_read, check_live_queue_grid_read;
             QueueGridWrite: replay_queue_grid_write, check_live_queue_grid_write;
             TableAclAndSas: replay_table_acl_and_sas, check_live_table_acl_and_sas;
+            TableGridService: replay_table_grid_service, check_live_table_grid_service;
+            TableGridUpsert: replay_table_grid_upsert, check_live_table_grid_upsert;
+            TableGridModify: replay_table_grid_modify, check_live_table_grid_modify;
+            TableGridRead: replay_table_grid_read, check_live_table_grid_read;
             FilesNfsLinks: replay_files_nfs_links, check_live_files_nfs_links;
             FilesNfsSymlinkDefaults: replay_files_nfs_symlink_defaults, check_live_files_nfs_symlink_defaults;
             FilesNfsMissingParent: replay_files_nfs_missing_parent, check_live_files_nfs_missing_parent;
@@ -745,6 +772,10 @@ fn dump_local_files_observations() -> Result<()> {
         Case::QueueGridRead,
         Case::QueueGridWrite,
         Case::TableAclAndSas,
+        Case::TableGridService,
+        Case::TableGridUpsert,
+        Case::TableGridModify,
+        Case::TableGridRead,
         Case::FilesNfsLinks,
         Case::FilesNfsSymlinkDefaults,
         Case::FilesNfsMissingParent,
