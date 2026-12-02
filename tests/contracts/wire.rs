@@ -779,6 +779,8 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::FilesNfsLinkOperations => probe.nfs_link_operations()?,
         Case::FilesNfsHeaderModels => probe.nfs_header_models()?,
         Case::FilesNfsCopyPosix => probe.nfs_copy_posix()?,
+        Case::FilesNfsProtocolGate => probe.nfs_protocol_gate()?,
+        Case::FilesNfsVersionGate => probe.nfs_version_gate()?,
         Case::QueueDelegation => probe.queue_delegation()?,
         Case::TableDelegation => probe.table_delegation()?,
         Case::FilesDelegation => probe.files_delegation()?,
