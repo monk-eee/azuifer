@@ -332,8 +332,9 @@ impl Store {
         previous: Option<i64>,
     ) -> Result<RangeListing> {
         self.run(move |db, env| {
+            // A symbolic link lists as a file with no allocated ranges (live, F-17).
             let share = shares::load_share(db, &target)?;
-            let node = find(db, &share, &path, Want::Regular)?;
+            let node = find(db, &share, &path, Want::File)?;
             check_file_lease(
                 &node,
                 env.clock.now_millis(),

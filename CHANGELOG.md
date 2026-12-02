@@ -35,6 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Queue, Table, Files and Blob SAS errors match Azure** (rows Q-12, T-18, F-40, B-51 and T-16): Put Blob over an existing blob with a create-only SAS answers `UnauthorizedBlobOverwrite`; a user-delegation SAS naming another service than its key answers `AuthenticationFailed` with a key-target detail; a service SAS on a share-level request answers `AuthorizationFailure`; and a Table key-range denial sends no `x-ms-error-code` header.
 - **Files copy-source SAS refusals and the source MD5 header match Azure** (rows F-24 and F-28): a source SAS without read permission and an expired one answer `CannotVerifyCopySource` with Azure's two messages, and Put Range From URL ignores `x-ms-source-content-md5`.
 - **Files NFS header models and copy defaults match Azure** (rows F-16 and F-20): Create File refuses `x-ms-file-permission` on NFS and `x-ms-mode` on SMB with `InvalidHeaderValue`, an NFS copy that names no copy mode gets mode 0664 and owner 0:0, and a failed HEAD carries no `Content-Length`.
+- **Files NFS link operations match Azure** (row F-17): Create File over a symbolic link is `409 ResourceTypeMismatch`, resizing one is `SymLinkSetUnsupportedPropException`, List Ranges on one answers 200 with no ranges, a hard link to a symbolic link is created, a hard link to a directory is `XNfs4OperationNotSupportedForDirectoryException`, and a refused Put Range From URL source read carries Azure's three `CopySource*` details at 2025-05-05 and later.
 
 ## [0.2.0] - 2026-12-01
 

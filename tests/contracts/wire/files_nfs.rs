@@ -310,4 +310,92 @@ impl Probe<'_> {
         )?;
         Ok(())
     }
+
+    /// Row F-17: operations that address a symbolic link as if it were a file.
+    pub(super) fn nfs_link_operations(&mut self) -> Result<()> {
+        self.nfs_file("/data.txt", "8")?;
+        self.nfs_file("/dest.txt", "8")?;
+        for name in ["/link", "/l2", "/l3", "/l4", "/l5", "/l6", "/l7"] {
+            self.setup(self.nfs_symlink(name, "data.txt"), 201, "create a link")?;
+        }
+        let base = format!("{}{}", self.endpoint(), self.share());
+        let url = |name: &str| format!("{base}{name}");
+        let range = |path: &str| {
+            call(PUT, &format!("{path}?comp=range"))
+                .header("x-ms-range", "bytes=0-3")
+                .header("x-ms-write", "update")
+        };
+        self.step(
+            "Try Get File on a symbolic link",
+            call(GET, "/link"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Put Range on a fresh link",
+            range("/l2").body(b"abcd"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Put Range From URL with a link as source",
+            range("/dest.txt")
+                .header("x-ms-copy-source", &url("/link"))
+                .header("x-ms-source-range", "bytes=0-3"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Put Range From URL with a link as destination",
+            range("/l3")
+                .header("x-ms-copy-source", &url("/data.txt"))
+                .header("x-ms-source-range", "bytes=0-3"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try List Ranges on a link",
+            call(GET, "/l4?comp=rangelist"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Copy File from a link",
+            call(PUT, "/copied.txt").header("x-ms-copy-source", &url("/link")),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Copy File over a fresh link",
+            call(PUT, "/l5").header("x-ms-copy-source", &url("/data.txt")),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Create File over a fresh link",
+            call(PUT, "/l6")
+                .header("x-ms-type", "file")
+                .header("x-ms-content-length", "8"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Set File Properties to resize a fresh link",
+            call(PUT, "/l7?comp=properties").header("x-ms-content-length", "16"),
+            Show::default(),
+        )?;
+        self.step(
+            "Try Create Hard Link to a symbolic link",
+            self.nfs_link("/h1", "link"),
+            Show::default(),
+        )?;
+        self.setup(
+            call(PUT, "/dir?restype=directory"),
+            201,
+            "create a directory",
+        )?;
+        self.step(
+            "Try Create Hard Link to a directory",
+            self.nfs_link("/h2", "dir"),
+            Show::default(),
+        )?;
+        self.step(
+            "Read Symbolic Link of the attempted hard link",
+            call(GET, "/h1?restype=symboliclink"),
+            Show::default(),
+        )?;
+        Ok(())
+    }
 }
