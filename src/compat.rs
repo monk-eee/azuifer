@@ -2,8 +2,8 @@
 //!
 //! `strict` rejects an `x-ms-*` header or query parameter an operation does not implement,
 //! across all five storage services (Blob, DFS, Queue, Table, and Files). `lenient` ignores
-//! only the names on an explicit list: a short built-in one, plus names the operator spells
-//! out. Every name ignored is logged, by name only. Nothing here touches authentication, SAS,
+//! only the names the operator spells out. Client telemetry such as `x-ms-useragent` is
+//! accepted in both modes. Every name ignored is logged, by name only. Nothing here touches authentication, SAS,
 //! encryption, checksums, conditional headers, leases, immutability, or a known operation: a
 //! name that belongs to one of those cannot be put on the list.
 
@@ -12,14 +12,6 @@ use axum::http::HeaderMap;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-
-/// Headers sent by real clients that carry no protocol meaning.
-const BUILTIN_HEADERS: &[&str] = &[
-    // The browser and React Native builds of `@azure/core-rest-pipeline` put their user-agent
-    // string here, because a browser may not set `User-Agent`.
-    "x-ms-useragent",
-];
-const BUILTIN_QUERY: &[&str] = &[];
 
 const MAX_NAME: usize = 64;
 
@@ -219,14 +211,7 @@ impl Policy {
         }
         let mut policy = Self {
             mode,
-            headers: BUILTIN_HEADERS
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
-            query: BUILTIN_QUERY
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
+            ..Self::default()
         };
         for name in extra {
             if name.starts_with("x-ms-") {
@@ -369,6 +354,10 @@ pub(crate) fn check<'a>(
                     | "x-ms-date"
                     | "x-ms-client-request-id"
                     | "x-ms-return-client-request-id"
+                    // The browser and React Native builds of `@azure/core-rest-pipeline`
+                    // put their user-agent string here, because a browser may not set
+                    // `User-Agent`. It is telemetry and changes nothing about a request.
+                    | "x-ms-useragent"
             )
             || (metadata && key.starts_with("x-ms-meta-"))
         {
@@ -446,7 +435,7 @@ impl Description {
         writeln!(output, "\n## Compatibility mode\n")?;
         writeln!(
             output,
-            "**Active mode: `{}`.** `strict`, the default, rejects every query parameter and `x-ms-*` header an operation does not implement across all five services (Blob, DFS, Queue, Table, and Files). `lenient` also ignores the names listed here and logs each one by service, request ID and name, never its value. It changes no operation state in the tables below.",
+            "**Active mode: `{}`.** `strict`, the default, rejects every query parameter and `x-ms-*` header an operation does not implement across all five services (Blob, DFS, Queue, Table, and Files); client telemetry such as `x-ms-useragent` is accepted in both modes. `lenient` also ignores the names listed here and logs each one by service, request ID and name, never its value. It changes no operation state in the tables below.",
             self.report.mode
         )?;
         let list = |names: &[String]| {
@@ -504,23 +493,19 @@ mod tests {
         let policy = Policy::resolve(None, None).unwrap();
         assert_eq!(policy.report().mode, "strict");
         assert_eq!(policy.names().count(), 0);
-        assert!(!policy.admits(Kind::Header, "x-ms-useragent"));
     }
 
     #[test]
-    fn lenient_ignores_the_builtin_list_and_what_the_operator_names() {
+    fn lenient_ignores_only_what_the_operator_names() {
         let policy = lenient("X-Ms-Trace-Hint, cachebust ,").unwrap();
-        assert!(policy.admits(Kind::Header, "x-ms-useragent"));
+        assert!(!policy.admits(Kind::Header, "x-ms-useragent"));
         assert!(policy.admits(Kind::Header, "x-ms-trace-hint"));
         assert!(policy.admits(Kind::Query, "cachebust"));
         assert!(!policy.admits(Kind::Header, "x-ms-other"));
         assert!(!policy.admits(Kind::Query, "other"));
         let report = policy.report();
         assert_eq!(report.mode, "lenient");
-        assert_eq!(
-            report.ignored_headers,
-            ["x-ms-trace-hint", "x-ms-useragent"]
-        );
+        assert_eq!(report.ignored_headers, ["x-ms-trace-hint"]);
         assert_eq!(report.ignored_query_parameters, ["cachebust"]);
     }
 
@@ -631,6 +616,24 @@ mod tests {
     }
 
     #[test]
+    fn client_telemetry_is_accepted_in_every_mode_and_unknown_names_still_are_not() {
+        for policy in [Policy::default(), lenient("x-ms-trace-hint").unwrap()] {
+            let relax = Relax::new(&policy, "queue", "req-1");
+            let mut headers = HeaderMap::new();
+            for name in [
+                "x-ms-useragent",
+                "x-ms-client-request-id",
+                "x-ms-return-client-request-id",
+            ] {
+                headers.insert(name, "azsdk-js".parse().unwrap());
+            }
+            assert!(check([], &headers, &[], &[], &[], false, &relax));
+            headers.insert("x-ms-unknown-custom", "1".parse().unwrap());
+            assert!(!check([], &headers, &[], &[], &[], false, &relax));
+        }
+    }
+
+    #[test]
     fn check_rejects_unlisted_names_even_when_paired_with_a_listed_name() {
         let policy = lenient("x-ms-trace-hint, cachebust").unwrap();
         let relax = Relax::new(&policy, "queue", "req-1");
@@ -656,15 +659,5 @@ mod tests {
             false,
             &relax
         ));
-    }
-
-    #[test]
-    fn the_builtin_list_obeys_its_own_rules() {
-        for name in BUILTIN_HEADERS {
-            assert!(validate_header(name).is_ok(), "{name}");
-        }
-        for name in BUILTIN_QUERY {
-            assert!(validate_query(name).is_ok(), "{name}");
-        }
     }
 }

@@ -128,8 +128,13 @@ fn unimplemented_headers_and_parameters_are_refused() {
     let browser = headers(&[("x-ms-useragent", "azsdk-js")]);
     assert_eq!(
         check(&Query::new(), &browser, &[], &[], false, &relax),
-        Err(Error::Unsupported),
-        "strict mode refuses the browser SDK's user-agent header"
+        Ok(()),
+        "the browser SDK's user-agent header is telemetry, accepted in strict mode"
+    );
+    let unknown = headers(&[("x-ms-useragent", "azsdk-js"), ("x-ms-unknown-custom", "1")]);
+    assert_eq!(
+        check(&Query::new(), &unknown, &[], &[], false, &relax),
+        Err(Error::Unsupported)
     );
     let timeout = Query::from([("timeout".to_owned(), "30".to_owned())]);
     assert_eq!(
@@ -154,6 +159,7 @@ fn lenient_mode_ignores_only_the_names_it_lists() {
     .unwrap();
     let relax = Relax::new(&policy, "blob", "test");
     let ignored = headers(&[("x-ms-useragent", "azsdk-js"), ("x-ms-trace-hint", "1")]);
+    // `x-ms-useragent` is accepted without being listed, and only `x-ms-trace-hint` is ignored.
     let query = Query::from([("cachebust".to_owned(), "7".to_owned())]);
     assert_eq!(check(&query, &ignored, &[], &[], false, &relax), Ok(()));
     for refused in [

@@ -370,9 +370,17 @@ fn strict_mode_refuses_unknown_names_across_all_services_and_reports_itself() {
         let browser = send(&server, &key, service, "GET", target, &with_agent);
         assert_eq!(
             browser.status(),
-            501,
-            "{service}: {}",
+            200,
+            "{service} accepts the browser SDK's user-agent header: {}",
             browser.text().unwrap()
+        );
+        with_agent.push(("x-ms-unknown-custom", "1"));
+        let paired = send(&server, &key, service, "GET", target, &with_agent);
+        assert_eq!(
+            paired.status(),
+            501,
+            "{service} still refuses an unknown name beside it: {}",
+            paired.text().unwrap()
         );
 
         let mut with_unknown = base_headers.to_vec();
@@ -546,7 +554,8 @@ fn lenient_mode_ignores_listed_names_logs_them_by_name_and_relaxes_nothing_else(
     assert_eq!(status["compatibility"]["mode"], "lenient");
     assert_eq!(
         status["compatibility"]["ignored_headers"],
-        serde_json::json!(["x-ms-trace-hint", "x-ms-useragent"])
+        serde_json::json!(["x-ms-trace-hint"]),
+        "x-ms-useragent is accepted, not ignored, so it is not listed"
     );
     assert_eq!(
         status["compatibility"]["ignored_query_parameters"],
@@ -586,11 +595,7 @@ fn lenient_mode_ignores_listed_names_logs_them_by_name_and_relaxes_nothing_else(
         ("table", table_id.as_str()),
         ("file", file_id.as_str()),
     ] {
-        for (kind, name) in [
-            ("header", "x-ms-trace-hint"),
-            ("header", "x-ms-useragent"),
-            ("query", "cachebust"),
-        ] {
+        for (kind, name) in [("header", "x-ms-trace-hint"), ("query", "cachebust")] {
             expected.push((
                 service.to_owned(),
                 kind.to_owned(),
@@ -654,7 +659,7 @@ fn table_batch_enforces_compatibility_mode_on_outer_and_inner_requests() {
         "POST",
         "/devstoreaccount1/$batch",
         &[("content-type", "multipart/mixed; boundary=batch_1")],
-        Some(make_batch("x-ms-useragent: azsdk-js\r\n")),
+        Some(make_batch("x-ms-unknown-custom: 1\r\n")),
     );
     assert_eq!(inner_bad.status(), 202);
     let inner_body = inner_bad.text().unwrap();
@@ -662,6 +667,25 @@ fn table_batch_enforces_compatibility_mode_on_outer_and_inner_requests() {
         inner_body.contains("HTTP/1.1 501 Not Implemented")
             && inner_body.contains("NotImplemented"),
         "{inner_body}"
+    );
+
+    let inner_agent = send_body(
+        &strict,
+        &key,
+        "table",
+        "POST",
+        "/devstoreaccount1/$batch",
+        &[
+            ("content-type", "multipart/mixed; boundary=batch_1"),
+            ("x-ms-useragent", "azsdk-js"),
+        ],
+        Some(make_batch("x-ms-useragent: azsdk-js\r\n")),
+    );
+    assert_eq!(inner_agent.status(), 202);
+    let agent_body = inner_agent.text().unwrap();
+    assert!(
+        agent_body.contains("HTTP/1.1 201 Created"),
+        "strict mode accepts the user-agent header on both levels: {agent_body}"
     );
     drop(strict);
 
