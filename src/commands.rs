@@ -400,9 +400,10 @@ fn check_stores(location: &Path, report: &mut Report) {
 }
 
 fn check_wal(directory: &Path, report: &mut Report) {
-    let journal = rusqlite::Connection::open(directory.join("probe.sqlite3"))
-        .and_then(|db| db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0)));
-    wal_report(journal, report);
+    wal_report(
+        crate::sqlite::journal_mode(&directory.join("probe.sqlite3")),
+        report,
+    );
 }
 
 fn wal_report(journal: rusqlite::Result<String>, report: &mut Report) {

@@ -59,6 +59,7 @@ mod seed;
 mod seed_export;
 mod server;
 mod service_props;
+mod sqlite;
 mod stamp;
 mod store;
 mod table;

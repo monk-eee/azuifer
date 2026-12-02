@@ -176,14 +176,11 @@ impl Store {
             require_directory(&extents)?;
             sync_directory(root)?;
             require_database(root, "metadata.sqlite3")?;
-            let db = Connection::open(root.join("metadata.sqlite3"))
-                .context("could not open metadata")?;
-            let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-            anyhow::ensure!(
-                journal.eq_ignore_ascii_case("wal"),
-                "storage does not support SQLite WAL"
-            );
-            db.pragma_update(None, "synchronous", "FULL")?;
+            let db = crate::sqlite::open_disk(
+                &root.join("metadata.sqlite3"),
+                "could not open metadata",
+                "storage does not support SQLite WAL",
+            )?;
             (
                 db,
                 Mode::Disk {
@@ -195,13 +192,12 @@ impl Store {
             )
         } else {
             (
-                Connection::open_in_memory()?,
+                crate::sqlite::open_memory()?,
                 Mode::Memory {
                     limit: memory_limit,
                 },
             )
         };
-        db.pragma_update(None, "foreign_keys", true)?;
         schema::migrate(&mut db).context("could not migrate metadata")?;
         namespace::restore_parents(&mut db, &hns_accounts, clock.now_millis())?;
         snapshots::load_pins(&db, &mode).context("could not load retained content")?;
