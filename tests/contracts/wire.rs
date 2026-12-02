@@ -57,6 +57,9 @@ const EXACT: &[&str] = &[
     "x-ms-file-file-type",
     "x-ms-link-count",
     "x-ms-link-text",
+    "x-ms-mode",
+    "x-ms-owner",
+    "x-ms-group",
     "x-ms-lease-duration",
     "x-ms-lease-state",
     "x-ms-lease-status",
@@ -130,6 +133,8 @@ pub(super) enum Case {
     FilesNfsListLink,
     FilesNfsRecreateLinked,
     FilesNfsShareProperties,
+    FilesNfsHeaderModels,
+    FilesNfsCopyPosix,
     QueueDelegation,
     TableDelegation,
     FilesDelegation,
@@ -166,6 +171,8 @@ impl Case {
                 | Self::FilesNfsListLink
                 | Self::FilesNfsRecreateLinked
                 | Self::FilesNfsShareProperties
+                | Self::FilesNfsHeaderModels
+                | Self::FilesNfsCopyPosix
         )
     }
 
@@ -210,6 +217,8 @@ impl Case {
             Self::FilesNfsListLink => "files-nfs-list-link",
             Self::FilesNfsRecreateLinked => "files-nfs-recreate-linked",
             Self::FilesNfsShareProperties => "files-nfs-share-properties",
+            Self::FilesNfsHeaderModels => "files-nfs-header-models",
+            Self::FilesNfsCopyPosix => "files-nfs-copy-posix",
             Self::QueueDelegation => "queue-user-delegation-sas",
             Self::TableDelegation => "table-user-delegation-sas",
             Self::FilesDelegation => "files-user-delegation-sas",
@@ -697,6 +706,8 @@ pub(super) fn observe(
             Case::FilesNfsListLink => probe.nfs_list_link()?,
             Case::FilesNfsRecreateLinked => probe.nfs_recreate_linked()?,
             Case::FilesNfsShareProperties => probe.nfs_share_properties()?,
+            Case::FilesNfsHeaderModels => probe.nfs_header_models()?,
+            Case::FilesNfsCopyPosix => probe.nfs_copy_posix()?,
             Case::QueueDelegation => probe.queue_delegation()?,
             Case::TableDelegation => probe.table_delegation()?,
             Case::FilesDelegation => probe.files_delegation()?,
@@ -940,6 +951,16 @@ fn replay_files_range_checksums() -> Result<()> {
 }
 
 #[test]
+fn replay_files_nfs_header_models() -> Result<()> {
+    reviewed(Case::FilesNfsHeaderModels)?.compare(&local(Case::FilesNfsHeaderModels)?)
+}
+
+#[test]
+fn replay_files_nfs_copy_posix() -> Result<()> {
+    reviewed(Case::FilesNfsCopyPosix)?.compare(&local(Case::FilesNfsCopyPosix)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -978,6 +999,8 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesNfsListLink,
         Case::FilesNfsRecreateLinked,
         Case::FilesNfsShareProperties,
+        Case::FilesNfsHeaderModels,
+        Case::FilesNfsCopyPosix,
         Case::QueueDelegation,
         Case::TableDelegation,
         Case::FilesDelegation,

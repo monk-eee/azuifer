@@ -652,12 +652,25 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
         "posix",
         "smb.txt",
         1,
-        &[
-            ("x-ms-file-attributes", "Hidden"),
-            ("x-ms-file-permission", "inherit"),
-        ],
+        &[("x-ms-file-attributes", "Hidden")],
     );
     assert!(ignored.lacks("x-ms-file-attributes"));
+    let refused = emulator.send(
+        "PUT",
+        &format!("/{ACCOUNT}/posix/permission.txt"),
+        &[
+            ("x-ms-type", "file"),
+            ("x-ms-content-length", "1"),
+            ("x-ms-file-permission", "inherit"),
+        ],
+        b"",
+    );
+    assert!(
+        refused
+            .text()
+            .contains("<HeaderName>x-ms-file-permission</HeaderName>")
+    );
+    expect_error(refused, 400, "InvalidHeaderValue");
 
     // NFS behavior does not depend on the request's version; SMB shares stay SMB.
     let old = expect(
@@ -672,13 +685,23 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
     );
     assert_eq!(old.header("x-ms-mode"), "0644");
     smb_share(&emulator, "smb");
-    let smb = file(
-        &emulator,
-        "smb",
-        "a.txt",
-        1,
-        &[("x-ms-mode", "0600"), ("x-ms-owner", "5")],
+    let refused = emulator.send(
+        "PUT",
+        &format!("/{ACCOUNT}/smb/mode.txt"),
+        &[
+            ("x-ms-type", "file"),
+            ("x-ms-content-length", "1"),
+            ("x-ms-mode", "0600"),
+        ],
+        b"",
     );
+    assert!(
+        refused
+            .text()
+            .contains("<HeaderName>x-ms-mode</HeaderName>")
+    );
+    expect_error(refused, 400, "InvalidHeaderValue");
+    let smb = file(&emulator, "smb", "a.txt", 1, &[]);
     assert_eq!(smb.header("x-ms-file-attributes"), "Archive");
     assert!(smb.lacks("x-ms-mode"));
     assert!(smb.lacks("x-ms-owner"));
@@ -1515,8 +1538,8 @@ fn copy_file_takes_mode_and_owner_from_the_source_or_the_request() {
             by_default.header("x-ms-owner"),
             by_default.header("x-ms-group")
         ),
-        ("0640", "5", "6"),
-        "source is the default"
+        ("0664", "0", "0"),
+        "an unnamed copy gets the destination defaults (F-20)"
     );
     assert_eq!(
         by_default.header("x-ms-link-count"),
@@ -1549,6 +1572,7 @@ fn copy_file_takes_mode_and_owner_from_the_source_or_the_request() {
         copy(
             "owner.txt",
             &[
+                ("x-ms-file-mode-copy-mode", "source"),
                 ("x-ms-file-owner-copy-mode", "override"),
                 ("x-ms-owner", "9"),
                 ("x-ms-group", "10"),

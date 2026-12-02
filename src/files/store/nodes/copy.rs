@@ -55,8 +55,8 @@ pub(crate) struct NfsCopy {
 impl Default for NfsCopy {
     fn default() -> Self {
         Self {
-            mode: CopyBy::Source,
-            owner: CopyBy::Source,
+            mode: CopyBy::Override,
+            owner: CopyBy::Override,
             posix: Posix::default(),
         }
     }
@@ -73,7 +73,8 @@ fn copied_posix(from: &NodeInfo, copy: &NfsCopy) -> Posix {
     };
     Posix {
         mode: match copy.mode {
-            CopyBy::Override => copy.posix.mode,
+            // Live Azure gives an unnamed copy mode 0664, not the Create File default (F-20).
+            CopyBy::Override => copy.posix.mode.or(Some(0o664)),
             CopyBy::Source => source.map(|nfs| nfs.mode),
         },
         owner,

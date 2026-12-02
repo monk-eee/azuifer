@@ -706,6 +706,13 @@ async fn create_file(ctx: &Context<'_>) -> Result<Response> {
     }
     let length =
         file_length(&ctx.headers, "x-ms-content-length")?.ok_or(Error::MissingRequiredHeader)?;
+    let protocol = ctx.app.store.share(ctx.share()?).await?.protocol;
+    if protocol == Protocol::Nfs && ctx.headers.get("x-ms-file-permission")?.is_some() {
+        return Err(Error::PermissionHeaderOnNfs);
+    }
+    if protocol == Protocol::Smb && ctx.headers.get("x-ms-mode")?.is_some() {
+        return Err(Error::PosixHeaderOnSmb);
+    }
     let node = ctx
         .app
         .store

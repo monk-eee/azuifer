@@ -89,6 +89,29 @@ pub(super) fn correlated_error_response(
                 ),
             ],
         ),
+        // Azure names the header a share protocol refuses and echoes what was sent (F-16).
+        Error::PermissionHeaderOnNfs | Error::PosixHeaderOnSmb => {
+            let name = if error == Error::PermissionHeaderOnNfs {
+                "x-ms-file-permission"
+            } else {
+                "x-ms-mode"
+            };
+            xml_error_with_details(
+                status,
+                code,
+                &message,
+                &[
+                    ("HeaderName", name),
+                    (
+                        "HeaderValue",
+                        request
+                            .get(name)
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or_default(),
+                    ),
+                ],
+            )
+        }
         Error::SasKeyTargetService => xml_error_with_details(
             status,
             code,

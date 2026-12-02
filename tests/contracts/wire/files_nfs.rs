@@ -1,4 +1,4 @@
-//! FileREST NFS journeys on a premium NFS share (recording-plan rows F-13, F-18, F-19, F-21,
+﻿//! FileREST NFS journeys on a premium NFS share (recording-plan rows F-13, F-18, F-19, F-21,
 //! F-22 and F-23). NFS links need the newer API version, kept apart from the 2023-11-03 baseline.
 
 use super::{
@@ -199,6 +199,113 @@ impl Probe<'_> {
             Show {
                 body: Expect::LeavesWith(&["AccessTier"]),
                 ..LISTING
+            },
+        )?;
+        Ok(())
+    }
+
+    /// A 100 GiB SMB share beside the NFS one, made through the data plane.
+    fn smb_share(&self) -> Result<String> {
+        let name = format!("{}-s", self.share());
+        self.setup(
+            Call::new(PUT, &format!("{name}?restype=share"))
+                .version("2024-11-04")
+                .account()
+                .header("x-ms-share-quota", "100"),
+            201,
+            "create the SMB share",
+        )?;
+        Ok(name)
+    }
+
+    fn drop_smb_share(&self, name: &str) -> Result<()> {
+        self.setup(
+            Call::new(Method::DELETE, &format!("{name}?restype=share"))
+                .version("2024-11-04")
+                .account(),
+            202,
+            "delete the SMB share",
+        )
+    }
+
+    /// Row F-16: SMB headers on an NFS share and POSIX headers on an SMB share.
+    pub(super) fn nfs_header_models(&mut self) -> Result<()> {
+        let smb = self.smb_share()?;
+        self.step(
+            "Create File with SMB attribute and permission headers on NFS",
+            call(PUT, "/smb-headers.txt")
+                .header("x-ms-type", "file")
+                .header("x-ms-content-length", "8")
+                .header("x-ms-file-attributes", "ReadOnly")
+                .header("x-ms-file-permission", "inherit"),
+            Show::default(),
+        )?;
+        self.step(
+            "Get File Properties of the NFS file",
+            call(HEAD, "/smb-headers.txt"),
+            Show {
+                present: NODE,
+                exact: &["x-ms-file-file-type", "content-length"],
+                body: Expect::Empty,
+            },
+        )?;
+        self.step(
+            "Create File with POSIX headers on SMB",
+            call(PUT, &format!("{smb}/posix.txt"))
+                .account()
+                .header("x-ms-type", "file")
+                .header("x-ms-content-length", "8")
+                .header("x-ms-mode", "0640")
+                .header("x-ms-owner", "1001")
+                .header("x-ms-group", "1002"),
+            Show::default(),
+        )?;
+        self.step(
+            "Get File Properties of the SMB file",
+            call(HEAD, &format!("{smb}/posix.txt")).account(),
+            Show {
+                present: NODE,
+                exact: &["x-ms-file-attributes", "content-length"],
+                body: Expect::Empty,
+            },
+        )?;
+        self.drop_smb_share(&smb)
+    }
+
+    /// Row F-20: Copy File carries the source's POSIX properties when no copy mode is named.
+    pub(super) fn nfs_copy_posix(&mut self) -> Result<()> {
+        self.setup(
+            call(PUT, "/source.txt")
+                .header("x-ms-type", "file")
+                .header("x-ms-content-length", "8")
+                .header("x-ms-mode", "0640")
+                .header("x-ms-owner", "1001")
+                .header("x-ms-group", "1002"),
+            201,
+            "create the source",
+        )?;
+        let source = format!("{}{}/source.txt", self.endpoint(), self.share());
+        self.step(
+            "Copy File without a copy-mode header",
+            call(PUT, "/copy.txt").header("x-ms-copy-source", &source),
+            Show {
+                present: &["etag", "last-modified", "x-ms-copy-id"],
+                exact: &["x-ms-copy-status"],
+                body: Expect::Empty,
+            },
+        )?;
+        self.step(
+            "Get File Properties of the copy",
+            call(HEAD, "/copy.txt"),
+            Show {
+                present: &["etag", "last-modified"],
+                exact: &[
+                    "x-ms-mode",
+                    "x-ms-owner",
+                    "x-ms-group",
+                    "x-ms-file-file-type",
+                ],
+                body: Expect::Empty,
             },
         )?;
         Ok(())
