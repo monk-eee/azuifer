@@ -76,6 +76,17 @@ pub(crate) struct FileSeed {
     pub(crate) data: FixtureData,
 }
 
+impl FileSeed {
+    pub(crate) fn as_seed_file(&self) -> crate::files::SeedFile<'_> {
+        crate::files::SeedFile {
+            path: &self.path,
+            bytes: &self.data.bytes,
+            content_type: self.data.content_type.as_deref(),
+            metadata: &self.data.metadata,
+        }
+    }
+}
+
 pub(crate) struct FixtureInputs<'a> {
     root: &'a Path,
     bytes_left: usize,

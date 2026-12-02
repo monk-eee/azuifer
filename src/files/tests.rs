@@ -138,7 +138,7 @@ async fn seeding_propagates_parent_and_storage_errors_without_publishing_a_file(
     };
     let store = Store::open(None, 1, Clock::new()).unwrap();
     assert_eq!(
-        seed_file(&store, &share, &seeds.shares[0].files[0]).await,
+        seed_file(&store, &share, seeds.shares[0].files[0].as_seed_file()).await,
         Err(Error::ShareNotFound)
     );
     let error = seed_shares(&store, &config).await.unwrap_err();

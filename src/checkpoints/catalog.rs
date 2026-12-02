@@ -259,7 +259,7 @@ impl Catalog {
                 s.capture_checkpoint(&mut image)?;
             }
             if let Some(s) = &h.files {
-                s.capture_checkpoint(&mut image)?;
+                s.with_checkpoint_source(|db, extents| image.capture(Engine::Files, db, extents))?;
             }
             image.meta.clock = h.config.test_clock.then(|| h.clock.offset());
             image.meta.faults = h.faults.as_ref().map(|f| f.snapshot());
@@ -374,7 +374,7 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         s.restore_checkpoint(image)?;
     }
     if let Some(s) = &h.files {
-        s.restore_checkpoint(image)?;
+        s.with_checkpoint_target(|db, extents| image.restore(Engine::Files, db, extents))?;
     }
     if let (Some(faults), Some(saved)) = (&h.faults, &image.meta.faults) {
         faults.restore(saved)?;

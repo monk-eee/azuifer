@@ -138,10 +138,12 @@ pub(super) enum Mode {
 }
 
 impl Store {
-    pub(crate) fn capture_checkpoint(
+    /// Runs `f` on the database and the extent directory (`None` in memory) so a
+    /// checkpoint can capture them.
+    pub(crate) fn with_checkpoint_source<R>(
         &self,
-        image: &mut crate::checkpoints::image::Image,
-    ) -> anyhow::Result<()> {
+        f: impl FnOnce(&Connection, Option<&Path>) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
         let db = self
             .0
             .db
@@ -151,13 +153,15 @@ impl Store {
             Mode::Disk { extents, .. } => Some(extents.as_path()),
             Mode::Memory { .. } => None,
         };
-        image.capture(crate::checkpoints::image::Engine::Files, &db, extents)
+        f(&db, extents)
     }
 
-    pub(crate) fn restore_checkpoint(
+    /// Runs `f` on the database, the extent directory and its readers (`None` in
+    /// memory) so a checkpoint can restore them.
+    pub(crate) fn with_checkpoint_target<R>(
         &self,
-        image: &crate::checkpoints::image::Image,
-    ) -> anyhow::Result<()> {
+        f: impl FnOnce(&mut Connection, Option<(&Path, Option<&Readers>)>) -> anyhow::Result<R>,
+    ) -> anyhow::Result<R> {
         let mut db = self
             .0
             .db
@@ -169,7 +173,7 @@ impl Store {
             } => Some((extents.as_path(), Some(readers.as_ref()))),
             Mode::Memory { .. } => None,
         };
-        image.restore(crate::checkpoints::image::Engine::Files, &mut db, extents)
+        f(&mut db, extents)
     }
 
     /// Opens `<location>/file/`, or an in-memory store when `location` is `None`.
