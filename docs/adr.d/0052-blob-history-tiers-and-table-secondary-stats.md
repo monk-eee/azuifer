@@ -29,10 +29,10 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
     - Updates `blob_history.access_tier` and `blob_history.access_tier_changed` without modifying the current blob's tier, ETag, or `last_modified`, and returns `200 OK`.
 - `Submit Batch` (`src/blob/batch.rs`) already accepts `Operation::SetBlobTier(..)` and routes each subrequest through `protocol::parse_batched`, so batch `Set Blob Tier` subrequests targeting `?snapshot=` or `?versionid=` work automatically (with individual authorization and per-part status).
 
-### 2. Align Table `Get Table Service Stats` with Blob and Queue (`src/table/error.rs`, `src/table/handlers.rs`, `src/table/mod.rs`)
+### 2. Align Table `Get Table Service Stats` with Blob and Queue (`crates/azuifer-table/src/error.rs`, `crates/azuifer-table/src/handlers.rs`, `crates/azuifer-table/src/lib.rs`)
 
-- Add `Kind::InsufficientAccountPermissions` (`403 InsufficientAccountPermissions`) to `src/table/error.rs`.
-- Pass `secondary: bool` in `handlers::Context` from `src/table/mod.rs` and reject `Operation::GetServiceStats` when `!ctx.secondary` with `403 InsufficientAccountPermissions`.
+- Add `Kind::InsufficientAccountPermissions` (`403 InsufficientAccountPermissions`) to `crates/azuifer-table/src/error.rs`.
+- Pass `secondary: bool` in `handlers::Context` from `crates/azuifer-table/src/lib.rs` and reject `Operation::GetServiceStats` when `!ctx.secondary` with `403 InsufficientAccountPermissions`.
 - Preserve existing `-secondary` read-only routing (`GET` reads and `OPTIONS` CORS preflights succeed on host-style `{account}-secondary.table.{domain}` and path-style `/{account}-secondary/...`, while non-`GET` writes return `405 MethodNotAllowed` as tested in `tests/addressing_http.rs`).
 
 ## Unverified until live Azure recording

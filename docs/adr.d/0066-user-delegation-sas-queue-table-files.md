@@ -54,6 +54,6 @@ No live Azure cassettes have been recorded yet for Queue, Table, or FileREST `Ge
 
 ## Verification criteria
 
-- Unit tests in `crates/azuifer-core/src/delegation.rs`, `crates/azuifer-core/src/oauth.rs`, `crates/azuifer-queue/src/auth.rs`, `src/table/auth.rs`, and `src/files/auth.rs` verify all three StringToSign layouts, `SignedService` isolation, `sduoid`/`skdutid` binding, delegator RBAC roles, 7-day key expiry, `si` refusal, and `sks` mismatch rejection.
+- Unit tests in `crates/azuifer-core/src/delegation.rs`, `crates/azuifer-core/src/oauth.rs`, `crates/azuifer-queue/src/auth.rs`, `crates/azuifer-table/src/auth.rs`, and `src/files/auth.rs` verify all three StringToSign layouts, `SignedService` isolation, `sduoid`/`skdutid` binding, delegator RBAC roles, 7-day key expiry, `si` refusal, and `sks` mismatch rejection.
 - End-to-end HTTP tests in `tests/tls_auth_http/delegation_sas.rs` run the built binary with `--oauth basic` and `--oauth jwks` across Queue, Table, and FileREST (including TLS + `spr=https`, `--test-clock` key expiration, Shared Key refusal on `comp=userdelegationkey`, cross-service `sks` replay returning `403 AuthorizationServiceMismatch`, forged `sks` returning `403 AuthenticationFailed`, permission/range/resource refusals, user-bound `sduoid` + Bearer, and FileREST `rsct` response overrides + copy-source SAS).
 - Conformance manifests, compatibility docs, and `docs/compatibility/azure-recording-plan.md` pass `scripts/audit-docs.py`, `scripts/audit-azure-recording-plan.py`, and `scripts/audit-wire-discrepancies.py`.

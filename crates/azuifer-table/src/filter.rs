@@ -658,7 +658,7 @@ mod tests {
         let seed = "(PartitionKey eq 'a''b' and RowKey ge 'x') or not (T gt datetime'2008-07-10T00:00:00Z' \
                     and G eq guid'a455c695-df98-5678-aaaa-81d3367e5a34') or X eq X'AB01' \
                     or I lt -5 or L eq 5000000000L or D le 1.5e3 or B";
-        crate::hostile::sweep(&[seed], ("(", ")"), |text| {
+        azuifer_core::hostile_sweep::sweep(&[seed], ("(", ")"), |text| {
             if let Ok(expr) = parse(text) {
                 let _ = expr.matches(&|_| Some(Cow::Owned(Value::Int32(1))));
                 let _ = expr.key_bounds();

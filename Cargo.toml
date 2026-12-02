@@ -26,7 +26,7 @@ pkg-fmt = "zip"
 
 [workspace]
 resolver = "3"
-members = ["crates/azuifer-core", "crates/azuifer-queue", "."]
+members = ["crates/azuifer-core", "crates/azuifer-queue", "crates/azuifer-table", "."]
 
 [workspace.package]
 version = "0.3.0"
@@ -40,6 +40,7 @@ anyhow = "1"
 axum = "0.8"
 azuifer-core = { path = "crates/azuifer-core" }
 azuifer-queue = { path = "crates/azuifer-queue" }
+azuifer-table = { path = "crates/azuifer-table" }
 base64 = "0.23"
 clap = { version = "4.5", features = ["derive", "env"] }
 crc = "3"
@@ -80,6 +81,7 @@ anyhow.workspace = true
 axum.workspace = true
 azuifer-core.workspace = true
 azuifer-queue.workspace = true
+azuifer-table.workspace = true
 base64.workspace = true
 clap.workspace = true
 crc.workspace = true
@@ -112,6 +114,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 azuifer-core = { path = "crates/azuifer-core", features = ["test-util"] }
+azuifer-table = { path = "crates/azuifer-table", features = ["test-util"] }
 bolero = "0.13"
 future_assert.workspace = true
 hyper = { version = "1", features = ["http2", "server"] }

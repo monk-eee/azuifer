@@ -15,7 +15,6 @@ use crate::{
     domain::{BlobWrite, ContainerCreate},
     files::{Protocol as ShareProtocol, ShareName},
     store::Store as NamespaceStore,
-    table::TableName,
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
@@ -24,6 +23,7 @@ use azuifer_core::domain::{
     Metadata, PublicAccess, xml_safe,
 };
 use azuifer_queue::QueueName;
+use azuifer_table::TableName;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -154,7 +154,7 @@ pub(crate) struct QueueSeed {
 #[derive(Clone)]
 pub(crate) struct TableSeed {
     pub(crate) name: TableName,
-    pub(crate) entities: Vec<crate::table::SeedEntity>,
+    pub(crate) entities: Vec<azuifer_table::SeedEntity>,
 }
 
 /// Validated FileREST share seed entry.
@@ -597,6 +597,23 @@ pub(crate) async fn seed_queues(
                     });
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn seed_tables(
+    store: &azuifer_table::Store,
+    config: &crate::config::Config,
+    now: std::time::SystemTime,
+) -> anyhow::Result<()> {
+    for (account, seeds) in config.seeds.accounts() {
+        if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
+            continue;
+        }
+        for seed in &seeds.tables {
+            azuifer_table::seed_table(store, account.clone(), &seed.name, &seed.entities, now)
+                .await?;
         }
     }
     Ok(())

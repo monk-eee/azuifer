@@ -476,10 +476,10 @@ async fn execute_batch(ctx: &Context<'_>, batch: Batch) -> Result<Response> {
             batch::assemble(responses, true).await
         }
         Err(Failure { index, error }) => {
-            let (content_id, mut format, kind, _) =
-                meta.into_iter().nth(index).ok_or_else(|| {
-                    crate::table::error::internal("missing failed changeset operation")
-                })?;
+            let (content_id, mut format, kind, _) = meta
+                .into_iter()
+                .nth(index)
+                .ok_or_else(|| crate::error::internal("missing failed changeset operation"))?;
             if matches!(kind, WriteKind::Delete) {
                 format.return_content = true;
             }

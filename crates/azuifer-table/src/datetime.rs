@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn hostile_timestamps_are_answered_without_panic() {
-        crate::hostile::sweep(
+        azuifer_core::hostile_sweep::sweep(
             &[
                 "2008-07-10T12:34:56.1234567Z",
                 "2024-02-29T00:00:00Z",

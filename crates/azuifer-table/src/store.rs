@@ -11,9 +11,12 @@ use super::{
     },
     service::AccessPolicy,
 };
-use crate::store::guard::{require_database, require_directory, require_file_if_present};
 use anyhow::Context as _;
-use azuifer_core::{domain::AccountName, runtime_metrics, sqlite};
+use azuifer_core::{
+    domain::AccountName,
+    runtime_metrics,
+    sqlite::{self, require_database, require_directory, require_file_if_present},
+};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use std::{
     borrow::Cow,
@@ -29,7 +32,7 @@ mod edge_tests;
 #[cfg(test)]
 mod model;
 
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 1;
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS tables (
     account TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, acl TEXT NOT NULL DEFAULT '[]',
@@ -46,13 +49,13 @@ CREATE TABLE IF NOT EXISTS service_properties (
 ) STRICT, WITHOUT ROWID;";
 
 #[derive(Clone)]
-pub(crate) struct Store(Arc<Inner>);
+pub struct Store(Arc<Inner>);
 
 /// Counts of rows cleared when resetting the Table store (ADR-0063).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
-pub(crate) struct TableReset {
-    pub(crate) tables: u64,
-    pub(crate) entities: u64,
+pub struct TableReset {
+    pub tables: u64,
+    pub entities: u64,
 }
 
 struct Inner {
@@ -113,32 +116,20 @@ pub(super) struct TablePage {
 }
 
 impl Store {
-    pub(crate) fn capture_checkpoint(
+    pub fn with_db<T>(
         &self,
-        image: &mut crate::checkpoints::image::Image,
-    ) -> anyhow::Result<()> {
-        let db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
-        image.capture(crate::checkpoints::image::Engine::Table, &db.conn, None)
-    }
-
-    pub(crate) fn restore_checkpoint(
-        &self,
-        image: &crate::checkpoints::image::Image,
-    ) -> anyhow::Result<()> {
+        f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let mut db = self
             .0
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
-        image.restore(crate::checkpoints::image::Engine::Table, &mut db.conn, None)
+        f(&mut db.conn)
     }
 
     /// Opens the Table store in `<location>/table`, or in memory when `location` is `None`.
-    pub(super) fn open(location: Option<&Path>) -> anyhow::Result<Self> {
+    pub fn open(location: Option<&Path>) -> anyhow::Result<Self> {
         let (conn, lock) = if let Some(root) = location {
             let dir = root.join("table");
             fs::create_dir_all(&dir).context("could not create the Table storage directory")?;
@@ -351,7 +342,7 @@ impl Store {
 
     /// Clears all tables, entities, and service properties in one transaction while
     /// preserving the monotonic ETag tick counter so post-reset ETags never repeat (ADR-0063).
-    pub(crate) async fn reset(&self) -> anyhow::Result<TableReset> {
+    pub async fn reset(&self) -> anyhow::Result<TableReset> {
         self.run(|db| {
             let tx = db.conn.transaction().map_err(db_error)?;
             let tables: i64 = tx

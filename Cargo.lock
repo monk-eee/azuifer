@@ -235,6 +235,7 @@ dependencies = [
  "axum",
  "azuifer-core",
  "azuifer-queue",
+ "azuifer-table",
  "base64 0.23.1",
  "bolero",
  "clap",
@@ -330,6 +331,30 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "azuifer-table"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "azuifer-core",
+ "base64 0.23.1",
+ "hmac",
+ "httpdate",
+ "md-5",
+ "percent-encoding",
+ "quick-xml",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tick",
  "tokio",
  "tracing",
  "uuid",

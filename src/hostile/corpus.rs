@@ -1,8 +1,9 @@
-use crate::{blob, checkpoints, protocol, seed, table};
+use crate::{blob, checkpoints, protocol, seed};
 use axum::http::{HeaderMap, Request, request::Parts};
 use azuifer_core::delegation;
 use azuifer_core::{address, domain};
 use azuifer_core::{auth, conditions::Guard, cors, oauth::Principal, sas, service_props};
+use azuifer_table as table;
 use std::{
     fs,
     time::{Duration, UNIX_EPOCH},

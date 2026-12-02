@@ -6,10 +6,10 @@ use super::{
     model::{EntityKey, KeyRange, TableName},
     store::Store,
 };
-use crate::config::Service;
 use axum::http::{HeaderMap, Method};
 use azuifer_core::delegation::{self, DelegatedCheck, SignedService};
 use azuifer_core::domain::AccountName;
+use azuifer_core::service::Service;
 use azuifer_core::{
     auth::{self, Query, header, verify_signature},
     oauth::{self, OAuth, Principal},

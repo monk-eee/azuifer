@@ -41,7 +41,7 @@ MODULES = (
     "crates/azuifer-core/src/sas.rs",
     "crates/azuifer-core/src/auth.rs",
     "crates/azuifer-core/src/posix.rs",
-    "src/table/filter.rs",
+    "crates/azuifer-table/src/filter.rs",
     "src/blob/query/sql/eval.rs",
     "src/files/sd.rs",
 )

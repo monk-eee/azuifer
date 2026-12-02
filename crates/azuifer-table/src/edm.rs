@@ -397,10 +397,10 @@ mod tests {
 
     #[test]
     fn replay_odata_and_edm_corpus() {
-        use crate::table::protocol;
+        use crate::protocol;
         use axum::http::{HeaderMap, Method};
 
-        crate::hostile::replay("odata_query/query", |input| {
+        azuifer_core::hostile_sweep::replay("odata_query/query", |input| {
             let text = std::str::from_utf8(input)
                 .expect("text OData case")
                 .trim_end();
@@ -421,7 +421,9 @@ mod tests {
             )
             .is_ok()
         });
-        crate::hostile::replay("odata_query/entity", |input| parse_entity(input).is_ok());
+        azuifer_core::hostile_sweep::replay("odata_query/entity", |input| {
+            parse_entity(input).is_ok()
+        });
     }
 
     fn urls() -> Urls {
@@ -583,7 +585,7 @@ mod tests {
     #[test]
     fn hostile_entity_bodies_are_answered_without_panic() {
         let seed = r#"{"PartitionKey":"p","RowKey":"r","A":1,"A@odata.type":"Edm.Int64","B":"x","C":"00000000-0000-0000-0000-000000000000","C@odata.type":"Edm.Guid","D":"AAEC","D@odata.type":"Edm.Binary","E":"2008-07-10T12:00:00Z","E@odata.type":"Edm.DateTime","F":"NaN","F@odata.type":"Edm.Double","G":null,"H":[1]}"#;
-        crate::hostile::sweep(&[seed], (r#"{"a":"#, "}"), |text| {
+        azuifer_core::hostile_sweep::sweep(&[seed], (r#"{"a":"#, "}"), |text| {
             let _ = parse_entity(text.as_bytes());
             let _ = parse_table_name(text.as_bytes());
             let _ = parse_double(text);

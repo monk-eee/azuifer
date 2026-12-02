@@ -1,7 +1,7 @@
 //! Negotiates Table response metadata and validates the request media type.
 
 use super::Format;
-use crate::table::{
+use crate::{
     edm::Metadata,
     error::{Kind, OdataErrorFormat, Result, TableError},
 };
@@ -25,7 +25,7 @@ fn level_from_media(value: &str) -> Option<Metadata> {
     })
 }
 
-pub(in crate::table) fn explicit_json_level(accept: &str) -> Option<Metadata> {
+pub(crate) fn explicit_json_level(accept: &str) -> Option<Metadata> {
     accept
         .split(',')
         .filter(|item| {

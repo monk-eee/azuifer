@@ -8,7 +8,6 @@ use crate::{
     dfs, files, protocol,
     respond::{self, error_response},
     store::Store,
-    table,
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
@@ -35,6 +34,7 @@ use azuifer_core::{
     tls::{self, TlsListener},
 };
 use azuifer_queue as queue;
+use azuifer_table as table;
 use futures_util::StreamExt as _;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
@@ -190,9 +190,10 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                 queue::router_with_store(config.service_runtime(), address, clock.clone(), store)?
             }
             Service::Table => {
-                let store = table::open_store(&config, &clock).await?;
+                let store = table::open_store(config.location.clone()).await?;
+                crate::seed::seed_tables(&store, &config, clock.now()).await?;
                 table_store = Some(store.clone());
-                table::router_with_store(config.clone(), address, clock.clone(), store)
+                table::router_with_store(config.service_runtime(), address, clock.clone(), store)
             }
             Service::File => {
                 let store = files::open_store(&config, clock.clone()).await?;
