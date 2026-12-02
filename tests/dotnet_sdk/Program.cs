@@ -456,7 +456,7 @@ await Step("files: names with U+FFFE and U+FFFF list back decoded (ADR-0046)", a
 await Step("files: service properties round trip", async () =>
 {
     var props = (await fsvc.GetPropertiesAsync()).Value;
-    Check(props.HourMetrics.Enabled, "default hour metrics");
+    Check(!props.HourMetrics.Enabled, "default hour metrics are disabled");
     props.Cors = new List<ShareCorsRule> { new ShareCorsRule { AllowedOrigins = "http://app.example", AllowedMethods = "GET,PUT", AllowedHeaders = "*", ExposedHeaders = "x-ms-*", MaxAgeInSeconds = 60 } };
     await fsvc.SetPropertiesAsync(props);
     var again = (await fsvc.GetPropertiesAsync()).Value;
