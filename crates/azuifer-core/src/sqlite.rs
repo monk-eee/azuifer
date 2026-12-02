@@ -1,14 +1,13 @@
 //! The SQLite settings every store shares: durable WAL on disk, enforced foreign keys, and
 //! the refusal to open a database a newer release wrote (ADR-0034).
 
-use crate::store::guard;
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::Connection;
 use std::path::Path;
 
 /// Switches `path` to WAL and returns the journal mode SQLite reports, which is not "wal"
 /// on file systems that cannot support it.
-pub(crate) fn journal_mode(path: &Path) -> rusqlite::Result<String> {
+pub fn journal_mode(path: &Path) -> rusqlite::Result<String> {
     Connection::open(path).and_then(|db| enable_wal(&db))
 }
 
@@ -18,11 +17,7 @@ fn enable_wal(db: &Connection) -> rusqlite::Result<String> {
 
 /// Opens a durable database: WAL, full synchronous writes and foreign keys. `opening` and
 /// `refusal` are the store's own error messages.
-pub(crate) fn open_disk(
-    path: &Path,
-    opening: &'static str,
-    refusal: &'static str,
-) -> Result<Connection> {
+pub fn open_disk(path: &Path, opening: &'static str, refusal: &'static str) -> Result<Connection> {
     let db = Connection::open(path).context(opening)?;
     ensure!(enable_wal(&db)?.eq_ignore_ascii_case("wal"), refusal);
     db.pragma_update(None, "synchronous", "FULL")?;
@@ -30,15 +25,29 @@ pub(crate) fn open_disk(
     Ok(db)
 }
 
-pub(crate) fn open_memory() -> Result<Connection> {
+pub fn open_memory() -> Result<Connection> {
     let db = Connection::open_in_memory()?;
     db.pragma_update(None, "foreign_keys", true)?;
     Ok(db)
 }
 
+pub fn user_version(db: &Connection) -> rusqlite::Result<i64> {
+    db.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+/// Refuses a database whose schema is newer than `supported`.
+pub fn check_known_schema(found: i64, supported: i64, store: &str) -> Result<()> {
+    ensure!(
+        found <= supported,
+        "the {store} storage was written by a newer Azuifer (schema {found}; this build reads up to \
+         {supported}); run that release, or use another --location"
+    );
+    Ok(())
+}
+
 /// Refuses a database stamped with a schema newer than this build reads.
-pub(crate) fn require_known_schema(db: &Connection, supported: i64, store: &str) -> Result<()> {
-    guard::require_known_schema(guard::user_version(db)?, supported, store)
+pub fn require_known_schema(db: &Connection, supported: i64, store: &str) -> Result<()> {
+    check_known_schema(user_version(db)?, supported, store)
 }
 
 #[cfg(test)]

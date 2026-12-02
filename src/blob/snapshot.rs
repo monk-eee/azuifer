@@ -6,16 +6,18 @@ use crate::blob;
 use crate::{
     auth::{Query, header},
     blob::exec::Context,
-    domain::{ContainerKey, Error, Include, ListRequest, Result},
-    lease::LeaseId,
     protocol::Operation,
     respond::{self, blob_properties, empty, entity_response, http_date, set},
     server::App,
-    stamp::Ticks,
     store::{Deletion, ExtendedListing, Listed, Selected},
     wire::Xml,
 };
 use axum::{body::Body, http::HeaderMap, http::StatusCode, response::Response};
+use azuifer_core::{
+    domain::{ContainerKey, Error, Include, ListRequest, Result},
+    lease::LeaseId,
+    stamp::Ticks,
+};
 
 /// The retained state of a blob a request names with `snapshot` or `versionid`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

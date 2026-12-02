@@ -8,13 +8,16 @@ use crate::{
     blob::sas::{Need, Public, ScopePolicy},
     blob::snapshot::Selector,
     conditions::Guard,
-    domain::{BlobKey, BlobWrite, ContainerKey, Result},
+    domain::BlobWrite,
     protocol::SourceRequest,
     respond::set,
-    stamp::Ticks,
     wire::Xml,
 };
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
+use azuifer_core::{
+    domain::{BlobKey, ContainerKey, Result},
+    stamp::Ticks,
+};
 
 /// The snapshots an incremental copy blob remembers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,162 +50,7 @@ impl Lifecycle {
     }
 }
 
-/// Failures specific to the lifecycle operations.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LifecycleError {
-    HnsRequired,
-    DeletedPathParentNotFound,
-    SoftDeletedBlobNotFound,
-    RestorePathConflict,
-    RestorePathAlreadyExists,
-    RestoreNonEmptyBody,
-    ExpiryNotSupportedForDirectory,
-    ImmutableDueToPolicy,
-    ImmutableDueToLegalHold,
-    InsufficientAccountPermissions,
-    StatsOnPrimary,
-    ImmutabilityHeaderConflict,
-    BlobOperationNotSupported,
-    PermanentDeleteIsOff,
-    PermanentDeleteNotSupportedOnRootBlob,
-    BlobSnapshotNotSoftDeleted,
-    IncrementalCopyBlobMismatch,
-    IncrementalCopyOfEarlierSnapshot,
-    IncrementalCopySourceMustBeSnapshot,
-    InvalidSourceBlobType,
-    OperationNotAllowedOnIncrementalCopyBlob,
-    PreviousSnapshotCannotBeNewer,
-    PreviousSnapshotNotFound,
-    ConflictingTagOptions,
-}
-
-impl LifecycleError {
-    pub(crate) fn describe(self) -> (StatusCode, &'static str, &'static str) {
-        use StatusCode as S;
-        match self {
-            Self::HnsRequired => (
-                S::CONFLICT,
-                "HierarchicalNamespaceNotEnabled",
-                "The account does not have a hierarchical namespace enabled.",
-            ),
-            Self::DeletedPathParentNotFound => (
-                S::NOT_FOUND,
-                "DestinationParentDirectoryNotFound",
-                "The destination parent directory was not found.",
-            ),
-            Self::SoftDeletedBlobNotFound => (
-                S::NOT_FOUND,
-                "SoftDeletedBlobNotFound",
-                "The soft deleted blob was not found.",
-            ),
-            Self::RestorePathConflict => (
-                S::CONFLICT,
-                "PathConflict",
-                "The path conflicts with a file or directory.",
-            ),
-            Self::RestorePathAlreadyExists => (
-                S::CONFLICT,
-                "PathAlreadyExists",
-                "The specified path already exists.",
-            ),
-            Self::RestoreNonEmptyBody => (
-                S::BAD_REQUEST,
-                "ContentLengthMustBeZero",
-                "The Content-Length request header must be zero.",
-            ),
-            Self::ExpiryNotSupportedForDirectory => (
-                S::BAD_REQUEST,
-                "ExpiryNotSupportedForDirectory",
-                "Set Expiry is not supported for a directory",
-            ),
-            Self::ImmutableDueToPolicy => (
-                S::CONFLICT,
-                "BlobImmutableDueToPolicy",
-                "This operation is not permitted as the blob is immutable due to a policy.",
-            ),
-            Self::ImmutableDueToLegalHold => (
-                S::CONFLICT,
-                "BlobImmutableDueToLegalHold",
-                "This operation is not permitted as the blob is immutable due to one or more legal holds.",
-            ),
-            Self::InsufficientAccountPermissions => (
-                S::FORBIDDEN,
-                "InsufficientAccountPermissions",
-                "Write operations are not allowed.",
-            ),
-            Self::StatsOnPrimary => (
-                S::BAD_REQUEST,
-                "InvalidQueryParameterValue",
-                "Value for one of the query parameters specified in the request URI is invalid.",
-            ),
-            Self::ImmutabilityHeaderConflict => (
-                S::BAD_REQUEST,
-                "ImmutableStorageWithVersioningHeaderConflict",
-                "The immutable storage with versioning headers in the request conflict with each other.",
-            ),
-            Self::BlobOperationNotSupported => (
-                S::CONFLICT,
-                "BlobOperationNotSupported",
-                "Blob operation is not supported.",
-            ),
-            Self::PermanentDeleteIsOff => (
-                S::CONFLICT,
-                "PermanentDeleteIsOff",
-                "Permanent delete is off on the storage account.",
-            ),
-            Self::PermanentDeleteNotSupportedOnRootBlob => (
-                S::CONFLICT,
-                "PermanentDeleteNotSupportedOnRootBlob",
-                "Permanent delete is not support on root blob.",
-            ),
-            Self::BlobSnapshotNotSoftDeleted => (
-                S::CONFLICT,
-                "BlobSnapshotNotSoftDeleted",
-                "This operation is not permitted because one or more snapshots are not soft deleted.",
-            ),
-            Self::IncrementalCopyBlobMismatch => (
-                S::CONFLICT,
-                "IncrementalCopyBlobMismatch",
-                "The specified source blob is different than the copy source of the existing incremental copy blob.",
-            ),
-            Self::IncrementalCopyOfEarlierSnapshot => (
-                S::CONFLICT,
-                "IncrementalCopyOfEarlierVersionSnapshotNotAllowed",
-                "The specified snapshot is earlier than the last snapshot copied into the incremental copy blob.",
-            ),
-            Self::IncrementalCopySourceMustBeSnapshot => (
-                S::CONFLICT,
-                "IncrementalCopySourceMustBeSnapshot",
-                "The source for incremental copy request must be a snapshot.",
-            ),
-            Self::InvalidSourceBlobType => (
-                S::CONFLICT,
-                "InvalidSourceBlobType",
-                "The copy source blob type is invalid for this operation.",
-            ),
-            Self::OperationNotAllowedOnIncrementalCopyBlob => (
-                S::CONFLICT,
-                "OperationNotAllowedOnIncrementalCopyBlob",
-                "The specified operation is not allowed on an incremental copy blob.",
-            ),
-            Self::PreviousSnapshotCannotBeNewer => (
-                S::BAD_REQUEST,
-                "PreviousSnapshotCannotBeNewer",
-                "The prevsnapshot query parameter value cannot be newer than snapshot query parameter value.",
-            ),
-            Self::PreviousSnapshotNotFound => (
-                S::CONFLICT,
-                "PreviousSnapshotNotFound",
-                "The previous snapshot is not found.",
-            ),
-            Self::ConflictingTagOptions => (
-                S::CONFLICT,
-                "InvalidHeaderValue",
-                "x-ms-copy-source-tag-option COPY cannot be combined with x-ms-tags.",
-            ),
-        }
-    }
-}
+pub(crate) use azuifer_core::domain::LifecycleError;
 
 pub(crate) enum LifecycleOperation {
     SetExpiry(BlobKey, ExpiryOption, Guard),

@@ -3,8 +3,6 @@ use crate::{
     auth::header,
     blob::encryption::insert_encryption_identity,
     blob::lifecycle::LifecycleError,
-    domain::{BlobKey, Error, PageRequest, Result},
-    posix::PathKind,
     respond::{content_elements, http_date, tier_elements},
     store::{DeletedPathsPage, Undeleted, parse_deleted_cursor},
     wire::{Xml, entity_response},
@@ -12,6 +10,10 @@ use crate::{
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
+};
+use azuifer_core::{
+    domain::{BlobKey, Error, PageRequest, Result},
+    posix::PathKind,
 };
 
 pub(crate) struct DeletedList {
@@ -61,7 +63,7 @@ pub(crate) fn undelete_source(headers: &HeaderMap, target: &BlobKey) -> Result<S
         let decoded_id = percent_encoding::percent_decode_str(value)
             .decode_utf8()
             .map_err(|_| Error::InvalidHeader)?;
-        if decoded_id.is_empty() || !crate::domain::xml_safe(&decoded_id) {
+        if decoded_id.is_empty() || !azuifer_core::domain::xml_safe(&decoded_id) {
             return Err(Error::InvalidHeader);
         }
         deletion_id = Some(decoded_id.into_owned());
@@ -152,8 +154,8 @@ pub(crate) fn undeleted(restored: Undeleted) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{AccountName, BlobPath, ContainerKey, ContainerName};
     use axum::http::HeaderValue;
+    use azuifer_core::domain::{AccountName, BlobPath, ContainerKey, ContainerName};
 
     fn target(path: &str) -> BlobKey {
         BlobKey {

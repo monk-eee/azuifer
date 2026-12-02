@@ -574,7 +574,7 @@ fn local_source_raw(ctx: &Context<'_>, url: &str) -> Result<(RawTarget, Query)> 
         // configured endpoint, so a host-style name of a configured account is local too.
         let host_account = host
             .split_once(".file.")
-            .and_then(|(account, _)| crate::domain::AccountName::parse(account).ok())
+            .and_then(|(account, _)| azuifer_core::domain::AccountName::parse(account).ok())
             .filter(|account| ctx.app.config.accounts.contains_key(account))
             .filter(|account| ctx.app.config.serves(crate::config::Service::File, account));
         if let Some(account) = host_account {

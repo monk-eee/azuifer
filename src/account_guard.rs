@@ -7,9 +7,7 @@
 //! account is passed on untouched: the service rejects it as it always has.
 
 use crate::{
-    address,
     config::{Config, Service},
-    domain::AccountName,
     faults::{FaultSpec, error_response},
 };
 use axum::{
@@ -19,6 +17,7 @@ use axum::{
     middleware::{self, Next},
     response::Response,
 };
+use azuifer_core::{address, domain::AccountName};
 use std::sync::Arc;
 
 /// What `service` answers when it does not know the account: the same status, code and text,

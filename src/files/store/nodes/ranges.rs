@@ -7,15 +7,13 @@ use super::{
     shares::{self, ShareRef, load_share},
     stamp_write, writable,
 };
-use crate::{
-    files::{
-        error::{Error, Result},
-        lease::Use,
-        model::{NodeInfo, TimeSpec},
-        name::EntryPath,
-    },
-    ranges::RangeMap,
+use crate::files::{
+    error::{Error, Result},
+    lease::Use,
+    model::{NodeInfo, TimeSpec},
+    name::EntryPath,
 };
+use azuifer_core::ranges::RangeMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use md5::{Digest as _, Md5};
 use std::ops::Range;

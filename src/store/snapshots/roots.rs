@@ -1,10 +1,10 @@
 //! Listing-only metadata after the final retained version is purged (ADR-0074).
 //! `content_id` preserves entity identity for the shared row reader, not a content pin.
 
-use crate::{
+use crate::store::{blob_params, db_error};
+use azuifer_core::{
     domain::{BlobKey, Result},
     stamp::Ticks,
-    store::{blob_params, db_error},
 };
 use rusqlite::{Connection, params};
 

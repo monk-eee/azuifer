@@ -4,7 +4,8 @@ use super::{
     headers::{content_headers, includes},
     *,
 };
-use crate::{compat::Relax, domain::Include, lease::LeaseDuration};
+use crate::compat::Relax;
+use azuifer_core::{domain::Include, lease::LeaseDuration};
 
 #[test]
 fn include_values_are_case_insensitive() {

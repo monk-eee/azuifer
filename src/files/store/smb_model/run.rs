@@ -3,7 +3,6 @@
 use super::*;
 use crate::{
     clock::Clock,
-    domain::AccountName,
     files::{
         model::{
             Attributes, HttpProperties, Metadata, PermissionSpec, Posix, SmbProperties, TimeSpec,
@@ -16,8 +15,8 @@ use crate::{
             tests::{extent_files, path, share_ref, stage},
         },
     },
-    prng::Rng,
 };
+use azuifer_core::{domain::AccountName, prng::Rng};
 use std::{path::Path, time::Duration};
 
 pub(super) const SHARE: &str = "smbshare";

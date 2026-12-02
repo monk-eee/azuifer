@@ -1,6 +1,6 @@
 //! Removing content a crash left behind.
 
-use crate::runtime_metrics::{self, Removal};
+use azuifer_core::runtime_metrics::{self, Removal};
 use rusqlite::Connection;
 use std::{fs, path::Path};
 use uuid::Uuid;

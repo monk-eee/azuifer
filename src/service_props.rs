@@ -2,9 +2,9 @@
 //! and used by the HTTP edge for CORS. Settings a local emulator cannot honor,
 //! such as metrics collection and retention, are accepted and stored only.
 
-use crate::{
+use crate::wire::Xml;
+use azuifer_core::{
     domain::{Error, Result, xml_safe},
-    wire::Xml,
     xml_tree::{self, Node},
 };
 use serde::{Deserialize, Serialize};
@@ -135,7 +135,7 @@ impl ServiceProperties {
         if properties
             .default_service_version
             .as_deref()
-            .is_some_and(|version| crate::domain::ApiVersion::parse(version).is_err())
+            .is_some_and(|version| azuifer_core::domain::ApiVersion::parse(version).is_err())
         {
             return Err(Error::InvalidXml);
         }

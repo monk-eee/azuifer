@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Upper bounds, in seconds, of the request-duration histogram buckets.
-pub(crate) const LATENCY_BUCKETS: [f64; 11] = [
+pub const LATENCY_BUCKETS: [f64; 11] = [
     0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 10.0,
 ];
 
@@ -29,12 +29,12 @@ impl ServiceMetrics {
     }
 }
 
-pub(crate) struct Metrics {
+pub struct Metrics {
     services: Mutex<BTreeMap<&'static str, ServiceMetrics>>,
 }
 
 impl Metrics {
-    pub(crate) fn new(services: impl IntoIterator<Item = &'static str>) -> Self {
+    pub fn new(services: impl IntoIterator<Item = &'static str>) -> Self {
         Self {
             services: Mutex::new(
                 services
@@ -49,11 +49,11 @@ impl Metrics {
         self.services.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn adjust_active(&self, service: &'static str, delta: i64) {
+    pub fn adjust_active(&self, service: &'static str, delta: i64) {
         self.state().entry(service).or_default().active += delta;
     }
 
-    pub(crate) fn record(
+    pub fn record(
         &self,
         service: &'static str,
         status: u16,
@@ -73,13 +73,13 @@ impl Metrics {
         metrics.request_bytes += request_bytes;
     }
 
-    pub(crate) fn add_response_bytes(&self, service: &'static str, bytes: u64) {
+    pub fn add_response_bytes(&self, service: &'static str, bytes: u64) {
         self.state().entry(service).or_default().response_bytes += bytes;
     }
 
     /// Renders every series in the Prometheus text exposition format.
     /// The request metrics and the store metrics.
-    pub(crate) fn render(&self, uptime: Duration) -> String {
+    pub fn render(&self, uptime: Duration) -> String {
         let mut out = self.render_requests(uptime);
         crate::runtime_metrics::render(&mut out);
         out
@@ -183,11 +183,11 @@ impl Metrics {
     }
 }
 
-pub(crate) fn family(out: &mut String, name: &str, kind: &str, help: &str) {
+pub fn family(out: &mut String, name: &str, kind: &str, help: &str) {
     let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} {kind}");
 }
 
-pub(crate) fn sample(out: &mut String, name: &str, labels: &str, value: &dyn std::fmt::Display) {
+pub fn sample(out: &mut String, name: &str, labels: &str, value: &dyn std::fmt::Display) {
     if labels.is_empty() {
         let _ = writeln!(out, "{name} {value}");
     } else {

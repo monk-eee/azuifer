@@ -20,7 +20,7 @@ use crate::{
     clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
     cors,
-    domain::{ContainerCreate, Error, Metadata, PublicAccess, Result},
+    domain::ContainerCreate,
     store::{Append, Caller, PathError, Store},
     telemetry,
     wire::{self, empty, entity_response, set},
@@ -33,6 +33,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
 };
+use azuifer_core::domain::{Error, Metadata, PublicAccess, Result};
 use error::{DfsError, error_response};
 use futures_util::StreamExt as _;
 use request::{DELETE_BATCH, Operation, View};
@@ -85,7 +86,7 @@ fn is_blob_host(request: &Request) -> bool {
                 .get("host")
                 .and_then(|value| value.to_str().ok())
         });
-    crate::address::host_account("blob", host).is_some()
+    azuifer_core::address::host_account("blob", host).is_some()
 }
 
 /// Proxy ordinary Blob calls for SDKs that cannot derive a Blob host from an IP endpoint.
@@ -112,7 +113,7 @@ fn rewrite_host(request: &mut Request, from: &str, to: &str) {
     else {
         return;
     };
-    if crate::address::host_account(from, Some(host)).is_none() {
+    if azuifer_core::address::host_account(from, Some(host)).is_none() {
         return;
     }
     let mut labels = host.splitn(3, '.');
@@ -424,7 +425,7 @@ async fn execute(
             };
             let found = store
                 .read_path_view(
-                    crate::domain::BlobKey {
+                    azuifer_core::domain::BlobKey {
                         container: key,
                         path,
                     },
@@ -484,10 +485,10 @@ async fn execute(
 }
 
 fn lease_response(
-    action: crate::lease::LeaseAction,
+    action: azuifer_core::lease::LeaseAction,
     result: crate::store::LeaseResult,
 ) -> Result<Response> {
-    use crate::lease::LeaseAction;
+    use azuifer_core::lease::LeaseAction;
     let status = match action {
         LeaseAction::Acquire { .. } => StatusCode::CREATED,
         LeaseAction::Break { .. } => StatusCode::ACCEPTED,
@@ -516,7 +517,7 @@ fn recursive_response(outcome: crate::store::RecursiveOutcome) -> Result<Respons
         .map(|failure| {
             serde_json::json!({
                 "name": failure.name,
-                "type": if failure.kind == crate::posix::PathKind::Directory { "DIRECTORY" } else { "FILE" },
+                "type": if failure.kind == azuifer_core::posix::PathKind::Directory { "DIRECTORY" } else { "FILE" },
                 "errorMessage": "This request is not authorized to perform this operation using this permission.",
             })
         })
@@ -555,13 +556,13 @@ pub(crate) fn fuzz_params_and_continuation(input: &[u8]) {
             "valid DFS continuation token must round-trip"
         );
     }
-    let container = crate::domain::ContainerKey {
-        account: crate::domain::AccountName::parse("testaccount").expect("valid account"),
-        name: crate::domain::ContainerName::parse("lake").expect("valid container"),
+    let container = azuifer_core::domain::ContainerKey {
+        account: azuifer_core::domain::AccountName::parse("testaccount").expect("valid account"),
+        name: azuifer_core::domain::ContainerName::parse("lake").expect("valid container"),
     };
-    let target = crate::domain::BlobKey {
+    let target = azuifer_core::domain::BlobKey {
         container: container.clone(),
-        path: crate::domain::BlobPath::parse("dir/file.txt".to_owned()).expect("valid path"),
+        path: azuifer_core::domain::BlobPath::parse("dir/file.txt".to_owned()).expect("valid path"),
     };
     if let Ok(value) = HeaderValue::from_str(text) {
         let mut headers = axum::http::HeaderMap::new();

@@ -233,11 +233,11 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
+ "azuifer-core",
  "base64 0.23.1",
  "bolero",
  "clap",
  "crc",
- "data_privacy",
  "fs4",
  "future_assert",
  "futures-util",
@@ -273,6 +273,29 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "uniflight",
+ "uuid",
+]
+
+[[package]]
+name = "azuifer-core"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "crc",
+ "data_privacy",
+ "futures-util",
+ "md-5",
+ "percent-encoding",
+ "quick-xml",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

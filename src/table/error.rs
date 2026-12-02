@@ -1,8 +1,9 @@
 //! Table service errors and their Azure wire shape.
 
 use super::edm::Metadata;
-use crate::{domain::Error, runtime_metrics, wire};
+use crate::wire;
 use axum::http::StatusCode;
+use azuifer_core::{domain::Error, runtime_metrics};
 
 pub(super) type Result<T> = std::result::Result<T, TableError>;
 

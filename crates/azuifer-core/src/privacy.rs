@@ -6,26 +6,26 @@ use data_privacy::{
 };
 use std::{borrow::Cow, fmt};
 
-pub(crate) const MASK: &str = "REDACTED";
+pub const MASK: &str = "REDACTED";
 const CLASS: DataClass = DataClass::new("azuifer", "credential");
 const REDACTOR: SimpleRedactor =
     SimpleRedactor::with_mode(SimpleRedactorMode::Insert(Cow::Borrowed(MASK)));
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Credential<T>(Sensitive<T>);
+pub struct Credential<T>(Sensitive<T>);
 
 impl<T> Credential<T> {
-    pub(crate) fn new(value: T) -> Self {
+    pub fn new(value: T) -> Self {
         Self(Sensitive::new(value, CLASS))
     }
 
-    pub(crate) fn expose(&self) -> &T {
+    pub fn expose(&self) -> &T {
         self.0.declassify_ref()
     }
 }
 
 impl<T: fmt::Display> Credential<T> {
-    pub(crate) fn redacted(&self) -> String {
+    pub fn redacted(&self) -> String {
         self.0.to_redacted_string(&REDACTOR)
     }
 }

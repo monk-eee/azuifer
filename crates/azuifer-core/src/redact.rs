@@ -23,7 +23,7 @@ const SENSITIVE_SCHEMES: [&str; 3] = ["sharedkeylite ", "sharedkey ", "bearer "]
 
 /// Masks configured account keys and credential-shaped text.
 #[derive(Debug)]
-pub(crate) struct Redactor {
+pub struct Redactor {
     secrets: Vec<Credential<String>>,
     /// Query parameters, beyond the built-in list, whose values are masked: the ones the
     /// compatibility mode ignores, whose values are unknown to Azuifer (ADR-0038).
@@ -32,7 +32,7 @@ pub(crate) struct Redactor {
 
 impl Redactor {
     /// `keys` are raw account keys; each is masked in its Base64 and URL-encoded forms.
-    pub(crate) fn new<'a>(keys: impl IntoIterator<Item = &'a [u8]>) -> Self {
+    pub fn new<'a>(keys: impl IntoIterator<Item = &'a [u8]>) -> Self {
         let mut secrets = Vec::new();
         for key in keys.into_iter().filter(|key| !key.is_empty()) {
             let encoded = STANDARD.encode(key);
@@ -48,13 +48,13 @@ impl Redactor {
     }
 
     /// Also masks the value of each query parameter named, as it does for `sig`.
-    pub(crate) fn masking<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn masking<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
         self.names = names.into_iter().map(str::to_ascii_lowercase).collect();
         self
     }
 
     /// Masks secrets, credential assignments such as `sig=...`, and Authorization credentials.
-    pub(crate) fn text(&self, input: &str) -> String {
+    pub fn text(&self, input: &str) -> String {
         let mut output = input.to_owned();
         for secret in &self.secrets {
             output = output.replace(secret.expose().as_str(), &secret.redacted());
@@ -63,7 +63,7 @@ impl Redactor {
     }
 
     /// Services recognize percent-encoded query names; mask their values at the wire boundary too.
-    pub(crate) fn query(&self, input: &str) -> String {
+    pub fn query(&self, input: &str) -> String {
         if !input.contains('%') {
             return self.text(input);
         }

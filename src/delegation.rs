@@ -8,15 +8,17 @@
 
 use crate::{
     auth::Query,
-    domain::{AccountName, Error, Result, xml_safe},
     oauth::Principal,
     sas::{self, Sas},
     wire::{Xml, correlated_error_message, xml_error_with_details},
-    xml_tree,
 };
 use axum::{
     http::{HeaderMap, HeaderName, StatusCode},
     response::Response,
+};
+use azuifer_core::{
+    domain::{AccountName, Error, Result, xml_safe},
+    xml_tree,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;

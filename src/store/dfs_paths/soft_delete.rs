@@ -13,15 +13,17 @@ use crate::{
     blob::lifecycle::LifecycleError,
     blob::page::BlobKind,
     conditions::Guard,
+    store::{
+        Mode, Store, blob_params, blobs::guard_delete, container, db_error, immutability,
+        remove_staged, require_blob, row_uint, snapshots,
+    },
+};
+use azuifer_core::{
     domain::{
         AccessTier, BlobKey, ContainerKey, ContentHeaders, ContentLength, Entity, Error, Result,
     },
     posix::PathKind,
     stamp::Ticks,
-    store::{
-        Mode, Store, blob_params, blobs::guard_delete, container, db_error, immutability,
-        remove_staged, require_blob, row_uint, snapshots,
-    },
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -332,12 +334,9 @@ fn deleted_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<(i64, Dele
 
 fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) -> Result<String> {
     let result = match mode {
-        Mode::Disk { extents, .. } => crate::checksum::read_crc64(crate::store::open_extent(
-            extents,
-            item.entity.id,
-            item.length.0,
-            0,
-        )?),
+        Mode::Disk { extents, .. } => azuifer_core::checksum::read_crc64(
+            crate::store::open_extent(extents, item.entity.id, item.length.0, 0)?,
+        ),
         Mode::Memory { .. } => {
             let content = db
                 .blob_open("main", "dfs_deleted_paths", "bytes", rowid, true)
@@ -347,7 +346,7 @@ fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) 
                     "deleted blob length differs from stored bytes",
                 ));
             }
-            crate::checksum::read_crc64(content)
+            azuifer_core::checksum::read_crc64(content)
         }
     };
     result.map_err(crate::store::io_error)
@@ -566,13 +565,16 @@ mod tests {
     use super::*;
     use crate::{
         clock::Clock,
-        domain::{
-            AccountName, BlobPath, ContainerCreate, ContainerName, ContentHeaders, Metadata,
-            PageRequest, PublicAccess,
-        },
-        posix::Creation,
+        domain::ContainerCreate,
         service_props::{Retention, ServiceProperties},
         store::dfs_paths::CreatePath,
+    };
+    use azuifer_core::{
+        domain::{
+            AccountName, BlobPath, ContainerName, ContentHeaders, Metadata, PageRequest,
+            PublicAccess,
+        },
+        posix::Creation,
     };
     use std::collections::HashSet;
 

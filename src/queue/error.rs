@@ -1,6 +1,7 @@
 use super::time;
-use crate::{domain, wire};
+use crate::wire;
 use axum::{http::StatusCode, response::Response};
+use azuifer_core::domain;
 
 pub(super) type Result<T> = std::result::Result<T, QueueError>;
 
@@ -298,7 +299,10 @@ impl From<domain::Error> for QueueError {
 impl From<rusqlite::Error> for QueueError {
     fn from(error: rusqlite::Error) -> Self {
         tracing::error!(%error, "queue metadata operation failed");
-        crate::runtime_metrics::database_failure(crate::runtime_metrics::Store::Queue, &error);
+        azuifer_core::runtime_metrics::database_failure(
+            azuifer_core::runtime_metrics::Store::Queue,
+            &error,
+        );
         Self::Internal
     }
 }
@@ -309,9 +313,9 @@ mod tests {
     use crate::{
         clock::Clock,
         config::{Config, Options},
-        xml_tree,
     };
     use axum::body::to_bytes;
+    use azuifer_core::xml_tree;
     use std::sync::Arc;
 
     fn parse_xml_elements(body: &[u8]) -> Vec<(String, String)> {

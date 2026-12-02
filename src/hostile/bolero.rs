@@ -7,20 +7,23 @@
 //! `src/lib.rs` facade.
 
 use crate::{
-    address, auth, blob, checkpoints,
+    auth, blob, checkpoints,
     conditions::{Conditions, Guard, STANDARD},
     delegation::{self, IssueRequest, Keys, SignedService},
-    dfs,
-    domain::{AccountName, ByteRange, ContentLength},
-    files,
-    lease::{LeaseDuration, LeaseId},
+    dfs, files,
     oauth::Principal,
-    posix, protocol,
-    ranges::RangeMap,
-    redact::Redactor,
-    request_log, sas, seed, service_props, table, xml_tree,
+    protocol, request_log, sas, seed, service_props, table,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use azuifer_core::{
+    address,
+    domain::{AccountName, ByteRange, ContentLength},
+    lease::{LeaseDuration, LeaseId},
+    posix,
+    ranges::RangeMap,
+    redact::Redactor,
+    xml_tree,
+};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::{Duration, UNIX_EPOCH},
@@ -368,7 +371,7 @@ fn prop_range_map_matches_dense_byte_oracle() {
             let mut observed: Vec<Option<(u8, u64)>> = Vec::with_capacity(usize::from(size));
             for seg in segments {
                 match seg {
-                    crate::ranges::Segment::Data {
+                    azuifer_core::ranges::Segment::Data {
                         extent,
                         extent_offset,
                         length,
@@ -378,7 +381,7 @@ fn prop_range_map_matches_dense_byte_oracle() {
                             observed.push(Some((extent, extent_offset + i)));
                         }
                     }
-                    crate::ranges::Segment::Hole { length, .. } => {
+                    azuifer_core::ranges::Segment::Hole { length, .. } => {
                         observed.extend(std::iter::repeat_n(None, length as usize));
                     }
                 }

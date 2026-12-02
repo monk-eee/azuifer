@@ -1,11 +1,9 @@
 //! Parsing of the path-shaped inputs of DFS requests: positions, directories and rename sources.
 
 use super::error::DfsError;
-use crate::{
-    auth::{Query, header},
-    domain::{BlobKey, BlobPath, ContainerKey, Error, Result},
-};
+use crate::auth::{Query, header};
 use axum::http::HeaderMap;
+use azuifer_core::domain::{BlobKey, BlobPath, ContainerKey, Error, Result};
 
 pub(super) fn position(query: &Query) -> std::result::Result<u64, DfsError> {
     query

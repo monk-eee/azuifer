@@ -10,14 +10,14 @@ use crate::{
     },
     blob::page::PropertyChange,
     blob::snapshot::Removal,
-    checksum::Hasher,
     conditions::{Conditions, Guard},
-    domain::{
-        AccessTier, BlobKey, BlobRead, BlobWrite, ContentHeaders, Entity, Error, Metadata,
-        RangeChecksum, Result,
-    },
-    lease::{LeaseAction, LeaseNeed, LeaseOwner},
+    domain::{BlobRead, BlobWrite},
     store::{Deletion, LeaseResult},
+};
+use azuifer_core::{
+    checksum::Hasher,
+    domain::{AccessTier, BlobKey, ContentHeaders, Entity, Error, Metadata, RangeChecksum, Result},
+    lease::{LeaseAction, LeaseNeed, LeaseOwner},
 };
 use rusqlite::params;
 use std::io::Read as _;

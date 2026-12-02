@@ -8,13 +8,11 @@
 //! the definition rather than against its own comparison function.
 
 use super::*;
-use crate::{
-    prng::Rng,
-    table::{
-        filter,
-        model::{PropertyName, etag},
-    },
+use crate::table::{
+    filter,
+    model::{PropertyName, etag},
 };
+use azuifer_core::prng::Rng;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, btree_map::Entry},

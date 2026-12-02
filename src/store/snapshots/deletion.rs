@@ -8,12 +8,14 @@ use crate::{
     blob::immutability::Protection,
     blob::snapshot::{DeleteSnapshots, Removal, Selector},
     conditions::Guard,
-    domain::{BlobKey, Error, Result},
-    stamp::Ticks,
     store::{
         BlobRow, Mode, Store, blob, blob_params, blobs::guard_delete, container, db_error,
         immutability, page_history, pages, remove_staged, require_blob,
     },
+};
+use azuifer_core::{
+    domain::{BlobKey, Error, Result},
+    stamp::Ticks,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use uuid::Uuid;

@@ -6,12 +6,14 @@ use super::{
 };
 use crate::blob;
 use crate::{
-    address,
     auth::Query,
     compat::{self, Relax},
-    domain::{AccountName, PageRequest, xml_safe},
 };
 use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::{
+    address,
+    domain::{AccountName, PageRequest, xml_safe},
+};
 use percent_encoding::percent_decode_str;
 
 pub(super) struct Request {

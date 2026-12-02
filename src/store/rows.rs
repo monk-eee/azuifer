@@ -1,9 +1,9 @@
 //! Row mappers shared by the store modules.
 
 use super::{BlobRow, entity_row, metadata_column, row_uint};
-use crate::{
-    blob::tags::Tags,
-    domain::{BlobInfo, ContentHeaders, ContentLength, CopyInfo},
+use crate::{blob::tags::Tags, domain::BlobInfo};
+use azuifer_core::{
+    domain::{ContentHeaders, ContentLength, CopyInfo},
     lease::{LeaseId, LeaseKind, StoredLease},
 };
 use rusqlite::Row;
@@ -58,7 +58,7 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
             headers: content_headers(row, 5)?,
             md5: (!md5.is_empty()).then_some(md5),
             metadata: metadata_column(row, 11)?,
-            tier: crate::domain::AccessTier::parse(&tier)
+            tier: azuifer_core::domain::AccessTier::parse(&tier)
                 .ok()
                 .map(|tier| Ok::<_, rusqlite::Error>((tier, row_uint(row, 13)?)))
                 .transpose()?,
@@ -70,7 +70,7 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
                     id: copy_id,
                     source: row.get(19)?,
                     completed: row_uint(row, 20)?,
-                    state: crate::copy_state::CopyState::decode(&row.get::<_, String>(27)?),
+                    state: azuifer_core::copy_state::CopyState::decode(&row.get::<_, String>(27)?),
                 })
             },
             uncommitted: false,
@@ -95,7 +95,7 @@ pub(super) fn blob_row(row: &Row<'_>, now: i64) -> rusqlite::Result<BlobRow> {
 mod tests {
     use super::lease_row;
 
-    fn read(id: &str) -> rusqlite::Result<crate::lease::StoredLease> {
+    fn read(id: &str) -> rusqlite::Result<azuifer_core::lease::StoredLease> {
         let connection = rusqlite::Connection::open_in_memory().unwrap();
         connection.query_row("SELECT ?1, 1, -1, 0", [id], |row| lease_row(row, 0))
     }

@@ -11,36 +11,36 @@ use std::collections::BTreeMap;
 mod tests;
 
 /// The owner and owning group of a path nobody has chown-ed.
-pub(crate) const SUPERUSER: &str = "$superuser";
+pub const SUPERUSER: &str = "$superuser";
 
 /// Azure accepts at most 32 entries in each of the access and default ACLs.
 const MAX_ENTRIES: usize = 32;
 const MAX_ID: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Perms(u8);
+pub struct Perms(u8);
 
 impl Perms {
-    pub(crate) const NONE: Self = Self(0);
-    pub(crate) const READ: Self = Self(4);
-    pub(crate) const WRITE: Self = Self(2);
-    pub(crate) const EXECUTE: Self = Self(1);
-    pub(crate) const ALL: Self = Self(7);
+    pub const NONE: Self = Self(0);
+    pub const READ: Self = Self(4);
+    pub const WRITE: Self = Self(2);
+    pub const EXECUTE: Self = Self(1);
+    pub const ALL: Self = Self(7);
 
-    pub(crate) const fn union(self, other: Self) -> Self {
+    pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
-    pub(crate) const fn intersect(self, other: Self) -> Self {
+    pub const fn intersect(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 
-    pub(crate) const fn contains(self, other: Self) -> bool {
+    pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
 
     /// The three-character `rwx` form, with `-` for each missing right.
-    pub(crate) fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         let [r, w, x] = text.as_bytes() else {
             return Err(Error::InvalidHeader);
         };
@@ -64,16 +64,16 @@ impl Perms {
 
 /// Owner, group and other rights plus the sticky bit, as `x-ms-permissions` shows them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Mode {
-    pub(crate) owner: Perms,
-    pub(crate) group: Perms,
-    pub(crate) other: Perms,
-    pub(crate) sticky: bool,
+pub struct Mode {
+    pub owner: Perms,
+    pub group: Perms,
+    pub other: Perms,
+    pub sticky: bool,
 }
 
 impl Mode {
     /// The default creation mode of a file (0666) or directory (0777).
-    pub(crate) fn creation(kind: PathKind) -> Self {
+    pub fn creation(kind: PathKind) -> Self {
         let rights = match kind {
             PathKind::File => Perms::READ.union(Perms::WRITE),
             PathKind::Directory => Perms::ALL,
@@ -87,7 +87,7 @@ impl Mode {
     }
 
     /// Symbolic (`rwxr-x--T`) or octal (`0750`, `750`) notation.
-    pub(crate) fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         if text.is_ascii() && (text.len() == 9 || text.len() == 10 && text.ends_with('+')) {
             return Self::parse_symbolic(&text[..9]);
         }
@@ -129,7 +129,7 @@ impl Mode {
     }
 
     /// `rwxr-x---`, with `t` or `T` in the last place when the sticky bit is set.
-    pub(crate) fn render(self) -> String {
+    pub fn render(self) -> String {
         let mut text = format!(
             "{}{}{}",
             self.owner.symbols(),
@@ -149,8 +149,8 @@ impl Mode {
     }
 
     /// The octal form, such as `0750`, with the sticky bit as the first digit.
-    #[cfg(test)]
-    pub(crate) fn octal(self) -> String {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn octal(self) -> String {
         let digit = |perms: Perms| perms.0;
         format!(
             "{}{}{}{}",
@@ -174,19 +174,19 @@ impl Mode {
 
 /// Whether the path is a file or a directory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PathKind {
+pub enum PathKind {
     File,
     Directory,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Scope {
+pub enum Scope {
     Access,
     Default,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Tag {
+pub enum Tag {
     User,
     Group,
     Mask,
@@ -195,16 +195,16 @@ pub(crate) enum Tag {
 
 /// One entry of an `x-ms-acl` value. `perms` is absent in the removal form.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Entry {
-    pub(crate) scope: Scope,
-    pub(crate) tag: Tag,
-    pub(crate) id: Option<String>,
-    pub(crate) perms: Option<Perms>,
+pub struct Entry {
+    pub scope: Scope,
+    pub tag: Tag,
+    pub id: Option<String>,
+    pub perms: Option<Perms>,
 }
 
 /// Whether the entries of an ACL list carry permissions.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Form {
+pub enum Form {
     /// `[default:]type:id:rwx`, to set or modify.
     Full,
     /// `[default:]type:id`, to remove.
@@ -270,7 +270,7 @@ impl Entry {
 }
 
 /// Parses a comma-separated `x-ms-acl` list.
-pub(crate) fn parse_entries(text: &str, form: Form) -> Result<Vec<Entry>> {
+pub fn parse_entries(text: &str, form: Form) -> Result<Vec<Entry>> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -289,7 +289,7 @@ pub(crate) fn parse_entries(text: &str, form: Form) -> Result<Vec<Entry>> {
 /// The access (or default) ACL of one path: the three base entries, an optional
 /// mask, and named users and groups.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Acl {
+pub struct Acl {
     owner: Perms,
     group: Perms,
     other: Perms,
@@ -299,11 +299,11 @@ pub(crate) struct Acl {
 }
 
 /// Who is asking, for an access check.
-pub(crate) struct Subject<'a> {
-    pub(crate) oid: Option<&'a str>,
+pub struct Subject<'a> {
+    pub oid: Option<&'a str>,
     /// Groups the caller belongs to; the token does not carry them, so this is
     /// empty unless a test or a future directory lookup supplies them.
-    pub(crate) groups: &'a [&'a str],
+    pub groups: &'a [&'a str],
 }
 
 impl Acl {
@@ -472,9 +472,9 @@ impl Acl {
 
 /// Owner, group, sticky bit, access ACL and (for directories) default ACL.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Attributes {
-    pub(crate) owner: String,
-    pub(crate) group: String,
+pub struct Attributes {
+    pub owner: String,
+    pub group: String,
     sticky: bool,
     access: Acl,
     default: Option<Acl>,
@@ -482,12 +482,12 @@ pub(crate) struct Attributes {
 
 /// What a create request says about the new path's rights.
 #[derive(Clone, Default)]
-pub(crate) struct Creation {
-    pub(crate) permissions: Option<Mode>,
-    pub(crate) umask: Option<Mode>,
-    pub(crate) acl: Option<Vec<Entry>>,
-    pub(crate) owner: Option<String>,
-    pub(crate) group: Option<String>,
+pub struct Creation {
+    pub permissions: Option<Mode>,
+    pub umask: Option<Mode>,
+    pub acl: Option<Vec<Entry>>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
 }
 
 /// The umask Azure applies when a request does not name one.
@@ -503,7 +503,7 @@ fn default_umask() -> Mode {
 impl Attributes {
     /// The rights of a path nobody changed: `$superuser`, 0640 for a file and 0750
     /// for a directory.
-    pub(crate) fn initial(kind: PathKind) -> Self {
+    pub fn initial(kind: PathKind) -> Self {
         let mode = Mode::creation(kind).without(default_umask());
         Self {
             owner: SUPERUSER.to_owned(),
@@ -514,7 +514,7 @@ impl Attributes {
         }
     }
 
-    pub(crate) fn mode(&self) -> Mode {
+    pub fn mode(&self) -> Mode {
         self.access.mode(self.sticky)
     }
 
@@ -526,7 +526,7 @@ impl Attributes {
     /// The rights of a path created under `parent` (ADR-0020): a default ACL on
     /// the parent is inherited and limited by the requested mode, otherwise the
     /// umask limits it. An explicit ACL replaces both.
-    pub(crate) fn inherit(parent: &Self, kind: PathKind, creation: &Creation) -> Result<Self> {
+    pub fn inherit(parent: &Self, kind: PathKind, creation: &Creation) -> Result<Self> {
         let requested = creation.permissions.unwrap_or_else(|| Mode::creation(kind));
         let mut attributes = Self {
             owner: creation
@@ -562,7 +562,7 @@ impl Attributes {
 
     /// `x-ms-permissions` on an existing path (chmod): owner and other change, and
     /// the group class changes the mask when named entries exist.
-    pub(crate) fn set_mode(&mut self, mode: Mode) {
+    pub fn set_mode(&mut self, mode: Mode) {
         self.access.owner = mode.owner;
         self.access.other = mode.other;
         match &mut self.access.mask {
@@ -586,7 +586,7 @@ impl Attributes {
 
     /// Set Access Control: the given entries replace the ACL. Default entries
     /// only apply to directories.
-    pub(crate) fn replace_acl(&mut self, entries: &[Entry], kind: PathKind) {
+    pub fn replace_acl(&mut self, entries: &[Entry], kind: PathKind) {
         let (access, default) = Self::partition(entries);
         let previous = self.access.clone();
         self.access = previous.replaced(&access);
@@ -600,7 +600,7 @@ impl Attributes {
     }
 
     /// Recursive `modify`: adds or replaces entries and keeps the rest.
-    pub(crate) fn modify_acl(&mut self, entries: &[Entry], kind: PathKind) {
+    pub fn modify_acl(&mut self, entries: &[Entry], kind: PathKind) {
         let (access, default) = Self::partition(entries);
         let previous = self.access.clone();
         self.access = previous.modified(&access);
@@ -614,7 +614,7 @@ impl Attributes {
     }
 
     /// Recursive `remove`: drops the named entries.
-    pub(crate) fn remove_acl(&mut self, entries: &[Entry]) {
+    pub fn remove_acl(&mut self, entries: &[Entry]) {
         let (access, default) = Self::partition(entries);
         self.access = self.access.removed(&access);
         if let Some(current) = &self.default {
@@ -623,7 +623,7 @@ impl Attributes {
     }
 
     /// The `x-ms-acl` value: access entries, then `default:` entries.
-    pub(crate) fn acl_text(&self) -> String {
+    pub fn acl_text(&self) -> String {
         let mut parts = self.access.render(Scope::Access);
         if let Some(default) = &self.default {
             parts.extend(default.render(Scope::Default));
@@ -633,7 +633,7 @@ impl Attributes {
 
     /// Rebuilds attributes from their stored columns. An empty ACL means the
     /// path was never given one.
-    pub(crate) fn stored(
+    pub fn stored(
         kind: PathKind,
         owner: &str,
         group: &str,
@@ -659,14 +659,14 @@ impl Attributes {
     }
 
     /// Whether `oid` may do `wanted` to this path under its access ACL.
-    pub(crate) fn permits(&self, subject: &Subject<'_>, wanted: Perms) -> bool {
+    pub fn permits(&self, subject: &Subject<'_>, wanted: Perms) -> bool {
         let owns = subject.oid.is_some_and(|oid| oid == self.owner);
         let in_group = subject.oid.is_some_and(|oid| oid == self.group)
             || subject.groups.contains(&self.group.as_str());
         self.access.permits(owns, in_group, subject, wanted)
     }
 
-    pub(crate) fn owned_by(&self, oid: Option<&str>) -> bool {
+    pub fn owned_by(&self, oid: Option<&str>) -> bool {
         oid.is_some_and(|oid| oid == self.owner)
     }
 }

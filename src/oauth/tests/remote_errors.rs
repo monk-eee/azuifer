@@ -2,8 +2,8 @@
 //! coalescing tests in `remote` do not reach.
 
 use super::*;
-use crate::jwt::tests::{jwks, sign};
 use axum::{Router, http::StatusCode, routing::get};
+use azuifer_core::jwt::test_helpers::{jwks, sign};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 

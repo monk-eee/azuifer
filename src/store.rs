@@ -26,14 +26,15 @@ mod service;
 mod snapshots;
 mod tags;
 
-use crate::checksum::{Checksum, Checksums, Hasher};
 use crate::clock::Clock;
-use crate::domain::{BlobInfo, BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
-use crate::extent_readers::Readers;
-use crate::lease::{LeaseId, StoredLease};
-use crate::runtime_metrics::{self, Failure};
-use crate::stamp::Ticks;
+use crate::domain::BlobInfo;
 use anyhow::Context as _;
+use azuifer_core::checksum::{Checksum, Checksums, Hasher};
+use azuifer_core::domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
+use azuifer_core::extent_readers::Readers;
+use azuifer_core::lease::{LeaseId, StoredLease};
+use azuifer_core::runtime_metrics::{self, Failure};
+use azuifer_core::stamp::Ticks;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use guard::{require_database, require_directory, require_file_if_present, sync_directory};
 use readers::reclaim;
@@ -76,7 +77,7 @@ struct Inner {
     db: Mutex<Connection>,
     mode: Mode,
     clock: Clock,
-    hns_accounts: HashSet<crate::domain::AccountName>,
+    hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     pending_copies: pending_copy::Registry,
 }
 
@@ -146,7 +147,7 @@ pub(crate) enum PathRead {
     /// A directory, its user-defined properties (Blob metadata), and encryption metadata.
     Directory(
         Entity,
-        crate::domain::Metadata,
+        azuifer_core::domain::Metadata,
         crate::blob::encryption::BlobEncryption,
     ),
 }
@@ -156,7 +157,7 @@ impl Store {
         location: Option<&Path>,
         memory_limit: u64,
         clock: Clock,
-        hns_accounts: HashSet<crate::domain::AccountName>,
+        hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     ) -> anyhow::Result<Self> {
         let (mut db, mode) = if let Some(root) = location {
             fs::create_dir_all(root).context("could not create the storage directory")?;
@@ -176,7 +177,7 @@ impl Store {
             require_directory(&extents)?;
             sync_directory(root)?;
             require_database(root, "metadata.sqlite3")?;
-            let db = crate::sqlite::open_disk(
+            let db = azuifer_core::sqlite::open_disk(
                 &root.join("metadata.sqlite3"),
                 "could not open metadata",
                 "storage does not support SQLite WAL",
@@ -192,7 +193,7 @@ impl Store {
             )
         } else {
             (
-                crate::sqlite::open_memory()?,
+                azuifer_core::sqlite::open_memory()?,
                 Mode::Memory {
                     limit: memory_limit,
                 },
@@ -650,7 +651,10 @@ fn sqlite_int(value: u64) -> Result<i64> {
         .map_err(|_| internal("number is outside the SQLite integer range"))
 }
 
-fn metadata_column(row: &Row<'_>, column: usize) -> rusqlite::Result<crate::domain::Metadata> {
+fn metadata_column(
+    row: &Row<'_>,
+    column: usize,
+) -> rusqlite::Result<azuifer_core::domain::Metadata> {
     let json: String = row.get(column)?;
     serde_json::from_str(&json).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(

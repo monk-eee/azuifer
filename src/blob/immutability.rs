@@ -1,12 +1,9 @@
 //! Time-based immutability policies and legal holds on a blob: the state machine
 //! and the Azure errors that block writes and deletes while a blob is protected.
 
-use crate::{
-    auth::header,
-    blob::lifecycle::LifecycleError,
-    domain::{Error, Result},
-};
+use crate::{auth::header, blob::lifecycle::LifecycleError};
 use axum::http::HeaderMap;
+use azuifer_core::domain::{Error, Result};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PolicyMode {

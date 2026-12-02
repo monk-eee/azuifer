@@ -11,9 +11,12 @@ use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
     blob::page::require_block,
     conditions::Guard,
+    domain::BlobWrite,
+};
+use azuifer_core::{
     domain::{
-        BlobKey, BlobWrite, BlockId, BlockList, BlockListKind, BlockSelection, BlockSource,
-        ContentLength, Entity, Error, Result,
+        BlobKey, BlockId, BlockList, BlockListKind, BlockSelection, BlockSource, ContentLength,
+        Entity, Error, Result,
     },
     lease::{LeaseId, LeaseNeed, LeaseOwner},
 };

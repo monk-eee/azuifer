@@ -12,10 +12,7 @@ use fixtures::{BlobSpec, EntitySpec, FileSpec, MessageSpec};
 
 use crate::{
     config::{Config, Service},
-    domain::{
-        AccountName, BlobKey, BlobWrite, ContainerCreate, ContainerKey, ContainerName,
-        ContentHeaders, ContentLength, Error, Metadata, PublicAccess, xml_safe,
-    },
+    domain::{BlobWrite, ContainerCreate},
     files::{Protocol as ShareProtocol, ShareName},
     queue::QueueName,
     store::Store as NamespaceStore,
@@ -23,6 +20,10 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
+use azuifer_core::domain::{
+    AccountName, BlobKey, ContainerKey, ContainerName, ContentHeaders, ContentLength, Error,
+    Metadata, PublicAccess, xml_safe,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -527,7 +528,7 @@ async fn seed_blob(
     store: &NamespaceStore,
     container: &ContainerKey,
     blob: &BlobSeed,
-) -> crate::domain::Result<()> {
+) -> azuifer_core::domain::Result<()> {
     let data = &blob.data;
     let mut upload = store
         .begin_upload(ContentLength(data.bytes.len() as u64))

@@ -3,18 +3,20 @@
 
 use crate::blob;
 use crate::{
-    address,
     auth::Query,
     blob::auth::{Authorization, Credentials, Target},
     blob::sas::{Connection, Need, Public, Resource, ScopePolicy, Token, VerifyRequest},
     blob::snapshot::Selector,
     config::{Config, Service},
-    domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Error, Result},
     oauth,
     protocol::parse_query,
     store::Store,
 };
 use axum::http::{HeaderMap, Uri};
+use azuifer_core::{
+    address,
+    domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Error, Result},
+};
 use percent_encoding::percent_decode_str;
 
 const READ: Need = Need {

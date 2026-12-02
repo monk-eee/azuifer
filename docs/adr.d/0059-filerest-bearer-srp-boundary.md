@@ -32,7 +32,7 @@ From live Azure (Entra-only account, `tests/contracts/cassettes/`):
 
 ## Not done, and unverified
 
-- **Clear Range zero-fill (closed, row F-39, WD-071).** Azure keeps or creates an allocated sector where a clear covers it only in part. This ADR first left that as a recorded gap, because Azuifer freed every cleared byte. It was closed afterwards: on SMB shares `Clear Range` now frees fully covered 512-byte sectors and zero-fills partly covered ones, with at most one small zero extent per partial-sector clear, and row F-39 replays with no gap. NFS shares stay byte-exact until Azure's NFS behavior is recorded. The shared `src/ranges.rs`, which serves page blobs, was not changed.
+- **Clear Range zero-fill (closed, row F-39, WD-071).** Azure keeps or creates an allocated sector where a clear covers it only in part. This ADR first left that as a recorded gap, because Azuifer freed every cleared byte. It was closed afterwards: on SMB shares `Clear Range` now frees fully covered 512-byte sectors and zero-fills partly covered ones, with at most one small zero extent per partial-sector clear, and row F-39 replays with no gap. NFS shares stay byte-exact until Azure's NFS behavior is recorded. The shared `crates/azuifer-core/src/ranges.rs`, which serves page blobs, was not changed.
 - **Diff listings** (`prevsharesnapshot`) and **NFS shares** are left unaligned; Azure's behavior was not recorded for either.
 - **Other management operations' intent.** Only Get Share Properties was probed at `2024-11-04`; exempting every management operation is an inference.
 - **A bad `x-ms-copy-source-authorization` value** is assumed to give the same `401 CannotVerifyCopySource`.

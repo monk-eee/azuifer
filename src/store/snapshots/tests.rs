@@ -1,17 +1,13 @@
 //! Tests of extent sharing and retention across snapshots, versions and soft delete.
 
 use super::*;
-use crate::{
-    blob::snapshot::{DeleteSnapshots, Removal},
-    domain::{Include, ListRequest},
-};
+use crate::blob::snapshot::{DeleteSnapshots, Removal};
 use crate::{
     clock::Clock,
-    domain::{
-        BlobPath, BlobWrite, ContainerCreate, ContainerKey, ContainerName, ContentHeaders,
-        PublicAccess,
-    },
+    domain::{BlobWrite, ContainerCreate},
 };
+use azuifer_core::domain::{BlobPath, ContainerKey, ContainerName, ContentHeaders, PublicAccess};
+use azuifer_core::domain::{Include, ListRequest};
 use std::path::Path;
 
 pub(super) fn key(name: &str) -> BlobKey {
@@ -393,7 +389,7 @@ async fn versions_retain_overwritten_content_until_deleted() {
         .list_extended(
             key("a").container,
             ListRequest {
-                page: crate::domain::PageRequest::parse(None, None, None).unwrap(),
+                page: azuifer_core::domain::PageRequest::parse(None, None, None).unwrap(),
                 delimiter: None,
                 include: vec![Include::Versions],
             },

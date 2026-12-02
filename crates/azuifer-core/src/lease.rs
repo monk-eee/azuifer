@@ -10,32 +10,32 @@ use uuid::Uuid;
 const MS: i64 = 1000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct LeaseId(Uuid);
+pub struct LeaseId(Uuid);
 
 impl LeaseId {
-    pub(crate) fn parse(value: &str) -> Result<Self> {
+    pub fn parse(value: &str) -> Result<Self> {
         Uuid::try_parse(value)
             .map(Self)
             .map_err(|_| Error::InvalidHeader)
     }
 
-    pub(crate) fn generate() -> Self {
+    pub fn generate() -> Self {
         Self(Uuid::new_v4())
     }
 
-    pub(crate) fn text(self) -> String {
+    pub fn text(self) -> String {
         self.0.hyphenated().to_string()
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LeaseDuration {
+pub enum LeaseDuration {
     Infinite,
     Seconds(u32),
 }
 
 impl LeaseDuration {
-    pub(crate) fn parse(value: &str) -> Result<Self> {
+    pub fn parse(value: &str) -> Result<Self> {
         match value.parse::<i64>().map_err(|_| Error::InvalidHeader)? {
             -1 => Ok(Self::Infinite),
             seconds @ 15..=60 => Ok(Self::Seconds(seconds as u32)),
@@ -52,7 +52,7 @@ impl LeaseDuration {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LeaseAction {
+pub enum LeaseAction {
     Acquire {
         duration: LeaseDuration,
         proposed: Option<LeaseId>,
@@ -70,7 +70,7 @@ pub(crate) enum LeaseAction {
 
 /// What an operation needs from the lease of the object it touches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LeaseNeed {
+pub enum LeaseNeed {
     /// A write: an active lease requires its id.
     Required,
     /// A read or a lease-tolerant change: an id is optional, but if supplied it must match.
@@ -78,20 +78,20 @@ pub(crate) enum LeaseNeed {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LeaseOwner {
+pub enum LeaseOwner {
     Blob,
     Container,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LeaseKind {
+pub enum LeaseKind {
     None,
     Leased,
     Breaking,
 }
 
 impl LeaseKind {
-    pub(crate) fn code(self) -> i64 {
+    pub fn code(self) -> i64 {
         match self {
             Self::None => 0,
             Self::Leased => 1,
@@ -99,7 +99,7 @@ impl LeaseKind {
         }
     }
 
-    pub(crate) fn from_code(code: i64) -> Self {
+    pub fn from_code(code: i64) -> Self {
         match code {
             1 => Self::Leased,
             2 => Self::Breaking,
@@ -109,7 +109,7 @@ impl LeaseKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum LeaseState {
+pub enum LeaseState {
     Available,
     Leased,
     Expired,
@@ -118,7 +118,7 @@ pub(crate) enum LeaseState {
 }
 
 impl LeaseState {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Available => "available",
             Self::Leased => "leased",
@@ -132,22 +132,22 @@ impl LeaseState {
 /// The persisted lease fields. `duration` is in seconds, or -1 for infinite;
 /// `deadline` is Unix milliseconds: the expiry of a fixed lease or the end of a break.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct StoredLease {
-    pub(crate) id: Option<LeaseId>,
-    pub(crate) kind: LeaseKind,
-    pub(crate) duration: i64,
-    pub(crate) deadline: i64,
+pub struct StoredLease {
+    pub id: Option<LeaseId>,
+    pub kind: LeaseKind,
+    pub duration: i64,
+    pub deadline: i64,
 }
 
 /// A point-in-time view for response headers and listings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct LeaseView {
-    pub(crate) state: LeaseState,
-    pub(crate) infinite: bool,
+pub struct LeaseView {
+    pub state: LeaseState,
+    pub infinite: bool,
 }
 
 impl LeaseView {
-    pub(crate) fn status(self) -> &'static str {
+    pub fn status(self) -> &'static str {
         if matches!(self.state, LeaseState::Leased | LeaseState::Breaking) {
             "locked"
         } else {
@@ -156,16 +156,16 @@ impl LeaseView {
     }
 
     /// `infinite` or `fixed` while a lease is held or breaking.
-    pub(crate) fn duration(self) -> Option<&'static str> {
+    pub fn duration(self) -> Option<&'static str> {
         matches!(self.state, LeaseState::Leased | LeaseState::Breaking)
             .then_some(if self.infinite { "infinite" } else { "fixed" })
     }
 }
 
-pub(crate) struct LeaseOutcome {
-    pub(crate) lease: StoredLease,
-    pub(crate) id: Option<LeaseId>,
-    pub(crate) break_seconds: Option<u32>,
+pub struct LeaseOutcome {
+    pub lease: StoredLease,
+    pub id: Option<LeaseId>,
+    pub break_seconds: Option<u32>,
 }
 
 impl Default for StoredLease {
@@ -180,7 +180,7 @@ impl Default for StoredLease {
 }
 
 impl StoredLease {
-    pub(crate) fn state(&self, now: i64) -> LeaseState {
+    pub fn state(&self, now: i64) -> LeaseState {
         match self.kind {
             LeaseKind::None => LeaseState::Available,
             LeaseKind::Leased if self.duration < 0 || now < self.deadline => LeaseState::Leased,
@@ -190,7 +190,7 @@ impl StoredLease {
         }
     }
 
-    pub(crate) fn view(&self, now: i64) -> LeaseView {
+    pub fn view(&self, now: i64) -> LeaseView {
         LeaseView {
             state: self.state(now),
             infinite: self.duration < 0,
@@ -207,7 +207,7 @@ impl StoredLease {
     }
 
     /// Applies a lease operation, returning the new stored lease or the Azure conflict.
-    pub(crate) fn apply(&self, action: LeaseAction, now: i64) -> Result<LeaseOutcome> {
+    pub fn apply(&self, action: LeaseAction, now: i64) -> Result<LeaseOutcome> {
         use LeaseState::{Available, Breaking, Broken, Expired, Leased};
         let state = self.state(now);
         let matches = |id: LeaseId| self.id == Some(id);
@@ -286,7 +286,7 @@ impl StoredLease {
     }
 
     /// Checks the `x-ms-lease-id` of a data operation against the effective state.
-    pub(crate) fn check(
+    pub fn check(
         &self,
         supplied: Option<LeaseId>,
         need: LeaseNeed,

@@ -64,9 +64,9 @@ pub(super) async fn get_user_delegation_key(ctx: &Context<'_>, body: Body) -> Re
         },
     )
     .map_err(|error| match error {
-        crate::domain::Error::InvalidXml => Error::InvalidXmlDocument,
-        crate::domain::Error::InvalidInput => Error::InvalidInput,
-        crate::domain::Error::AuthenticationFailed => Error::AuthenticationFailed,
+        azuifer_core::domain::Error::InvalidXml => Error::InvalidXmlDocument,
+        azuifer_core::domain::Error::InvalidInput => Error::InvalidInput,
+        azuifer_core::domain::Error::AuthenticationFailed => Error::AuthenticationFailed,
         _ => Error::Internal,
     })
 }

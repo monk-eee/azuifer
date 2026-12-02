@@ -615,9 +615,10 @@ mod tests {
     async fn upgrade_and_check(root: &std::path::Path) {
         use crate::{
             clock::Clock,
-            domain::{AccountName, BlobKey, BlobPath, BlobRead, ContainerKey, ContainerName},
+            domain::BlobRead,
             store::{PathRead, Store},
         };
+        use azuifer_core::domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName};
         let container = ContainerKey {
             account: AccountName::parse("acct").unwrap(),
             name: ContainerName::parse("box").unwrap(),

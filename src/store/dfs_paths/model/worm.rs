@@ -72,9 +72,12 @@ mod tests {
     use crate::{
         clock::Clock,
         conditions::Guard,
-        domain::{ContainerCreate, ContentHeaders, ListEntry, ListRequest, Metadata, PublicAccess},
-        posix::{Creation, PathKind},
+        domain::{ContainerCreate, ListEntry},
         store::dfs_paths::CreatePath,
+    };
+    use azuifer_core::{
+        domain::{ContentHeaders, ListRequest, Metadata, PublicAccess},
+        posix::{Creation, PathKind},
     };
 
     /// The model refuses a recursive delete as a whole. The store deletes in batches, so a

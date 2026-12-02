@@ -2,7 +2,7 @@
 
 This is the initial [ADR-0069 Phase 3](adr.d/0069-bolero-fuzzing-and-scoped-mutation-testing.md)
 triage for [conditions](../src/conditions.rs) and the shared
-[range map](../src/ranges.rs), not a repository-wide mutation score or evidence
+[range map](../crates/azuifer-core/src/ranges.rs), not a repository-wide mutation score or evidence
 of Azure compatibility. Production behavior is unchanged.
 
 ## Reproduce the scope

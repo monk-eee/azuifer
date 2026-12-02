@@ -6,10 +6,11 @@ use crate::{
     blob::encryption::EncryptionRequest,
     blob::sas::{Need, Public, ScopePolicy},
     conditions::Guard,
-    domain::{AccessTier, BlobKey, BlobWrite, ByteRange, Error, Result},
+    domain::BlobWrite,
     protocol::{SourceRequest, UploadOptions},
 };
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
+use azuifer_core::domain::{AccessTier, BlobKey, ByteRange, Error, Result};
 use std::ops::Range;
 
 pub(crate) const PAGE_SIZE: u64 = 512;
@@ -75,66 +76,7 @@ impl BlobKind {
     }
 }
 
-/// Failures specific to page and append blobs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PageError {
-    InvalidBlobType,
-    InvalidPageRange,
-    UnalignedPageRange,
-    SequenceNumberConditionNotMet,
-    SequenceNumberOverflow,
-    AppendPositionConditionNotMet,
-    MaxBlobSizeConditionNotMet,
-    BlobIsSealed,
-}
-
-impl PageError {
-    pub(crate) fn describe(self) -> (StatusCode, &'static str, &'static str) {
-        use StatusCode as S;
-        match self {
-            Self::InvalidBlobType => (
-                S::CONFLICT,
-                "InvalidBlobType",
-                "The blob type is invalid for this operation.",
-            ),
-            Self::InvalidPageRange => (
-                S::RANGE_NOT_SATISFIABLE,
-                "InvalidPageRange",
-                "The page range specified is invalid.",
-            ),
-            Self::UnalignedPageRange => (
-                S::BAD_REQUEST,
-                "InvalidHeaderValue",
-                "The value for one of the HTTP headers is not in the correct format.",
-            ),
-            Self::SequenceNumberConditionNotMet => (
-                S::PRECONDITION_FAILED,
-                "SequenceNumberConditionNotMet",
-                "The sequence number condition specified was not met.",
-            ),
-            Self::SequenceNumberOverflow => (
-                S::CONFLICT,
-                "SequenceNumberIncrementTooLarge",
-                "The sequence number increment cannot be performed because it would result in overflow of the sequence number.",
-            ),
-            Self::AppendPositionConditionNotMet => (
-                S::PRECONDITION_FAILED,
-                "AppendPositionConditionNotMet",
-                "The append position condition specified was not met.",
-            ),
-            Self::MaxBlobSizeConditionNotMet => (
-                S::PRECONDITION_FAILED,
-                "MaxBlobSizeConditionNotMet",
-                "The max blob size condition specified was not met.",
-            ),
-            Self::BlobIsSealed => (
-                S::CONFLICT,
-                "BlobIsSealed",
-                "The blob is sealed and its contents cannot be modified.",
-            ),
-        }
-    }
-}
+pub(crate) use azuifer_core::domain::PageError;
 
 /// Fails unless the blob is a block blob (Put Block, Put Block List, Get Block List).
 pub(crate) fn require_block(kind: BlobKind) -> Result<()> {
@@ -379,8 +321,8 @@ pub(crate) struct AppendWrite {
 /// Get Page Ranges: an optional byte window and a page of results. `snapshot`
 /// lists a snapshot, and `previous` (`prevsnapshot`) reports the changes since it.
 pub(crate) struct RangeQuery {
-    pub(crate) snapshot: Option<crate::stamp::Ticks>,
-    pub(crate) previous: Option<crate::stamp::Ticks>,
+    pub(crate) snapshot: Option<azuifer_core::stamp::Ticks>,
+    pub(crate) previous: Option<azuifer_core::stamp::Ticks>,
     pub(crate) window: Option<ByteRange>,
     pub(crate) marker: Option<u64>,
     pub(crate) limit: Option<u32>,

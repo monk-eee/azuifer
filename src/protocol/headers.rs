@@ -5,17 +5,20 @@ use super::{BLOB_PROPERTIES, MAX_COMMITTED_BLOCKS, UploadOptions};
 use crate::{
     auth::{Query, header},
     blob::auth::Target,
-    checksum::Checksum,
     compat::Relax,
     conditions::{Guard, lease_id},
     config::Config,
+    domain::BlobWrite,
+};
+use axum::http::HeaderMap;
+use azuifer_core::{
+    checksum::Checksum,
     domain::{
-        AccessTier, BlobWrite, BlockId, BlockSelection, BlockSource, ContentHeaders, ContentLength,
-        Error, Include, Metadata, PublicAccess, RangeChecksum, Result, xml_safe,
+        AccessTier, BlockId, BlockSelection, BlockSource, ContentHeaders, ContentLength, Error,
+        Include, Metadata, PublicAccess, RangeChecksum, Result, xml_safe,
     },
     lease::{LeaseAction, LeaseDuration},
 };
-use axum::http::HeaderMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
 use quick_xml::{Reader, events::Event};

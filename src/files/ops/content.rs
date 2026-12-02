@@ -1,24 +1,22 @@
 //! File content operations: Create File, Put Range, Put Range From URL, List Ranges, and Copy File.
 
 use super::{Context, local_source_raw, resolve_header_target, with_etag, with_node};
-use crate::{
-    checksum::{Checksum, Checksums as Digests},
-    files::{
-        auth::{Signed, verify_bearer, verify_sas},
-        error::{Error, Result},
-        model::{Metadata, NodeInfo, Protocol, TimeSpec},
-        name::{EntryPath, ShareName},
-        request::{ByteRange, Operation, Query, RawTarget, Target, file_length},
-        response::{self, empty, etag_headers, set},
-        store::{CopyRequest, CopySource, NewFile, ReadOptions, ReadRange, ShareRef},
-        stored_policy, time,
-    },
+use crate::files::{
+    auth::{Signed, verify_bearer, verify_sas},
+    error::{Error, Result},
+    model::{Metadata, NodeInfo, Protocol, TimeSpec},
+    name::{EntryPath, ShareName},
+    request::{ByteRange, Operation, Query, RawTarget, Target, file_length},
+    response::{self, empty, etag_headers, set},
+    store::{CopyRequest, CopySource, NewFile, ReadOptions, ReadRange, ShareRef},
+    stored_policy, time,
 };
 use axum::{
     body::Body,
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
+use azuifer_core::checksum::{Checksum, Checksums as Digests};
 use base64::{Engine as _, engine::general_purpose::STANDARD as STANDARD_MD5};
 use futures_util::StreamExt as _;
 

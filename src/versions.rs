@@ -5,8 +5,9 @@
 //! `specs/versions.json`, embedded at compile time and validated before the first
 //! request. Handlers ask this module; none of them holds a version literal of its own.
 
-use crate::{config::Service, domain::ApiVersion};
+use crate::config::Service;
 use anyhow::{Context as _, Result, bail, ensure};
+use azuifer_core::domain::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},

@@ -3,14 +3,19 @@ use std::{fs, path::Path, process::Command};
 #[test]
 fn credentials_require_explicit_access_and_cannot_be_implicitly_serialized() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let privacy = root.join("src/privacy.rs");
+    let privacy = root.join("crates/azuifer-core/src/privacy.rs");
     let executable = std::env::current_exe().unwrap();
     let scratch = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
     let manifest: toml::Value =
         toml::from_str(&fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
     let dependencies = ["data_privacy", "serde_json"]
         .into_iter()
-        .map(|name| (name.to_owned(), manifest["dependencies"][name].clone()))
+        .map(|name| {
+            (
+                name.to_owned(),
+                manifest["workspace"]["dependencies"][name].clone(),
+            )
+        })
         .collect::<toml::Table>();
     let dependencies =
         toml::Table::from_iter([("dependencies".to_owned(), toml::Value::Table(dependencies))]);

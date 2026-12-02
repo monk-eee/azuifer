@@ -15,13 +15,16 @@ use crate::{
         params::{position, rename_source},
         token::Continuation,
     },
-    domain::{BlobKey, BlobRead, ContentHeaders, Error},
-    lease::{LeaseDuration, LeaseId},
-    posix::{PathKind, Perms},
+    domain::BlobRead,
     protocol,
     store::{CreatePath, Flush, LeaseUse, Need, Rename},
 };
 use axum::http::Method;
+use azuifer_core::{
+    domain::{BlobKey, ContentHeaders, Error},
+    lease::{LeaseDuration, LeaseId},
+    posix::{PathKind, Perms},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 impl Input<'_> {

@@ -81,17 +81,12 @@ pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
 }
 
 pub(crate) fn user_version(db: &Connection) -> rusqlite::Result<i64> {
-    db.pragma_query_value(None, "user_version", |row| row.get(0))
+    azuifer_core::sqlite::user_version(db)
 }
 
 /// Refuses a database whose schema is newer than `supported`.
 pub(crate) fn require_known_schema(found: i64, supported: i64, store: &str) -> Result<()> {
-    ensure!(
-        found <= supported,
-        "the {store} storage was written by a newer Azuifer (schema {found}; this build reads up to \
-         {supported}); run that release, or use another --location"
-    );
-    Ok(())
+    azuifer_core::sqlite::check_known_schema(found, supported, store)
 }
 
 /// Where one store keeps its files below the data directory, and the newest schema this

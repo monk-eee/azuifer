@@ -16,10 +16,13 @@ use crate::{
     blob::encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
     blob::snapshot::Selector,
     conditions::{self, Conditions, Guard, lease_id},
-    domain::{AccessTier, BlobKey, BlobRead, BlockId, BlockListKind, ByteRange, Error, Result},
-    stamp::Ticks,
+    domain::BlobRead,
 };
 use axum::http::{HeaderMap, Method};
+use azuifer_core::{
+    domain::{AccessTier, BlobKey, BlockId, BlockListKind, ByteRange, Error, Result},
+    stamp::Ticks,
+};
 
 /// Tag operations address the current blob or a version, never a snapshot.
 fn version_only(selector: Option<Selector>) -> Result<Option<Ticks>> {

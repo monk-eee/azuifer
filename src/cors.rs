@@ -244,9 +244,9 @@ pub(crate) fn decorate<R: Rule>(
 pub(crate) fn account_of(
     service: &str,
     parts: &axum::http::request::Parts,
-) -> Option<crate::domain::AccountName> {
-    let (path, _) = crate::address::resolve(service, parts);
-    crate::domain::AccountName::parse(path.strip_prefix('/')?.split('/').next()?).ok()
+) -> Option<azuifer_core::domain::AccountName> {
+    let (path, _) = azuifer_core::address::resolve(service, parts);
+    azuifer_core::domain::AccountName::parse(path.strip_prefix('/')?.split('/').next()?).ok()
 }
 
 #[cfg(test)]

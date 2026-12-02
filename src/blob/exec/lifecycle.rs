@@ -5,13 +5,13 @@ use crate::{
     blob::immutability::Protection,
     blob::lifecycle::{IncrementalCopy, LifecycleError, LifecycleOperation},
     blob::snapshot::Selector,
-    domain::{CopyRecord, Error, Page, Result},
     respond::{empty, entity_response, http_date, lease_elements, set},
     server::App,
     store::ListedContainer,
     wire::Xml,
 };
 use axum::{http::StatusCode, response::Response};
+use azuifer_core::domain::{CopyRecord, Error, Page, Result};
 use uuid::Uuid;
 
 pub(super) async fn execute(

@@ -17,7 +17,7 @@ mod tests;
 
 /// Why a range operation was refused. The map is unchanged when one is returned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RangeError {
+pub enum RangeError {
     /// An offset plus length does not fit in a `u64`.
     Overflow,
     /// Stored mappings overlap, are empty, or extend past the logical length.
@@ -26,15 +26,15 @@ pub(crate) enum RangeError {
 
 /// One allocated stretch of the logical object.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Mapping<E> {
-    pub(crate) extent: E,
-    pub(crate) extent_offset: u64,
-    pub(crate) length: u64,
+pub struct Mapping<E> {
+    pub extent: E,
+    pub extent_offset: u64,
+    pub length: u64,
 }
 
 /// A piece of a resolved read. Segments are contiguous and in offset order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Segment<E> {
+pub enum Segment<E> {
     Data {
         offset: u64,
         extent: E,
@@ -48,13 +48,13 @@ pub(crate) enum Segment<E> {
 // Part of the shared range-map surface (ADR-0015); not every service calls each accessor.
 #[allow(dead_code)]
 impl<E> Segment<E> {
-    pub(crate) fn offset(&self) -> u64 {
+    pub fn offset(&self) -> u64 {
         match self {
             Self::Data { offset, .. } | Self::Hole { offset, .. } => *offset,
         }
     }
 
-    pub(crate) fn length(&self) -> u64 {
+    pub fn length(&self) -> u64 {
         match self {
             Self::Data { length, .. } | Self::Hole { length, .. } => *length,
         }
@@ -63,15 +63,15 @@ impl<E> Segment<E> {
 
 /// Ranges that differ between two maps, as Azure's incremental range listings report them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Diff {
+pub struct Diff {
     /// Allocated here and either unallocated or backed by different content before.
-    pub(crate) changed: Vec<Range<u64>>,
+    pub changed: Vec<Range<u64>>,
     /// Allocated before and unallocated now.
-    pub(crate) cleared: Vec<Range<u64>>,
+    pub cleared: Vec<Range<u64>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RangeMap<E> {
+pub struct RangeMap<E> {
     mappings: BTreeMap<u64, Mapping<E>>,
     length: u64,
 }
@@ -87,7 +87,7 @@ impl<E> Default for RangeMap<E> {
 
 impl<E: Clone + Eq> RangeMap<E> {
     /// An entirely sparse object of `length` bytes.
-    pub(crate) fn new(length: u64) -> Self {
+    pub fn new(length: u64) -> Self {
         Self {
             mappings: BTreeMap::new(),
             length,
@@ -95,7 +95,7 @@ impl<E: Clone + Eq> RangeMap<E> {
     }
 
     /// Rebuilds a map from persisted mappings, validating them.
-    pub(crate) fn from_mappings(
+    pub fn from_mappings(
         length: u64,
         mappings: impl IntoIterator<Item = (u64, Mapping<E>)>,
     ) -> Result<Self, RangeError> {
@@ -123,37 +123,37 @@ impl<E: Clone + Eq> RangeMap<E> {
 
     /// Logical length in bytes, including trailing holes.
     #[allow(dead_code)] // Shared surface; see `Segment`.
-    pub(crate) fn len(&self) -> u64 {
+    pub fn len(&self) -> u64 {
         self.length
     }
 
     #[allow(dead_code)] // Shared surface; see `Segment`.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.length == 0
     }
 
     /// Number of stored mappings, a measure of fragmentation.
     #[allow(dead_code)] // Shared surface; see `Segment`.
-    pub(crate) fn mapping_count(&self) -> usize {
+    pub fn mapping_count(&self) -> usize {
         self.mappings.len()
     }
 
     /// Allocated stretches as `(logical offset, mapping)` in offset order.
-    pub(crate) fn mappings(&self) -> impl Iterator<Item = (u64, &Mapping<E>)> {
+    pub fn mappings(&self) -> impl Iterator<Item = (u64, &Mapping<E>)> {
         self.mappings
             .iter()
             .map(|(offset, mapping)| (*offset, mapping))
     }
 
     /// Every extent that some range still references; anything else is collectable.
-    pub(crate) fn extents(&self) -> impl Iterator<Item = &E> {
+    pub fn extents(&self) -> impl Iterator<Item = &E> {
         self.mappings.values().map(|mapping| &mapping.extent)
     }
 
     /// Maps `[offset, offset + length)` to `extent` starting at `extent_offset`,
     /// replacing whatever was mapped there. The logical length grows to cover the
     /// write when it ends past the current end; callers enforce their own bounds.
-    pub(crate) fn write(
+    pub fn write(
         &mut self,
         offset: u64,
         length: u64,
@@ -183,14 +183,14 @@ impl<E: Clone + Eq> RangeMap<E> {
 
     /// Deallocates `[offset, offset + length)` without writing zeros. The logical
     /// length is unchanged, and the part of the range past the end is ignored.
-    pub(crate) fn clear(&mut self, offset: u64, length: u64) -> Result<(), RangeError> {
+    pub fn clear(&mut self, offset: u64, length: u64) -> Result<(), RangeError> {
         let end = offset.checked_add(length).ok_or(RangeError::Overflow)?;
         self.remove(offset, end.min(self.length));
         Ok(())
     }
 
     /// Sets the logical length, trimming mappings past it or extending with a hole.
-    pub(crate) fn resize(&mut self, length: u64) {
+    pub fn resize(&mut self, length: u64) {
         if length < self.length {
             self.remove(length, self.length);
         }
@@ -199,7 +199,7 @@ impl<E: Clone + Eq> RangeMap<E> {
 
     /// Splits the stretch `[offset, offset + length)` of the object into data and holes.
     /// The request is clamped to the logical length.
-    pub(crate) fn resolve(&self, offset: u64, length: u64) -> Result<Vec<Segment<E>>, RangeError> {
+    pub fn resolve(&self, offset: u64, length: u64) -> Result<Vec<Segment<E>>, RangeError> {
         let end = offset
             .checked_add(length)
             .ok_or(RangeError::Overflow)?
@@ -238,12 +238,12 @@ impl<E: Clone + Eq> RangeMap<E> {
 
     /// Allocated ranges in order, with touching mappings (even from different
     /// extents) merged, as `Get Page Ranges` and `List Ranges` report them.
-    pub(crate) fn allocated_ranges(&self) -> Vec<Range<u64>> {
+    pub fn allocated_ranges(&self) -> Vec<Range<u64>> {
         self.allocated_ranges_in(0, self.length)
     }
 
     /// Like [`Self::allocated_ranges`] but only within `[offset, offset + length)`.
-    pub(crate) fn allocated_ranges_in(&self, offset: u64, length: u64) -> Vec<Range<u64>> {
+    pub fn allocated_ranges_in(&self, offset: u64, length: u64) -> Vec<Range<u64>> {
         let end = offset.saturating_add(length).min(self.length);
         let mut ranges: Vec<Range<u64>> = Vec::new();
         if offset >= end {
@@ -261,13 +261,13 @@ impl<E: Clone + Eq> RangeMap<E> {
     }
 
     /// Total allocated bytes.
-    pub(crate) fn allocated_bytes(&self) -> u64 {
+    pub fn allocated_bytes(&self) -> u64 {
         self.mappings.values().map(|mapping| mapping.length).sum()
     }
 
     /// Compares with an earlier state of the same object. Content is the same when it
     /// maps to the same extent bytes, which is exact because extents are immutable.
-    pub(crate) fn diff(&self, previous: &Self) -> Diff {
+    pub fn diff(&self, previous: &Self) -> Diff {
         let mut points: Vec<u64> = [self, previous]
             .iter()
             .flat_map(|map| {

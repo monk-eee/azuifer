@@ -1,9 +1,9 @@
 use crate::{
     compat,
     config::{CONFORMANCE, Service},
-    domain::ApiVersion,
 };
 use anyhow::{Context as _, Result, ensure};
+use azuifer_core::domain::ApiVersion;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

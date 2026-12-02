@@ -9,7 +9,7 @@
 //! tables, so a rename carries them and a Blob-created path simply has the defaults.
 
 use crate::store::container;
-use crate::{
+use azuifer_core::{
     domain::{ContainerKey, Error, Result},
     posix::{Attributes, PathKind, Perms, Subject},
 };

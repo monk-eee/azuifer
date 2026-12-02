@@ -26,49 +26,81 @@ pkg-fmt = "zip"
 
 [workspace]
 resolver = "3"
+members = ["crates/azuifer-core", "."]
 
-[dependencies]
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/monk-eee/azuifer"
+
+[workspace.dependencies]
 anyhow = "1"
 axum = "0.8"
+azuifer-core = { path = "crates/azuifer-core" }
 base64 = "0.23"
-clap = { version = "4.5", features = ["derive", "env"] }
 crc = "3"
 data_privacy = { version = "0.13", default-features = false }
-fs4 = "1"
 futures-util = "0.3"
+md-5 = "0.11"
+percent-encoding = "2"
+quick-xml = "0.42"
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+azuifer-core.workspace = true
+base64.workspace = true
+clap = { version = "4.5", features = ["derive", "env"] }
+crc.workspace = true
+fs4 = "1"
+futures-util.workspace = true
 hmac = "0.13"
 httpdate = "1"
 layered = { version = "0.3.10", default-features = false }
-md-5 = "0.11"
+md-5.workspace = true
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "http-proto", "metrics", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 p12-keystore = "0.4.1"
-percent-encoding = "2"
-quick-xml = "0.42"
+percent-encoding.workspace = true
+quick-xml.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 recoverable = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
-ring = "0.17"
-rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
+ring.workspace = true
+rusqlite.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 seatbelt = { version = "0.13", default-features = false, features = ["retry", "timeout"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 sha2 = "0.11"
-tempfile = "3"
+tempfile.workspace = true
 tick = { version = "0.10", default-features = false, features = ["tokio"] }
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["io"] }
 toml = "1.2"
-tracing = "0.1"
+tracing.workspace = true
 tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["json"] }
 uniflight = { version = "0.10", default-features = false }
-uuid = { version = "1", features = ["v4"] }
+uuid.workspace = true
 
 [dev-dependencies]
+azuifer-core = { path = "crates/azuifer-core", features = ["test-util"] }
 bolero = "0.13"
 future_assert = "0.1"
 hyper = { version = "1", features = ["http2", "server"] }
@@ -82,5 +114,5 @@ inherits = "dev"
 opt-level = 3
 codegen-units = 1
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

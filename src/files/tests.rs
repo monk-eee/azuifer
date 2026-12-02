@@ -69,7 +69,7 @@ async fn excessive_header_count_and_bytes_are_rejected_before_authentication() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(response.headers()["x-ms-error-code"], "InvalidHeaderValue");
         let body = to_bytes(response.into_body(), 8192).await.unwrap();
-        let error = crate::xml_tree::parse(&body).unwrap();
+        let error = azuifer_core::xml_tree::parse(&body).unwrap();
         assert_eq!(error.name, "Error");
         assert_eq!(error.text_of("Code"), Some("InvalidHeaderValue"));
     }
@@ -95,7 +95,9 @@ async fn delegation_key_bearer_requests_before_the_feature_version_are_authentic
     );
     let body = to_bytes(response.into_body(), 8192).await.unwrap();
     assert_eq!(
-        crate::xml_tree::parse(&body).unwrap().text_of("Code"),
+        azuifer_core::xml_tree::parse(&body)
+            .unwrap()
+            .text_of("Code"),
         Some("AuthenticationFailed")
     );
 }

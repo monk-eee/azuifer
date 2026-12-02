@@ -15,11 +15,11 @@ use crate::{
     auth::{self, canonical, fold_whitespace},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
-    domain::AccountName,
     oauth::{self, OAuth, Principal},
     sas::Sas,
 };
 use axum::http::{HeaderMap, Method};
+use azuifer_core::domain::AccountName;
 use std::{collections::BTreeMap, net::IpAddr, time::SystemTime};
 
 /// How a request is credentialed, before any signature is checked.
@@ -349,7 +349,7 @@ pub(super) fn verify_sas(request: &Signed<'_>, policy: Option<&AccessPolicy>) ->
         .map_err(|_| Error::AuthenticationFailed)?;
     sas.check_ip(request.client_ip)
         .map_err(|error| match error {
-            crate::domain::Error::SourceIpMismatch => Error::AuthorizationSourceIPMismatch,
+            azuifer_core::domain::Error::SourceIpMismatch => Error::AuthorizationSourceIPMismatch,
             _ => Error::AuthenticationFailed,
         })?;
     Ok(SasGrant {
@@ -399,9 +399,9 @@ fn verify_delegated_sas(
         },
     )
     .map_err(|error| match error {
-        crate::domain::Error::ServiceMismatch => Error::SasKeyTargetService,
-        crate::domain::Error::ProtocolMismatch => Error::AuthorizationProtocolMismatch,
-        crate::domain::Error::SourceIpMismatch => Error::AuthorizationSourceIPMismatch,
+        azuifer_core::domain::Error::ServiceMismatch => Error::SasKeyTargetService,
+        azuifer_core::domain::Error::ProtocolMismatch => Error::AuthorizationProtocolMismatch,
+        azuifer_core::domain::Error::SourceIpMismatch => Error::AuthorizationSourceIPMismatch,
         _ => Error::AuthenticationFailed,
     })?;
     Ok(SasGrant {

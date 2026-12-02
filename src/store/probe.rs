@@ -1,7 +1,7 @@
 //! The namespace store's view for the lease gauge.
 
 use super::Inner;
-use crate::runtime_metrics::{Gauges, Probe};
+use azuifer_core::runtime_metrics::{Gauges, Probe};
 
 /// Leases that still hold writers off: held, or being broken but not yet broken.
 const ACTIVE: &str = "(lease_state=1 AND (lease_duration<0 OR lease_expiry>?1)) OR (lease_state=2 AND lease_expiry>?1)";

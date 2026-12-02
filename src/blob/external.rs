@@ -14,11 +14,14 @@
 
 use crate::{
     blob::copy::CopySource,
-    domain::{BlobInfo, ContentHeaders, ContentLength, Entity, Error, Result},
-    lease::StoredLease,
+    domain::BlobInfo,
     store::{SourceBytes, Store},
 };
 use anyhow::{Context as _, ensure};
+use azuifer_core::{
+    domain::{ContentHeaders, ContentLength, Entity, Error, Result},
+    lease::StoredLease,
+};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,

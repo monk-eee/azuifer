@@ -228,13 +228,13 @@ public_access = "container"
     assert_eq!(seeds.containers[0].name.as_str(), "uploads");
     assert_eq!(
         seeds.containers[0].public_access,
-        crate::domain::PublicAccess::Private
+        azuifer_core::domain::PublicAccess::Private
     );
     assert_eq!(seeds.containers[1].name.as_str(), "$web");
     assert_eq!(seeds.containers[2].name.as_str(), "public");
     assert_eq!(
         seeds.containers[2].public_access,
-        crate::domain::PublicAccess::Blob
+        azuifer_core::domain::PublicAccess::Blob
     );
     assert_eq!(seeds.containers[2].metadata["env"], "dev");
     assert_eq!(seeds.containers[2].metadata["team_id"], "core");
@@ -255,7 +255,7 @@ public_access = "container"
     assert_eq!(dfs_seeds.containers[0].name.as_str(), "lakefs");
     assert_eq!(
         dfs_seeds.containers[0].public_access,
-        crate::domain::PublicAccess::Container
+        azuifer_core::domain::PublicAccess::Container
     );
 }
 

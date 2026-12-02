@@ -4,10 +4,13 @@ use super::{DAY_MS, HISTORY_BLOB};
 use crate::{
     blob::immutability::{PolicyMode, Protection},
     blob::tags::Tags,
-    domain::{BlobInfo, Include, ListRequest, Result},
+    domain::BlobInfo,
+    store::{BLOB_COLUMN_COUNT, BLOB_COLUMNS, Store, blob_row, db_error, tags},
+};
+use azuifer_core::{
+    domain::{Include, ListRequest, Result},
     lease::{LeaseNeed, LeaseOwner},
     stamp::Ticks,
-    store::{BLOB_COLUMN_COUNT, BLOB_COLUMNS, Store, blob_row, db_error, tags},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::params;
@@ -90,9 +93,9 @@ impl Store {
     /// name, snapshots and versions come oldest first and the current blob last.
     pub(crate) async fn list_extended(
         &self,
-        key: crate::domain::ContainerKey,
+        key: azuifer_core::domain::ContainerKey,
         request: ListRequest,
-        lease: Option<crate::lease::LeaseId>,
+        lease: Option<azuifer_core::lease::LeaseId>,
     ) -> Result<ExtendedListing> {
         self.run(move |db, _, now| {
             let owner = crate::store::containers::require_container(db, &key, now)?;

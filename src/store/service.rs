@@ -1,8 +1,6 @@
 use super::{Store, db_error, internal};
-use crate::{
-    domain::{AccountName, Result},
-    service_props::ServiceProperties,
-};
+use crate::service_props::ServiceProperties;
+use azuifer_core::domain::{AccountName, Result};
 use rusqlite::{OptionalExtension as _, params};
 
 impl Store {

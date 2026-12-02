@@ -12,12 +12,12 @@ use super::{
     service,
     store::{EntityScan, Failure, WriteKind, Written},
 };
-use crate::domain::AccountName;
 use axum::{
     body::Body,
     http::{HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
+use azuifer_core::domain::AccountName;
 use serde_json::{Map, Value as Json};
 use std::time::SystemTime;
 

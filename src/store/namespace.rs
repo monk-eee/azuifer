@@ -2,15 +2,15 @@ use super::{
     Store, blob_params, container, container_encryption, db_error, dfs_paths::attributes_row,
     entity_row, new_entity, row_uint, sqlite_int,
 };
-use crate::{
-    blob::encryption::BlobEncryption,
+use crate::blob::encryption::BlobEncryption;
+use anyhow::Context as _;
+use azuifer_core::{
     domain::{
         AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength, Entity, Error,
         Page, PageRequest, PathEntry, Result,
     },
     posix::{Attributes, PathKind},
 };
-use anyhow::Context as _;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -170,7 +170,7 @@ pub(super) fn directory_metadata(
     db: &Connection,
     key: &ContainerKey,
     name: &str,
-) -> Result<crate::domain::Metadata> {
+) -> Result<azuifer_core::domain::Metadata> {
     db.query_row(
         "SELECT metadata FROM directories WHERE account=?1 AND container=?2 AND name=?3",
         [key.account.as_str(), key.name.as_str(), name],

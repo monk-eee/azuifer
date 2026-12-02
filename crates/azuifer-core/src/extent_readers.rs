@@ -22,7 +22,7 @@ struct Reading {
 }
 
 #[derive(Default)]
-pub(crate) struct Readers(Mutex<HashMap<Arc<Path>, Reading>>);
+pub struct Readers(Mutex<HashMap<Arc<Path>, Reading>>);
 
 impl Readers {
     fn lock(&self) -> MutexGuard<'_, HashMap<Arc<Path>, Reading>> {
@@ -30,7 +30,7 @@ impl Readers {
     }
 
     /// Called after the metadata change commits and no stored reference remains.
-    pub(crate) fn reclaim(&self, path: &Path) {
+    pub fn reclaim(&self, path: &Path) {
         if let Some(reading) = self.lock().get_mut(path) {
             reading.doomed = true;
             return;
@@ -39,7 +39,7 @@ impl Readers {
     }
 
     /// Restore can make an immutable ID live again before an old download releases it.
-    pub(crate) fn retain(&self, path: &Path) {
+    pub fn retain(&self, path: &Path) {
         let mut held = self.lock();
         if let Some(reading) = held.get_mut(path) {
             reading.doomed = false;
@@ -126,16 +126,16 @@ fn remove(path: &Path) {
     }
 }
 
-pub(crate) enum Piece {
+pub enum Piece {
     Disk(ExtentSlice),
     Memory(Vec<u8>),
     Zeros(u64),
 }
 
-pub(crate) struct ExtentSlice {
-    pub(crate) path: Arc<Path>,
-    pub(crate) offset: u64,
-    pub(crate) length: u64,
+pub struct ExtentSlice {
+    pub path: Arc<Path>,
+    pub offset: u64,
+    pub length: u64,
 }
 
 impl ExtentSlice {
@@ -147,14 +147,14 @@ impl ExtentSlice {
 }
 
 #[derive(Default)]
-pub(crate) struct ReadBody {
+pub struct ReadBody {
     pieces: Vec<Piece>,
     pins: Option<Arc<Pins>>,
 }
 
 impl ReadBody {
     /// Plans and pins a read under the metadata lock. No descriptor is kept open.
-    pub(crate) fn new(pieces: Vec<Piece>, readers: Option<&Arc<Readers>>) -> Self {
+    pub fn new(pieces: Vec<Piece>, readers: Option<&Arc<Readers>>) -> Self {
         let pins = readers.map(|readers| {
             Arc::new(Pins::new(
                 readers,
@@ -170,7 +170,7 @@ impl ReadBody {
         Self { pieces, pins }
     }
 
-    pub(crate) fn copy_into(self, mut sink: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
+    pub fn copy_into(self, mut sink: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
         let _held = self.pins;
         let mut buffer = vec![0; CHUNK];
         for piece in self.pieces {
@@ -199,7 +199,7 @@ impl ReadBody {
         Ok(())
     }
 
-    pub(crate) fn into_vec(self) -> io::Result<Vec<u8>> {
+    pub fn into_vec(self) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         self.copy_into(|chunk| {
             bytes.extend_from_slice(chunk);
@@ -208,7 +208,7 @@ impl ReadBody {
         Ok(bytes)
     }
 
-    pub(crate) fn into_stream(self) -> BoxStream<'static, io::Result<Bytes>> {
+    pub fn into_stream(self) -> BoxStream<'static, io::Result<Bytes>> {
         stream::iter(self.pieces)
             .map(move |piece| match piece {
                 Piece::Disk(slice) => {

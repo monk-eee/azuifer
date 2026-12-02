@@ -19,7 +19,7 @@ use std::{
 
 /// The backend a counter belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Store {
+pub enum Store {
     /// The shared Blob and DFS namespace.
     Namespace,
     Queue,
@@ -52,7 +52,7 @@ impl Store {
 
 /// What kind of backend failure was answered with an internal error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Failure {
+pub enum Failure {
     /// A SQLite error other than a busy or locked database.
     Database,
     /// SQLite reported the database busy or locked.
@@ -79,7 +79,7 @@ impl Failure {
 
 /// Why a content file was removed.
 #[derive(Clone, Copy)]
-pub(crate) enum Removal {
+pub enum Removal {
     /// Nothing references it any more, and no download is still reading it.
     Reclaimed,
     /// Found unreferenced when the data directory was opened, after a crash.
@@ -98,35 +98,35 @@ impl Removal {
 }
 
 /// A store that can report the state behind the gauges.
-pub(crate) trait Probe: Send + Sync {
+pub trait Probe: Send + Sync {
     fn sample(&self, gauges: &mut Gauges);
 }
 
 #[derive(Default)]
-pub(crate) struct Gauges {
+pub struct Gauges {
     leases: BTreeMap<&'static str, u64>,
     queues: BTreeMap<(String, String), (u64, u64)>,
 }
 
 impl Gauges {
     /// Adds `count` held leases of `kind`; a kind reported as zero still appears.
-    pub(crate) fn leases(&mut self, kind: &'static str, count: u64) {
+    pub fn leases(&mut self, kind: &'static str, count: u64) {
         *self.leases.entry(kind).or_default() += count;
     }
 
-    #[cfg(test)]
-    pub(crate) fn lease_count(&self, kind: &str) -> Option<u64> {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn lease_count(&self, kind: &str) -> Option<u64> {
         self.leases.get(kind).copied()
     }
 
-    #[cfg(test)]
-    pub(crate) fn queue_depth(&self, account: &str, queue: &str) -> Option<(u64, u64)> {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn queue_depth(&self, account: &str, queue: &str) -> Option<(u64, u64)> {
         self.queues
             .get(&(account.to_owned(), queue.to_owned()))
             .copied()
     }
 
-    pub(crate) fn queue(&mut self, account: &str, queue: &str, visible: u64, invisible: u64) {
+    pub fn queue(&mut self, account: &str, queue: &str, visible: u64, invisible: u64) {
         let depth = self
             .queues
             .entry((account.to_owned(), queue.to_owned()))
@@ -137,17 +137,17 @@ impl Gauges {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Counter,
     Gauge,
 }
 
-pub(crate) struct Spec {
-    pub(crate) prometheus: &'static str,
-    pub(crate) otel: &'static str,
-    pub(crate) help: &'static str,
-    pub(crate) unit: &'static str,
-    pub(crate) kind: Kind,
+pub struct Spec {
+    pub prometheus: &'static str,
+    pub otel: &'static str,
+    pub help: &'static str,
+    pub unit: &'static str,
+    pub kind: Kind,
 }
 
 const QUEUE_MESSAGES: usize = 0;
@@ -159,7 +159,7 @@ const GC_EXTENTS: usize = 5;
 const GC_BYTES: usize = 6;
 const FAILURES: usize = 7;
 
-pub(crate) const SPECS: [Spec; 8] = [
+pub const SPECS: [Spec; 8] = [
     Spec {
         prometheus: "azuifer_queue_messages",
         otel: "azuifer.queue.messages",
@@ -219,7 +219,7 @@ pub(crate) const SPECS: [Spec; 8] = [
 ];
 
 type Labels = Vec<(&'static str, String)>;
-pub(crate) type Sampled = (Labels, f64);
+pub type Sampled = (Labels, f64);
 
 #[derive(Default)]
 struct Lock {
@@ -258,16 +258,22 @@ static RUNTIME: Runtime = Runtime {
 };
 
 /// The stores that report gauges, held weakly so a dropped store is forgotten.
-pub(crate) struct Probes(Mutex<Vec<Weak<dyn Probe>>>);
+pub struct Probes(Mutex<Vec<Weak<dyn Probe>>>);
 
 static PROBES: Probes = Probes::new();
 
+impl Default for Probes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Probes {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self(Mutex::new(Vec::new()))
     }
 
-    pub(crate) fn register(&self, probe: Weak<dyn Probe>) {
+    pub fn register(&self, probe: Weak<dyn Probe>) {
         let mut probes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         probes.retain(|probe| probe.strong_count() > 0);
         probes.push(probe);
@@ -291,7 +297,7 @@ impl Probes {
 
 /// Locks `mutex`, counting the acquisition and the time spent waiting when another
 /// operation held it. Poisoning is reported exactly as `Mutex::lock` reports it.
-pub(crate) fn lock<T>(
+pub fn lock<T>(
     store: Store,
     mutex: &Mutex<T>,
 ) -> Result<MutexGuard<'_, T>, PoisonError<MutexGuard<'_, T>>> {
@@ -322,12 +328,12 @@ impl Lock {
     }
 }
 
-pub(crate) fn failure(store: Store, kind: Failure) {
+pub fn failure(store: Store, kind: Failure) {
     RUNTIME.failures[store as usize][kind as usize].fetch_add(1, Relaxed);
 }
 
 /// Classifies a SQLite error: busy and locked are contention, everything else is a fault.
-pub(crate) fn database_failure(store: Store, error: &rusqlite::Error) {
+pub fn database_failure(store: Store, error: &rusqlite::Error) {
     let busy = matches!(
         error.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
@@ -342,14 +348,14 @@ pub(crate) fn database_failure(store: Store, error: &rusqlite::Error) {
     );
 }
 
-pub(crate) fn removed(why: Removal, bytes: u64) {
+pub fn removed(why: Removal, bytes: u64) {
     let removed = &RUNTIME.removed[why as usize];
     removed.extents.fetch_add(1, Relaxed);
     removed.bytes.fetch_add(bytes, Relaxed);
 }
 
 /// Registers a store for the gauges. It is forgotten once the store is dropped.
-pub(crate) fn register(probe: Weak<dyn Probe>) {
+pub fn register(probe: Weak<dyn Probe>) {
     PROBES.register(probe);
 }
 
@@ -358,7 +364,7 @@ fn label(name: &'static str, value: &str) -> (&'static str, String) {
 }
 
 /// Every series of one spec, as it stands now. Probe-backed specs query their stores.
-pub(crate) fn collect(spec: usize) -> Vec<Sampled> {
+pub fn collect(spec: usize) -> Vec<Sampled> {
     collect_in(&PROBES, spec)
 }
 
@@ -437,7 +443,7 @@ fn escape(value: &str) -> String {
 }
 
 /// Appends every runtime series in the Prometheus text exposition format.
-pub(crate) fn render(out: &mut String) {
+pub fn render(out: &mut String) {
     render_in(&PROBES, out);
 }
 

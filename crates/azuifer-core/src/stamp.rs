@@ -9,20 +9,20 @@ const TICKS_PER_MILLI: i64 = 10_000;
 const FILETIME_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Ticks(pub(crate) i64);
+pub struct Ticks(pub i64);
 
 impl Ticks {
-    pub(crate) fn from_millis(millis: i64) -> Self {
+    pub fn from_millis(millis: i64) -> Self {
         Self(millis.saturating_mul(TICKS_PER_MILLI))
     }
 
-    pub(crate) fn from_seconds(seconds: u64) -> Self {
+    pub fn from_seconds(seconds: u64) -> Self {
         Self(i64::try_from(seconds).map_or(i64::MAX, |s| s.saturating_mul(TICKS_PER_SECOND)))
     }
 
     /// Windows FILETIME ticks (100 ns intervals since 1601-01-01T00:00:00Z), as
     /// DFS List Paths returns for `creationTime` and `expiryTime`.
-    pub(crate) fn filetime(self) -> Result<i64> {
+    pub fn filetime(self) -> Result<i64> {
         self.0
             .checked_add(FILETIME_EPOCH_TICKS)
             .filter(|&ticks| ticks >= 0)
@@ -31,7 +31,7 @@ impl Ticks {
 
     /// Parses the wire form. Fractions of one to seven digits are accepted, so a
     /// client that trims trailing zeros still addresses the same instant.
-    pub(crate) fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         let bytes = text.as_bytes();
         let number = |range: std::ops::Range<usize>| -> Option<i64> {
             let digits = bytes.get(range)?;
@@ -84,7 +84,7 @@ impl Ticks {
         parsed.map(Self).ok_or(Error::InvalidQuery)
     }
 
-    pub(crate) fn text(self) -> String {
+    pub fn text(self) -> String {
         let seconds = self.0.div_euclid(TICKS_PER_SECOND);
         let fraction = self.0.rem_euclid(TICKS_PER_SECOND);
         let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));

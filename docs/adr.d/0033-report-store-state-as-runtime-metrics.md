@@ -8,7 +8,7 @@
 
 ## Decision and scope
 
-Add `src/runtime_metrics.rs`, one source for Prometheus and OTLP.
+Add `crates/azuifer-core/src/runtime_metrics.rs`, one source for Prometheus and OTLP.
 
 - **Counters are process-wide atomics** bumped where the event happens: acquisitions of each store's metadata lock (and how many had to wait, and for how long), content files removed, and internal errors by store and kind. A global suits events with no natural owner, such as the shared extent tracker that serves Blob, DFS, and Files, and it keeps the hooks to one line each.
 - **Gauges are sampled when read.** A store registers a weak `Probe`; each Prometheus scrape or OTLP collection asks the live stores for their current state, evaluated on the store clock. Active leases count held and still-breaking leases; queue depth counts messages that can be received now and those that are invisible. A dropped store is forgotten. Nothing is cached, so a gauge cannot go stale.

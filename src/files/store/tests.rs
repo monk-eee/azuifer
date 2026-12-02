@@ -4,7 +4,6 @@
 use super::*;
 use crate::{
     clock::Clock,
-    domain::AccountName,
     files::{
         error::Error,
         lease::Outcome,
@@ -12,6 +11,7 @@ use crate::{
         name::{EntryPath, ShareName},
     },
 };
+use azuifer_core::domain::AccountName;
 use content::Staged;
 use std::{path::Path, time::Duration};
 

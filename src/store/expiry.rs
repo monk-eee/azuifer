@@ -11,6 +11,8 @@ use crate::{
     blob::immutability::{PolicyMode, Protection},
     blob::lifecycle::{Incremental, Lifecycle, LifecycleError},
     conditions::Guard,
+};
+use azuifer_core::{
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
     stamp::Ticks,

@@ -8,8 +8,9 @@ use super::{
     containers::{CONTAINER_COLUMN_COUNT, CONTAINER_COLUMNS, ContainerRow, container_row, erase},
     db_error,
 };
-use crate::{
-    domain::{AccountName, ContainerInfo, ContainerKey, Entity, Error, Page, PageRequest, Result},
+use crate::domain::ContainerInfo;
+use azuifer_core::{
+    domain::{AccountName, ContainerKey, Entity, Error, Page, PageRequest, Result},
     stamp::Ticks,
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -253,6 +254,6 @@ mod tests {
 
     #[test]
     fn the_hidden_marker_cannot_appear_in_a_container_name() {
-        assert!(crate::domain::ContainerName::parse(&format!("a{HIDDEN}b")).is_err());
+        assert!(azuifer_core::domain::ContainerName::parse(&format!("a{HIDDEN}b")).is_err());
     }
 }

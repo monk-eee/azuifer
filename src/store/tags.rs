@@ -5,6 +5,8 @@ use super::{BlobRow, Store, blob, blob_params, container, db_error, require_blob
 use crate::{
     blob::tags::{TagFilter, Tags, Term},
     conditions::Guard,
+};
+use azuifer_core::{
     domain::{BlobKey, ContainerKey, Error, Page, PageRequest, Result},
     lease::{LeaseNeed, LeaseOwner},
     stamp::Ticks,
@@ -129,7 +131,7 @@ impl Store {
     /// `container/blob` of the last result, so pages follow container then blob name.
     pub(crate) async fn find_blobs_by_tags(
         &self,
-        account: crate::domain::AccountName,
+        account: azuifer_core::domain::AccountName,
         scope: Option<ContainerKey>,
         filter: TagFilter,
         page: PageRequest,

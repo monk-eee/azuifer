@@ -4,13 +4,13 @@ use super::{empty, http_date, set};
 use crate::{
     blob::lifecycle::LifecycleError,
     blob::page::PageError,
-    domain::{Error, Result},
     wire::{correlated_error_message, xml_error, xml_error_with_details},
 };
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
 };
+use azuifer_core::domain::{Error, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The Azure status, error code, and message for a domain error.

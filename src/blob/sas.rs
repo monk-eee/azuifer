@@ -7,11 +7,11 @@ use crate::{
     auth::Query,
     blob::snapshot::Selector,
     delegation::{self, Keys},
-    domain::{AccountName, Error, Result, SignedIdentifier},
     oauth::Principal,
     sas::{self, Sas},
 };
 use axum::http::HeaderMap;
+use azuifer_core::domain::{AccountName, Error, Result, SignedIdentifier};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;

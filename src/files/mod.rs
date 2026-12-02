@@ -21,10 +21,8 @@ mod time;
 mod xml;
 
 use crate::{
-    address,
     clock::Clock,
     config::{Config, PERMIT_WAIT, Service},
-    domain::ApiVersion,
     telemetry::{self, CopyTrace},
     versions::{Feature, feature_enabled},
 };
@@ -37,6 +35,7 @@ use axum::{
     http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
+use azuifer_core::{address, domain::ApiVersion};
 use error::{Error, Result};
 use futures_util::StreamExt as _;
 use model::RootSquash;
