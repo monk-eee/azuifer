@@ -491,6 +491,9 @@ pub(super) fn canonical_sddl(sddl: &str) -> String {
 }
 
 #[cfg(test)]
+mod tests_cov;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

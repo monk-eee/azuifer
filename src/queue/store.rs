@@ -424,6 +424,9 @@ fn update_queue(
 }
 
 #[cfg(test)]
+mod tests_cov;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::queue::model::PopReceipt;
