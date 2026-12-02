@@ -549,10 +549,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 32,
+    "cassettes": 33,
     "target_exchanges": 438,
-    "recorded_exchanges": 198,
-    "matched_exchanges": 186,
+    "recorded_exchanges": 210,
+    "matched_exchanges": 198,
     "matched_operation_auth": {
       "Create Share": {
         "Bearer": "F-01"
@@ -692,6 +692,6 @@
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 27
+    "wire_discrepancies": 30
   }
 }
