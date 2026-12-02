@@ -41,10 +41,7 @@ use crate::{
     clock::Clock,
     extent_readers::Readers,
     runtime_metrics,
-    store::guard::{
-        self, require_database, require_directory, require_file_if_present, require_known_schema,
-        sync_directory,
-    },
+    store::guard::{require_database, require_directory, require_file_if_present, sync_directory},
 };
 use anyhow::Context as _;
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
@@ -202,14 +199,11 @@ impl Store {
             require_directory(&extents)?;
             sync_directory(&root)?;
             require_database(&root, "metadata.sqlite3")?;
-            let db = Connection::open(root.join("metadata.sqlite3"))
-                .context("could not open file metadata")?;
-            let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-            anyhow::ensure!(
-                journal.eq_ignore_ascii_case("wal"),
-                "storage does not support SQLite WAL"
-            );
-            db.pragma_update(None, "synchronous", "FULL")?;
+            let db = crate::sqlite::open_disk(
+                &root.join("metadata.sqlite3"),
+                "could not open file metadata",
+                "storage does not support SQLite WAL",
+            )?;
             (
                 db,
                 Mode::Disk {
@@ -220,14 +214,13 @@ impl Store {
             )
         } else {
             (
-                Connection::open_in_memory()?,
+                crate::sqlite::open_memory()?,
                 Mode::Memory {
                     limit: memory_limit,
                 },
             )
         };
-        db.pragma_update(None, "foreign_keys", true)?;
-        require_known_schema(guard::user_version(&db)?, SCHEMA_VERSION, "Files")?;
+        crate::sqlite::require_known_schema(&db, SCHEMA_VERSION, "Files")?;
         migrate(&db).context("could not upgrade the file metadata")?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(super::service::SCHEMA)?;

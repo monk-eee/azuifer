@@ -6,9 +6,8 @@ use crate::{
     clock::Clock,
     domain::AccountName,
     runtime_metrics::{self, Failure, Gauges, Probe},
-    store::guard::{
-        self, require_database, require_directory, require_file_if_present, require_known_schema,
-    },
+    sqlite,
+    store::guard::{require_database, require_directory, require_file_if_present},
 };
 use anyhow::Context as _;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
@@ -96,20 +95,16 @@ impl Store {
             lock.try_lock()
                 .context("the queue storage directory is already in use")?;
             require_database(&dir, "queue.sqlite3")?;
-            let db = Connection::open(dir.join("queue.sqlite3"))
-                .context("could not open queue metadata")?;
-            let journal: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-            anyhow::ensure!(
-                journal.eq_ignore_ascii_case("wal"),
-                "queue storage does not support SQLite WAL"
-            );
-            db.pragma_update(None, "synchronous", "FULL")?;
+            let db = sqlite::open_disk(
+                &dir.join("queue.sqlite3"),
+                "could not open queue metadata",
+                "queue storage does not support SQLite WAL",
+            )?;
             (db, Some(lock))
         } else {
-            (Connection::open_in_memory()?, None)
+            (sqlite::open_memory()?, None)
         };
-        db.pragma_update(None, "foreign_keys", true)?;
-        require_known_schema(guard::user_version(&db)?, SCHEMA_VERSION, "Queue")?;
+        sqlite::require_known_schema(&db, SCHEMA_VERSION, "Queue")?;
         db.execute_batch(SCHEMA)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         let inner = Arc::new(Inner {

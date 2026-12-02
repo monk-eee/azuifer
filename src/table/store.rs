@@ -13,10 +13,8 @@ use super::{
 };
 use crate::{
     domain::AccountName,
-    runtime_metrics,
-    store::guard::{
-        self, require_database, require_directory, require_file_if_present, require_known_schema,
-    },
+    runtime_metrics, sqlite,
+    store::guard::{require_database, require_directory, require_file_if_present},
 };
 use anyhow::Context as _;
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -157,21 +155,16 @@ impl Store {
             lock.try_lock()
                 .context("the Table storage directory is already in use")?;
             require_database(&dir, "table.sqlite3")?;
-            let conn = Connection::open(dir.join("table.sqlite3"))
-                .context("could not open Table metadata")?;
-            let journal: String =
-                conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-            anyhow::ensure!(
-                journal.eq_ignore_ascii_case("wal"),
-                "Table storage does not support SQLite WAL"
-            );
-            conn.pragma_update(None, "synchronous", "FULL")?;
+            let conn = sqlite::open_disk(
+                &dir.join("table.sqlite3"),
+                "could not open Table metadata",
+                "Table storage does not support SQLite WAL",
+            )?;
             (conn, Some(lock))
         } else {
-            (Connection::open_in_memory()?, None)
+            (sqlite::open_memory()?, None)
         };
-        conn.pragma_update(None, "foreign_keys", true)?;
-        require_known_schema(guard::user_version(&conn)?, SCHEMA_VERSION, "Table")?;
+        sqlite::require_known_schema(&conn, SCHEMA_VERSION, "Table")?;
         conn.execute_batch(SCHEMA)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Self(Arc::new(Inner {
