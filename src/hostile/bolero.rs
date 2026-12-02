@@ -493,10 +493,14 @@ fn prop_request_log_query_redaction_never_keeps_a_signature() {
 
 pub(super) fn assert_query_signature_redacted(text: &str) {
     let redactor = Redactor::new([]);
+    let mut secret = String::from("TOPSECRET9");
+    while text.contains(&secret) {
+        secret.push('9');
+    }
     for name in ["sig", "SIG", "%73ig", "Signature", "token", "access_token"] {
-        let query = format!("{text}&{name}=TOPSECRET9");
+        let query = format!("{text}&{name}={secret}");
         assert!(
-            !redactor.query(&query).contains("TOPSECRET9"),
+            !redactor.query(&query).contains(&secret),
             "{query:?} kept the secret"
         );
     }
