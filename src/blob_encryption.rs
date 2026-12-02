@@ -117,15 +117,17 @@ impl CustomerKey {
                 if algorithm != "AES256" {
                     return Err(Error::InvalidHeader);
                 }
-                let raw = STANDARD.decode(key).map_err(|_| Error::InvalidHeader)?;
-                if raw.len() != 32 {
+                let raw = crate::privacy::Credential::new(
+                    STANDARD.decode(key).map_err(|_| Error::InvalidHeader)?,
+                );
+                if raw.expose().len() != 32 {
                     return Err(Error::InvalidHeader);
                 }
                 let provided = STANDARD.decode(sha256).map_err(|_| Error::InvalidHeader)?;
                 if provided.len() != 32 {
                     return Err(Error::InvalidHeader);
                 }
-                let digest = Sha256::digest(&raw);
+                let digest = Sha256::digest(raw.expose());
                 if !ct_eq(&provided, digest.as_slice()) {
                     return Err(Error::InvalidHeader);
                 }

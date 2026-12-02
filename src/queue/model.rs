@@ -56,7 +56,7 @@ impl MessageId {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PopReceipt(String);
+pub(super) struct PopReceipt(crate::privacy::Credential<String>);
 
 impl PopReceipt {
     pub(super) fn parse(value: &str) -> Result<Self> {
@@ -68,16 +68,16 @@ impl PopReceipt {
                 "Invalid pop receipt format",
             ));
         }
-        Ok(Self(value.to_owned()))
+        Ok(Self(crate::privacy::Credential::new(value.to_owned())))
     }
 
     pub(super) fn as_str(&self) -> &str {
-        &self.0
+        self.0.expose()
     }
 }
 
 /// A stored message as exposed to the protocol layer; times are Unix milliseconds.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub(super) struct Message {
     pub(super) id: String,
     pub(super) inserted: i64,
@@ -86,6 +86,24 @@ pub(super) struct Message {
     pub(super) dequeue_count: i64,
     pub(super) pop_receipt: String,
     pub(super) text: String,
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Message")
+            .field("id", &self.id)
+            .field("inserted", &self.inserted)
+            .field("expires", &self.expires)
+            .field("next_visible", &self.next_visible)
+            .field("dequeue_count", &self.dequeue_count)
+            .field(
+                "pop_receipt",
+                &crate::privacy::Credential::new(&self.pop_receipt),
+            )
+            .field("text", &self.text)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -199,6 +217,27 @@ impl PropertiesPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_privacy_regression_hides_parsed_and_stored_receipts() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let token = STANDARD.encode(b"synthetic-pop-receipt");
+        let parsed = PopReceipt::parse(&token).unwrap();
+        let message = Message {
+            id: "message-id".into(),
+            inserted: 0,
+            expires: None,
+            next_visible: 0,
+            dequeue_count: 1,
+            pop_receipt: token.clone(),
+            text: "message body".into(),
+        };
+        assert_eq!(parsed.as_str(), token);
+        for shown in [format!("{parsed:?}"), format!("{message:?}")] {
+            assert!(!shown.contains(&token), "{shown}");
+        }
+    }
 
     #[test]
     fn queue_names_follow_azure_rules() {

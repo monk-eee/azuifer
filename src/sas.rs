@@ -1,6 +1,7 @@
 use crate::{
     auth::{self, Query},
     domain::{Error, Result},
+    privacy::Credential,
 };
 use axum::{
     extract::{ConnectInfo, connect_info::Connected},
@@ -48,6 +49,7 @@ pub(crate) fn peer_ip(parts: &Parts) -> Option<IpAddr> {
 /// calls [`Sas::verify`]; the window, permission, and signature checks are shared.
 pub(crate) struct Sas {
     fields: Query,
+    signature: Credential<String>,
     start: Option<SystemTime>,
     expiry: Option<SystemTime>,
 }
@@ -60,11 +62,14 @@ impl Sas {
         if !query.contains_key("sig") {
             return Ok(None);
         }
+        let mut fields = query.clone();
+        let signature = fields.remove("sig").ok_or(Error::AuthenticationFailed)?;
         let time = |name: &str| query.get(name).map(|value| parse_time(value)).transpose();
         Ok(Some(Self {
             start: time("st")?,
             expiry: time("se")?,
-            fields: query.clone(),
+            fields,
+            signature: Credential::new(signature),
         }))
     }
 
@@ -79,11 +84,14 @@ impl Sas {
     /// The field exactly as sent, or an empty string. String-to-sign values must
     /// echo the client's text, not a re-serialised form.
     pub(crate) fn field(&self, name: &str) -> &str {
+        if name == "sig" {
+            return self.signature();
+        }
         self.fields.get(name).map_or("", String::as_str)
     }
 
     pub(crate) fn has(&self, name: &str) -> bool {
-        self.fields.contains_key(name)
+        name == "sig" || self.fields.contains_key(name)
     }
 
     /// Validity window of this token; used by the Queue and Table services.
@@ -103,7 +111,7 @@ impl Sas {
     }
 
     pub(crate) fn signature(&self) -> &str {
-        self.field("sig")
+        self.signature.expose()
     }
 
     /// Checks the signature against any configured key.

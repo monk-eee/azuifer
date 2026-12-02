@@ -182,7 +182,8 @@ impl OAuth {
         token: &str,
         request: &Request<'_>,
     ) -> Result<Principal, Rejected> {
-        let outcome = self.check(token, request);
+        let token = crate::privacy::Credential::new(token);
+        let outcome = self.check(token.expose(), request);
         if let Err(Rejected(reason)) = &outcome {
             tracing::info!(reason, "bearer token rejected");
         }
