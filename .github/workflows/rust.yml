@@ -122,6 +122,7 @@ jobs:
           python3 tests/addressing_sdk.py --binary "$binary"
           python3 tests/request_log_sdk.py --binary "$binary"
           python3 tests/azurite_metrics.py --binary "$binary" --ports 19100 19107 19121
+          python3 tests/azurite_dropin_sdk.py --binary "$binary"
           python3 tests/tls_auth_sdk.py --binary "$binary"
           python3 tests/v020_sdk.py --binary "$binary"
           python3 tests/v030_seed_export_sdk.py --binary "$binary"

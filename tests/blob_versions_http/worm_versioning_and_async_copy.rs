@@ -358,6 +358,89 @@ fn a_pending_copy_fails_when_the_server_restarts_because_its_bytes_were_only_in_
     );
 }
 
+#[test]
+fn a_due_copy_that_exceeds_memory_quota_fails_without_delivering_partial_bytes() {
+    let server = Emulator::start(
+        None,
+        &[
+            "--test-clock",
+            "--async-copy-delay-seconds",
+            SECONDS,
+            "--memory-limit",
+            "5",
+        ],
+    );
+    server.create_container();
+    assert_eq!(server.put("source", &[], b"hello").status(), 201);
+    let id = start_copy(&server, "copy", &[("x-ms-meta-origin", "held")]);
+    let pending_etag = head(&server, "copy").headers()["etag"].clone();
+
+    server.advance(60);
+    let failed = server.get(&blob("copy"));
+    assert_eq!(failed.status(), 200);
+    let headers = failed.headers();
+    assert_eq!(headers["x-ms-copy-id"], id);
+    assert_eq!(headers["x-ms-copy-status"], "failed");
+    assert_eq!(headers["x-ms-copy-progress"], "0/5");
+    assert_eq!(
+        headers["x-ms-copy-status-description"],
+        "The destination could not hold the copied bytes."
+    );
+    assert!(headers.contains_key("x-ms-copy-completion-time"));
+    assert_eq!(headers["etag"], pending_etag);
+    assert_eq!(headers["x-ms-meta-origin"], "held");
+    assert!(failed.bytes().unwrap().is_empty());
+    assert_eq!(
+        server.get(&blob("source")).bytes().unwrap().as_ref(),
+        b"hello"
+    );
+
+    assert_eq!(
+        server
+            .send(Method::DELETE, &blob("source"), &[], b"")
+            .status(),
+        202
+    );
+    server.advance(60);
+    assert_eq!(
+        head(&server, "copy").headers()["x-ms-copy-status"],
+        "failed"
+    );
+    assert_eq!(server.put("copy", &[], b"retry").status(), 201);
+    assert_eq!(
+        server.get(&blob("copy")).bytes().unwrap().as_ref(),
+        b"retry"
+    );
+}
+
+#[test]
+fn stale_copies_do_not_resurrect_or_overwrite_blobs_in_a_recreated_container() {
+    let server = held();
+    assert_eq!(server.put("source", &[], b"old bytes").status(), 201);
+    start_copy(&server, "gone", &[]);
+    start_copy(&server, "reused", &[]);
+    let deleted = server.send(
+        Method::DELETE,
+        &format!("{CONTAINER}?restype=container"),
+        &[],
+        b"",
+    );
+    assert_eq!(deleted.status(), 202);
+    server.create_container();
+    let replacement = server.put("reused", &[], b"new bytes");
+    assert_eq!(replacement.status(), 201);
+
+    server.advance(60);
+    let gone = head(&server, "gone");
+    assert_eq!(gone.status(), 404);
+    assert_eq!(gone.headers()["x-ms-error-code"], "BlobNotFound");
+    let reused = server.get(&blob("reused"));
+    assert_eq!(reused.status(), 200);
+    assert_eq!(reused.headers()["etag"], replacement.headers()["etag"]);
+    assert!(!reused.headers().contains_key("x-ms-copy-id"));
+    assert_eq!(reused.bytes().unwrap().as_ref(), b"new bytes");
+}
+
 fn seeded(dir: &Path, vault_flag: bool) -> Vec<String> {
     let key = STANDARD.encode(KEY);
     let flag = if vault_flag {
