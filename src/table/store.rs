@@ -28,6 +28,8 @@ use std::{
 };
 
 #[cfg(test)]
+mod edge_tests;
+#[cfg(test)]
 mod model;
 
 pub(crate) const SCHEMA_VERSION: i64 = 1;

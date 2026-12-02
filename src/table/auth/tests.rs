@@ -4,9 +4,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 
-const KEY: [u8; 32] = [7; 32];
+pub(super) const KEY: [u8; 32] = [7; 32];
 
-fn sign(message: &str) -> String {
+pub(super) fn sign(message: &str) -> String {
     sign_with(&KEY, message)
 }
 
@@ -16,14 +16,14 @@ fn sign_with(key: &[u8], message: &str) -> String {
     STANDARD.encode(mac.finalize().into_bytes())
 }
 
-fn query(pairs: &[(&str, &str)]) -> Query {
+pub(super) fn query(pairs: &[(&str, &str)]) -> Query {
     pairs
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect()
 }
 
-fn request<'a>(
+pub(super) fn request<'a>(
     account: &'a AccountName,
     keys: &'a [Vec<u8>],
     oauth: &'a OAuth,
