@@ -8,11 +8,10 @@
 
 use super::{
     MAX_CASSETTE_BYTES, Service,
-    cassette::{ApiVersion, Header, Source, error_message, flat_xml},
-    finish_cleanup, read_bounded, send, with_local_service_env,
+    cassette::{ApiVersion, Header, Source},
+    finish_cleanup, read_bounded, send,
 };
 use anyhow::{Context as _, Result, ensure};
-use quick_xml::{Reader, events::Event};
 use reqwest::{
     Url,
     blocking::{Client, RequestBuilder},
@@ -20,7 +19,6 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File, path::Path};
-use uuid::Uuid;
 
 mod blob;
 mod blob_config;
@@ -37,10 +35,12 @@ mod files_smb;
 mod journeys;
 mod key_sas_blob;
 mod probe;
+mod projection;
 mod queue_keys;
 mod table_keys;
 
-use probe::{BASELINE, Store};
+use probe::Store;
+use projection::{Expect, Show, project};
 
 /// Response headers whose exact value may be kept: fixed enumerations and numbers.
 const EXACT: &[&str] = &[
@@ -86,34 +86,6 @@ const EXACT: &[&str] = &[
     "access-control-allow-credentials",
     "vary",
 ];
-/// Error-body elements whose text may be kept: the synthetic input Azure echoes back.
-const ECHOED: &[&str] = &[
-    "HeaderName",
-    "HeaderValue",
-    "QueryParameterName",
-    "QueryParameterValue",
-];
-/// List and range elements whose text may be kept: synthetic names, sizes and bounds.
-const LEAVES: &[&str] = &[
-    "Name",
-    "Content-Length",
-    "MaxResults",
-    "Prefix",
-    "Start",
-    "End",
-    "Key",
-    "Value",
-    "TagValue",
-    "Where",
-    "DefaultEncryptionScope",
-    "Quota",
-    "EnabledProtocols",
-    "RootSquash",
-    "DenyEncryptionScopeOverride",
-    "EncryptionScope",
-    "CustomerProvidedKeySha256",
-];
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Case {
@@ -392,6 +364,16 @@ pub(super) struct Cassette {
 }
 
 impl Cassette {
+    fn from_probe(source: Source, case: Case, probe: probe::Probe<'_>) -> Self {
+        Self {
+            schema_version: 1,
+            api_version: ApiVersion::Baseline,
+            source,
+            case,
+            exchanges: probe.into_exchanges(),
+        }
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
             self.schema_version == 1,
@@ -410,28 +392,15 @@ impl Cassette {
         ensure!(
             self.case == actual.case
                 && self.schema_version == actual.schema_version
-                && self.api_version == actual.api_version
-                && self.exchanges.len() == actual.exchanges.len(),
-            "{:?}: the exchange count or identity differs ({} reviewed, {} observed)",
-            self.case,
-            self.exchanges.len(),
-            actual.exchanges.len()
+                && self.api_version == actual.api_version,
+            "{:?}: the cassette identity differs",
+            self.case
         );
-        let drifted: Vec<String> = self
-            .exchanges
-            .iter()
-            .zip(&actual.exchanges)
-            .filter(|(expected, observed)| expected != observed)
-            .map(|(expected, observed)| format!("expected {expected:#?}, observed {observed:#?}"))
-            .collect();
-        ensure!(
-            drifted.is_empty(),
-            "{:?}: {} exchanges differ:\n{}",
-            self.case,
-            drifted.len(),
-            drifted.join("\n")
-        );
-        Ok(())
+        super::replay::compare_exchanges(
+            format_args!("{:?}", self.case),
+            &self.exchanges,
+            &actual.exchanges,
+        )
     }
 }
 
@@ -452,302 +421,17 @@ impl Reply {
         })
     }
 
+    fn element(&self, name: &str) -> Option<String> {
+        let text = std::str::from_utf8(&self.bytes).ok()?;
+        let open = format!("<{name}>");
+        let start = text.find(&open)? + open.len();
+        let end = text[start..].find(&format!("</{name}>"))? + start;
+        Some(text[start..end].to_owned())
+    }
+
     fn field(&self, name: &'static str) -> Option<&str> {
         super::cassette::header_text(&self.headers, name)
     }
-}
-
-/// What a step keeps of its response.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Show<'a> {
-    /// Headers recorded as present or missing.
-    pub(super) present: &'a [&'static str],
-    /// Headers recorded with their exact value.
-    pub(super) exact: &'a [&'static str],
-    pub(super) body: Expect<'a>,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) enum Expect<'a> {
-    #[default]
-    Empty,
-    Bytes(&'a [u8]),
-    Leaves,
-    LeavesWith(&'a [&'a str]),
-    /// An Avro-framed Query Blob Contents result.
-    Query,
-    /// A body that names resources outside the test: only its status matters.
-    Opaque,
-    /// The number of rows in the named JSON array (Table `value` or DFS `paths`).
-    Rows(&'a str),
-    /// A Table JSON result: the first code point of each PartitionKey, in the order returned.
-    Keys,
-    /// A JSON object of synthetic string members, kept verbatim.
-    Fields,
-}
-
-fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
-    if reply.status >= 400 {
-        return Ok(error_body(reply));
-    }
-    Ok(match show.body {
-        Expect::Empty => Body::Empty {
-            matches: reply.bytes.is_empty(),
-        },
-        Expect::Bytes(expected) => Body::Bytes {
-            matches: reply.bytes == expected,
-        },
-        Expect::Leaves => Body::Leaves {
-            leaves: leaves(&reply.bytes, &[]).context("unreadable XML listing")?,
-        },
-        Expect::LeavesWith(exact) => Body::Leaves {
-            leaves: leaves(&reply.bytes, exact).context("unreadable XML listing")?,
-        },
-        Expect::Query => blob::query_body(&reply.bytes)?,
-        Expect::Opaque => Body::Other,
-        Expect::Fields => Body::Leaves {
-            leaves: json_fields(&reply.bytes)?,
-        },
-        Expect::Keys => Body::Leaves {
-            leaves: partition_keys(&reply.bytes),
-        },
-        Expect::Rows(field) => Body::Leaves {
-            leaves: vec![(
-                "value".to_owned(),
-                json_rows(&reply.bytes, field)?.to_string(),
-            )],
-        },
-    })
-}
-
-fn json_fields(bytes: &[u8]) -> Result<Vec<(String, String)>> {
-    let json: serde_json::Value = serde_json::from_slice(bytes)?;
-    json.as_object()
-        .context("the body is not a JSON object")?
-        .iter()
-        .map(|(name, value)| {
-            Ok((
-                name.clone(),
-                value.as_str().context("not a string")?.to_owned(),
-            ))
-        })
-        .collect()
-}
-
-fn partition_keys(bytes: &[u8]) -> Vec<(String, String)> {
-    let json: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
-    json["value"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row["PartitionKey"].as_str()?.chars().next())
-                .map(|first| ("PartitionKey".to_owned(), format!("U+{:04X}", first as u32)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn json_rows(bytes: &[u8], field: &str) -> Result<usize> {
-    let json: serde_json::Value = serde_json::from_slice(bytes)?;
-    json[field]
-        .as_array()
-        .map(Vec::len)
-        .with_context(|| format!("listing has no {field} array"))
-}
-
-/// A Table JSON error: its code and message, with the request ID checked like an XML error.
-fn json_error(reply: &Reply) -> Option<Body> {
-    let json: serde_json::Value = serde_json::from_slice(&reply.bytes).ok()?;
-    let (error, text) = match json.get("odata.error") {
-        Some(error) => (error, error["message"]["value"].as_str()?),
-        None => {
-            let error = json.get("error")?;
-            (error, error["message"].as_str()?)
-        }
-    };
-    let (message, correlation) = error_message(text, reply.field("x-ms-request-id"));
-    Some(Body::Error {
-        code: error["code"].as_str()?.to_owned(),
-        message: message.to_owned(),
-        correlation,
-        extras: BTreeMap::new(),
-    })
-}
-
-fn error_body(reply: &Reply) -> Body {
-    let Some(fields) = std::str::from_utf8(&reply.bytes)
-        .ok()
-        .and_then(|text| flat_xml(text, "Error"))
-    else {
-        if let Some(body) = json_error(reply) {
-            return body;
-        }
-        return if reply.bytes.is_empty() {
-            Body::Empty { matches: true }
-        } else {
-            Body::Other
-        };
-    };
-    let raw = fields.get("Message").map_or("", String::as_str);
-    let text = quick_xml::escape::unescape(raw).map_or_else(|_| raw.to_owned(), |t| t.into_owned());
-    let (message, correlation) = error_message(&text, reply.field("x-ms-request-id"));
-    Body::Error {
-        code: fields.get("Code").cloned().unwrap_or_default(),
-        message: message.to_owned(),
-        correlation,
-        extras: fields
-            .iter()
-            .filter(|(name, _)| !matches!(name.as_str(), "Code" | "Message"))
-            .map(|(name, value)| {
-                let kept = ECHOED.contains(&name.as_str());
-                (
-                    name.clone(),
-                    if kept {
-                        anonymize(value)
-                    } else {
-                        "(present)".into()
-                    },
-                )
-            })
-            .collect(),
-    }
-}
-
-/// Replaces the random name of the test share, which Azure echoes in some errors.
-fn anonymize(text: &str) -> String {
-    const PREFIX: &str = "azuifer-contract-";
-    match text.find(PREFIX) {
-        Some(at) => {
-            let end = (at + PREFIX.len() + 20).min(text.len());
-            format!("{}{{share}}{}", &text[..at], anonymize(&text[end..]))
-        }
-        None => text.to_owned(),
-    }
-}
-
-/// Records `Encoded="true"`, which marks a listed name that was percent-encoded for XML.
-fn encoded_flag(
-    tag: &quick_xml::events::BytesStart<'_>,
-    path: &[String],
-    out: &mut Vec<(String, String)>,
-) {
-    if tag
-        .try_get_attribute("Encoded")
-        .ok()
-        .flatten()
-        .is_some_and(|attribute| attribute.value.as_ref() == "true")
-    {
-        out.push((format!("{}@Encoded", path.join("/")), "true".to_owned()));
-    }
-}
-
-/// The text leaves of an XML listing as `path -> text`, keeping only allow-listed values.
-fn leaves(bytes: &[u8], exact: &[&str]) -> Result<Vec<(String, String)>> {
-    let text = std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}');
-    let mut reader = Reader::from_str(text);
-    reader.config_mut().trim_text(true);
-    let (mut path, mut out) = (Vec::<String>::new(), Vec::new());
-    // `<a></a>` and `<a />` are one document: an element with no text is `(empty)`.
-    let mut childless = false;
-    loop {
-        match reader.read_event()? {
-            Event::Start(tag) => {
-                path.push(tag.name().into_inner().to_owned());
-                encoded_flag(&tag, &path, &mut out);
-                childless = true;
-            }
-            Event::Empty(tag) => {
-                let name = tag.name().into_inner();
-                path.push(name.to_owned());
-                encoded_flag(&tag, &path, &mut out);
-                out.push((path.join("/"), "(empty)".to_owned()));
-                path.pop();
-            }
-            Event::Text(value) => {
-                childless = false;
-                let value = value.into_inner().into_owned();
-                let name = path.last().cloned().unwrap_or_default();
-                // A delegation key's Value is a secret, whatever its name.
-                let kept = (LEAVES.contains(&name.as_str()) || exact.contains(&name.as_str()))
-                    && path.first().is_none_or(|root| root != "UserDelegationKey");
-                out.push((
-                    path.join("/"),
-                    if kept {
-                        anonymize(&value)
-                    } else {
-                        "(present)".to_owned()
-                    },
-                ));
-            }
-            Event::End(_) => {
-                if childless {
-                    out.push((path.join("/"), "(empty)".to_owned()));
-                }
-                childless = false;
-                path.pop();
-            }
-            Event::Eof => return Ok(out),
-            _ => {}
-        }
-    }
-}
-
-fn view(headers: &HeaderMap, name: &'static str, exact: bool) -> View {
-    match super::cassette::header_text(headers, name) {
-        // Azure sends `application/xml`; Azuifer adds a charset. Both name the same media.
-        Some(value) if exact && name == "content-type" => View::Is(
-            value
-                .strip_suffix("; charset=utf-8")
-                .unwrap_or(value)
-                .to_owned(),
-        ),
-        Some(value) if exact => View::Is(value.to_owned()),
-        Some(_) => View::Present,
-        None if headers.contains_key(name) => View::Present,
-        None => View::Missing,
-    }
-}
-
-pub(super) fn project(
-    step: &str,
-    version: &str,
-    reply: &Reply,
-    show: &Show<'_>,
-) -> Result<Exchange> {
-    let mut headers = BTreeMap::new();
-    headers.insert(
-        "x-ms-request-id".to_owned(),
-        match reply.field("x-ms-request-id") {
-            Some(id) if Uuid::parse_str(id).is_ok() => View::Present,
-            _ => View::Missing,
-        },
-    );
-    for name in ["date", "x-ms-error-code"] {
-        headers.insert(
-            name.to_owned(),
-            view(&reply.headers, name, name == "x-ms-error-code"),
-        );
-    }
-    // Azure leaves the version out of some early rejections, and Azuifer stamps its baseline on
-    // every response (ADR-0045), so a version is compared only on a success at the baseline.
-    if reply.status < 400 {
-        headers.insert(
-            "x-ms-version".into(),
-            view(&reply.headers, "x-ms-version", version == BASELINE),
-        );
-    }
-    for (names, exact) in [(show.present, false), (show.exact, true)] {
-        for name in names {
-            headers.insert((*name).to_owned(), view(&reply.headers, name, exact));
-        }
-    }
-    Ok(Exchange {
-        step: step.to_owned(),
-        version: version.to_owned(),
-        status: reply.status,
-        headers,
-        body: project_body(reply, show)?,
-    })
 }
 
 /// Runs the journey of `case`.
@@ -857,13 +541,7 @@ pub(super) fn observe(
             Some(teardown) => finish_cleanup(outcome, teardown.run())?,
             None => outcome?,
         }
-        Ok(Cassette {
-            schema_version: 1,
-            api_version: ApiVersion::Baseline,
-            source,
-            case,
-            exchanges: probe.into_exchanges(),
-        })
+        Ok(Cassette::from_probe(source, case, probe))
     })
 }
 
@@ -890,15 +568,11 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
         .iter()
         .map(|accounts| ("AZURITE_ACCOUNTS", accounts.as_str()))
         .collect();
-    with_local_service_env(case.service(), &env, |client, endpoint, bearer| {
-        observe(client, endpoint, bearer, Source::Synthetic, case)
-    })
+    super::replay::local_case(case.service(), &env, case, observe)
 }
 
 pub(super) fn reviewed(case: Case) -> Result<Cassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{}.json", case.file_stem()));
+    let path = super::replay::fixture_path(case.file_stem());
     let bytes =
         read_bounded(File::open(path).with_context(|| format!("missing {case:?} Azure fixture"))?)?;
     ensure!(
@@ -915,281 +589,85 @@ pub(super) fn reviewed(case: Case) -> Result<Cassette> {
     Ok(expected)
 }
 
-#[test]
-fn replay_files_directory_lifecycle() -> Result<()> {
-    reviewed(Case::Directories)?.compare(&local(Case::Directories)?)
+// Each entry registers two separately filterable tests, without enabling live Azure by default.
+macro_rules! wire_case_tests {
+    ($register:ident, $service:ident, $hns:ident) => {
+        $register! { $service, "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account";
+            Directories: replay_files_directory_lifecycle, check_live_files_directory_lifecycle;
+            Files: replay_files_file_lifecycle, check_live_files_file_lifecycle;
+            Metadata: replay_files_metadata_rename_delete, check_live_files_metadata_rename_delete;
+            Listing: replay_files_listing, check_live_files_listing;
+            Intent: replay_files_request_intent, check_live_files_request_intent;
+            ManagementApis: replay_files_management_apis, check_live_files_management_apis;
+            Leases: replay_files_leases, check_live_files_leases;
+            Permissions: replay_files_permissions, check_live_files_permissions;
+            Copies: replay_files_copies, check_live_files_copy_from_url;
+            TrailingDots: replay_files_trailing_dots, check_live_files_trailing_dots;
+            RangeAllocation: replay_files_range_allocation, check_live_files_range_allocation;
+            ManagementVersions: replay_files_management_versions, check_live_files_management_versions;
+            BlobSealedCopy: replay_blob_sealed_copy, check_live_blob_sealed_copy;
+            BlobSourceChecksums: replay_blob_source_checksums, check_live_blob_source_checksums;
+            BlobQuerySql: replay_blob_query_sql, check_live_blob_query_sql;
+            BlobPublicAccess: replay_blob_public_access, check_live_blob_public_access;
+            BlobEncryption: replay_blob_encryption, check_live_blob_encryption;
+            FilesSharedKeyIntent: replay_files_shared_key_intent, check_live_files_shared_key_intent;
+            FilesShareAcl: replay_files_share_acl, check_live_files_share_acl;
+            QueueAclAndSas: replay_queue_acl_and_sas, check_live_queue_acl_and_sas;
+            TableAclAndSas: replay_table_acl_and_sas, check_live_table_acl_and_sas;
+            FilesNfsLinks: replay_files_nfs_links, check_live_files_nfs_links;
+            FilesNfsSymlinkDefaults: replay_files_nfs_symlink_defaults, check_live_files_nfs_symlink_defaults;
+            FilesNfsMissingParent: replay_files_nfs_missing_parent, check_live_files_nfs_missing_parent;
+            FilesNfsListLink: replay_files_nfs_list_link, check_live_files_nfs_list_link;
+            FilesNfsRecreateLinked: replay_files_nfs_recreate_linked, check_live_files_nfs_recreate_linked;
+            FilesNfsShareProperties: replay_files_nfs_share_properties, check_live_files_nfs_share_properties;
+            QueueDelegation: replay_queue_delegation, check_live_queue_delegation;
+            TableDelegation: replay_table_delegation, check_live_table_delegation;
+            FilesDelegation: replay_files_delegation, check_live_files_delegation;
+            BlobCreateOnlySas: replay_blob_create_only_sas, check_live_blob_create_only_sas;
+            TableKeyOrder: replay_table_key_order, check_live_table_key_order;
+            FilesShareLifecycle: replay_files_share_lifecycle, check_live_files_share_lifecycle;
+            FilesCopySourceSas: replay_files_copy_source_sas, check_live_files_copy_source_sas;
+            FilesRangeChecksums: replay_files_range_checksums, check_live_files_range_checksums;
+            FilesNfsHeaderModels: replay_files_nfs_header_models, check_live_files_nfs_header_models;
+            FilesNfsLinkOperations: replay_files_nfs_link_operations, check_live_files_nfs_link_operations;
+            FilesNfsProtocolGate: replay_files_nfs_protocol_gate, check_live_files_nfs_protocol_gate;
+            FilesNfsVersionGate: replay_files_nfs_version_gate, check_live_files_nfs_version_gate;
+            FilesNfsCopyPosix: replay_files_nfs_copy_posix, check_live_files_nfs_copy_posix;
+            FilesServiceProperties: replay_files_service_properties, check_live_files_service_properties;
+            FilesCopyTamperedSas: replay_files_copy_tampered_sas, check_live_files_copy_tampered_sas;
+            FilesBinaryPermissions: replay_files_binary_permissions, check_live_files_binary_permissions;
+            FilesBinaryPermissionHeaders: replay_files_binary_permission_headers, check_live_files_binary_permission_headers;
+            FilesRangeCrc64Errors: replay_files_range_crc64_errors, check_live_files_range_crc64_errors;
+            FilesCrossAccountCopy: replay_files_cross_account_copy, check_live_files_cross_account_copy;
+            FilesSnapshotCopies: replay_files_snapshot_copies, check_live_files_snapshot_copies;
+            FilesEncodedNames: replay_files_encoded_names, check_live_files_encoded_names;
+            FilesServiceCors: replay_files_service_cors, check_live_files_service_cors;
+            FilesTrailingDotHeaders: replay_files_trailing_dot_headers, check_live_files_trailing_dot_headers;
+            BlobTags: replay_blob_tags, check_live_blob_tags;
+        }
+        $register! { $hns, "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account";
+            DfsPathEncryption: replay_dfs_path_encryption, check_live_dfs_path_encryption;
+            DfsPathExpiry: replay_dfs_path_expiry, check_live_dfs_path_expiry;
+            DfsPathDelete: replay_dfs_path_delete, check_live_dfs_path_delete;
+            DfsPathSoftDelete: replay_dfs_path_soft_delete, check_live_dfs_path_soft_delete;
+        }
+    };
+}
+pub(super) use wire_case_tests;
+
+macro_rules! register_replays {
+    ($observe:ident, $reason:literal; $($case:ident: $replay:ident, $live:ident;)+) => {
+        $(
+            #[test]
+            fn $replay() -> Result<()> {
+                let case = Case::$case;
+                reviewed(case)?.compare(&$observe(case)?)
+            }
+        )+
+    };
 }
 
-#[test]
-fn replay_files_file_lifecycle() -> Result<()> {
-    reviewed(Case::Files)?.compare(&local(Case::Files)?)
-}
-
-#[test]
-fn replay_files_metadata_rename_delete() -> Result<()> {
-    reviewed(Case::Metadata)?.compare(&local(Case::Metadata)?)
-}
-
-#[test]
-fn replay_files_listing() -> Result<()> {
-    reviewed(Case::Listing)?.compare(&local(Case::Listing)?)
-}
-
-#[test]
-fn replay_files_request_intent() -> Result<()> {
-    reviewed(Case::Intent)?.compare(&local(Case::Intent)?)
-}
-
-#[test]
-fn replay_files_management_apis() -> Result<()> {
-    reviewed(Case::ManagementApis)?.compare(&local(Case::ManagementApis)?)
-}
-
-#[test]
-fn replay_files_leases() -> Result<()> {
-    reviewed(Case::Leases)?.compare(&local(Case::Leases)?)
-}
-
-#[test]
-fn replay_files_permissions() -> Result<()> {
-    reviewed(Case::Permissions)?.compare(&local(Case::Permissions)?)
-}
-
-#[test]
-fn replay_files_copies() -> Result<()> {
-    reviewed(Case::Copies)?.compare(&local(Case::Copies)?)
-}
-
-#[test]
-fn replay_files_trailing_dots() -> Result<()> {
-    reviewed(Case::TrailingDots)?.compare(&local(Case::TrailingDots)?)
-}
-
-#[test]
-fn replay_files_range_allocation() -> Result<()> {
-    reviewed(Case::RangeAllocation)?.compare(&local(Case::RangeAllocation)?)
-}
-
-#[test]
-fn replay_files_management_versions() -> Result<()> {
-    reviewed(Case::ManagementVersions)?.compare(&local(Case::ManagementVersions)?)
-}
-
-#[test]
-fn replay_blob_sealed_copy() -> Result<()> {
-    reviewed(Case::BlobSealedCopy)?.compare(&local(Case::BlobSealedCopy)?)
-}
-
-#[test]
-fn replay_blob_source_checksums() -> Result<()> {
-    reviewed(Case::BlobSourceChecksums)?.compare(&local(Case::BlobSourceChecksums)?)
-}
-
-#[test]
-fn replay_blob_query_sql() -> Result<()> {
-    reviewed(Case::BlobQuerySql)?.compare(&local(Case::BlobQuerySql)?)
-}
-
-#[test]
-fn replay_blob_public_access() -> Result<()> {
-    reviewed(Case::BlobPublicAccess)?.compare(&local(Case::BlobPublicAccess)?)
-}
-
-#[test]
-fn replay_blob_encryption() -> Result<()> {
-    reviewed(Case::BlobEncryption)?.compare(&local(Case::BlobEncryption)?)
-}
-
-#[test]
-fn replay_files_shared_key_intent() -> Result<()> {
-    reviewed(Case::FilesSharedKeyIntent)?.compare(&local(Case::FilesSharedKeyIntent)?)
-}
-
-#[test]
-fn replay_files_share_acl() -> Result<()> {
-    reviewed(Case::FilesShareAcl)?.compare(&local(Case::FilesShareAcl)?)
-}
-
-#[test]
-fn replay_queue_acl_and_sas() -> Result<()> {
-    reviewed(Case::QueueAclAndSas)?.compare(&local(Case::QueueAclAndSas)?)
-}
-
-#[test]
-fn replay_table_acl_and_sas() -> Result<()> {
-    reviewed(Case::TableAclAndSas)?.compare(&local(Case::TableAclAndSas)?)
-}
-
-#[test]
-fn replay_dfs_path_encryption() -> Result<()> {
-    reviewed(Case::DfsPathEncryption)?.compare(&local_hns(Case::DfsPathEncryption)?)
-}
-
-#[test]
-fn replay_dfs_path_expiry() -> Result<()> {
-    reviewed(Case::DfsPathExpiry)?.compare(&local_hns(Case::DfsPathExpiry)?)
-}
-
-#[test]
-fn replay_dfs_path_delete() -> Result<()> {
-    reviewed(Case::DfsPathDelete)?.compare(&local_hns(Case::DfsPathDelete)?)
-}
-
-#[test]
-fn replay_dfs_path_soft_delete() -> Result<()> {
-    reviewed(Case::DfsPathSoftDelete)?.compare(&local_hns(Case::DfsPathSoftDelete)?)
-}
-
-#[test]
-fn replay_files_nfs_links() -> Result<()> {
-    reviewed(Case::FilesNfsLinks)?.compare(&local(Case::FilesNfsLinks)?)
-}
-
-#[test]
-fn replay_files_nfs_symlink_defaults() -> Result<()> {
-    reviewed(Case::FilesNfsSymlinkDefaults)?.compare(&local(Case::FilesNfsSymlinkDefaults)?)
-}
-
-#[test]
-fn replay_files_nfs_missing_parent() -> Result<()> {
-    reviewed(Case::FilesNfsMissingParent)?.compare(&local(Case::FilesNfsMissingParent)?)
-}
-
-#[test]
-fn replay_files_nfs_list_link() -> Result<()> {
-    reviewed(Case::FilesNfsListLink)?.compare(&local(Case::FilesNfsListLink)?)
-}
-
-#[test]
-fn replay_files_nfs_recreate_linked() -> Result<()> {
-    reviewed(Case::FilesNfsRecreateLinked)?.compare(&local(Case::FilesNfsRecreateLinked)?)
-}
-
-#[test]
-fn replay_files_nfs_share_properties() -> Result<()> {
-    reviewed(Case::FilesNfsShareProperties)?.compare(&local(Case::FilesNfsShareProperties)?)
-}
-
-#[test]
-fn replay_queue_delegation() -> Result<()> {
-    reviewed(Case::QueueDelegation)?.compare(&local(Case::QueueDelegation)?)
-}
-
-#[test]
-fn replay_table_delegation() -> Result<()> {
-    reviewed(Case::TableDelegation)?.compare(&local(Case::TableDelegation)?)
-}
-
-#[test]
-fn replay_files_delegation() -> Result<()> {
-    reviewed(Case::FilesDelegation)?.compare(&local(Case::FilesDelegation)?)
-}
-
-#[test]
-fn replay_blob_create_only_sas() -> Result<()> {
-    reviewed(Case::BlobCreateOnlySas)?.compare(&local(Case::BlobCreateOnlySas)?)
-}
-
-#[test]
-fn replay_table_key_order() -> Result<()> {
-    reviewed(Case::TableKeyOrder)?.compare(&local(Case::TableKeyOrder)?)
-}
-
-#[test]
-fn replay_files_share_lifecycle() -> Result<()> {
-    reviewed(Case::FilesShareLifecycle)?.compare(&local(Case::FilesShareLifecycle)?)
-}
-
-#[test]
-fn replay_files_copy_source_sas() -> Result<()> {
-    reviewed(Case::FilesCopySourceSas)?.compare(&local(Case::FilesCopySourceSas)?)
-}
-
-#[test]
-fn replay_files_range_checksums() -> Result<()> {
-    reviewed(Case::FilesRangeChecksums)?.compare(&local(Case::FilesRangeChecksums)?)
-}
-
-#[test]
-fn replay_files_nfs_header_models() -> Result<()> {
-    reviewed(Case::FilesNfsHeaderModels)?.compare(&local(Case::FilesNfsHeaderModels)?)
-}
-
-#[test]
-fn replay_files_nfs_link_operations() -> Result<()> {
-    reviewed(Case::FilesNfsLinkOperations)?.compare(&local(Case::FilesNfsLinkOperations)?)
-}
-
-#[test]
-fn replay_files_nfs_protocol_gate() -> Result<()> {
-    reviewed(Case::FilesNfsProtocolGate)?.compare(&local(Case::FilesNfsProtocolGate)?)
-}
-
-#[test]
-fn replay_files_nfs_version_gate() -> Result<()> {
-    reviewed(Case::FilesNfsVersionGate)?.compare(&local(Case::FilesNfsVersionGate)?)
-}
-
-#[test]
-fn replay_files_nfs_copy_posix() -> Result<()> {
-    reviewed(Case::FilesNfsCopyPosix)?.compare(&local(Case::FilesNfsCopyPosix)?)
-}
-
-#[test]
-fn replay_files_service_properties() -> Result<()> {
-    reviewed(Case::FilesServiceProperties)?.compare(&local(Case::FilesServiceProperties)?)
-}
-
-#[test]
-fn replay_files_copy_tampered_sas() -> Result<()> {
-    reviewed(Case::FilesCopyTamperedSas)?.compare(&local(Case::FilesCopyTamperedSas)?)
-}
-
-#[test]
-fn replay_files_binary_permissions() -> Result<()> {
-    reviewed(Case::FilesBinaryPermissions)?.compare(&local(Case::FilesBinaryPermissions)?)
-}
-
-#[test]
-fn replay_files_binary_permission_headers() -> Result<()> {
-    reviewed(Case::FilesBinaryPermissionHeaders)?
-        .compare(&local(Case::FilesBinaryPermissionHeaders)?)
-}
-
-#[test]
-fn replay_files_range_crc64_errors() -> Result<()> {
-    reviewed(Case::FilesRangeCrc64Errors)?.compare(&local(Case::FilesRangeCrc64Errors)?)
-}
-
-#[test]
-fn replay_files_cross_account_copy() -> Result<()> {
-    reviewed(Case::FilesCrossAccountCopy)?.compare(&local(Case::FilesCrossAccountCopy)?)
-}
-
-#[test]
-fn replay_files_snapshot_copies() -> Result<()> {
-    reviewed(Case::FilesSnapshotCopies)?.compare(&local(Case::FilesSnapshotCopies)?)
-}
-
-#[test]
-fn replay_files_encoded_names() -> Result<()> {
-    reviewed(Case::FilesEncodedNames)?.compare(&local(Case::FilesEncodedNames)?)
-}
-
-#[test]
-fn replay_files_service_cors() -> Result<()> {
-    reviewed(Case::FilesServiceCors)?.compare(&local(Case::FilesServiceCors)?)
-}
-
-#[test]
-fn replay_files_trailing_dot_headers() -> Result<()> {
-    reviewed(Case::FilesTrailingDotHeaders)?.compare(&local(Case::FilesTrailingDotHeaders)?)
-}
-
-#[test]
-fn replay_blob_tags() -> Result<()> {
-    reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
-}
+wire_case_tests!(register_replays, local, local_hns);
 
 #[test]
 #[ignore = "writes Azuifer's observation of each case to dist/azuifer-contracts for review"]

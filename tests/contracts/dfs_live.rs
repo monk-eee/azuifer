@@ -15,7 +15,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use sha2::Sha256;
-use std::{fs::File, path::Path};
+use std::fs::File;
 use uuid::Uuid;
 
 mod access_and_leases;
@@ -423,11 +423,7 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
 }
 
 pub(super) fn reviewed(case: Case) -> Result<Cassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("contracts")
-        .join("cassettes")
-        .join(format!("{}.json", case.file_stem()));
+    let path = super::replay::fixture_path(case.file_stem());
     let file = File::open(&path)
         .with_context(|| format!("could not open reviewed cassette {}", path.display()))?;
     let cassette: Cassette = serde_json::from_slice(&read_bounded(file)?)

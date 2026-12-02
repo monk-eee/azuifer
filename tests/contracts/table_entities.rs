@@ -4,7 +4,7 @@ use super::{
         ApiVersion, ErrorCode, Header, Media, OdataError, Source, header, header_text,
         is_utc_timestamp, media,
     },
-    catalog, read_bounded, request, require_status, send, table_transactions, with_local_service,
+    catalog, read_bounded, request, require_status, send, table_transactions,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use reqwest::{
@@ -14,7 +14,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
-use std::{fs::File, path::Path};
+use std::fs::File;
 use uuid::Uuid;
 
 const FORMAT: &str = "application/json;odata=nometadata";
@@ -253,22 +253,8 @@ impl EntityCassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.case == actual.case && self.responses.len() == actual.responses.len(),
-            "wrong Table journey"
-        );
-        let diff: Vec<_> = self
-            .responses
-            .iter()
-            .zip(&actual.responses)
-            .filter(|(a, b)| a != b)
-            .collect();
-        ensure!(
-            diff.is_empty(),
-            "{}: differing exchanges (reviewed, observed):\n{diff:#?}",
-            self.case.file_stem()
-        );
-        Ok(())
+        ensure!(self.case == actual.case, "wrong Table journey");
+        super::replay::compare_exchanges(self.case.file_stem(), &self.responses, &actual.responses)
     }
 }
 
@@ -756,20 +742,13 @@ pub(super) fn observe(
 }
 
 pub(super) fn local(case: Case) -> Result<EntityCassette> {
-    with_local_service(Service::Table, |client, endpoint, bearer| {
-        observe(client, endpoint, bearer, Source::Synthetic, case)
-    })
+    super::replay::local_case(Service::Table, &[], case, observe)
 }
 
 pub(super) fn reviewed(case: Case) -> Result<EntityCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{}.json", case.file_stem()));
-    let raw = read_bounded(
-        File::open(path).with_context(|| format!("could not open {}", case.file_stem()))?,
-    )?;
-    let c: EntityCassette = serde_json::from_slice(&raw)
-        .map_err(|error| anyhow!("invalid Table cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(case.file_stem());
+    let file = File::open(path).with_context(|| format!("could not open {}", case.file_stem()))?;
+    let c: EntityCassette = super::replay::decode(file, "Table")?;
     ensure!(
         c.source == Source::Azure && c.case == case,
         "expected reviewed Table entity cassette"

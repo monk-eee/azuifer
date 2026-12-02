@@ -1,7 +1,7 @@
 //! Table journeys that sign with the account key or a service SAS (recording-plan row T-06).
 
 use super::{
-    Expect, Show,
+    Show,
     probe::{Call, Probe},
 };
 use anyhow::{Context as _, Result};
@@ -17,16 +17,6 @@ const FORMAT: &str = "application/json;odata=nometadata";
 
 const ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>reader</Id><AccessPolicy><Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry><Permission>r</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
 const NO_ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers />";
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
-const JSON: Show<'static> = Show {
-    present: &[],
-    exact: &[],
-    body: Expect::Rows("value"),
-};
 
 fn escape(text: &str) -> String {
     text.replace('+', "%2B")
@@ -108,13 +98,13 @@ impl Probe<'_> {
             Call::blob(GET, "?comp=acl")
                 .table_key()
                 .header("accept", "application/xml"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         let ranged = self.table_sas(Some("a"), None)?;
         self.step(
             "Query Entities with a SAS limited to partition a",
             self.query("a", &ranged),
-            JSON,
+            Show::TABLE_ROWS,
         )?;
         self.step(
             "Query Entities outside the SAS partition range",

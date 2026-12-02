@@ -16,7 +16,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path, thread, time::Duration};
+use std::{fs::File, thread, time::Duration};
 use uuid::Uuid;
 
 mod copy;
@@ -597,9 +597,7 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
 }
 
 pub(super) fn reviewed(case: Case) -> Result<Cassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{}.json", case.file_stem()));
+    let path = super::replay::fixture_path(case.file_stem());
     let bytes = read_bounded(
         File::open(path).with_context(|| format!("missing {:?} Azure fixture", case))?,
     )?;

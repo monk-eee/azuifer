@@ -55,11 +55,7 @@ impl Probe<'_> {
         self.step(
             "Put Blob with a create-only SAS on a new blob",
             put(&create),
-            Show {
-                present: &["etag"],
-                exact: &["x-ms-request-server-encrypted"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&["etag"], &["x-ms-request-server-encrypted"]),
         )?;
         self.step(
             "Put Blob with the same SAS on the existing blob",
@@ -101,11 +97,7 @@ impl Probe<'_> {
         self.step(
             "Put Blob with a write SAS overwrites the blob",
             put(&write),
-            Show {
-                present: &["etag"],
-                exact: &["x-ms-request-server-encrypted"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&["etag"], &["x-ms-request-server-encrypted"]),
         )?;
         Ok(())
     }

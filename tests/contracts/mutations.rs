@@ -4,7 +4,7 @@ use super::{
         ApiVersion, ErrorCode, Header, Media, Source, echoed, error_message, flat_xml, header,
         header_text, is_utc_timestamp, media,
     },
-    read_bounded, request, require_status, send, sent, with_fresh_container, with_local,
+    read_bounded, request, require_status, send, sent, with_fresh_container,
 };
 use anyhow::{Context as _, Result, ensure};
 use reqwest::{
@@ -13,7 +13,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path, time::SystemTime};
+use std::{fs::File, time::SystemTime};
 
 mod containers;
 mod copying;
@@ -727,22 +727,8 @@ impl MutationCassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.case == actual.case && self.responses.len() == actual.responses.len(),
-            "different mutation scenario"
-        );
-        let differences: Vec<_> = self
-            .responses
-            .iter()
-            .zip(&actual.responses)
-            .filter(|(reference, observed)| reference != observed)
-            .collect();
-        ensure!(
-            differences.is_empty(),
-            "{}: differing exchanges (reviewed, observed):\n{differences:#?}",
-            self.case.file_stem()
-        );
-        Ok(())
+        ensure!(self.case == actual.case, "different mutation scenario");
+        super::replay::compare_exchanges(self.case.file_stem(), &self.responses, &actual.responses)
     }
 }
 
@@ -1090,17 +1076,10 @@ pub(super) fn observe(
 }
 
 pub(super) fn reviewed(case: Case) -> Result<MutationCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("contracts")
-        .join("cassettes")
-        .join(format!("{}.json", case.file_stem()));
-    let fixture = read_bounded(
-        File::open(path)
-            .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?,
-    )?;
-    let expected: MutationCassette = serde_json::from_slice(&fixture)
-        .map_err(|error| anyhow::anyhow!("invalid mutation cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(case.file_stem());
+    let file = File::open(path)
+        .with_context(|| format!("could not open reviewed {} cassette", case.file_stem()))?;
+    let expected: MutationCassette = super::replay::decode(file, "mutation")?;
     ensure!(
         expected.source == Source::Azure && expected.case == case,
         "expected the recorded Azure case"
@@ -1110,9 +1089,7 @@ pub(super) fn reviewed(case: Case) -> Result<MutationCassette> {
 }
 
 pub(super) fn observe_local(case: Case) -> Result<MutationCassette> {
-    with_local(|client, endpoint, bearer| {
-        observe(client, endpoint, bearer, Source::Synthetic, case)
-    })
+    super::replay::local_case(super::Service::Blob, &[], case, observe)
 }
 
 fn replay(case: Case) -> Result<()> {

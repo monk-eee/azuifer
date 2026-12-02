@@ -1,4 +1,4 @@
-﻿//! FileREST NFS journeys on a premium NFS share (recording-plan rows F-13, F-18, F-19, F-21,
+//! FileREST NFS journeys on a premium NFS share (recording-plan rows F-13, F-18, F-19, F-21,
 //! F-22 and F-23). NFS links need the newer API version, kept apart from the 2023-11-03 baseline.
 
 use super::{
@@ -25,21 +25,11 @@ const NODE: &[&str] = &[
     "x-ms-owner",
     "x-ms-group",
 ];
-const CREATED: Show<'static> = Show {
-    present: NODE,
-    exact: &["x-ms-file-file-type", "content-length"],
-    body: Expect::Empty,
-};
-const LINKED: Show<'static> = Show {
-    present: NODE,
-    exact: &["x-ms-file-file-type", "x-ms-link-count", "content-length"],
-    body: Expect::Empty,
-};
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
+const CREATED: Show<'static> = Show::empty_body(NODE, &["x-ms-file-file-type", "content-length"]);
+const LINKED: Show<'static> = Show::empty_body(
+    NODE,
+    &["x-ms-file-file-type", "x-ms-link-count", "content-length"],
+);
 
 fn call(method: Method, path: &str) -> Call {
     Call::new(method, path).version(NFS)
@@ -82,11 +72,7 @@ impl Probe<'_> {
         self.step(
             "Read Symbolic Link",
             call(GET, "/sym?restype=symboliclink"),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &["x-ms-link-text"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&["etag", "last-modified"], &["x-ms-link-text"]),
         )?;
         Ok(())
     }
@@ -106,11 +92,10 @@ impl Probe<'_> {
         self.step(
             "Get Directory Properties of the share root",
             call(GET, "?restype=directory"),
-            Show {
-                present: &["x-ms-link-count", "x-ms-mode", "x-ms-owner", "x-ms-group"],
-                exact: &["x-ms-file-file-type"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["x-ms-link-count", "x-ms-mode", "x-ms-owner", "x-ms-group"],
+                &["x-ms-file-file-type"],
+            ),
         )?;
         Ok(())
     }
@@ -138,7 +123,7 @@ impl Probe<'_> {
         self.step(
             "List Directories and Files with a symbolic link",
             call(GET, "?restype=directory&comp=list"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Get File Properties of the link",
@@ -181,16 +166,15 @@ impl Probe<'_> {
         self.step(
             "Get Share Properties of an NFS share",
             call(GET, "?restype=share"),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &[
+            Show::empty_body(
+                &["etag", "last-modified"],
+                &[
                     "x-ms-share-quota",
                     "x-ms-enabled-protocols",
                     "x-ms-root-squash",
                     "x-ms-access-tier",
                 ],
-                body: Expect::Empty,
-            },
+            ),
         )?;
         let prefix = self.share().to_owned();
         self.step(
@@ -198,7 +182,7 @@ impl Probe<'_> {
             call(GET, &format!("?comp=list&prefix={prefix}")).account(),
             Show {
                 body: Expect::LeavesWith(&["AccessTier"]),
-                ..LISTING
+                ..Show::XML_LEAVES
             },
         )?;
         Ok(())
@@ -243,11 +227,7 @@ impl Probe<'_> {
         self.step(
             "Get File Properties of the NFS file",
             call(HEAD, "/smb-headers.txt"),
-            Show {
-                present: NODE,
-                exact: &["x-ms-file-file-type", "content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(NODE, &["x-ms-file-file-type", "content-length"]),
         )?;
         self.step(
             "Create File with POSIX headers on SMB",
@@ -263,11 +243,7 @@ impl Probe<'_> {
         self.step(
             "Get File Properties of the SMB file",
             call(HEAD, &format!("{smb}/posix.txt")).account(),
-            Show {
-                present: NODE,
-                exact: &["x-ms-file-attributes", "content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(NODE, &["x-ms-file-attributes", "content-length"]),
         )?;
         self.drop_smb_share(&smb)
     }
@@ -288,25 +264,23 @@ impl Probe<'_> {
         self.step(
             "Copy File without a copy-mode header",
             call(PUT, "/copy.txt").header("x-ms-copy-source", &source),
-            Show {
-                present: &["etag", "last-modified", "x-ms-copy-id"],
-                exact: &["x-ms-copy-status"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["etag", "last-modified", "x-ms-copy-id"],
+                &["x-ms-copy-status"],
+            ),
         )?;
         self.step(
             "Get File Properties of the copy",
             call(HEAD, "/copy.txt"),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &[
+            Show::empty_body(
+                &["etag", "last-modified"],
+                &[
                     "x-ms-mode",
                     "x-ms-owner",
                     "x-ms-group",
                     "x-ms-file-file-type",
                 ],
-                body: Expect::Empty,
-            },
+            ),
         )?;
         Ok(())
     }
@@ -434,11 +408,10 @@ impl Probe<'_> {
         self.step(
             "Get Share Properties of the SMB share",
             call(GET, &format!("{smb}?restype=share")).account(),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &["x-ms-share-quota", "x-ms-root-squash"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["etag", "last-modified"],
+                &["x-ms-share-quota", "x-ms-root-squash"],
+            ),
         )?;
         self.drop_smb_share(&smb)
     }
@@ -455,11 +428,7 @@ impl Probe<'_> {
         self.step(
             "Get File Properties on NFS at 2025-05-05",
             call(HEAD, "/data.txt").version("2025-05-05"),
-            Show {
-                present: NODE,
-                exact: &["x-ms-file-file-type", "content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(NODE, &["x-ms-file-file-type", "content-length"]),
         )?;
         self.step(
             "Create Symbolic Link at 2025-05-05",

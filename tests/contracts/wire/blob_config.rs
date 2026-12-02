@@ -4,12 +4,10 @@
 
 use super::{
     Expect, Show,
-    probe::{Call, Probe},
+    probe::{Call, Probe, cpk},
 };
 use anyhow::Result;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Method;
-use sha2::{Digest as _, Sha256};
 use std::{thread::sleep, time::Duration};
 
 const PUT: Method = Method::PUT;
@@ -24,31 +22,6 @@ pub(in crate::contracts) const OTHER_SCOPE: &str = "otherscope";
 const KEY: [u8; 32] = [7; 32];
 const OTHER_KEY: [u8; 32] = [9; 32];
 const DATA: &[u8] = b"AZUIFER-";
-
-const SCOPED_WRITE: Show<'static> = Show {
-    present: &["etag", "last-modified"],
-    exact: &["x-ms-request-server-encrypted", "x-ms-encryption-scope"],
-    body: Expect::Empty,
-};
-const CPK_WRITE: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-encryption-key-sha256"],
-    exact: &["x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
-
-fn cpk(call: Call, key: &[u8; 32]) -> Call {
-    call.header("x-ms-encryption-key", &STANDARD.encode(key))
-        .header(
-            "x-ms-encryption-key-sha256",
-            &STANDARD.encode(Sha256::digest(key)),
-        )
-        .header("x-ms-encryption-algorithm", "AES256")
-}
 
 impl Probe<'_> {
     fn seed(&self, path: &str, phase: &'static str) -> Result<()> {
@@ -120,7 +93,7 @@ impl Probe<'_> {
         self.step(
             "List Blobs anonymously at container-level access",
             Call::blob(GET, "?restype=container&comp=list").anonymous(),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Set Container ACL back to private",
@@ -156,26 +129,25 @@ impl Probe<'_> {
         self.step(
             "Get Container Properties reports the scope policy",
             Call::blob(HEAD, &format!("{scoped}?restype=container")).account(),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &[
+            Show::empty_body(
+                &["etag", "last-modified"],
+                &[
                     "x-ms-default-encryption-scope",
                     "x-ms-deny-encryption-scope-override",
                 ],
-                body: Expect::Empty,
-            },
+            ),
         )?;
         self.step(
             "List Containers reports the scope policy",
             Call::blob(GET, &format!("?comp=list&prefix={scoped}")).account(),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Put Blob inherits the default scope",
             container("/inherited")
                 .header("x-ms-blob-type", "BlockBlob")
                 .body(DATA),
-            SCOPED_WRITE,
+            Show::SCOPED_WRITE,
         )?;
         self.step(
             "Get Blob reports the inherited scope",
@@ -213,7 +185,7 @@ impl Probe<'_> {
                     .body(DATA),
                 &KEY,
             ),
-            CPK_WRITE,
+            Show::CPK_WRITE,
         )?;
         self.step(
             "Get Blob without CPK headers",
@@ -236,7 +208,7 @@ impl Probe<'_> {
                 Call::blob(PUT, "/keyed?comp=metadata").header("x-ms-meta-purpose", "changed"),
                 &KEY,
             ),
-            CPK_WRITE,
+            Show::CPK_WRITE,
         )?;
         self.step(
             "Get Blob with the matching key",
@@ -253,7 +225,7 @@ impl Probe<'_> {
                 GET,
                 "?restype=container&comp=list&include=metadata&prefix=keyed",
             ),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.seed("/plain", "create the plain blob")?;
         self.step(
@@ -267,7 +239,7 @@ impl Probe<'_> {
                 Call::blob(PUT, "/staged?comp=block&blockid=MDAwMQ%3D%3D").body(DATA),
                 &KEY,
             ),
-            CPK_WRITE,
+            Show::CPK_WRITE,
         )?;
         self.step(
             "Put Block List with a mismatched key",
@@ -283,7 +255,7 @@ impl Probe<'_> {
                 Call::blob(PUT, "/staged?comp=blocklist").body(BLOCK_LIST.as_bytes()),
                 &KEY,
             ),
-            CPK_WRITE,
+            Show::CPK_WRITE,
         )?;
         self.setup(
             Call::blob(DELETE, &format!("{scoped}?restype=container")).account(),

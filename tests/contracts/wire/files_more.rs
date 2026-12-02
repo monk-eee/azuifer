@@ -1,6 +1,7 @@
 //! The FileREST journeys behind recording-plan rows F-07 (permissions), F-08 (leases),
 //! F-10 (copies), F-34 (trailing dots), F-37 (versions) and F-39 (range allocation).
 
+use super::projection::SMB_ENTRY_HEADERS;
 use super::{
     Expect, Show,
     probe::{Call, Probe},
@@ -18,71 +19,44 @@ const LEASE_2: &str = "22222222-2222-4222-8222-222222222222";
 const SDDL: &str = "O:S-1-5-21-2127521184-1604012920-1887927527-72713G:S-1-5-21-2127521184-1604012920-1887927527-72713D:(A;;0x1301bf;;;S-1-5-21-2127521184-1604012920-1887927527-72713)";
 const BYTES: &[u8] = b"AZUIFER-";
 
-const NOTHING: Show<'static> = Show {
-    present: &[],
-    exact: &[],
-    body: Expect::Empty,
-};
 // Azure sends no Content-Length with a lease response, so it is not part of the projection.
-const LEASED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-lease-id"],
-    exact: &[],
-    body: Expect::Empty,
-};
-const RELEASED: Show<'static> = Show {
-    present: &["etag", "last-modified"],
-    exact: &[],
-    body: Expect::Empty,
-};
-const STATE: Show<'static> = Show {
-    present: &["etag", "last-modified"],
-    exact: &[
+const LEASED: Show<'static> = Show::empty_body(&["etag", "last-modified", "x-ms-lease-id"], &[]);
+const RELEASED: Show<'static> = Show::empty_body(&["etag", "last-modified"], &[]);
+const STATE: Show<'static> = Show::empty_body(
+    &["etag", "last-modified"],
+    &[
         "content-length",
         "x-ms-lease-state",
         "x-ms-lease-status",
         "x-ms-lease-duration",
         "x-ms-type",
     ],
-    body: Expect::Empty,
-};
-const WRITTEN: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-file-last-write-time"],
-    exact: &["content-length", "x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
-const CREATED: Show<'static> = Show {
-    present: &[
-        "etag",
-        "last-modified",
-        "x-ms-file-change-time",
-        "x-ms-file-creation-time",
-        "x-ms-file-last-write-time",
-        "x-ms-file-permission-key",
-        "x-ms-file-id",
-        "x-ms-file-parent-id",
-    ],
-    exact: &[
+);
+const WRITTEN: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-file-last-write-time"],
+    &["content-length", "x-ms-request-server-encrypted"],
+);
+const CREATED: Show<'static> = Show::empty_body(
+    SMB_ENTRY_HEADERS,
+    &[
         "content-length",
         "x-ms-file-attributes",
         "x-ms-request-server-encrypted",
     ],
-    body: Expect::Empty,
-};
-const COPIED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-copy-id"],
-    exact: &["content-length", "x-ms-copy-status"],
-    body: Expect::Empty,
-};
+);
+const COPIED: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-copy-id"],
+    &["content-length", "x-ms-copy-status"],
+);
 const READ: Show<'static> = Show {
     present: &["etag", "last-modified"],
     exact: &["content-length", "x-ms-type"],
     body: Expect::Bytes(BYTES),
 };
-const PROPERTIES: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-file-permission-key"],
-    exact: &["content-length", "x-ms-type"],
-    body: Expect::Empty,
-};
+const PROPERTIES: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-file-permission-key"],
+    &["content-length", "x-ms-type"],
+);
 
 impl Probe<'_> {
     fn blank(&self, path: &str, length: usize, written: bool) -> Result<()> {
@@ -134,12 +108,12 @@ impl Probe<'_> {
                 .header("x-ms-write", "update")
                 .header("x-ms-range", "bytes=0-7")
                 .body(BYTES),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Delete File without the lease ID",
             Call::new(DELETE, "/lf"),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Put Range with the lease ID",
@@ -163,7 +137,7 @@ impl Probe<'_> {
             Call::new(PUT, "/lf?comp=lease")
                 .header("x-ms-lease-action", "release")
                 .header("x-ms-lease-id", LEASE),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Lease File release",
@@ -182,7 +156,7 @@ impl Probe<'_> {
             Call::new(PUT, "?restype=share&comp=lease")
                 .header("x-ms-lease-action", "acquire")
                 .header("x-ms-lease-duration", "-1"),
-            NOTHING,
+            Show::default(),
         )?;
         // Where the lease is granted, give it back so the share can be deleted.
         if let Some(id) = share.field("x-ms-lease-id") {
@@ -203,11 +177,7 @@ impl Probe<'_> {
             Call::new(PUT, "?restype=share&comp=filepermission")
                 .header("content-type", "application/json")
                 .body(json.as_bytes()),
-            Show {
-                present: &["x-ms-file-permission-key"],
-                exact: &[],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&["x-ms-file-permission-key"], &[]),
         )?;
         let key = created
             .field("x-ms-file-permission-key")
@@ -229,7 +199,7 @@ impl Probe<'_> {
                 .header("x-ms-content-length", "8")
                 .header("x-ms-file-permission", "inherit")
                 .header("x-ms-file-permission-key", &key),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Create File with the permission key",
@@ -250,12 +220,12 @@ impl Probe<'_> {
             Call::new(PUT, "?restype=share&comp=filepermission")
                 .header("content-type", "application/json")
                 .body(bad.as_bytes()),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Get Share Stats",
             Call::new(GET, "?restype=share&comp=stats"),
-            NOTHING,
+            Show::default(),
         )?;
         Ok(())
     }
@@ -291,22 +261,21 @@ impl Probe<'_> {
         self.step(
             "Put Range From URL without source authorization",
             range(Call::new(PUT, "/rng?comp=range")),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Put Range From URL with source authorization",
             range(Call::new(PUT, "/rng?comp=range"))
                 .header("x-ms-copy-source-authorization", &token),
-            Show {
-                present: &[
+            Show::empty_body(
+                &[
                     "etag",
                     "last-modified",
                     "x-ms-content-crc64",
                     "x-ms-file-last-write-time",
                 ],
-                exact: &["content-length", "x-ms-request-server-encrypted"],
-                body: Expect::Empty,
-            },
+                &["content-length", "x-ms-request-server-encrypted"],
+            ),
         )?;
         self.step(
             "Get File after Put Range From URL",
@@ -317,12 +286,12 @@ impl Probe<'_> {
             "Abort Copy File of a completed copy",
             Call::new(PUT, &format!("/dst?comp=copy&copyid={id}"))
                 .header("x-ms-copy-action", "abort"),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Copy File from a missing source",
             Call::new(PUT, "/missing-copy").header("x-ms-copy-source", &self.url("/absent")),
-            NOTHING,
+            Show::default(),
         )?;
         Ok(())
     }
@@ -348,18 +317,18 @@ impl Probe<'_> {
         self.step(
             "Get File Properties of the dotted name without the header",
             Call::new(HEAD, "/dotted."),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Get File Properties of the name without the dot",
             Call::new(HEAD, "/dotted"),
-            NOTHING,
+            Show::default(),
         )?;
         let source = self.url("/dotted.");
         self.step(
             "Copy File with only the destination dot allowed",
             kept(Call::new(PUT, "/d1.").header("x-ms-copy-source", &source)),
-            NOTHING,
+            Show::default(),
         )?;
         self.step(
             "Copy File with only the source dot allowed",
@@ -376,7 +345,7 @@ impl Probe<'_> {
         self.step(
             "Get File Properties of the copy with the dot allowed",
             kept(Call::new(HEAD, "/d2.")),
-            NOTHING,
+            Show::default(),
         )?;
         Ok(())
     }
@@ -387,16 +356,15 @@ const LISTED: Show<'static> = Show {
     exact: &["x-ms-content-length", "content-type"],
     body: Expect::Leaves,
 };
-const RANGE_WRITE: Show<'static> = Show {
-    present: &[
+const RANGE_WRITE: Show<'static> = Show::empty_body(
+    &[
         "etag",
         "last-modified",
         "content-md5",
         "x-ms-file-last-write-time",
     ],
-    exact: &["content-length", "x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
+    &["content-length", "x-ms-request-server-encrypted"],
+);
 
 impl Probe<'_> {
     /// Row F-39: Azure Files allocates in 512-byte sectors, which List Ranges reports whole,

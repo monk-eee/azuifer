@@ -8,7 +8,7 @@ use super::{
 use anyhow::{Context as _, Result, ensure};
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path, time::SystemTime};
+use std::{fs::File, time::SystemTime};
 use uuid::Uuid;
 
 pub(super) const CASE: &str = "blob-batch-mixed-results";
@@ -418,12 +418,9 @@ pub(super) fn observe(
 }
 
 pub(super) fn reviewed() -> Result<BatchCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{CASE}.json"));
-    let bytes = read_bounded(File::open(path).context("open the reviewed Batch cassette")?)?;
-    let value: BatchCassette = serde_json::from_slice(&bytes)
-        .map_err(|error| anyhow::anyhow!("invalid Batch cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(CASE);
+    let file = File::open(path).context("open the reviewed Batch cassette")?;
+    let value: BatchCassette = super::replay::decode(file, "Batch")?;
     ensure!(
         value.source == Source::Azure,
         "expected the reviewed Azure Batch recording"

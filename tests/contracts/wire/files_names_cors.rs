@@ -31,26 +31,11 @@ const CORS_HEADERS: &[&str] = &[
     "vary",
 ];
 
-const CREATED: Show<'static> = Show {
-    present: &["etag", "last-modified", "x-ms-file-id"],
-    exact: &["content-length"],
-    body: Expect::Empty,
-};
-const LISTED: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
-const ACCEPTED: Show<'static> = Show {
-    present: &[],
-    exact: &[],
-    body: Expect::Empty,
-};
-const PREFLIGHT: Show<'static> = Show {
-    present: &[],
-    exact: CORS_HEADERS,
-    body: Expect::Empty,
-};
+const CREATED: Show<'static> = Show::empty_body(
+    &["etag", "last-modified", "x-ms-file-id"],
+    &["content-length"],
+);
+const PREFLIGHT: Show<'static> = Show::empty_body(&[], CORS_HEADERS);
 const DECORATED: Show<'static> = Show {
     present: &[],
     exact: &[
@@ -98,7 +83,7 @@ impl Probe<'_> {
         self.step(
             "List Directories and Files of the share root",
             keyed(Call::new(GET, "?restype=directory&comp=list")),
-            LISTED,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "List Directories and Files of the directory with a U-FFFF prefix",
@@ -106,7 +91,7 @@ impl Probe<'_> {
                 GET,
                 &format!("/{DIRECTORY}?restype=directory&comp=list&prefix=f%EF%BF%BF"),
             )),
-            LISTED,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "List Directories and Files of the directory",
@@ -114,7 +99,7 @@ impl Probe<'_> {
                 GET,
                 &format!("/{DIRECTORY}?restype=directory&comp=list"),
             )),
-            LISTED,
+            Show::XML_LEAVES,
         )?;
         Ok(())
     }
@@ -144,7 +129,7 @@ impl Probe<'_> {
                     .header("content-type", "application/xml")
                     .body(CORS_RULE.as_bytes()),
             ),
-            ACCEPTED,
+            Show::default(),
         )?;
         // A new rule takes a few seconds to reach the preflight handler.
         for _ in 0..20 {
@@ -201,7 +186,7 @@ impl Probe<'_> {
                     .header("content-type", "application/xml")
                     .body(NO_CORS.as_bytes()),
             ),
-            ACCEPTED,
+            Show::default(),
         )?;
         self.step(
             "Get File Service Properties shows no rules",

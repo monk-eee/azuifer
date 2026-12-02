@@ -1,5 +1,6 @@
 //! The FileREST journeys behind recording-plan rows F-04, F-05, F-06, F-09, F-33 and F-36.
 
+use super::projection::SMB_ENTRY_HEADERS;
 use super::{
     Expect, Show,
     probe::{Call, Probe},
@@ -12,47 +13,20 @@ const GET: Method = Method::GET;
 const HEAD: Method = Method::HEAD;
 const DELETE: Method = Method::DELETE;
 
-/// What Create File, Create Directory and Rename return about the new entry.
-const ENTRY: &[&str] = &[
-    "etag",
-    "last-modified",
-    "x-ms-file-change-time",
-    "x-ms-file-creation-time",
-    "x-ms-file-last-write-time",
-    "x-ms-file-permission-key",
-    "x-ms-file-id",
-    "x-ms-file-parent-id",
-];
-const CREATED: Show<'static> = Show {
-    present: ENTRY,
-    exact: &[
+const CREATED: Show<'static> = Show::empty_body(
+    SMB_ENTRY_HEADERS,
+    &[
         "x-ms-file-attributes",
         "content-length",
         "x-ms-request-server-encrypted",
     ],
-    body: Expect::Empty,
-};
+);
 /// A write that returns a new ETag and nothing else of the entry.
-const WRITTEN: Show<'static> = Show {
-    present: &["etag", "last-modified"],
-    exact: &["content-length", "x-ms-request-server-encrypted"],
-    body: Expect::Empty,
-};
-const PROPERTIES: &[&str] = &[
-    "etag",
-    "last-modified",
-    "x-ms-file-change-time",
-    "x-ms-file-creation-time",
-    "x-ms-file-last-write-time",
-    "x-ms-file-permission-key",
-    "x-ms-file-id",
-    "x-ms-file-parent-id",
-];
-const ACCEPTED: Show<'static> = Show {
-    present: &[],
-    exact: &["content-length"],
-    body: Expect::Empty,
-};
+const WRITTEN: Show<'static> = Show::empty_body(
+    &["etag", "last-modified"],
+    &["content-length", "x-ms-request-server-encrypted"],
+);
+const ACCEPTED: Show<'static> = Show::empty_body(&[], &["content-length"]);
 const PRESERVE: [(&str, &str); 4] = [
     ("x-ms-file-attributes", "preserve"),
     ("x-ms-file-creation-time", "preserve"),
@@ -108,46 +82,42 @@ impl Probe<'_> {
         self.step(
             "Get Directory Metadata",
             Call::new(GET, "/d1?restype=directory&comp=metadata"),
-            Show {
-                present: &["etag", "last-modified"],
-                exact: &["content-length", "x-ms-meta-purpose", "x-ms-meta-kind"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["etag", "last-modified"],
+                &["content-length", "x-ms-meta-purpose", "x-ms-meta-kind"],
+            ),
         )?;
         self.step(
             "Set Directory Properties",
             preserved(Call::new(PUT, "/d1?restype=directory&comp=properties")),
-            Show {
-                present: PROPERTIES,
-                exact: &["x-ms-file-attributes", "x-ms-request-server-encrypted"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                SMB_ENTRY_HEADERS,
+                &["x-ms-file-attributes", "x-ms-request-server-encrypted"],
+            ),
         )?;
         self.step(
             "Get Directory Properties",
             Call::new(GET, "/d1?restype=directory"),
-            Show {
-                present: PROPERTIES,
-                exact: &[
+            Show::empty_body(
+                SMB_ENTRY_HEADERS,
+                &[
                     "x-ms-file-attributes",
                     "x-ms-meta-purpose",
                     "x-ms-meta-kind",
                     "x-ms-server-encrypted",
                     "content-length",
                 ],
-                body: Expect::Empty,
-            },
+            ),
         )?;
         let from = self.source("d1");
         self.step(
             "Rename Directory",
             Call::new(PUT, "/d2?restype=directory&comp=rename")
                 .header("x-ms-file-rename-source", &from),
-            Show {
-                present: PROPERTIES,
-                exact: &["x-ms-file-attributes", "content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                SMB_ENTRY_HEADERS,
+                &["x-ms-file-attributes", "content-length"],
+            ),
         )?;
         self.file("/d2/f.txt", 4)?;
         self.step(
@@ -179,24 +149,14 @@ impl Probe<'_> {
         self.step(
             "Put Range",
             range(Call::new(PUT, "/f.bin?comp=range"), "bytes=0-7", "update").body(FILE_BYTES),
-            Show {
-                present: &["etag", "last-modified", "content-md5", "x-ms-content-crc64"],
-                exact: &["content-length", "x-ms-request-server-encrypted"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                &["etag", "last-modified", "content-md5", "x-ms-content-crc64"],
+                &["content-length", "x-ms-request-server-encrypted"],
+            ),
         )?;
         let whole = [FILE_BYTES, &[0; 8]].concat();
         let read = Show {
-            present: &[
-                "etag",
-                "last-modified",
-                "x-ms-file-change-time",
-                "x-ms-file-creation-time",
-                "x-ms-file-last-write-time",
-                "x-ms-file-permission-key",
-                "x-ms-file-id",
-                "x-ms-file-parent-id",
-            ],
+            present: SMB_ENTRY_HEADERS,
             exact: &[
                 "content-length",
                 "content-type",
@@ -236,11 +196,10 @@ impl Probe<'_> {
         self.step(
             "Set File Properties to grow the file",
             preserved(Call::new(PUT, "/f.bin?comp=properties")).header("x-ms-content-length", "32"),
-            Show {
-                present: PROPERTIES,
-                exact: &["x-ms-file-attributes", "x-ms-request-server-encrypted"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                SMB_ENTRY_HEADERS,
+                &["x-ms-file-attributes", "x-ms-request-server-encrypted"],
+            ),
         )?;
         let head = Show {
             body: Expect::Empty,
@@ -266,11 +225,10 @@ impl Probe<'_> {
 
     pub(super) fn metadata(&mut self) -> Result<()> {
         self.file("/m1.txt", 4)?;
-        let meta = Show {
-            present: &["etag", "last-modified"],
-            exact: &["content-length", "x-ms-meta-purpose", "x-ms-meta-kind"],
-            body: Expect::Empty,
-        };
+        let meta = Show::empty_body(
+            &["etag", "last-modified"],
+            &["content-length", "x-ms-meta-purpose", "x-ms-meta-kind"],
+        );
         self.step(
             "Set File Metadata",
             Call::new(PUT, "/m1.txt?comp=metadata")
@@ -287,11 +245,10 @@ impl Probe<'_> {
         self.step(
             "Rename File",
             Call::new(PUT, "/m2.txt?comp=rename").header("x-ms-file-rename-source", &from),
-            Show {
-                present: PROPERTIES,
-                exact: &["x-ms-file-attributes", "content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(
+                SMB_ENTRY_HEADERS,
+                &["x-ms-file-attributes", "content-length"],
+            ),
         )?;
         let path_only = format!("/{}/m2.txt", self.share());
         self.step(
@@ -402,11 +359,7 @@ impl Probe<'_> {
             refused,
         )?;
         let head = |version| Call::new(HEAD, "/i2.txt").version(version);
-        let seen = Show {
-            present: &["etag", "last-modified"],
-            exact: &["content-length", "x-ms-type"],
-            body: Expect::Empty,
-        };
+        let seen = Show::empty_body(&["etag", "last-modified"], &["content-length", "x-ms-type"]);
         self.step(
             "Get File Properties at 2021-10-04 without the intent",
             head("2021-10-04").intent(None),

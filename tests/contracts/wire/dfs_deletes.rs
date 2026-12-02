@@ -6,10 +6,7 @@ use super::{
     Case, Cassette, Expect, Show,
     probe::{Call, Probe},
 };
-use crate::contracts::{
-    cassette::{ApiVersion, Source},
-    finish_cleanup, send,
-};
+use crate::contracts::{cassette::Source, finish_cleanup, send};
 use anyhow::{Context as _, Result, ensure};
 use reqwest::{Method, Url, blocking::Client};
 use uuid::Uuid;
@@ -21,21 +18,8 @@ const HEAD: Method = Method::HEAD;
 const PATCH: Method = Method::PATCH;
 const DELETE: Method = Method::DELETE;
 
-const DELETED: Show<'static> = Show {
-    present: &["x-ms-deletion-id"],
-    exact: &["content-length"],
-    body: Expect::Empty,
-};
-const LISTING: Show<'static> = Show {
-    present: &[],
-    exact: &["content-type"],
-    body: Expect::Leaves,
-};
-const RESTORED: Show<'static> = Show {
-    present: &[],
-    exact: &["x-ms-resource-type", "content-length"],
-    body: Expect::Empty,
-};
+const DELETED: Show<'static> = Show::empty_body(&["x-ms-deletion-id"], &["content-length"]);
+const RESTORED: Show<'static> = Show::empty_body(&[], &["x-ms-resource-type", "content-length"]);
 const READ: Show<'static> = Show {
     present: &["etag"],
     exact: &["x-ms-resource-type"],
@@ -67,11 +51,7 @@ impl Probe<'_> {
         self.step(
             "Delete Path of the directory recursively",
             Call::blob(DELETE, "/tree?recursive=true").dfs(),
-            Show {
-                present: &[],
-                exact: &["content-length"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&[], &["content-length"]),
         )?;
         self.step(
             "Get Path Properties of the deleted directory",
@@ -86,11 +66,7 @@ impl Probe<'_> {
         self.step(
             "Get Path Properties of the sibling file",
             Call::blob(HEAD, "/keep.txt").dfs(),
-            Show {
-                present: &["etag"],
-                exact: &["x-ms-resource-type"],
-                body: Expect::Empty,
-            },
+            Show::empty_body(&["etag"], &["x-ms-resource-type"]),
         )?;
         Ok(())
     }
@@ -112,21 +88,17 @@ impl Probe<'_> {
                 None => call,
             }
         };
-        const SET: Show<'static> = Show {
-            present: &["etag", "last-modified"],
-            exact: &["content-length"],
-            body: Expect::Empty,
-        };
-        const READ: Show<'static> = Show {
-            present: &[
+        const SET: Show<'static> =
+            Show::empty_body(&["etag", "last-modified"], &["content-length"]);
+        const READ: Show<'static> = Show::empty_body(
+            &[
                 "etag",
                 "last-modified",
                 "x-ms-expiry-time",
                 "x-ms-creation-time",
             ],
-            exact: &["x-ms-resource-type"],
-            body: Expect::Empty,
-        };
+            &["x-ms-resource-type"],
+        );
         const LISTED: Show<'static> = Show {
             present: &[],
             exact: &[],
@@ -215,7 +187,7 @@ impl Probe<'_> {
         self.step(
             "List deleted blobs on the Blob endpoint",
             Call::blob(GET, "?restype=container&comp=list&showonly=deleted"),
-            LISTING,
+            Show::XML_LEAVES,
         )?;
         self.step(
             "Undelete Path of the file while its parent is deleted",
@@ -330,13 +302,7 @@ pub(super) fn observe_hns(
             Case::DfsPathEncryption => probe.path_encryption()?,
             _ => anyhow::bail!("{case:?} is not an HNS case"),
         }
-        Ok(Cassette {
-            schema_version: 1,
-            api_version: ApiVersion::Baseline,
-            source,
-            case,
-            exchanges: probe.into_exchanges(),
-        })
+        Ok(Cassette::from_probe(source, case, probe))
     })();
     finish_cleanup(outcome, call(DELETE, 202, "delete the test filesystem"))
 }

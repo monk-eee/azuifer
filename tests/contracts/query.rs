@@ -8,7 +8,7 @@ use super::{
 use anyhow::{Context as _, Result, ensure};
 use reqwest::{Method, Url, blocking::Client};
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path};
+use std::fs::File;
 use uuid::Uuid;
 
 #[path = "../support/query_avro.rs"]
@@ -378,12 +378,9 @@ pub(super) fn observe(
 }
 
 pub(super) fn reviewed() -> Result<QueryCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{CASE}.json"));
-    let bytes = read_bounded(File::open(path).context("open the reviewed Query cassette")?)?;
-    let value: QueryCassette = serde_json::from_slice(&bytes)
-        .map_err(|error| anyhow::anyhow!("invalid Query cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(CASE);
+    let file = File::open(path).context("open the reviewed Query cassette")?;
+    let value: QueryCassette = super::replay::decode(file, "Query")?;
     ensure!(
         value.source == Source::Azure,
         "expected the reviewed Azure Query recording"

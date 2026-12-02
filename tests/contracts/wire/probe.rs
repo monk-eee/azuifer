@@ -7,7 +7,7 @@ use reqwest::{
     Method, Url,
     blocking::{Client, RequestBuilder},
 };
-use sha2::Sha256;
+use sha2::{Digest as _, Sha256};
 use std::time::SystemTime;
 use uuid::Uuid;
 
@@ -48,6 +48,15 @@ pub(super) enum Store {
     Container,
     Queue,
     Table,
+}
+
+pub(super) fn cpk(call: Call, key: &[u8; 32]) -> Call {
+    call.header("x-ms-encryption-key", &STANDARD.encode(key))
+        .header(
+            "x-ms-encryption-key-sha256",
+            &STANDARD.encode(Sha256::digest(key)),
+        )
+        .header("x-ms-encryption-algorithm", "AES256")
 }
 
 impl Call {
@@ -255,9 +264,9 @@ impl<'a> Probe<'a> {
 
     /// Sends `call` and records its projection as the next exchange of the cassette.
     pub(super) fn step(&mut self, name: &str, call: Call, show: Show<'_>) -> Result<Reply> {
-        let reply = Reply::receive(self.build(&call)?)?;
-        self.exchanges
-            .push(project(name, call.version, &reply, &show)?);
+        let version = call.version;
+        let reply = self.fetch(call)?;
+        self.exchanges.push(project(name, version, &reply, &show)?);
         Ok(reply)
     }
 
@@ -268,7 +277,7 @@ impl<'a> Probe<'a> {
 
     /// Sends `call` as unrecorded setup that must succeed.
     pub(super) fn setup(&self, call: Call, status: u16, phase: &'static str) -> Result<()> {
-        let reply = Reply::receive(self.build(&call)?)?;
+        let reply = self.fetch(call)?;
         ensure!(
             reply.status == status,
             "{phase}: HTTP {}, expected {status}",

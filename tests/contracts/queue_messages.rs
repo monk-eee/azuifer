@@ -5,7 +5,7 @@ use super::{
     },
     catalog, read_bounded, request,
     request_errors::{XmlError, project_error},
-    require_status, send, with_local_service,
+    require_status, send,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
 use reqwest::{
@@ -14,7 +14,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs::File, path::Path, thread, time::Duration};
+use std::{fs::File, thread, time::Duration};
 use uuid::Uuid;
 
 const INITIAL: &str = "initial";
@@ -225,22 +225,8 @@ impl MessageCassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.case == actual.case && self.responses.len() == actual.responses.len(),
-            "wrong Queue journey"
-        );
-        let diff: Vec<_> = self
-            .responses
-            .iter()
-            .zip(&actual.responses)
-            .filter(|(a, b)| a != b)
-            .collect();
-        ensure!(
-            diff.is_empty(),
-            "{}: differing exchanges (reviewed, observed):\n{diff:#?}",
-            self.case.file_stem()
-        );
-        Ok(())
+        ensure!(self.case == actual.case, "wrong Queue journey");
+        super::replay::compare_exchanges(self.case.file_stem(), &self.responses, &actual.responses)
     }
 }
 
@@ -531,20 +517,13 @@ pub(super) fn observe(
 }
 
 pub(super) fn local(case: Case) -> Result<MessageCassette> {
-    with_local_service(Service::Queue, |client, endpoint, bearer| {
-        observe(client, endpoint, bearer, Source::Synthetic, case)
-    })
+    super::replay::local_case(Service::Queue, &[], case, observe)
 }
 
 pub(super) fn reviewed(case: Case) -> Result<MessageCassette> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/contracts/cassettes")
-        .join(format!("{}.json", case.file_stem()));
-    let raw = read_bounded(
-        File::open(path).with_context(|| format!("could not open {}", case.file_stem()))?,
-    )?;
-    let c: MessageCassette = serde_json::from_slice(&raw)
-        .map_err(|error| anyhow!("invalid Queue cassette at line {}", error.line()))?;
+    let path = super::replay::fixture_path(case.file_stem());
+    let file = File::open(path).with_context(|| format!("could not open {}", case.file_stem()))?;
+    let c: MessageCassette = super::replay::decode(file, "Queue")?;
     ensure!(
         c.source == Source::Azure && c.case == case,
         "expected reviewed Queue message cassette"
