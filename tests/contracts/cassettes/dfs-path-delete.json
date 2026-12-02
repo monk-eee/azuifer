@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_path_delete",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Delete Path of a non-empty directory without recursive",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "DirectoryNotEmpty"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "DirectoryNotEmpty",
+        "message": "The recursive query parameter value must be true to delete a non-empty directory.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Delete Path of the directory recursively",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties of the deleted directory",
+      "version": "2023-11-03",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "PathNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties of a file under the deleted directory",
+      "version": "2023-11-03",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "PathNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Path Properties of the sibling file",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

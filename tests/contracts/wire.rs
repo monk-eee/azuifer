@@ -127,6 +127,7 @@ pub(super) enum Case {
     QueueAclAndSas,
     TableAclAndSas,
     DfsPathSoftDelete,
+    DfsPathDelete,
     FilesNfsLinks,
     FilesNfsSymlinkDefaults,
     FilesNfsMissingParent,
@@ -151,7 +152,7 @@ impl Case {
             Self::QueueAclAndSas | Self::QueueDelegation => Service::Queue,
             Self::TableAclAndSas | Self::TableDelegation | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas => Service::Blob,
-            Self::DfsPathSoftDelete => Service::Blob,
+            Self::DfsPathSoftDelete | Self::DfsPathDelete => Service::Blob,
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
@@ -211,6 +212,7 @@ impl Case {
             Self::QueueAclAndSas => "queue-acl-and-service-sas",
             Self::TableAclAndSas => "table-acl-and-service-sas",
             Self::DfsPathSoftDelete => "dfs-path-soft-delete",
+            Self::DfsPathDelete => "dfs-path-delete",
             Self::FilesNfsLinks => "files-nfs-links",
             Self::FilesNfsSymlinkDefaults => "files-nfs-symlink-defaults",
             Self::FilesNfsMissingParent => "files-nfs-missing-parent",
@@ -699,7 +701,9 @@ pub(super) fn observe(
             Case::FilesShareAcl => probe.share_acl()?,
             Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
             Case::TableAclAndSas => probe.table_acl_and_sas()?,
-            Case::DfsPathSoftDelete => anyhow::bail!("HNS cases run through observe_hns"),
+            Case::DfsPathSoftDelete | Case::DfsPathDelete => {
+                anyhow::bail!("HNS cases run through observe_hns")
+            }
             Case::FilesNfsLinks => probe.nfs_links()?,
             Case::FilesNfsSymlinkDefaults => probe.nfs_symlink_defaults()?,
             Case::FilesNfsMissingParent => probe.nfs_missing_parent()?,
@@ -873,6 +877,11 @@ fn replay_queue_acl_and_sas() -> Result<()> {
 #[test]
 fn replay_table_acl_and_sas() -> Result<()> {
     reviewed(Case::TableAclAndSas)?.compare(&local(Case::TableAclAndSas)?)
+}
+
+#[test]
+fn replay_dfs_path_delete() -> Result<()> {
+    reviewed(Case::DfsPathDelete)?.compare(&local_hns(Case::DfsPathDelete)?)
 }
 
 #[test]
