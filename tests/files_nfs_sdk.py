@@ -203,8 +203,8 @@ def workflow(server):
           code_of(lambda: link.download_file().readall()) == REFUSED)
     check("writing a range of a symbolic link is refused",
           code_of(lambda: link.upload_range(b"x", offset=0, length=1)) == REFUSED)
-    check("a hard link to a symbolic link is refused",
-          code_of(lambda: nfs.get_file_client("plain/h").create_hardlink("plain/link")) == REFUSED)
+    check("a hard link to a symbolic link is made, as in Azure",
+          code_of(lambda: nfs.get_file_client("plain/h").create_hardlink("plain/link")) is None)
     check("a symbolic link onto an existing name is a 409",
           code_of(lambda: link.create_symlink("x")) == "ResourceAlreadyExists")
     check("Read Symbolic Link on a regular file is refused",

@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_nfs_link_operations",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Try Get File on a symbolic link",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "XNfs4FileTypeUnsupportedException"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "XNfs4FileTypeUnsupportedException",
+        "message": "The operation is not supported on the specified NFS file because of its file type.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Try Put Range on a fresh link",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "XNfs4FileTypeUnsupportedException"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "XNfs4FileTypeUnsupportedException",
+        "message": "The operation is not supported on the specified NFS file because of its file type.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Try Put Range From URL with a link as source",
+      "version": "2025-07-05",
+      "status": 401,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "CannotVerifyCopySource"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CannotVerifyCopySource",
+        "message": "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        "correlation": "matches",
+        "extras": {
+          "CopySourceErrorCode": "(present)",
+          "CopySourceErrorMessage": "(present)",
+          "CopySourceStatusCode": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Try Put Range From URL with a link as destination",
+      "version": "2025-07-05",
+      "status": 401,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "CannotVerifyCopySource"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CannotVerifyCopySource",
+        "message": "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        "correlation": "matches",
+        "extras": {
+          "CopySourceErrorCode": "(present)",
+          "CopySourceErrorMessage": "(present)",
+          "CopySourceStatusCode": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Try List Ranges on a link",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": false
+      }
+    },
+    {
+      "step": "Try Copy File from a link",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "XNfs4FileTypeUnsupportedException"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "XNfs4FileTypeUnsupportedException",
+        "message": "The operation is not supported on the specified NFS file because of its file type.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Try Copy File over a fresh link",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "XNfs4FileTypeUnsupportedException"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "XNfs4FileTypeUnsupportedException",
+        "message": "The operation is not supported on the specified NFS file because of its file type.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Try Create File over a fresh link",
+      "version": "2025-07-05",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ResourceTypeMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ResourceTypeMismatch",
+        "message": "The specified resource type does not match the type of the existing resource.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Try Set File Properties to resize a fresh link",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "SymLinkSetUnsupportedPropException"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "SymLinkSetUnsupportedPropException",
+        "message": "A property specified in the request is not supported on a symbolic link.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Try Create Hard Link to a symbolic link",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Try Create Hard Link to a directory",
+      "version": "2025-07-05",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "XNfs4OperationNotSupportedForDirectoryException"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "XNfs4OperationNotSupportedForDirectoryException",
+        "message": "The operation is not supported on directories",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Read Symbolic Link of the attempted hard link",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

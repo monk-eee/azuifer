@@ -4,8 +4,8 @@
   <img src="assets/azuifer_logo.jpg" alt="Azuifer fish mascot holding a storage cube" width="360">
 </p>
 
-[![CI](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml)
-[![Release](https://github.com/monk-eee/azuifer/actions/workflows/release.yml/badge.svg)](https://github.com/monk-eee/azuifer/actions/workflows/release.yml)
+[![CI](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml/badge.svg?branch=main&event=push)](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml)
+[![Release](https://github.com/monk-eee/azuifer/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/monk-eee/azuifer/actions/workflows/release.yml)
 [![Release version](https://img.shields.io/github/v/release/monk-eee/azuifer?label=release)](https://github.com/monk-eee/azuifer/releases)
 [![GHCR](https://img.shields.io/badge/ghcr.io-monk--eee%2Fazuifer-blue?logo=docker&logoColor=white)](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
@@ -154,7 +154,7 @@ The [required CI check](https://github.com/monk-eee/azuifer/actions/workflows/ru
 
 See [how to run the same matrix locally](docs/compatibility/blob.md#azure-cli). CI also runs official Azure SDK suites in [Python](.github/workflows/rust.yml), [.NET](tests/dotnet_sdk/Program.cs), [JavaScript](tests/js_sdk/probe.js), [Java](tests/java_sdk/src/main/java/probe/Probe.java), and [Go](tests/go_sdk/main.go). They exercise all five services, including NFS FileREST links and shared Blob/DFS workflows. The .NET, JavaScript, Java and Go jobs also start the server with `--fault-injection` and check, through each SDK, creation-time Blob immutability (ADR-0041), retry recovery from one injected `503` (ADR-0042), FileREST names with `U+FFFE` and `U+FFFF` (ADR-0046), Table UTF-16 `RowKey` order (ADR-0049) and a DFS append with `flush=true` (ADR-0050). Those jobs show client interoperability with Azuifer, not wire equivalence with Azure.
 
-The [Azure contract harness](docs/compatibility/azure-contracts.md) has **136 reviewed Azure cassettes** and **853 of 1,613 planned exchanges matched**. The baseline recordings span all five services (Blob, DFS, FileREST, Queue, and Table). The [wire ledger](docs/compatibility/wire-discrepancies.json) tracks 90 pinned discrepancies between documentation, SDK behavior, and live responses. The regular Rust suite replays the fixtures without Azure credentials.
+The [Azure contract harness](docs/compatibility/azure-contracts.md) has **137 reviewed Azure cassettes** and **865 of 1,613 planned exchanges matched**. The baseline recordings span all five services (Blob, DFS, FileREST, Queue, and Table). The [wire ledger](docs/compatibility/wire-discrepancies.json) tracks 93 pinned discrepancies between documentation, SDK behavior, and live responses. The regular Rust suite replays the fixtures without Azure credentials.
 
 From the built binary, run `azuifer conformance export --format markdown` for the operation states and the matching evidence by service, operation, and auth mode. The default format is JSON. From the published container image:
 

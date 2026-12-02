@@ -38,10 +38,7 @@ impl Store {
             }
             let mut inode = find(&tx, &share, &source, Want::Any)?;
             if inode.directory {
-                return Err(Error::InvalidHeaderValue);
-            }
-            if is_symlink(&inode) {
-                return Err(Error::XNfs4FileTypeUnsupportedException);
+                return Err(Error::XNfs4OperationNotSupportedForDirectoryException);
             }
             let entry: i64 = tx
                 .query_row(

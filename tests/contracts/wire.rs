@@ -148,6 +148,7 @@ pub(super) enum Case {
     FilesNfsShareProperties,
     FilesNfsHeaderModels,
     FilesNfsCopyPosix,
+    FilesNfsLinkOperations,
     QueueDelegation,
     TableDelegation,
     FilesDelegation,
@@ -207,6 +208,7 @@ impl Case {
                 | Self::FilesNfsShareProperties
                 | Self::FilesNfsHeaderModels
                 | Self::FilesNfsCopyPosix
+                | Self::FilesNfsLinkOperations
         )
     }
 
@@ -254,6 +256,7 @@ impl Case {
             Self::FilesNfsShareProperties => "files-nfs-share-properties",
             Self::FilesNfsHeaderModels => "files-nfs-header-models",
             Self::FilesNfsCopyPosix => "files-nfs-copy-posix",
+            Self::FilesNfsLinkOperations => "files-nfs-link-operations",
             Self::QueueDelegation => "queue-user-delegation-sas",
             Self::TableDelegation => "table-user-delegation-sas",
             Self::FilesDelegation => "files-user-delegation-sas",
@@ -781,6 +784,7 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::FilesNfsListLink => probe.nfs_list_link()?,
         Case::FilesNfsRecreateLinked => probe.nfs_recreate_linked()?,
         Case::FilesNfsShareProperties => probe.nfs_share_properties()?,
+        Case::FilesNfsLinkOperations => probe.nfs_link_operations()?,
         Case::FilesNfsHeaderModels => probe.nfs_header_models()?,
         Case::FilesNfsCopyPosix => probe.nfs_copy_posix()?,
         Case::QueueDelegation => probe.queue_delegation()?,
@@ -1097,6 +1101,11 @@ fn replay_files_nfs_header_models() -> Result<()> {
 }
 
 #[test]
+fn replay_files_nfs_link_operations() -> Result<()> {
+    reviewed(Case::FilesNfsLinkOperations)?.compare(&local(Case::FilesNfsLinkOperations)?)
+}
+
+#[test]
 fn replay_files_nfs_copy_posix() -> Result<()> {
     reviewed(Case::FilesNfsCopyPosix)?.compare(&local(Case::FilesNfsCopyPosix)?)
 }
@@ -1193,6 +1202,7 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesNfsShareProperties,
         Case::FilesNfsHeaderModels,
         Case::FilesNfsCopyPosix,
+        Case::FilesNfsLinkOperations,
         Case::QueueDelegation,
         Case::TableDelegation,
         Case::FilesDelegation,

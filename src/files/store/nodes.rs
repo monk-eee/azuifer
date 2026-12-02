@@ -638,8 +638,9 @@ impl Store {
             let mut node = match resolved.node {
                 Some(existing) if existing.directory => return Err(Error::ResourceTypeMismatch),
                 Some(existing) if initial.is_some() => return Ok(existing),
+                // Create File over a link is a type mismatch, unlike Copy File (live, F-17).
                 Some(existing) if is_symlink(&existing) => {
-                    return Err(Error::XNfs4FileTypeUnsupportedException);
+                    return Err(Error::ResourceTypeMismatch);
                 }
                 Some(existing) => {
                     check_file_lease(&existing, now, lease_id.as_deref(), Use::Write)?;
@@ -706,7 +707,7 @@ impl Store {
             let mut node = find(&tx, &share, &path, Want::File)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
             if is_symlink(&node) && length.is_some_and(|length| length != node.length) {
-                return Err(Error::XNfs4FileTypeUnsupportedException);
+                return Err(Error::SymLinkSetUnsupportedPropException);
             }
             let smb = for_share(&share, smb);
             let clearing_read_only = smb

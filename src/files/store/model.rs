@@ -107,7 +107,7 @@ impl State {
         match self.names.get(name).copied() {
             Some(inode) => {
                 if matches!(self.inodes.get(&inode), Some(Content::Symlink(_))) {
-                    return Err(Some(Error::XNfs4FileTypeUnsupportedException));
+                    return Err(Some(Error::ResourceTypeMismatch));
                 }
                 self.inodes.insert(inode, blank);
             }
@@ -135,9 +135,6 @@ impl State {
             return Err(Some(Error::ResourceAlreadyExists));
         }
         let inode = *self.names.get(source).ok_or(None)?;
-        if matches!(self.inodes.get(&inode), Some(Content::Symlink(_))) {
-            return Err(Some(Error::XNfs4FileTypeUnsupportedException));
-        }
         self.names.insert(name, inode);
         Ok(())
     }
@@ -172,7 +169,7 @@ impl State {
             return if text.len() as u64 == length {
                 Ok(())
             } else {
-                Err(Some(Error::XNfs4FileTypeUnsupportedException))
+                Err(Some(Error::SymLinkSetUnsupportedPropException))
             };
         }
         let (data, extents) = self.file_mut(inode);

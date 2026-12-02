@@ -334,3 +334,9 @@ fn check_live_files_service_cors() -> Result<()> {
 fn check_live_files_trailing_dot_headers() -> Result<()> {
     live_wire(wire::Case::FilesTrailingDotHeaders)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_nfs_link_operations() -> Result<()> {
+    live_wire(wire::Case::FilesNfsLinkOperations)
+}

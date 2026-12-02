@@ -2823,6 +2823,105 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-100",
+      "service": "file",
+      "operation": "NFS symbolic links (Create File, Set File Properties, List Ranges, Create Hard Link)",
+      "category": "undocumented_live",
+      "summary": "Azure treats a symbolic link as a file for List Ranges and as a hard-link target, but refuses Create File over it with 409 ResourceTypeMismatch and a resize with 400 SymLinkSetUnsupportedPropException.",
+      "expected_by_docs_or_sdk": "Azuifer refused all four with 400 XNfs4FileTypeUnsupportedException.",
+      "observed_behavior": "On a Premium NFS share, List Ranges on a link returned 200 with an empty range list; Create Hard Link to a link returned 201 and the new name read back the same link text; Create File over a link returned 409 ResourceTypeMismatch; Set File Properties with a new length returned 400 SymLinkSetUnsupportedPropException (\"A property specified in the request is not supported on a symbolic link.\"). Get File, Put Range, Copy File from or over a link stay 400 XNfs4FileTypeUnsupportedException, as before. The type-unsupported message reads \"is not supported\", not \"isn't\".",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-hard-link",
+          "detail": "Describes hard links on NFS shares without covering a symbolic-link target."
+        },
+        {
+          "kind": "live",
+          "reference": "05c78da8950b23ff084511d3b01f43fff9c1973b:tests/contracts/cassettes/files-nfs-link-operations.json#Try%20List%20Ranges%20on%20a%20link",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=200."
+        },
+        {
+          "kind": "live",
+          "reference": "05c78da8950b23ff084511d3b01f43fff9c1973b:tests/contracts/cassettes/files-nfs-link-operations.json#Try%20Create%20Hard%20Link%20to%20a%20symbolic%20link",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "05c78da8950b23ff084511d3b01f43fff9c1973b:tests/contracts/cassettes/files-nfs-link-operations.json#Try%20Create%20File%20over%20a%20fresh%20link",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=409; ResourceTypeMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "05c78da8950b23ff084511d3b01f43fff9c1973b:tests/contracts/cassettes/files-nfs-link-operations.json#Try%20Set%20File%20Properties%20to%20resize%20a%20fresh%20link",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=400; SymLinkSetUnsupportedPropException."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-101",
+      "service": "file",
+      "operation": "Create Hard Link (directory target)",
+      "category": "undocumented_live",
+      "summary": "A hard link whose target is a directory is refused 400 XNfs4OperationNotSupportedForDirectoryException (\"The operation is not supported on directories\").",
+      "expected_by_docs_or_sdk": "Azuifer answered 400 InvalidHeaderValue.",
+      "observed_behavior": "Create Hard Link with x-ms-file-target-file naming a directory returned 400 XNfs4OperationNotSupportedForDirectoryException on a Premium NFS share.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-hard-link",
+          "detail": "Does not name the error for a directory target."
+        },
+        {
+          "kind": "live",
+          "reference": "05c78da8950b23ff084511d3b01f43fff9c1973b:tests/contracts/cassettes/files-nfs-link-operations.json#Try%20Create%20Hard%20Link%20to%20a%20directory",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=400; XNfs4OperationNotSupportedForDirectoryException."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-102",
+      "service": "file",
+      "operation": "Put Range From URL (source read refused)",
+      "category": "undocumented_live",
+      "summary": "At 2025-07-05 a refused source read on Put Range From URL carries CopySourceStatusCode, CopySourceErrorCode and CopySourceErrorMessage in the 401 CannotVerifyCopySource body; at 2023-11-03 it carries none.",
+      "expected_by_docs_or_sdk": "Azuifer sent the error without those fields at every version.",
+      "observed_behavior": "Put Range From URL at 2025-07-05 with a same-share link as source and no x-ms-copy-source-authorization returned 401 CannotVerifyCopySource with the three fields; the recorded 2023-11-03 case has none. The cassette pins presence only, so Azuifer's values are its own refusal and the version boundary between the two is unrecorded: Azuifer emits them from 2025-05-05.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-range-from-url",
+          "detail": "Does not list the error details."
+        },
+        {
+          "kind": "live",
+          "reference": "05c78da8950b23ff084511d3b01f43fff9c1973b:tests/contracts/cassettes/files-nfs-link-operations.json#Try%20Put%20Range%20From%20URL%20with%20a%20link%20as%20source",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "bearer",
+          "detail": "status=401; CannotVerifyCopySource with CopySource details."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
