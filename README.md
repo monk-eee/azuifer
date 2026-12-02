@@ -4,8 +4,8 @@
   <img src="assets/azuifer_logo.jpg" alt="Azuifer fish mascot holding a storage cube" width="360">
 </p>
 
-[![CI](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml)
-[![Release](https://github.com/monk-eee/azuifer/actions/workflows/release.yml/badge.svg)](https://github.com/monk-eee/azuifer/actions/workflows/release.yml)
+[![CI](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml/badge.svg?branch=main&event=push)](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml)
+[![Release](https://github.com/monk-eee/azuifer/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/monk-eee/azuifer/actions/workflows/release.yml)
 [![Release version](https://img.shields.io/github/v/release/monk-eee/azuifer?label=release)](https://github.com/monk-eee/azuifer/releases)
 [![GHCR](https://img.shields.io/badge/ghcr.io-monk--eee%2Fazuifer-blue?logo=docker&logoColor=white)](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)

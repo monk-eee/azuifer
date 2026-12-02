@@ -32,6 +32,8 @@ The request inspector is reachable: start the container with `--request-log-size
 
 ## Replacing Azurite
 
+For a side-by-side comparison, exact flag and account mappings, and a staged CI migration, see [Migrating from Azurite](migrating-from-azurite.md).
+
 Azuifer's image has `ENTRYPOINT ["/azuifer"]`, so a tool that starts an Azurite container with `azurite --blobHost 0.0.0.0 ...` as its command runs `azuifer azurite --blobHost 0.0.0.0 ...` instead ([ADR-0061](adr.d/0061-azurite-drop-in-cli-and-env-compatibility.md)). The command accepts Azurite's flags, including `--blobHost`, `--queueHost`, `--tableHost`, the three ports, `--location`, `--inMemoryPersistence`, `--loose`, `--skipApiVersionCheck` and `--disableProductStyleUrl`, and reads `AZURITE_ACCOUNTS`. `azurite-blob`, `azurite-queue` and `azurite-table` start one service. It runs Blob, Queue and Table only; DFS and Files need `serve`.
 
 Clients use the public development account, so `UseDevelopmentStorage=true` and `devstoreaccount1` work without a key.
