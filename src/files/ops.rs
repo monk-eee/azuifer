@@ -13,8 +13,8 @@ use super::{
         http_property_headers, node_headers, property_headers, set, share_headers,
     },
     store::{
-        FilePatch, LeaseRequest, NewFile, ReadOptions, ReadRange, RenameFlags, ShareRef,
-        SnapshotPolicy, Want,
+        FilePatch, LeaseRequest, ReadOptions, ReadRange, RenameFlags, ShareRef, SnapshotPolicy,
+        Want,
     },
     time, xml,
 };
@@ -32,7 +32,7 @@ mod content;
 mod links;
 mod shares;
 
-use content::{copy_file, list_ranges, put_range, put_range_from_url};
+use content::{copy_file, create_file, list_ranges, put_range, put_range_from_url};
 use links::{create_hard_link, create_symbolic_link, read_symbolic_link};
 use shares::{create_share, get_user_delegation_key, list_shares, set_share_properties};
 
@@ -698,44 +698,6 @@ async fn handles(ctx: &Context<'_>) -> Result<Response> {
     set(reply.headers_mut(), "x-ms-number-of-handles-closed", "0")?;
     set(reply.headers_mut(), "x-ms-number-of-handles-failed", "0")?;
     Ok(reply)
-}
-
-async fn create_file(ctx: &Context<'_>) -> Result<Response> {
-    match ctx.headers.required("x-ms-type")? {
-        value if value.eq_ignore_ascii_case("file") => {}
-        _ => return Err(Error::InvalidHeaderValue),
-    }
-    if let Some(kind) = ctx.headers.get("x-ms-file-file-type")?
-        && !kind.eq_ignore_ascii_case("Regular")
-    {
-        return Err(Error::InvalidHeaderValue);
-    }
-    let length =
-        file_length(&ctx.headers, "x-ms-content-length")?.ok_or(Error::MissingRequiredHeader)?;
-    let protocol = ctx.app.store.share(ctx.share()?).await?.protocol;
-    if protocol == Protocol::Nfs && ctx.headers.get("x-ms-file-permission")?.is_some() {
-        return Err(Error::PermissionHeaderOnNfs);
-    }
-    if protocol == Protocol::Smb && ctx.headers.get("x-ms-mode")?.is_some() {
-        return Err(Error::PosixHeaderOnSmb);
-    }
-    let node = ctx
-        .app
-        .store
-        .create_file(
-            ctx.live()?,
-            ctx.target.path.clone(),
-            NewFile {
-                length,
-                http: ctx.headers.http_properties()?.unwrap_or_default(),
-                smb: ctx.headers.smb(true, &ctx.version)?,
-                metadata: ctx.headers.metadata()?,
-                posix: ctx.headers.posix()?,
-            },
-            ctx.lease_id()?,
-        )
-        .await?;
-    with_node(StatusCode::CREATED, &node)
 }
 
 async fn get_file(ctx: &Context<'_>) -> Result<Response> {

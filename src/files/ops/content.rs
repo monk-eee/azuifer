@@ -1,16 +1,16 @@
-//! File content operations: Put Range, Put Range From URL, List Ranges, and Copy File.
+//! File content operations: Create File, Put Range, Put Range From URL, List Ranges, and Copy File.
 
-use super::{Context, local_source_raw, resolve_header_target, with_etag};
+use super::{Context, local_source_raw, resolve_header_target, with_etag, with_node};
 use crate::{
     checksum::{Checksum, Checksums as Digests},
     files::{
         auth::{Signed, verify_bearer, verify_sas},
         error::{Error, Result},
-        model::{Metadata, NodeInfo, TimeSpec},
+        model::{Metadata, NodeInfo, Protocol, TimeSpec},
         name::{EntryPath, ShareName},
-        request::{ByteRange, Operation, Query, RawTarget, Target},
+        request::{ByteRange, Operation, Query, RawTarget, Target, file_length},
         response::{self, empty, etag_headers, set},
-        store::{CopyRequest, CopySource, ReadOptions, ReadRange, ShareRef},
+        store::{CopyRequest, CopySource, NewFile, ReadOptions, ReadRange, ShareRef},
         stored_policy, time,
     },
 };
@@ -475,4 +475,42 @@ pub(super) async fn copy_file(ctx: &Context<'_>) -> Result<Response> {
     set(reply.headers_mut(), "x-ms-copy-id", &copy_id)?;
     set(reply.headers_mut(), "x-ms-copy-status", "success")?;
     Ok(reply)
+}
+
+pub(super) async fn create_file(ctx: &Context<'_>) -> Result<Response> {
+    match ctx.headers.required("x-ms-type")? {
+        value if value.eq_ignore_ascii_case("file") => {}
+        _ => return Err(Error::InvalidHeaderValue),
+    }
+    if let Some(kind) = ctx.headers.get("x-ms-file-file-type")?
+        && !kind.eq_ignore_ascii_case("Regular")
+    {
+        return Err(Error::InvalidHeaderValue);
+    }
+    let length =
+        file_length(&ctx.headers, "x-ms-content-length")?.ok_or(Error::MissingRequiredHeader)?;
+    let protocol = ctx.app.store.share(ctx.share()?).await?.protocol;
+    if protocol == Protocol::Nfs && ctx.headers.get("x-ms-file-permission")?.is_some() {
+        return Err(Error::PermissionHeaderOnNfs);
+    }
+    if protocol == Protocol::Smb && ctx.headers.get("x-ms-mode")?.is_some() {
+        return Err(Error::PosixHeaderOnSmb);
+    }
+    let node = ctx
+        .app
+        .store
+        .create_file(
+            ctx.live()?,
+            ctx.target.path.clone(),
+            NewFile {
+                length,
+                http: ctx.headers.http_properties()?.unwrap_or_default(),
+                smb: ctx.headers.smb(true, &ctx.version)?,
+                metadata: ctx.headers.metadata()?,
+                posix: ctx.headers.posix()?,
+            },
+            ctx.lease_id()?,
+        )
+        .await?;
+    with_node(StatusCode::CREATED, &node)
 }
