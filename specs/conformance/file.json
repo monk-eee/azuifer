@@ -39,7 +39,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Case-insensitive, case-preserving names with Azure's name, depth and length rules. File attributes, timestamps (now, preserve or ISO), permission, permission key and metadata are stored and returned with x-ms-file-id and x-ms-file-parent-id. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: On an NFS share: x-ms-mode (default 0755), x-ms-owner and x-ms-group (default 0); the response carries them and x-ms-file-file-type: Directory instead of the SMB attribute and permission headers. SMB-only request headers are ignored there. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Case-insensitive, case-preserving names with Azure's name, depth and length rules. File attributes, timestamps (now, preserve or ISO), permission, permission key and metadata are stored and returned with x-ms-file-id and x-ms-file-parent-id. From 2024-11-04 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor of at most 8 KiB of base64 (ADR-0032; live, F-27). NFS: On an NFS share: x-ms-mode (default 0755), x-ms-owner and x-ms-group (default 0); the response carries them and x-ms-file-file-type: Directory instead of the SMB attribute and permission headers. SMB-only request headers are ignored there. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
     },
     {
       "name": "Create File",
@@ -52,7 +52,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Requires x-ms-type: file and x-ms-content-length (up to 4 TiB); replaces an existing file as Azure does, honoring its lease and read-only attribute. Content type, encoding, language, disposition, cache control, content MD5, metadata and SMB properties are stored. Content is sparse and allocates no bytes. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: NFS shares: x-ms-mode (default 0644), x-ms-owner, x-ms-group, and x-ms-file-file-type which must be Regular. Replacing a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified); replacing a hard-linked name rewrites the shared inode. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Requires x-ms-type: file and x-ms-content-length (up to 4 TiB); replaces an existing file as Azure does, honoring its lease and read-only attribute. Content type, encoding, language, disposition, cache control, content MD5, metadata and SMB properties are stored. Content is sparse and allocates no bytes. From 2024-11-04 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor of at most 8 KiB of base64 (ADR-0032; live, F-27). NFS: NFS shares: x-ms-mode (default 0644), x-ms-owner, x-ms-group, and x-ms-file-file-type which must be Regular. Replacing a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified); replacing a hard-linked name rewrites the shared inode. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
     },
     {
       "name": "Create Hard Link",
@@ -464,7 +464,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Updates attributes, timestamps and permission; absent headers preserve current values. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: NFS shares: x-ms-mode, x-ms-owner and x-ms-group; an omitted one keeps its value. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Updates attributes, timestamps and permission; absent headers preserve current values. From 2024-11-04 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor of at most 8 KiB of base64 (ADR-0032; live, F-27). NFS: NFS shares: x-ms-mode, x-ms-owner and x-ms-group; an omitted one keeps its value. Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
     },
     {
       "name": "Set File Metadata",
@@ -490,7 +490,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Resizes with x-ms-content-length and updates SMB properties. HTTP properties are replaced as a set only when at least one x-ms-content-* or cache-control header is sent; otherwise they are preserved, so a pure resize keeps the content type. From 2025-01-05 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor (ADR-0032, unverified against Azure). NFS: NFS shares: x-ms-mode, x-ms-owner, x-ms-group and x-ms-link-count in the response; resizing a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Resizes with x-ms-content-length and updates SMB properties. HTTP properties are replaced as a set only when at least one x-ms-content-* or cache-control header is sent; otherwise they are preserved, so a pure resize keeps the content type. From 2024-11-04 x-ms-file-permission-format: binary converts x-ms-file-permission from a base64 binary descriptor of at most 8 KiB of base64 (ADR-0032; live, F-27). NFS: NFS shares: x-ms-mode, x-ms-owner, x-ms-group and x-ms-link-count in the response; resizing a symbolic link is 400 XNfs4FileTypeUnsupportedException (unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
     },
     {
       "name": "Set File Service Properties",
@@ -549,10 +549,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 27,
+    "cassettes": 32,
     "target_exchanges": 438,
-    "recorded_exchanges": 163,
-    "matched_exchanges": 163,
+    "recorded_exchanges": 198,
+    "matched_exchanges": 186,
     "matched_operation_auth": {
       "Create Share": {
         "Bearer": "F-01"
@@ -580,6 +580,12 @@
       },
       "Get Share ACL": {
         "SharedKey": "F-02"
+      },
+      "Get File Service Properties": {
+        "SharedKey": "F-03"
+      },
+      "Set File Service Properties": {
+        "SharedKey": "F-03"
       },
       "Create Directory": {
         "Bearer": "F-04",

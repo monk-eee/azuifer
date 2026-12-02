@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_copy_tampered_sas",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Copy File with a tampered source SAS",
+      "version": "2024-02-04",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-copy-source-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-copy-source-status-code": {
+          "is": "403"
+        },
+        "x-ms-error-code": {
+          "is": "CannotVerifyCopySource"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CannotVerifyCopySource",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {
+          "CopySourceErrorCode": "(present)",
+          "CopySourceErrorMessage": "(present)",
+          "CopySourceStatusCode": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Get File Properties of the refused copy",
+      "version": "2024-02-04",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ResourceNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range From URL with an expired source SAS",
+      "version": "2024-02-04",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-copy-source-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-copy-source-status-code": {
+          "is": "403"
+        },
+        "x-ms-error-code": {
+          "is": "CannotVerifyCopySource"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "CannotVerifyCopySource",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {
+          "CopySourceErrorCode": "(present)",
+          "CopySourceErrorMessage": "(present)",
+          "CopySourceStatusCode": "(present)"
+        }
+      }
+    },
+    {
+      "step": "Get File shows the destination unchanged",
+      "version": "2024-02-04",
+      "status": 200,
+      "headers": {
+        "content-length": {
+          "is": "8"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-type": {
+          "is": "File"
+        },
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "bytes",
+        "matches": true
+      }
+    }
+  ]
+}

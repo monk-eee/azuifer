@@ -186,7 +186,7 @@ pub(super) async fn create_permission(ctx: &Context<'_>, body: Body) -> Result<R
     {
         None | Some("sddl") => permission,
         Some("binary") => sd::sddl_from_binary(&permission)?,
-        Some(_) => return Err(Error::InvalidInput),
+        Some(_) => return Err(Error::InvalidJsonNodeValue),
     };
     let key = ctx.app.store.create_permission(ctx.live()?, sddl).await?;
     let mut reply = empty(StatusCode::CREATED);
@@ -214,7 +214,7 @@ pub(super) async fn get_permission(ctx: &Context<'_>) -> Result<Response> {
         Some("binary") => {
             serde_json::json!({ "format": "binary", "permission": sd::binary_from_sddl(&sddl)? })
         }
-        Some(_) => return Err(Error::InvalidHeaderValue),
+        Some(_) => return Err(Error::InvalidPermissionFormat),
     };
     Ok(response::json(StatusCode::OK, &body))
 }

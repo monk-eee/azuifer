@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_service_properties",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get File Service Properties",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "1.0"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "1.0"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ],
+          [
+            "StorageServiceProperties/ProtocolSettings/SMB/Multichannel/Enabled",
+            "false"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set File Service Properties with minute metrics",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File Service Properties shows the metrics",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "1.0"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "false"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "1.0"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "true"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/IncludeAPIs",
+            "true"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "true"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Days",
+            "3"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ],
+          [
+            "StorageServiceProperties/ProtocolSettings/SMB/Multichannel/Enabled",
+            "false"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set File Service Properties restores the metrics",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

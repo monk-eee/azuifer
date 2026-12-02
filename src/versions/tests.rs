@@ -158,11 +158,11 @@ fn feature_thresholds_come_from_the_manifest() {
     assert!(feature_enabled(Feature::NfsSymlinks, "2026-10-06"));
     assert!(!feature_enabled(
         Feature::BinaryPermissionHeaders,
-        "2024-11-04"
+        "2024-08-04"
     ));
     assert!(feature_enabled(
         Feature::BinaryPermissionHeaders,
-        "2025-01-05"
+        "2024-11-04"
     ));
     assert!(feature_enabled(
         Feature::BinaryPermissionCreate,

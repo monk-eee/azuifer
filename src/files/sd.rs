@@ -229,6 +229,10 @@ pub(super) fn sddl_from_binary(text: &str) -> Result<String> {
         let ace_size = usize::from(le16(head, 2).ok_or(Error::FileInvalidPermission)?);
         let mask = le32(head, 4).ok_or(Error::FileInvalidPermission)?;
         let known: u8 = ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit);
+        // Azure refuses an object ACE as an invalid permission (live, F-26).
+        if (5..=8).contains(&kind) {
+            return invalid();
+        }
         if kind > 1 || flags & !known != 0 {
             return Err(Error::CannotConvertToSddlDueToCustomAce);
         }
@@ -507,13 +511,16 @@ mod tests {
         sacl[12] = 20;
         let mut object_ace = simple_binary();
         object_ace[20 + 8] = 5;
+        let mut callback_ace = simple_binary();
+        callback_ace[20 + 8] = 9;
         let mut no_dacl = simple_binary();
         no_dacl[2] = 0;
         for (text, error) in [
             (STANDARD.encode(&sacl), Error::FileInvalidPermission),
             (STANDARD.encode(&no_dacl), Error::FileInvalidPermission),
+            (STANDARD.encode(&object_ace), Error::FileInvalidPermission),
             (
-                STANDARD.encode(&object_ace),
+                STANDARD.encode(&callback_ace),
                 Error::CannotConvertToSddlDueToCustomAce,
             ),
             (

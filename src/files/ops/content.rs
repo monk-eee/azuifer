@@ -98,15 +98,20 @@ impl SourceConditions {
         })
     }
 
-    fn check(&self, digests: &Digests) -> Result<()> {
+    /// The first CRC64 the bytes read from the source fail, with the value the client named.
+    fn refusal(&self, content: Option<Checksum>, digests: &Digests) -> Option<(Error, u64)> {
         let equals = |crc| digests.verify(Some(Checksum::Crc64(crc))).is_ok();
-        let unmet =
-            self.if_match.is_some_and(|crc| !equals(crc)) || self.if_none_match.is_some_and(equals);
-        if unmet {
-            Err(Error::ConditionNotMet)
-        } else {
-            Ok(())
+        if let Some(Checksum::Crc64(crc)) = content
+            && !equals(crc)
+        {
+            return Some((Error::Crc64Mismatch, crc));
         }
+        if let Some(crc) = self.if_match.filter(|crc| !equals(*crc)) {
+            return Some((Error::Crc64ConditionNotMet, crc));
+        }
+        self.if_none_match
+            .filter(|crc| equals(*crc))
+            .map(|crc| (Error::Crc64ConditionNotMet, crc))
     }
 }
 
@@ -135,14 +140,23 @@ async fn write_range(
     tokio::time::timeout(ctx.app.config.upload_timeout, receive)
         .await
         .map_err(|_| Error::OperationTimedOut)??;
-    let staged = upload.finish(checksum).await?;
-    if let Some(source) = source {
-        source.check(&staged.checksums)?;
-    }
+    // Put Range From URL reports the CRC64 it calculated when a source check fails.
+    let staged = upload
+        .finish(if source.is_some() { None } else { checksum })
+        .await?;
     let checksums = (
         STANDARD_MD5.encode(staged.checksums.md5),
         staged.checksums.response(Some(Checksum::Crc64(0))).1,
     );
+    if let Some((error, user)) = source.and_then(|s| s.refusal(checksum, &staged.checksums)) {
+        return Ok(response::crc_error(
+            error,
+            ctx.request_id,
+            ctx.app.clock.now(),
+            &checksums.1,
+            &STANDARD_MD5.encode(user.to_le_bytes()),
+        ));
+    }
     let node = ctx
         .app
         .store
