@@ -88,11 +88,7 @@ fn earlier_signed_versions_omit_newer_fields() {
     assert_eq!(lines("2023-11-03"), 16);
     assert_eq!(lines("2019-12-12"), 15);
     assert_eq!(lines("2016-05-31"), 13);
-    let account_lines = |version| {
-        account_string(&sas(version), &account())
-            .split('\n')
-            .count()
-    };
+    let account_lines = |version| sas(version).account_string(&account()).split('\n').count();
     assert_eq!(account_lines("2023-11-03"), 11);
     assert_eq!(account_lines("2019-12-12"), 10);
 }

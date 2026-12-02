@@ -316,7 +316,6 @@ mod tests {
             Err(Error::AuthenticationFailed)
         );
     }
-    use axum::http::HeaderValue;
 
     #[test]
     fn canonical_request_preserves_path_and_orders_headers_and_query() {
