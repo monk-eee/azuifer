@@ -5,10 +5,10 @@
 mod common;
 
 use crate::common::{
-    http::{self, etag, header_text as header},
+    clients::{Auth, Expect as _, Node},
+    http::{etag, header_text as header},
     sas::{self, encode},
-    server,
-    signing::{KeyScheme, SharedKey},
+    signing::SharedKey,
 };
 
 use base64::{
@@ -17,17 +17,14 @@ use base64::{
 };
 use reqwest::{
     Method, Url,
-    blocking::{Body, Client, Response},
+    blocking::{Body, Response},
 };
 use serde_json::{Value, json};
 use sha2::Sha256;
 use std::{
-    collections::BTreeMap,
     io::{Read as _, Write as _},
     net::TcpStream,
     path::Path,
-    process::Command,
-    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -46,25 +43,18 @@ const LAKE: &str = "/testaccount/lake";
 const OID: &str = "11111111-2222-3333-4444-555555555555";
 const OTHER_OID: &str = "99999999-8888-7777-6666-555555555555";
 
-enum Auth {
-    Key,
-    Lite,
-    Anonymous,
-    Bearer(String),
-    Sas(String),
-}
-
 struct Emulator {
-    child: server::Process,
+    node: Node,
     blob: String,
     dfs: String,
-    admin: String,
-    client: Client,
-    offset: AtomicU64,
 }
 
-fn command() -> Command {
-    server::account(ACCOUNT, &KEY)
+impl std::ops::Deref for Emulator {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.node
+    }
 }
 
 impl Emulator {
@@ -81,73 +71,22 @@ impl Emulator {
     }
 
     fn launch(location: Option<&Path>, hns: bool, extra: &[&str]) -> Self {
-        let mut command = server::serve(command(), Some("blob,dfs"), location);
-        if hns {
-            command.args(["--hns-accounts", ACCOUNT]);
-        }
-        command.args(extra);
-        let (child, listeners) = server::spawn(&mut command);
+        let mut args = if hns {
+            vec!["--hns-accounts", ACCOUNT]
+        } else {
+            Vec::new()
+        };
+        args.extend_from_slice(extra);
+        let node = Node::start("blob,dfs", location, &args, 20);
         Self {
-            child,
-            blob: listeners.url("blob").into(),
-            dfs: listeners.url("dfs").into(),
-            admin: listeners.url("admin").into(),
-            client: server::client(20),
-            offset: AtomicU64::new(0),
+            blob: node.blob.clone().expect("Blob listener URL"),
+            dfs: node.dfs.clone().expect("DFS listener URL"),
+            node,
         }
     }
 
-    fn crash(mut self) {
-        self.child.crash();
-    }
-
-    fn now(&self) -> SystemTime {
-        SystemTime::now() + Duration::from_secs(self.offset.load(Ordering::Relaxed))
-    }
-
-    fn advance(&self, seconds: u64) {
-        let response = self
-            .client
-            .post(format!(
-                "{}/_azuifer/clock/advance?seconds={seconds}",
-                self.admin
-            ))
-            .send()
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        self.offset.fetch_add(seconds, Ordering::Relaxed);
-    }
-
-    fn send(
-        &self,
-        base: &str,
-        method: &str,
-        path: &str,
-        headers: &[(&str, &str)],
-        body: &[u8],
-        auth: &Auth,
-    ) -> Response {
-        let method = Method::from_bytes(method.as_bytes()).unwrap();
-        let path = match auth {
-            Auth::Sas(token) => sas::with_token(path, token),
-            _ => path.to_owned(),
-        };
-        let url = Url::parse(&format!("{base}{path}")).unwrap();
-        let has_body = matches!(method.as_str(), "PUT" | "PATCH" | "POST");
-        let length = has_body.then_some(body.len());
-        let signed = match auth {
-            Auth::Key => self.shared_key(method.as_str(), &url, headers, length),
-            Auth::Lite => self.shared_key_lite(method.as_str(), &url, headers),
-            Auth::Anonymous | Auth::Sas(_) => with_version(headers),
-            Auth::Bearer(token) => {
-                let mut all = with_version(headers);
-                all.insert("authorization".into(), format!("Bearer {token}"));
-                all
-            }
-        };
-        http::request(&self.client, method, url, signed, has_body.then_some(body))
-            .send()
-            .expect("HTTP request completed")
+    fn crash(self) {
+        self.node.crash();
     }
 
     fn dfs(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Response {
@@ -161,47 +100,9 @@ impl Emulator {
     fn blob(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Response {
         self.send(&self.blob, method, path, headers, body, &Auth::Key)
     }
-
-    fn shared_key(
-        &self,
-        method: &str,
-        url: &Url,
-        extra: &[(&str, &str)],
-        length: Option<usize>,
-    ) -> BTreeMap<String, String> {
-        let mut headers = with_version(extra);
-        headers
-            .entry("x-ms-date".into())
-            .or_insert_with(|| httpdate::fmt_http_date(self.now()));
-        if let Some(length) = length {
-            headers.insert("content-length".into(), length.to_string());
-        }
-        let length = length
-            .filter(|n| *n > 0)
-            .map_or("", |_| headers["content-length"].as_str());
-        let auth =
-            SharedKey(ACCOUNT, &KEY).authorization(KeyScheme::Full, method, url, &headers, length);
-        headers.insert("authorization".into(), auth);
-        headers
-    }
-
-    fn shared_key_lite(
-        &self,
-        method: &str,
-        url: &Url,
-        extra: &[(&str, &str)],
-    ) -> BTreeMap<String, String> {
-        let mut headers = with_version(extra);
-        headers.insert("x-ms-date".into(), httpdate::fmt_http_date(self.now()));
-        let auth =
-            SharedKey(ACCOUNT, &KEY).authorization(KeyScheme::Lite, method, url, &headers, "");
-        headers.insert("authorization".into(), auth);
-        headers
-    }
-
     fn filesystem(&self) {
-        let created = self.dfs("PUT", &format!("{LAKE}?resource=filesystem"), &[], b"");
-        assert_eq!(created.status(), 201);
+        self.dfs("PUT", &format!("{LAKE}?resource=filesystem"), &[], b"")
+            .expect(201);
     }
 
     /// Creates a file with `content` through Create Path, Append Data and Flush Data.
@@ -241,14 +142,6 @@ impl Emulator {
     fn token(&self, oid: &str) -> Auth {
         Auth::Bearer(token(oid))
     }
-}
-
-fn with_version(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
-    let mut headers = BTreeMap::from([("x-ms-version".to_owned(), VERSION.to_owned())]);
-    for (name, value) in extra {
-        headers.insert((*name).to_owned(), (*value).to_owned());
-    }
-    headers
 }
 
 fn unix_now() -> u64 {
@@ -347,24 +240,24 @@ fn create_path_stores_properties_owner_permissions_and_conflicts() {
     let server = Emulator::start(&[]);
     server.filesystem();
     let file = format!("{LAKE}/a/b.txt");
-    let created = server.dfs(
-        "PUT",
-        &format!("{file}?resource=file"),
-        &[
-            ("x-ms-properties", "k=dg=="),
-            ("x-ms-content-type", "text/plain"),
-            ("x-ms-permissions", "rwxr-x---"),
-            ("x-ms-owner", "owner1"),
-            ("x-ms-group", "group1"),
-        ],
-        b"",
-    );
-    assert_eq!(created.status(), 201);
+    let created = server
+        .dfs(
+            "PUT",
+            &format!("{file}?resource=file"),
+            &[
+                ("x-ms-properties", "k=dg=="),
+                ("x-ms-content-type", "text/plain"),
+                ("x-ms-permissions", "rwxr-x---"),
+                ("x-ms-owner", "owner1"),
+                ("x-ms-group", "group1"),
+            ],
+            b"",
+        )
+        .expect(201);
     assert!(created.headers().contains_key("last-modified"));
     let tag = etag(&created);
 
-    let head = server.dfs("HEAD", &file, &[], b"");
-    assert_eq!(head.status(), 200);
+    let head = server.dfs("HEAD", &file, &[], b"").expect(200);
     assert_eq!(etag(&head), tag);
     assert_eq!(header(&head, "x-ms-resource-type"), "file");
     assert_eq!(header(&head, "content-length"), "0");
@@ -385,13 +278,14 @@ fn create_path_stores_properties_owner_permissions_and_conflicts() {
         "user::rwx,group::r-x,other::---"
     );
 
-    let umask = server.dfs(
-        "PUT",
-        &format!("{LAKE}/private?resource=directory"),
-        &[("x-ms-permissions", "0777"), ("x-ms-umask", "0077")],
-        b"",
-    );
-    assert_eq!(umask.status(), 201);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/private?resource=directory"),
+            &[("x-ms-permissions", "0777"), ("x-ms-umask", "0077")],
+            b"",
+        )
+        .expect(201);
     let private = server.dfs("HEAD", &format!("{LAKE}/private"), &[], b"");
     assert_eq!(header(&private, "x-ms-permissions"), "rwx------");
 
@@ -464,13 +358,14 @@ fn create_path_stores_properties_owner_permissions_and_conflicts() {
         412,
         "ConditionNotMet",
     );
-    let replaced = server.dfs(
-        "PUT",
-        &format!("{file}?resource=file"),
-        &[("if-match", &tag)],
-        b"",
-    );
-    assert_eq!(replaced.status(), 201);
+    let replaced = server
+        .dfs(
+            "PUT",
+            &format!("{file}?resource=file"),
+            &[("if-match", &tag)],
+            b"",
+        )
+        .expect(201);
     assert_ne!(etag(&replaced), tag);
     let after = server.dfs("HEAD", &file, &[], b"");
     assert_eq!(
@@ -487,16 +382,17 @@ fn read_path_checks_range_checksum_headers_and_date_conditions() {
     server.file("data.bin", b"0123456789");
     let file = format!("{LAKE}/data.bin");
 
-    let ranged = server.dfs(
-        "GET",
-        &file,
-        &[
-            ("range", "bytes=0-3"),
-            ("x-ms-range-get-content-md5", "true"),
-        ],
-        b"",
-    );
-    assert_eq!(ranged.status(), 206);
+    let ranged = server
+        .dfs(
+            "GET",
+            &file,
+            &[
+                ("range", "bytes=0-3"),
+                ("x-ms-range-get-content-md5", "true"),
+            ],
+            b"",
+        )
+        .expect(206);
     assert_eq!(
         header(&ranged, "content-md5"),
         STANDARD.encode(md5(b"0123")),
@@ -516,16 +412,17 @@ fn read_path_checks_range_checksum_headers_and_date_conditions() {
     assert_eq!(header(&both, "content-md5"), STANDARD.encode(md5(b"4567")));
     assert_eq!(both.bytes().unwrap().as_ref(), b"4567");
 
-    let unasked = server.dfs(
-        "GET",
-        &file,
-        &[
-            ("range", "bytes=0-3"),
-            ("x-ms-range-get-content-md5", "false"),
-        ],
-        b"",
-    );
-    assert_eq!(unasked.status(), 206);
+    let unasked = server
+        .dfs(
+            "GET",
+            &file,
+            &[
+                ("range", "bytes=0-3"),
+                ("x-ms-range-get-content-md5", "false"),
+            ],
+            b"",
+        )
+        .expect(206);
     assert!(!unasked.headers().contains_key("content-md5"));
     let whole = server.dfs("GET", &file, &[], b"");
     assert_eq!(header(&whole, "content-length"), "10");
@@ -536,16 +433,17 @@ fn read_path_checks_range_checksum_headers_and_date_conditions() {
         "InvalidHeaderValue",
     );
     // Live Azure Read File accepts x-ms-range-get-content-crc64 and returns x-ms-content-crc64.
-    let crc = server.dfs(
-        "GET",
-        &file,
-        &[
-            ("range", "bytes=0-3"),
-            ("x-ms-range-get-content-crc64", "true"),
-        ],
-        b"",
-    );
-    assert_eq!(crc.status(), 206);
+    let crc = server
+        .dfs(
+            "GET",
+            &file,
+            &[
+                ("range", "bytes=0-3"),
+                ("x-ms-range-get-content-crc64", "true"),
+            ],
+            b"",
+        )
+        .expect(206);
     assert!(crc.headers().contains_key("x-ms-content-crc64"));
     dfs_error(
         server.dfs(
@@ -606,45 +504,36 @@ fn create_path_expiry_applies_to_files_with_documented_options() {
     };
     let later = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(3600));
 
-    assert_eq!(
-        create(
-            "ttl.txt",
-            "file",
-            &[
-                ("x-ms-expiry-option", "RelativeToNow"),
-                ("x-ms-expiry-time", "3600000")
-            ]
-        )
-        .status(),
-        201
-    );
+    create(
+        "ttl.txt",
+        "file",
+        &[
+            ("x-ms-expiry-option", "RelativeToNow"),
+            ("x-ms-expiry-time", "3600000"),
+        ],
+    )
+    .expect(201);
     assert!(expiry_of("ttl.txt").is_some());
-    assert_eq!(
-        create(
-            "at.txt",
-            "file",
-            &[
-                ("x-ms-expiry-option", "Absolute"),
-                ("x-ms-expiry-time", &later)
-            ]
-        )
-        .status(),
-        201
-    );
+    create(
+        "at.txt",
+        "file",
+        &[
+            ("x-ms-expiry-option", "Absolute"),
+            ("x-ms-expiry-time", &later),
+        ],
+    )
+    .expect(201);
     assert_eq!(expiry_of("at.txt"), Some(later.clone()));
-    assert_eq!(
-        create(
-            "forever.txt",
-            "file",
-            &[("x-ms-expiry-option", "NeverExpire")]
-        )
-        .status(),
-        201
-    );
+    create(
+        "forever.txt",
+        "file",
+        &[("x-ms-expiry-option", "NeverExpire")],
+    )
+    .expect(201);
     assert_eq!(expiry_of("forever.txt"), None);
 
     // Creating the path again without an expiry replaces the file and its deadline.
-    assert_eq!(create("ttl.txt", "file", &[]).status(), 201);
+    create("ttl.txt", "file", &[]).expect(201);
     assert_eq!(expiry_of("ttl.txt"), None);
 
     // Directory expiry returns 400 ExpiryNotSupportedForDirectory (live Azure D-13).
@@ -731,17 +620,17 @@ fn append_flush_flow(server: &Emulator) {
     let empty_tag = etag(&created);
 
     for (position, data) in [(5, "world"), (0, "hello")] {
-        let appended = server.dfs(
-            "PATCH",
-            &format!("{file}?action=append&position={position}"),
-            &[],
-            data.as_bytes(),
-        );
-        assert_eq!(appended.status(), 202);
+        let appended = server
+            .dfs(
+                "PATCH",
+                &format!("{file}?action=append&position={position}"),
+                &[],
+                data.as_bytes(),
+            )
+            .expect(202);
         assert_eq!(header(&appended, "x-ms-request-server-encrypted"), "true");
     }
-    let hidden = server.dfs("GET", &file, &[], b"");
-    assert_eq!(hidden.status(), 200);
+    let hidden = server.dfs("GET", &file, &[], b"").expect(200);
     assert_eq!(etag(&hidden), empty_tag, "appends do not change the ETag");
     assert!(
         hidden.bytes().unwrap().is_empty(),
@@ -761,20 +650,22 @@ fn append_flush_flow(server: &Emulator) {
         400,
         "InvalidFlushPosition",
     );
-    let flushed = server.dfs(
-        "PATCH",
-        &format!("{file}?action=flush&position=10&close=true"),
-        &[],
-        b"",
-    );
-    assert_eq!(flushed.status(), 200);
+    let flushed = server
+        .dfs(
+            "PATCH",
+            &format!("{file}?action=flush&position=10&close=true"),
+            &[],
+            b"",
+        )
+        .expect(200);
     let tag = etag(&flushed);
     assert_ne!(tag, empty_tag);
     let read = server.dfs("GET", &file, &[], b"");
     assert_eq!(etag(&read), tag);
     assert_eq!(read.bytes().unwrap().as_ref(), b"helloworld");
-    let range = server.dfs("GET", &file, &[("range", "bytes=3-6")], b"");
-    assert_eq!(range.status(), 206);
+    let range = server
+        .dfs("GET", &file, &[("range", "bytes=3-6")], b"")
+        .expect(206);
     assert_eq!(range.bytes().unwrap().as_ref(), b"lowo");
     let as_blob = server.blob("GET", blob_file, &[], b"");
     assert_eq!(etag(&as_blob), tag);
@@ -790,13 +681,14 @@ fn append_flush_flow(server: &Emulator) {
             data.as_bytes(),
         );
     }
-    let partial = server.dfs(
-        "PATCH",
-        &format!("{file}?action=flush&position=11&retainUncommittedData=true"),
-        &[("x-ms-content-type", "text/x-log")],
-        b"",
-    );
-    assert_eq!(partial.status(), 200);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{file}?action=flush&position=11&retainUncommittedData=true"),
+            &[("x-ms-content-type", "text/x-log")],
+            b"",
+        )
+        .expect(200);
     let head = server.dfs("HEAD", &file, &[], b"");
     assert_eq!(header(&head, "content-length"), "11");
     assert_eq!(header(&head, "content-type"), "text/x-log");
@@ -810,13 +702,14 @@ fn append_flush_flow(server: &Emulator) {
         400,
         "InvalidFlushPosition",
     );
-    let rest = server.dfs(
-        "PATCH",
-        &format!("{file}?action=flush&position=13"),
-        &[],
-        b"",
-    );
-    assert_eq!(rest.status(), 200);
+    let rest = server
+        .dfs(
+            "PATCH",
+            &format!("{file}?action=flush&position=13"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert_eq!(
         server.dfs("GET", &file, &[], b"").bytes().unwrap().as_ref(),
         b"helloworld!??"
@@ -834,13 +727,14 @@ fn append_flush_flow(server: &Emulator) {
     );
 
     let good = STANDARD.encode(md5(b"checked"));
-    let appended = server.dfs(
-        "PATCH",
-        &format!("{file}?action=append&position=13"),
-        &[("content-md5", &good)],
-        b"checked",
-    );
-    assert_eq!(appended.status(), 202);
+    let appended = server
+        .dfs(
+            "PATCH",
+            &format!("{file}?action=append&position=13"),
+            &[("content-md5", &good)],
+            b"checked",
+        )
+        .expect(202);
     assert_eq!(header(&appended, "content-md5"), good);
     dfs_error(
         server.dfs(
@@ -865,39 +759,30 @@ fn append_flush_flow(server: &Emulator) {
         404,
         "PathNotFound",
     );
-    assert_eq!(
-        server
-            .dfs(
-                "PUT",
-                &format!("{fresh}?resource=file"),
-                &[("if-none-match", "*")],
-                b""
-            )
-            .status(),
-        201
-    );
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{fresh}?action=append&position=0"),
-                &[],
-                b"fresh",
-            )
-            .status(),
-        202
-    );
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{fresh}?action=flush&position=5"),
-                &[],
-                b""
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs(
+            "PUT",
+            &format!("{fresh}?resource=file"),
+            &[("if-none-match", "*")],
+            b"",
+        )
+        .expect(201);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{fresh}?action=append&position=0"),
+            &[],
+            b"fresh",
+        )
+        .expect(202);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{fresh}?action=flush&position=5"),
+            &[],
+            b"",
+        )
+        .expect(200);
     dfs_error(
         server.dfs(
             "PATCH",
@@ -972,29 +857,31 @@ fn update_path_sets_properties_and_access_control() {
     server.file("doc.txt", b"data");
     let doc = format!("{LAKE}/doc.txt");
 
-    let updated = server.dfs(
-        "PATCH",
-        &format!("{doc}?action=setProperties"),
-        &[
-            ("x-ms-properties", "a=MQ==,b=Mg=="),
-            ("x-ms-content-type", "text/csv"),
-        ],
-        b"",
-    );
-    assert_eq!(updated.status(), 200);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{doc}?action=setProperties"),
+            &[
+                ("x-ms-properties", "a=MQ==,b=Mg=="),
+                ("x-ms-content-type", "text/csv"),
+            ],
+            b"",
+        )
+        .expect(200);
     let head = server.dfs("HEAD", &doc, &[], b"");
     assert_eq!(header(&head, "x-ms-properties"), "a=MQ==,b=Mg==");
     assert_eq!(header(&head, "content-type"), "text/csv");
     assert_eq!(header(&head, "content-length"), "4");
 
     let acl = format!("user::rw-,user:{OID}:r--,group::r--,other::---");
-    let set = server.dfs(
-        "PATCH",
-        &format!("{doc}?action=setAccessControl"),
-        &[("x-ms-acl", &acl)],
-        b"",
-    );
-    assert_eq!(set.status(), 200);
+    let set = server
+        .dfs(
+            "PATCH",
+            &format!("{doc}?action=setAccessControl"),
+            &[("x-ms-acl", &acl)],
+            b"",
+        )
+        .expect(200);
     assert_eq!(
         etag(&set),
         etag(&head),
@@ -1057,23 +944,21 @@ fn update_path_sets_properties_and_access_control() {
     );
 
     // The filesystem root is a directory with its own ACL.
-    let root = server.dfs("HEAD", &format!("{LAKE}?action=getAccessControl"), &[], b"");
-    assert_eq!(root.status(), 200);
+    let root = server
+        .dfs("HEAD", &format!("{LAKE}?action=getAccessControl"), &[], b"")
+        .expect(200);
     assert_eq!(header(&root, "x-ms-acl"), "user::rwx,group::r-x,other::---");
     let root_acl = format!(
         "user::rwx,group::r-x,other::---,default:user::rwx,default:user:{OID}:r-x,default:group::r-x,default:other::---"
     );
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{LAKE}?action=setAccessControl"),
-                &[("x-ms-acl", &root_acl)],
-                b""
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs(
+            "PATCH",
+            &format!("{LAKE}?action=setAccessControl"),
+            &[("x-ms-acl", &root_acl)],
+            b"",
+        )
+        .expect(200);
     server.file("inherited.txt", b"");
     let inherited = server.dfs(
         "HEAD",
@@ -1132,13 +1017,14 @@ fn directories_inherit_default_acls_and_files_do_not_keep_them() {
         "{sub_acl}"
     );
     // An explicit ACL on the request replaces inheritance, and the umask does not.
-    let explicit = server.dfs(
-        "PUT",
-        &format!("{LAKE}/shared/own.txt?resource=file"),
-        &[("x-ms-acl", "user::rw-,group::---,other::---")],
-        b"",
-    );
-    assert_eq!(explicit.status(), 201);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/shared/own.txt?resource=file"),
+            &[("x-ms-acl", "user::rw-,group::---,other::---")],
+            b"",
+        )
+        .expect(201);
     let own = server.dfs("HEAD", &format!("{LAKE}/shared/own.txt"), &[], b"");
     assert_eq!(header(&own, "x-ms-permissions"), "rw-------");
 }
@@ -1175,8 +1061,7 @@ fn recursive_acl_changes_page_with_a_stable_continuation() {
     let (mut directories, mut files, mut calls) = (0, 0, 0);
     let mut token: Option<String> = None;
     loop {
-        let response = change("modify", &entry, "&maxRecords=2", token.as_deref());
-        assert_eq!(response.status(), 200);
+        let response = change("modify", &entry, "&maxRecords=2", token.as_deref()).expect(200);
         let next = response
             .headers()
             .get("x-ms-continuation")
@@ -1281,8 +1166,9 @@ fn recursive_delete_removes_a_tree_in_batches() {
         412,
         "ConditionNotMet",
     );
-    let first = server.dfs("DELETE", &format!("{big}?recursive=true"), &[], b"");
-    assert_eq!(first.status(), 200);
+    let first = server
+        .dfs("DELETE", &format!("{big}?recursive=true"), &[], b"")
+        .expect(200);
     let token = header(&first, "x-ms-continuation");
     assert_eq!(
         server.dfs("HEAD", &big, &[], b"").status(),
@@ -1299,13 +1185,14 @@ fn recursive_delete_removes_a_tree_in_batches() {
         400,
         "InvalidQueryParameterValue",
     );
-    let last = server.dfs(
-        "DELETE",
-        &format!("{big}?recursive=true&continuation={token}"),
-        &[],
-        b"",
-    );
-    assert_eq!(last.status(), 200);
+    let last = server
+        .dfs(
+            "DELETE",
+            &format!("{big}?recursive=true&continuation={token}"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert!(!last.headers().contains_key("x-ms-continuation"));
     dfs_error(server.dfs("HEAD", &big, &[], b""), 404, "PathNotFound");
     let listing = json_body(server.dfs(
@@ -1390,8 +1277,7 @@ fn rename_moves_files_and_directories_and_rejects_conflicts() {
     server.directory("src/empty");
     let before = etag(&server.dfs("HEAD", &format!("{LAKE}/src/a.txt"), &[], b""));
 
-    let moved = rename(&server, "src", "dst", &[], "?mode=legacy");
-    assert_eq!(moved.status(), 201);
+    rename(&server, "src", "dst", &[], "?mode=legacy").expect(201);
     dfs_error(
         server.dfs("HEAD", &format!("{LAKE}/src"), &[], b""),
         404,
@@ -1482,19 +1368,16 @@ fn rename_moves_files_and_directories_and_rejects_conflicts() {
         "DirectoryNotEmpty",
     );
     server.directory("hollow");
-    assert_eq!(
-        rename(&server, "dst/empty", "hollow", &[], "?mode=posix").status(),
-        201
-    );
+    rename(&server, "dst/empty", "hollow", &[], "?mode=posix").expect(201);
     // A file replaces another file and takes the new properties when the request names them.
-    let replaced = rename(
+    rename(
         &server,
         "dst/a.txt",
         "dst/sub/b.txt",
         &[("x-ms-properties", "p=cQ==")],
         "",
-    );
-    assert_eq!(replaced.status(), 201);
+    )
+    .expect(201);
     let head = server.dfs("HEAD", &format!("{LAKE}/dst/sub/b.txt"), &[], b"");
     assert_eq!(header(&head, "x-ms-properties"), "p=cQ==");
     assert_eq!(
@@ -1507,10 +1390,7 @@ fn rename_moves_files_and_directories_and_rejects_conflicts() {
     );
 
     server.file("odd name/é.txt", b"unicode");
-    assert_eq!(
-        rename(&server, "odd name/é.txt", "odd name/plain.txt", &[], "").status(),
-        201
-    );
+    rename(&server, "odd name/é.txt", "odd name/plain.txt", &[], "").expect(201);
     assert_eq!(
         server
             .dfs("GET", &format!("{LAKE}/odd%20name/plain.txt"), &[], b"")
@@ -1529,22 +1409,24 @@ fn rename_accepts_a_source_that_names_the_account_too() {
     server.file("src/a.txt", b"alpha");
     server.directory("dst");
     let source = format!("/{ACCOUNT}/lake/src/a.txt");
-    let moved = server.dfs(
-        "PUT",
-        &format!("{LAKE}/dst/a.txt?mode=legacy"),
-        &[("x-ms-rename-source", source.as_str())],
-        b"",
-    );
-    assert_eq!(moved.status(), 201);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/dst/a.txt?mode=legacy"),
+            &[("x-ms-rename-source", source.as_str())],
+            b"",
+        )
+        .expect(201);
     let read = server.dfs("GET", &format!("{LAKE}/dst/a.txt"), &[], b"");
     assert_eq!(read.bytes().unwrap().as_ref(), b"alpha");
-    let elsewhere = server.dfs(
-        "PUT",
-        &format!("{LAKE}/dst/b.txt?mode=legacy"),
-        &[("x-ms-rename-source", "/otheraccount/lake/dst/a.txt")],
-        b"",
-    );
-    assert_eq!(elsewhere.status(), 400);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/dst/b.txt?mode=legacy"),
+            &[("x-ms-rename-source", "/otheraccount/lake/dst/a.txt")],
+            b"",
+        )
+        .expect(400);
 }
 #[test]
 fn rename_honors_leases_on_the_source_the_destination_and_descendants() {
@@ -1561,8 +1443,8 @@ fn rename_honors_leases_on_the_source_the_destination_and_descendants() {
             ("x-ms-lease-action", "acquire"),
             ("x-ms-lease-duration", "-1"),
         ],
-    );
-    assert_eq!(acquired.status(), 201);
+    )
+    .expect(201);
     let id = header(&acquired, "x-ms-lease-id");
 
     dfs_error(
@@ -1589,17 +1471,14 @@ fn rename_honors_leases_on_the_source_the_destination_and_descendants() {
         412,
         "LeaseIdMismatch",
     );
-    assert_eq!(
-        rename(
-            &server,
-            "dir/leased.txt",
-            "moved.txt",
-            &[("x-ms-source-lease-id", &id)],
-            ""
-        )
-        .status(),
-        201
-    );
+    rename(
+        &server,
+        "dir/leased.txt",
+        "moved.txt",
+        &[("x-ms-source-lease-id", &id)],
+        "",
+    )
+    .expect(201);
     let still = server.dfs("HEAD", &format!("{LAKE}/moved.txt"), &[], b"");
     assert_eq!(
         header(&still, "x-ms-lease-state"),
@@ -1622,17 +1501,14 @@ fn rename_honors_leases_on_the_source_the_destination_and_descendants() {
         412,
         "LeaseIdMissing",
     );
-    assert_eq!(
-        rename(
-            &server,
-            "plain.txt",
-            "target.txt",
-            &[("x-ms-lease-id", &target_id)],
-            ""
-        )
-        .status(),
-        201
-    );
+    rename(
+        &server,
+        "plain.txt",
+        "target.txt",
+        &[("x-ms-lease-id", &target_id)],
+        "",
+    )
+    .expect(201);
 }
 
 #[test]
@@ -1646,8 +1522,8 @@ fn lease_path_follows_the_shared_lease_state_machine() {
     let acquired = lease(&[
         ("x-ms-lease-action", "acquire"),
         ("x-ms-lease-duration", "-1"),
-    ]);
-    assert_eq!(acquired.status(), 201);
+    ])
+    .expect(201);
     let id = header(&acquired, "x-ms-lease-id");
     let head = server.dfs("HEAD", &file, &[], b"");
     assert_eq!(header(&head, "x-ms-lease-state"), "leased");
@@ -1669,22 +1545,16 @@ fn lease_path_follows_the_shared_lease_state_machine() {
         412,
         "LeaseIdMissing",
     );
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{file}?action=append&position=4"),
-                &[("x-ms-lease-id", &id)],
-                b"x"
-            )
-            .status(),
-        202
-    );
+    server
+        .dfs(
+            "PATCH",
+            &format!("{file}?action=append&position=4"),
+            &[("x-ms-lease-id", &id)],
+            b"x",
+        )
+        .expect(202);
     dfs_error(server.dfs("DELETE", &file, &[], b""), 412, "LeaseIdMissing");
-    assert_eq!(
-        lease(&[("x-ms-lease-action", "renew"), ("x-ms-lease-id", &id)]).status(),
-        200
-    );
+    lease(&[("x-ms-lease-action", "renew"), ("x-ms-lease-id", &id)]).expect(200);
     dfs_error(
         lease(&[
             ("x-ms-lease-action", "renew"),
@@ -1698,23 +1568,20 @@ fn lease_path_follows_the_shared_lease_state_machine() {
         ("x-ms-lease-action", "change"),
         ("x-ms-lease-id", &id),
         ("x-ms-proposed-lease-id", proposed),
-    ]);
-    assert_eq!(changed.status(), 200);
+    ])
+    .expect(200);
     assert_eq!(header(&changed, "x-ms-lease-id"), proposed);
     let broken = lease(&[
         ("x-ms-lease-action", "break"),
         ("x-ms-lease-break-period", "0"),
-    ]);
-    assert_eq!(broken.status(), 202);
+    ])
+    .expect(202);
     assert_eq!(header(&broken, "x-ms-lease-time"), "0");
-    assert_eq!(
-        lease(&[
-            ("x-ms-lease-action", "release"),
-            ("x-ms-lease-id", proposed)
-        ])
-        .status(),
-        200
-    );
+    lease(&[
+        ("x-ms-lease-action", "release"),
+        ("x-ms-lease-id", proposed),
+    ])
+    .expect(200);
     dfs_error(
         lease(&[("x-ms-lease-action", "break")]),
         409,
@@ -1747,23 +1614,25 @@ fn lease_path_follows_the_shared_lease_state_machine() {
     );
     assert_eq!(header(&created, "x-ms-lease-id"), proposed);
     let held = format!("{LAKE}/held.txt");
-    let append = server.dfs(
-        "PATCH",
-        &format!("{held}?action=append&position=0"),
-        &[("x-ms-lease-id", proposed)],
-        b"abc",
-    );
-    assert_eq!(append.status(), 202);
-    let flush = server.dfs(
-        "PATCH",
-        &format!("{held}?action=flush&position=3&close=true"),
-        &[
-            ("x-ms-lease-id", proposed),
-            ("x-ms-lease-action", "release"),
-        ],
-        b"",
-    );
-    assert_eq!(flush.status(), 200);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{held}?action=append&position=0"),
+            &[("x-ms-lease-id", proposed)],
+            b"abc",
+        )
+        .expect(202);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{held}?action=flush&position=3&close=true"),
+            &[
+                ("x-ms-lease-id", proposed),
+                ("x-ms-lease-action", "release"),
+            ],
+            b"",
+        )
+        .expect(200);
     assert_eq!(
         header(&server.dfs("HEAD", &held, &[], b""), "x-ms-lease-state"),
         "available"
@@ -1785,36 +1654,39 @@ fn lease_path_follows_the_shared_lease_state_machine() {
         header(&server.dfs("HEAD", &held, &[], b""), "x-ms-lease-state"),
         "leased"
     );
-    let renew = server.dfs(
-        "PATCH",
-        &format!("{held}?action=append&position=6"),
-        &[
-            ("x-ms-lease-action", "auto-renew"),
-            ("x-ms-lease-id", proposed),
-        ],
-        b"g",
-    );
-    assert_eq!(renew.status(), 202);
-    let release = server.dfs(
-        "PATCH",
-        &format!("{held}?action=flush&position=7"),
-        &[
-            ("x-ms-lease-action", "release"),
-            ("x-ms-lease-id", proposed),
-        ],
-        b"",
-    );
-    assert_eq!(release.status(), 200);
-    let transient = server.dfs(
-        "PATCH",
-        &format!("{held}?action=append&position=7"),
-        &[
-            ("x-ms-lease-action", "acquire-release"),
-            ("x-ms-lease-duration", "-1"),
-        ],
-        b"h",
-    );
-    assert_eq!(transient.status(), 202);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{held}?action=append&position=6"),
+            &[
+                ("x-ms-lease-action", "auto-renew"),
+                ("x-ms-lease-id", proposed),
+            ],
+            b"g",
+        )
+        .expect(202);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{held}?action=flush&position=7"),
+            &[
+                ("x-ms-lease-action", "release"),
+                ("x-ms-lease-id", proposed),
+            ],
+            b"",
+        )
+        .expect(200);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{held}?action=append&position=7"),
+            &[
+                ("x-ms-lease-action", "acquire-release"),
+                ("x-ms-lease-duration", "-1"),
+            ],
+            b"h",
+        )
+        .expect(202);
     assert_eq!(
         header(&server.dfs("HEAD", &held, &[], b""), "x-ms-lease-state"),
         "available"
@@ -1900,23 +1772,25 @@ fn path_listing_reports_ownership_and_pages_with_continuation() {
 #[test]
 fn filesystem_properties_round_trip_through_dfs_and_blob() {
     let server = Emulator::start(&[]);
-    let created = server.dfs(
-        "PUT",
-        &format!("{LAKE}?resource=filesystem"),
-        &[("x-ms-properties", "a=MQ==")],
-        b"",
-    );
-    assert_eq!(created.status(), 201);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}?resource=filesystem"),
+            &[("x-ms-properties", "a=MQ==")],
+            b"",
+        )
+        .expect(201);
     let head = server.dfs("HEAD", &format!("{LAKE}?resource=filesystem"), &[], b"");
     assert_eq!(header(&head, "x-ms-properties"), "a=MQ==");
     assert_eq!(header(&head, "x-ms-namespace-enabled"), "true");
-    let set = server.dfs(
-        "PATCH",
-        &format!("{LAKE}?resource=filesystem"),
-        &[("x-ms-properties", "b=Mg==")],
-        b"",
-    );
-    assert_eq!(set.status(), 200);
+    let set = server
+        .dfs(
+            "PATCH",
+            &format!("{LAKE}?resource=filesystem"),
+            &[("x-ms-properties", "b=Mg==")],
+            b"",
+        )
+        .expect(200);
     assert_ne!(etag(&set), etag(&head));
     let after = server.dfs("HEAD", &format!("{LAKE}?resource=filesystem"), &[], b"");
     assert_eq!(header(&after, "x-ms-properties"), "b=Mg==");
@@ -1935,12 +1809,9 @@ fn filesystem_properties_round_trip_through_dfs_and_blob() {
     );
     let listed = json_body(server.dfs("GET", &format!("/{ACCOUNT}?resource=account"), &[], b""));
     assert_eq!(listed["filesystems"][0]["name"], "lake");
-    assert_eq!(
-        server
-            .dfs("DELETE", &format!("{LAKE}?resource=filesystem"), &[], b"")
-            .status(),
-        202
-    );
+    server
+        .dfs("DELETE", &format!("{LAKE}?resource=filesystem"), &[], b"")
+        .expect(202);
 }
 
 #[test]
@@ -1952,15 +1823,16 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     let expiry = in_seconds(&server, 600);
     let list = format!("{LAKE}?resource=filesystem&recursive=true");
 
-    let lite = server.send(
-        &server.dfs,
-        "GET",
-        &format!("/{ACCOUNT}?resource=account"),
-        &[],
-        b"",
-        &Auth::Lite,
-    );
-    assert_eq!(lite.status(), 200);
+    server
+        .send(
+            &server.dfs,
+            "GET",
+            &format!("/{ACCOUNT}?resource=account"),
+            &[],
+            b"",
+            &Auth::Lite,
+        )
+        .expect(200);
     dfs_error(
         server.dfs_as(
             &Auth::Anonymous,
@@ -1981,8 +1853,7 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
         )
     };
     let file_sas = service_sas("b", Some("dir/f.txt"), "r", &expiry);
-    let read = sas_read(&file_sas, "dir/f.txt");
-    assert_eq!(read.status(), 200);
+    let read = sas_read(&file_sas, "dir/f.txt").expect(200);
     assert_eq!(read.bytes().unwrap().as_ref(), b"payload");
     dfs_error(
         sas_read(&file_sas, "other/g.txt"),
@@ -2009,14 +1880,10 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     dfs_error(sas_read(&expired, "dir/f.txt"), 403, "AuthenticationFailed");
 
     let container_sas = Auth::Sas(service_sas("c", None, "rl", &expiry));
-    let listed = server.dfs_as(&container_sas, "GET", &list, &[]);
-    assert_eq!(listed.status(), 200);
-    assert_eq!(
-        server
-            .dfs_as(&container_sas, "GET", &format!("{LAKE}/other/g.txt"), &[])
-            .status(),
-        200
-    );
+    server.dfs_as(&container_sas, "GET", &list, &[]).expect(200);
+    server
+        .dfs_as(&container_sas, "GET", &format!("{LAKE}/other/g.txt"), &[])
+        .expect(200);
     dfs_error(
         server.dfs_as(
             &container_sas,
@@ -2030,7 +1897,7 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
 
     // A directory SAS covers the directory it names, at the depth it states.
     let directory = service_sas("d", Some("dir"), "rl", &expiry);
-    assert_eq!(sas_read(&directory, "dir/f.txt").status(), 200);
+    sas_read(&directory, "dir/f.txt").expect(200);
     dfs_error(
         sas_read(&directory, "other/g.txt"),
         403,
@@ -2063,28 +1930,22 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
         "sco",
         &expiry,
     ));
-    assert_eq!(
-        server
-            .dfs_as(
-                &account,
-                "GET",
-                &format!("/{ACCOUNT}?resource=account"),
-                &[]
-            )
-            .status(),
-        200
-    );
-    assert_eq!(
-        server
-            .dfs_as(
-                &account,
-                "PUT",
-                &format!("{LAKE}/viasas.txt?resource=file"),
-                &[]
-            )
-            .status(),
-        201
-    );
+    server
+        .dfs_as(
+            &account,
+            "GET",
+            &format!("/{ACCOUNT}?resource=account"),
+            &[],
+        )
+        .expect(200);
+    server
+        .dfs_as(
+            &account,
+            "PUT",
+            &format!("{LAKE}/viasas.txt?resource=file"),
+            &[],
+        )
+        .expect(201);
     let read_only = Auth::Sas(sas::account_query(
         SharedKey(ACCOUNT, &KEY),
         VERSION,
@@ -2146,14 +2007,11 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
         &[("x-ms-permissions", "0000")],
         b"",
     );
-    assert_eq!(
-        sas_read(
-            &service_sas("b", Some("other/g.txt"), "r", &expiry),
-            "other/g.txt"
-        )
-        .status(),
-        200
-    );
+    sas_read(
+        &service_sas("b", Some("other/g.txt"), "r", &expiry),
+        "other/g.txt",
+    )
+    .expect(200);
 }
 
 fn grant(server: &Emulator, path: &str, acl: &str) {
@@ -2195,12 +2053,12 @@ fn recursive_acl_changes_reach_only_the_directories_a_bearer_caller_can_search()
         assert_eq!(created.status(), 201, "create {path}");
     }
     // The caller owns all of it; removing execute from `u/sealed` hides what is below it.
-    let sealed = call(
+    call(
         "PATCH",
         &format!("{LAKE}/u/sealed?action=setAccessControl"),
         &[("x-ms-permissions", "0600")],
-    );
-    assert_eq!(sealed.status(), 200);
+    )
+    .expect(200);
     let recursive = |path: &str, mode: &str, acl: &str, extra: &str| {
         json_body(call(
             "PATCH",
@@ -2275,7 +2133,7 @@ fn bearer_tokens_are_checked_against_owner_and_acls() {
         "AuthorizationPermissionMismatch",
     );
     grant(&server, "", "user::rwx,group::r-x,other::r-x");
-    assert_eq!(call("GET", &list_root, &[]).status(), 200);
+    call("GET", &list_root, &[]).expect(200);
     dfs_error(
         call(
             "GET",
@@ -2338,20 +2196,19 @@ fn bearer_tokens_are_checked_against_owner_and_acls() {
         "d",
         &format!("user::rwx,user:{OID}:rwx,group::r-x,other::---"),
     );
-    let created = call("PUT", &format!("{LAKE}/d/new.txt?resource=file"), &[]);
-    assert_eq!(created.status(), 201);
+    call("PUT", &format!("{LAKE}/d/new.txt?resource=file"), &[]).expect(201);
     let new_file = server.dfs("HEAD", &format!("{LAKE}/d/new.txt"), &[], b"");
     assert_eq!(
         header(&new_file, "x-ms-owner"),
         OID,
         "a bearer caller owns what it creates"
     );
-    let own = call(
+    call(
         "PATCH",
         &format!("{LAKE}/d/new.txt?action=setAccessControl"),
         &[("x-ms-permissions", "0600")],
-    );
-    assert_eq!(own.status(), 200);
+    )
+    .expect(200);
     dfs_error(
         call(
             "PATCH",
@@ -2407,10 +2264,7 @@ fn bearer_tokens_are_checked_against_owner_and_acls() {
     assert_eq!(stopped["failureCount"], 1);
     assert_eq!(stopped["directoriesSuccessful"], 0);
 
-    assert_eq!(
-        call("DELETE", &format!("{LAKE}/d/new.txt"), &[]).status(),
-        200
-    );
+    call("DELETE", &format!("{LAKE}/d/new.txt"), &[]).expect(200);
     dfs_error(
         server.dfs_as(&Auth::Bearer("not-a-jwt".into()), "GET", &list_root, &[]),
         401,
@@ -2429,15 +2283,16 @@ fn user_delegation_sas_is_limited_by_the_delegating_users_acl() {
         in_seconds(&server, -60),
         in_seconds(&server, 3600)
     );
-    let key = server.send(
-        &server.blob,
-        "POST",
-        &format!("/{ACCOUNT}?restype=service&comp=userdelegationkey"),
-        &[],
-        body.as_bytes(),
-        &user,
-    );
-    assert_eq!(key.status(), 200);
+    let key = server
+        .send(
+            &server.blob,
+            "POST",
+            &format!("/{ACCOUNT}?restype=service&comp=userdelegationkey"),
+            &[],
+            body.as_bytes(),
+            &user,
+        )
+        .expect(200);
     let xml = key.text().unwrap();
     let field = |name: &str| {
         let open = format!("<{name}>");
@@ -2475,8 +2330,7 @@ fn user_delegation_sas_is_limited_by_the_delegating_users_acl() {
         "f.txt",
         &format!("user::rw-,user:{OID}:r--,group::r--,other::---"),
     );
-    let allowed = read(&sas);
-    assert_eq!(allowed.status(), 200);
+    let allowed = read(&sas).expect(200);
     assert_eq!(allowed.bytes().unwrap().as_ref(), b"delegated");
 }
 
@@ -2492,17 +2346,18 @@ fn dfs_follows_the_shared_clock() {
         "r",
         &in_seconds(&server, 600),
     ));
-    assert_eq!(server.dfs_as(&sas, "GET", &file, &[]).status(), 200);
-    let lease = server.dfs(
-        "POST",
-        &file,
-        &[
-            ("x-ms-lease-action", "acquire"),
-            ("x-ms-lease-duration", "15"),
-        ],
-        b"",
-    );
-    assert_eq!(lease.status(), 201);
+    server.dfs_as(&sas, "GET", &file, &[]).expect(200);
+    server
+        .dfs(
+            "POST",
+            &file,
+            &[
+                ("x-ms-lease-action", "acquire"),
+                ("x-ms-lease-duration", "15"),
+            ],
+            b"",
+        )
+        .expect(201);
     dfs_error(server.dfs("DELETE", &file, &[], b""), 412, "LeaseIdMissing");
 
     server.advance(1200);
@@ -2517,31 +2372,32 @@ fn dfs_follows_the_shared_clock() {
         403,
         "AuthenticationFailed",
     );
-    let head = server.dfs("HEAD", &file, &[], b"");
-    assert_eq!(head.status(), 200);
+    let head = server.dfs("HEAD", &file, &[], b"").expect(200);
     assert_eq!(header(&head, "x-ms-lease-state"), "expired");
-    assert_eq!(server.dfs("DELETE", &file, &[], b"").status(), 200);
+    server.dfs("DELETE", &file, &[], b"").expect(200);
 }
 
 #[test]
 fn older_api_versions_are_served_and_newer_ones_are_not() {
     let server = Emulator::start(&[]);
     server.filesystem();
-    let head = server.dfs(
-        "HEAD",
-        &format!("{LAKE}?resource=filesystem"),
-        &[("x-ms-version", "2019-12-12")],
-        b"",
-    );
-    assert_eq!(head.status(), 200);
+    let head = server
+        .dfs(
+            "HEAD",
+            &format!("{LAKE}?resource=filesystem"),
+            &[("x-ms-version", "2019-12-12")],
+            b"",
+        )
+        .expect(200);
     assert_eq!(header(&head, "x-ms-version"), VERSION);
-    let old = server.dfs(
-        "HEAD",
-        &format!("{LAKE}?resource=filesystem"),
-        &[("x-ms-version", "2009-09-19")],
-        b"",
-    );
-    assert_eq!(old.status(), 200);
+    server
+        .dfs(
+            "HEAD",
+            &format!("{LAKE}?resource=filesystem"),
+            &[("x-ms-version", "2009-09-19")],
+            b"",
+        )
+        .expect(200);
     dfs_error(
         server.dfs(
             "HEAD",
@@ -2596,21 +2452,23 @@ fn azcopy_style_clients_reach_blob_listing_and_folder_markers_on_the_dfs_port() 
     server.directory("tree");
     server.file("tree/one.txt", b"one");
 
-    let head = server.dfs("HEAD", &format!("{LAKE}/tree"), &[], b"");
-    assert_eq!(head.status(), 200);
+    let head = server
+        .dfs("HEAD", &format!("{LAKE}/tree"), &[], b"")
+        .expect(200);
     assert_eq!(header(&head, "x-ms-resource-type"), "directory");
     assert_eq!(header(&head, "x-ms-meta-hdi_isfolder"), "true");
     let file = server.dfs("HEAD", &format!("{LAKE}/tree/one.txt"), &[], b"");
     assert!(file.headers().get("x-ms-meta-hdi_isfolder").is_none());
 
     // A path-style URL has no blob host, so the Blob list arrives on the DFS URL.
-    let listing = server.dfs(
-        "GET",
-        &format!("{LAKE}?restype=container&comp=list&prefix=tree/"),
-        &[],
-        b"",
-    );
-    assert_eq!(listing.status(), 200);
+    let listing = server
+        .dfs(
+            "GET",
+            &format!("{LAKE}?restype=container&comp=list&prefix=tree/"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert!(
         listing
             .text()
@@ -2619,29 +2477,32 @@ fn azcopy_style_clients_reach_blob_listing_and_folder_markers_on_the_dfs_port() 
     );
 
     // AzCopy sends an empty x-ms-content-md5 when it has no hash.
-    let created = server.dfs(
-        "PUT",
-        &format!("{LAKE}/tree/two.txt?resource=file"),
-        &[],
-        b"",
-    );
-    assert_eq!(created.status(), 201);
-    let appended = server.dfs(
-        "PATCH",
-        &format!("{LAKE}/tree/two.txt?action=append&position=0"),
-        &[],
-        b"two",
-    );
-    assert_eq!(appended.status(), 202);
-    let flushed = server.dfs(
-        "PATCH",
-        &format!(
-            "{LAKE}/tree/two.txt?action=flush&position=3&close=true&retainUncommittedData=false"
-        ),
-        &[("x-ms-content-md5", "")],
-        b"",
-    );
-    assert_eq!(flushed.status(), 200);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/tree/two.txt?resource=file"),
+            &[],
+            b"",
+        )
+        .expect(201);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{LAKE}/tree/two.txt?action=append&position=0"),
+            &[],
+            b"two",
+        )
+        .expect(202);
+    server
+        .dfs(
+            "PATCH",
+            &format!(
+                "{LAKE}/tree/two.txt?action=flush&position=3&close=true&retainUncommittedData=false"
+            ),
+            &[("x-ms-content-md5", "")],
+            b"",
+        )
+        .expect(200);
 }
 
 /// Sixteen appends that never finish their bodies, which hold every request slot.
@@ -2719,17 +2580,14 @@ fn unflushed_data_and_attributes_survive_a_crash_but_a_torn_append_does_not() {
         "user::rwx,group::r-x,other::---,default:user::rwx,default:group::r-x,default:other::r-x",
     );
     let doc = format!("{LAKE}/p/doc.txt");
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{doc}?action=append&position=0"),
-                &[],
-                b"staged-"
-            )
-            .status(),
-        202
-    );
+    server
+        .dfs(
+            "PATCH",
+            &format!("{doc}?action=append&position=0"),
+            &[],
+            b"staged-",
+        )
+        .expect(202);
     let torn = format!("{doc}?action=append&position=7");
     let url = Url::parse(&format!("{}{torn}", server.dfs)).unwrap();
     let headers = server.shared_key("PATCH", &url, &[], Some(64));
@@ -2772,8 +2630,9 @@ fn unflushed_data_and_attributes_survive_a_crash_but_a_torn_append_does_not() {
         400,
         "InvalidFlushPosition",
     );
-    let flushed = server.dfs("PATCH", &format!("{doc}?action=flush&position=7"), &[], b"");
-    assert_eq!(flushed.status(), 200);
+    server
+        .dfs("PATCH", &format!("{doc}?action=flush&position=7"), &[], b"")
+        .expect(200);
     assert_eq!(
         server.dfs("GET", &doc, &[], b"").bytes().unwrap().as_ref(),
         b"staged-"
@@ -2804,11 +2663,11 @@ fn a_sas_limited_to_https_is_refused_over_plain_http() {
         let sas = Auth::Sas(restricted_sas("f.txt", address, protocol, &expiry));
         server.dfs_as(&sas, "GET", &file, &[])
     };
-    assert_eq!(read("", "").status(), 200);
-    assert_eq!(read("", "https,http").status(), 200);
+    read("", "").expect(200);
+    read("", "https,http").expect(200);
     dfs_error(read("", "https"), 403, "AuthorizationProtocolMismatch");
-    assert_eq!(read("127.0.0.1", "").status(), 200);
-    assert_eq!(read("127.0.0.0-127.0.0.255", "").status(), 200);
+    read("127.0.0.1", "").expect(200);
+    read("127.0.0.0-127.0.0.255", "").expect(200);
     dfs_error(
         read("203.0.113.10", ""),
         403,
@@ -2854,15 +2713,15 @@ fn lease_conflicts_report_the_documented_codes_and_an_expired_lease_is_lost() {
     };
 
     dfs_error(append(first), 412, "LeaseNotPresent");
-    assert_eq!(acquire(first).status(), 201);
+    acquire(first).expect(201);
     dfs_error(acquire(second), 409, "LeaseAlreadyPresent");
     dfs_error(append(second), 412, "LeaseIdMismatch");
 
-    let breaking = lease(&[
+    lease(&[
         ("x-ms-lease-action", "break"),
         ("x-ms-lease-break-period", "10"),
-    ]);
-    assert_eq!(breaking.status(), 202);
+    ])
+    .expect(202);
     dfs_error(acquire(first), 409, "LeaseIsBreakingAndCannotBeAcquired");
     dfs_error(
         lease(&[
@@ -2879,12 +2738,9 @@ fn lease_conflicts_report_the_documented_codes_and_an_expired_lease_is_lost() {
         409,
         "LeaseIsBrokenAndCannotBeRenewed",
     );
-    assert_eq!(
-        lease(&[("x-ms-lease-action", "release"), ("x-ms-lease-id", first)]).status(),
-        200
-    );
+    lease(&[("x-ms-lease-action", "release"), ("x-ms-lease-id", first)]).expect(200);
 
-    assert_eq!(acquire(first).status(), 201);
+    acquire(first).expect(201);
     server.advance(16);
     dfs_error(append(first), 412, "LeaseLost");
     dfs_error(append(second), 412, "LeaseNotPresent");
@@ -2895,12 +2751,9 @@ fn append_data_rejects_bad_checksums_bodies_without_a_length_and_invalid_names()
     let server = Emulator::start(&[]);
     server.filesystem();
     let file = format!("{LAKE}/f.bin");
-    assert_eq!(
-        server
-            .dfs("PUT", &format!("{file}?resource=file"), &[], b"")
-            .status(),
-        201
-    );
+    server
+        .dfs("PUT", &format!("{file}?resource=file"), &[], b"")
+        .expect(201);
     let append = |position: u32, headers: &[(&str, &str)], body: &[u8]| {
         server.dfs(
             "PATCH",
@@ -2912,7 +2765,7 @@ fn append_data_rejects_bad_checksums_bodies_without_a_length_and_invalid_names()
 
     // CRC-64 of the single byte 0x11, the vector tests/blob_http.rs uses for Put Block.
     let crc = [("x-ms-content-crc64", "0GFnV7RfVNI=")];
-    assert_eq!(append(0, &crc, b"\x11").status(), 202);
+    append(0, &crc, b"\x11").expect(202);
     dfs_error(append(1, &crc, b"wrong"), 400, "Crc64Mismatch");
     dfs_error(
         append(1, &[("content-md5", "AAAAAAAAAAAAAAAAAAAAAA==")], b"wrong"),
@@ -2964,12 +2817,9 @@ fn append_data_is_limited_by_the_memory_quota_and_the_upload_timeout() {
     let server = Emulator::start(&["--memory-limit", "1024", "--upload-timeout-seconds", "1"]);
     server.filesystem();
     let file = format!("{LAKE}/big.bin");
-    assert_eq!(
-        server
-            .dfs("PUT", &format!("{file}?resource=file"), &[], b"")
-            .status(),
-        201
-    );
+    server
+        .dfs("PUT", &format!("{file}?resource=file"), &[], b"")
+        .expect(201);
     dfs_error(
         server.dfs(
             "PATCH",
@@ -2995,12 +2845,9 @@ fn append_data_is_limited_by_the_memory_quota_and_the_upload_timeout() {
 
     // A body that stops short of its Content-Length is cut off when the timeout passes.
     let path = format!("{LAKE}/slow.bin");
-    assert_eq!(
-        server
-            .dfs("PUT", &format!("{path}?resource=file"), &[], b"")
-            .status(),
-        201
-    );
+    server
+        .dfs("PUT", &format!("{path}?resource=file"), &[], b"")
+        .expect(201);
     let url = Url::parse(&format!("{}{path}?action=append&position=0", server.dfs)).unwrap();
     let headers = server.shared_key("PATCH", &url, &[], Some(100));
     let mut socket = TcpStream::connect(url.socket_addrs(|| None).unwrap()[0]).unwrap();
@@ -3053,7 +2900,7 @@ fn create_path_refuses_an_expiry_too_far_ahead_to_report() {
         400,
         "InvalidHeaderValue",
     );
-    assert_eq!(server.dfs("HEAD", &file, &[], b"").status(), 404);
+    server.dfs("HEAD", &file, &[], b"").expect(404);
 }
 
 fn blob_error(response: Response, status: u16, code: &str) {
@@ -3128,16 +2975,17 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
     // Set Absolute expiry via PUT ?comp=expiry on the DFS listener and verify DFS HEAD & List Paths.
     let absolute = httpdate::fmt_http_date(server.now() + Duration::from_secs(120));
     let absolute_secs = http_date_unix_secs(&absolute);
-    let set = server.dfs(
-        "PUT",
-        &format!("{LAKE}/dir/a.txt?comp=expiry"),
-        &[
-            ("x-ms-expiry-option", "Absolute"),
-            ("x-ms-expiry-time", &absolute),
-        ],
-        b"",
-    );
-    assert_eq!(set.status(), 200);
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/dir/a.txt?comp=expiry"),
+            &[
+                ("x-ms-expiry-option", "Absolute"),
+                ("x-ms-expiry-time", &absolute),
+            ],
+            b"",
+        )
+        .expect(200);
 
     for suffix in ["", "?action=getStatus", "?action=getAccessControl"] {
         let head = server.dfs("HEAD", &format!("{LAKE}/dir/a.txt{suffix}"), &[], b"");
@@ -3148,13 +2996,15 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
             "missing x-ms-creation-time on {suffix}"
         );
     }
-    let plain_head = server.dfs("HEAD", &format!("{LAKE}/dir/plain.txt"), &[], b"");
-    assert_eq!(plain_head.status(), 200);
+    let plain_head = server
+        .dfs("HEAD", &format!("{LAKE}/dir/plain.txt"), &[], b"")
+        .expect(200);
     assert!(!plain_head.headers().contains_key("x-ms-expiry-time"));
     assert!(plain_head.headers().contains_key("x-ms-creation-time"));
 
-    let dir_head = server.dfs("HEAD", &format!("{LAKE}/dir"), &[], b"");
-    assert_eq!(dir_head.status(), 200);
+    let dir_head = server
+        .dfs("HEAD", &format!("{LAKE}/dir"), &[], b"")
+        .expect(200);
     assert!(!dir_head.headers().contains_key("x-ms-expiry-time"));
     assert!(dir_head.headers().contains_key("x-ms-creation-time"));
 
@@ -3196,37 +3046,31 @@ fn set_path_expiry_rejects_directories_and_surfaces_expiry_on_dfs_head_and_list(
     assert_eq!(plain_entry["expiryTime"], "0");
 
     // RelativeToCreation and NeverExpire round-trip on DFS HEAD and List Paths.
-    assert_eq!(
-        server
-            .dfs(
-                "PUT",
-                &format!("{LAKE}/dir/plain.txt?comp=expiry"),
-                &[
-                    ("x-ms-expiry-option", "RelativeToCreation"),
-                    ("x-ms-expiry-time", "600000"),
-                ],
-                b"",
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/dir/plain.txt?comp=expiry"),
+            &[
+                ("x-ms-expiry-option", "RelativeToCreation"),
+                ("x-ms-expiry-time", "600000"),
+            ],
+            b"",
+        )
+        .expect(200);
     assert!(
         server
             .dfs("HEAD", &format!("{LAKE}/dir/plain.txt"), &[], b"")
             .headers()
             .contains_key("x-ms-expiry-time")
     );
-    assert_eq!(
-        server
-            .dfs(
-                "PUT",
-                &format!("{LAKE}/dir/plain.txt?comp=expiry"),
-                &[("x-ms-expiry-option", "NeverExpire")],
-                b"",
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs(
+            "PUT",
+            &format!("{LAKE}/dir/plain.txt?comp=expiry"),
+            &[("x-ms-expiry-option", "NeverExpire")],
+            b"",
+        )
+        .expect(200);
     assert!(
         !server
             .dfs("HEAD", &format!("{LAKE}/dir/plain.txt"), &[], b"")
@@ -3316,17 +3160,14 @@ fn set_path_expiry_enforces_posix_acls_for_bearer_and_user_delegation_sas() {
         "d/f.txt",
         &format!("user::rw-,user:{OID}:rw-,group::r--,other::---"),
     );
-    assert_eq!(
-        server
-            .dfs_as(
-                &user,
-                "PUT",
-                &format!("{LAKE}/d/f.txt?comp=expiry"),
-                &expiry_headers
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs_as(
+            &user,
+            "PUT",
+            &format!("{LAKE}/d/f.txt?comp=expiry"),
+            &expiry_headers,
+        )
+        .expect(200);
     assert!(
         server
             .dfs("HEAD", &format!("{LAKE}/d/f.txt"), &[], b"")
@@ -3389,15 +3230,16 @@ fn set_path_expiry_enforces_posix_acls_for_bearer_and_user_delegation_sas() {
         in_seconds(&server, -60),
         in_seconds(&server, 3600)
     );
-    let key = server.send(
-        &server.blob,
-        "POST",
-        &format!("/{ACCOUNT}?restype=service&comp=userdelegationkey"),
-        &[],
-        body.as_bytes(),
-        &user,
-    );
-    assert_eq!(key.status(), 200);
+    let key = server
+        .send(
+            &server.blob,
+            "POST",
+            &format!("/{ACCOUNT}?restype=service&comp=userdelegationkey"),
+            &[],
+            body.as_bytes(),
+            &user,
+        )
+        .expect(200);
     let xml = key.text().unwrap();
     let field = |name: &str| {
         let open = format!("<{name}>");
@@ -3446,17 +3288,14 @@ fn set_path_expiry_enforces_posix_acls_for_bearer_and_user_delegation_sas() {
         "d/f.txt",
         &format!("user::rw-,user:{OID}:rw-,group::r--,other::---"),
     );
-    assert_eq!(
-        server
-            .dfs_as(
-                &udsas,
-                "PUT",
-                &format!("{LAKE}/d/f.txt?comp=expiry"),
-                &[("x-ms-expiry-option", "NeverExpire")],
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs_as(
+            &udsas,
+            "PUT",
+            &format!("{LAKE}/d/f.txt?comp=expiry"),
+            &[("x-ms-expiry-option", "NeverExpire")],
+        )
+        .expect(200);
     assert!(
         !server
             .dfs("HEAD", &format!("{LAKE}/d/f.txt"), &[], b"")
@@ -3535,34 +3374,25 @@ fn append_data_rejects_missing_paths_and_directories_without_creating_extents() 
 
     // Creating the file first lets Append Data + Flush Data succeed normally.
     let real = format!("{LAKE}/folder/created.bin");
-    assert_eq!(
-        server
-            .dfs("PUT", &format!("{real}?resource=file"), &[], b"")
-            .status(),
-        201
-    );
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{real}?action=append&position=0"),
-                &[],
-                b"hello"
-            )
-            .status(),
-        202
-    );
-    assert_eq!(
-        server
-            .dfs(
-                "PATCH",
-                &format!("{real}?action=flush&position=5"),
-                &[],
-                b""
-            )
-            .status(),
-        200
-    );
+    server
+        .dfs("PUT", &format!("{real}?resource=file"), &[], b"")
+        .expect(201);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{real}?action=append&position=0"),
+            &[],
+            b"hello",
+        )
+        .expect(202);
+    server
+        .dfs(
+            "PATCH",
+            &format!("{real}?action=flush&position=5"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert_eq!(
         server.dfs("GET", &real, &[], b"").bytes().unwrap().as_ref(),
         b"hello"

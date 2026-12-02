@@ -1,7 +1,8 @@
 mod common;
 
 use crate::common::{
-    blob::{self, expect_error as error},
+    blob::expect_error as error,
+    clients::{Expect as _, Node},
     http::{self, etag, header_text},
     sas, server,
     signing::{KeyScheme, SharedKey},
@@ -36,12 +37,20 @@ thread_local! {
     static CLOCK_OFFSET: Cell<u64> = const { Cell::new(0) };
 }
 
-struct Emulator {
-    process: server::Process,
-    blob: Option<String>,
-    dfs: Option<String>,
-    admin: String,
-    client: Client,
+struct Emulator(Node);
+
+impl std::ops::Deref for Emulator {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Emulator {
+    fn deref_mut(&mut self) -> &mut Node {
+        &mut self.0
+    }
 }
 
 fn emulator_command() -> Command {
@@ -54,36 +63,15 @@ impl Emulator {
     }
 
     fn start_services(location: Option<&Path>, services: &str, extra: &[&str]) -> Self {
-        let mut command = server::serve(emulator_command(), Some(services), location);
-        command.args(extra);
-        Self::spawn(command)
+        Self(Node::start(services, location, extra, 10))
     }
 
-    fn spawn(mut command: Command) -> Self {
-        let (process, listeners) = server::spawn(&mut command);
-        let client = server::client(10);
-        let started = Self {
-            process,
-            blob: listeners.get("blob").map(str::to_owned),
-            dfs: listeners.get("dfs").map(str::to_owned),
-            admin: listeners.url("admin").into(),
-            client,
-        };
-        assert_eq!(
-            started
-                .client
-                .get(format!("{}/readyz", started.admin))
-                .send()
-                .unwrap()
-                .text()
-                .unwrap(),
-            "ready\n"
-        );
-        started
+    fn spawn(command: Command) -> Self {
+        Self(Node::from_command(command, 10))
     }
 
     fn request(&self, method: Method, path: &str, extra: &[(&str, &str)], body: &[u8]) -> Response {
-        self.request_with_key(method, path, extra, body, &KEY)
+        self.blob_client().request(method, path, extra, body)
     }
 
     fn request_with_key(
@@ -94,7 +82,8 @@ impl Emulator {
         body: &[u8],
         key: &[u8],
     ) -> Response {
-        self.request_at(self.blob_url(), method, path, extra, body, key)
+        self.blob_client()
+            .request_with_key(method, path, extra, body, key)
     }
 
     fn blob_url(&self) -> &str {
@@ -102,37 +91,11 @@ impl Emulator {
     }
 
     fn dfs(&self, method: Method, path: &str, extra: &[(&str, &str)], body: &[u8]) -> Response {
-        self.request_at(
-            self.dfs.as_deref().expect("DFS listener URL"),
-            method,
-            path,
-            extra,
-            body,
-            &KEY,
-        )
-    }
-
-    fn request_at(
-        &self,
-        endpoint: &str,
-        method: Method,
-        path: &str,
-        extra: &[(&str, &str)],
-        body: &[u8],
-        key: &[u8],
-    ) -> Response {
-        let url = Url::parse(&format!("{endpoint}{path}")).unwrap();
-        let body = (method == Method::PUT).then_some(body);
-        SharedKey(ACCOUNT, key)
-            .at(VERSION, server_now())
-            .signed(&self.client, method, url, extra, body)
-            .send()
-            .expect("HTTP request completed")
+        self.dfs_client().request(method, path, extra, body)
     }
 
     fn create_container(&self) {
-        let response = self.request(Method::PUT, CONTAINER, &[], b"");
-        assert_eq!(response.status(), 201);
+        let response = self.request(Method::PUT, CONTAINER, &[], b"").expect(201);
         assert_eq!(response.headers()["x-ms-version"], VERSION);
         assert_eq!(response.headers()["x-ms-request-id"].len(), 32);
         assert!(response.headers().contains_key("last-modified"));
@@ -140,20 +103,12 @@ impl Emulator {
 
     /// A request without Authorization, optionally with extra headers (such as `host` or `origin`).
     fn raw(&self, method: Method, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Response {
-        blob::unsigned(&self.client, self.blob_url(), method, path, headers, body)
+        self.blob_client().raw(method, path, headers, body)
     }
 
     /// Moves the server's `--test-clock` forward and keeps signed dates in step.
     fn advance(&self, seconds: u64) {
-        let response = self
-            .client
-            .post(format!(
-                "{}/_azuifer/clock/advance?seconds={seconds}",
-                self.blob_url()
-            ))
-            .send()
-            .unwrap();
-        assert_eq!(response.status(), 200);
+        self.0.advance(seconds);
         CLOCK_OFFSET.set(CLOCK_OFFSET.get() + seconds);
     }
 
@@ -167,9 +122,7 @@ impl Emulator {
     }
 
     fn put(&self, path: &str, extra: &[(&str, &str)], bytes: &[u8]) -> Response {
-        let mut headers = vec![("x-ms-blob-type", "BlockBlob")];
-        headers.extend_from_slice(extra);
-        self.request(Method::PUT, path, &headers, bytes)
+        self.blob_client().put(path, extra, bytes)
     }
 
     fn start_partial_upload(&self, path: &str, length: usize, bytes: &[u8]) -> TcpStream {
@@ -197,7 +150,6 @@ impl Emulator {
         socket
     }
 }
-
 /// The test server's current time: the real clock plus how far this test advanced it.
 fn server_now() -> SystemTime {
     SystemTime::now() + Duration::from_secs(CLOCK_OFFSET.get())
@@ -279,30 +231,25 @@ fn blob_lifecycle_conditions_ranges_and_properties() {
         .unwrap();
     assert_eq!(health.text().unwrap(), "ok\n");
     server.create_container();
-    assert_eq!(
-        server.request(Method::GET, CONTAINER, &[], b"").status(),
-        200
-    );
-    error(
-        server.request(Method::PUT, CONTAINER, &[], b""),
-        409,
-        "ContainerAlreadyExists",
-    );
+    server.request(Method::GET, CONTAINER, &[], b"").expect(200);
+    server
+        .request(Method::PUT, CONTAINER, &[], b"")
+        .expect_error(409, "ContainerAlreadyExists");
 
-    let put = server.put(
-        BLOB,
-        &[
-            ("if-none-match", "*"),
-            ("content-type", "text/plain"),
-            ("content-md5", "XrY7u+Ae7tCTyyK7j1rNww=="),
-            ("x-ms-meta-note", "a & b"),
-        ],
-        b"hello world",
-    );
-    assert_eq!(put.status(), 201);
+    let put = server
+        .put(
+            BLOB,
+            &[
+                ("if-none-match", "*"),
+                ("content-type", "text/plain"),
+                ("content-md5", "XrY7u+Ae7tCTyyK7j1rNww=="),
+                ("x-ms-meta-note", "a & b"),
+            ],
+            b"hello world",
+        )
+        .expect(201);
     let original = etag(&put);
-    let head = server.request(Method::HEAD, BLOB, &[], b"");
-    assert_eq!(head.status(), 200);
+    let head = server.request(Method::HEAD, BLOB, &[], b"").expect(200);
     assert_eq!(head.headers()["content-length"], "11");
     assert_eq!(head.headers()["content-md5"], "XrY7u+Ae7tCTyyK7j1rNww==");
     assert_eq!(head.headers()["content-type"], "text/plain");
@@ -310,59 +257,48 @@ fn blob_lifecycle_conditions_ranges_and_properties() {
     assert_eq!(etag(&head), original);
     assert!(head.bytes().unwrap().is_empty());
 
-    let range = server.request(Method::GET, BLOB, &[("range", "bytes=6-100")], b"");
-    assert_eq!(range.status(), 206);
+    let range = server
+        .request(Method::GET, BLOB, &[("range", "bytes=6-100")], b"")
+        .expect(206);
     assert_eq!(range.headers()["content-range"], "bytes 6-10/11");
     assert_eq!(range.bytes().unwrap().as_ref(), b"world");
     let invalid_range = server.request(Method::GET, BLOB, &[("x-ms-range", "bytes=11-")], b"");
     assert_eq!(invalid_range.headers()["content-range"], "bytes */11");
-    error(invalid_range, 416, "InvalidRange");
-    let cached = server.request(Method::GET, BLOB, &[("if-none-match", &original)], b"");
-    assert_eq!(cached.status(), 304);
+    invalid_range.expect_error(416, "InvalidRange");
+    let cached = server
+        .request(Method::GET, BLOB, &[("if-none-match", &original)], b"")
+        .expect(304);
     assert!(cached.bytes().unwrap().is_empty());
-    error(
-        server.put(BLOB, &[("if-none-match", "*")], b"bad"),
-        409,
-        "BlobAlreadyExists",
-    );
-    error(
-        server.put(BLOB, &[("content-md5", "1B2M2Y8AsgTpgAmY7PhCfg==")], b"bad"),
-        400,
-        "Md5Mismatch",
-    );
+    server
+        .put(BLOB, &[("if-none-match", "*")], b"bad")
+        .expect_error(409, "BlobAlreadyExists");
+    server
+        .put(BLOB, &[("content-md5", "1B2M2Y8AsgTpgAmY7PhCfg==")], b"bad")
+        .expect_error(400, "Md5Mismatch");
     let unchanged = server.request(Method::GET, BLOB, &[], b"");
     assert_eq!(etag(&unchanged), original);
     assert_eq!(unchanged.bytes().unwrap().as_ref(), b"hello world");
 
-    let replacement = server.put(BLOB, &[("if-match", &original)], b"next");
-    assert_eq!(replacement.status(), 201);
+    let replacement = server
+        .put(BLOB, &[("if-match", &original)], b"next")
+        .expect(201);
     let new_etag = etag(&replacement);
     assert_ne!(original, new_etag);
-    error(
-        server.request(Method::DELETE, BLOB, &[("if-match", &original)], b""),
-        412,
-        "ConditionNotMet",
-    );
-    assert_eq!(
-        server
-            .request(Method::DELETE, BLOB, &[("if-match", &new_etag)], b"")
-            .status(),
-        202
-    );
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        404,
-        "BlobNotFound",
-    );
-    assert_eq!(
-        server.request(Method::DELETE, CONTAINER, &[], b"").status(),
-        202
-    );
-    error(
-        server.request(Method::GET, CONTAINER, &[], b""),
-        404,
-        "ContainerNotFound",
-    );
+    server
+        .request(Method::DELETE, BLOB, &[("if-match", &original)], b"")
+        .expect_error(412, "ConditionNotMet");
+    server
+        .request(Method::DELETE, BLOB, &[("if-match", &new_etag)], b"")
+        .expect(202);
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(404, "BlobNotFound");
+    server
+        .request(Method::DELETE, CONTAINER, &[], b"")
+        .expect(202);
+    server
+        .request(Method::GET, CONTAINER, &[], b"")
+        .expect_error(404, "ContainerNotFound");
 }
 
 #[test]
@@ -370,63 +306,52 @@ fn listing_uses_opaque_markers_and_rejects_unimplemented_options() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     server.create_container();
-    let containers = server.request(
-        Method::GET,
-        "/testaccount/?comp=list&include=&prefix=con",
-        &[],
-        b"",
-    );
-    assert_eq!(containers.status(), 200);
+    let containers = server
+        .request(
+            Method::GET,
+            "/testaccount/?comp=list&include=&prefix=con",
+            &[],
+            b"",
+        )
+        .expect(200);
     assert!(
         containers
             .text()
             .unwrap()
             .contains("<Name>container</Name>")
     );
-    assert_eq!(
-        server
-            .request(
-                Method::GET,
-                "/testaccount/?comp=list&include=deleted",
-                &[],
-                b"",
-            )
-            .status(),
-        200
-    );
-    assert_eq!(
-        server
-            .request(
-                Method::GET,
-                "/testaccount/?comp=list&include=system",
-                &[],
-                b"",
-            )
-            .status(),
-        200
-    );
-    error(
-        server.request(
+    server
+        .request(
+            Method::GET,
+            "/testaccount/?comp=list&include=deleted",
+            &[],
+            b"",
+        )
+        .expect(200);
+    server
+        .request(
+            Method::GET,
+            "/testaccount/?comp=list&include=system",
+            &[],
+            b"",
+        )
+        .expect(200);
+    server
+        .request(
             Method::GET,
             "/testaccount/?comp=list&include=unknown",
             &[],
             b"",
-        ),
-        501,
-        "NotImplemented",
-    );
-    assert_eq!(
-        server
-            .put(BLOB, &[("x-ms-meta-comment", "a < b & c")], b"")
-            .status(),
-        201
-    );
+        )
+        .expect_error(501, "NotImplemented");
+    server
+        .put(BLOB, &[("x-ms-meta-comment", "a < b & c")], b"")
+        .expect(201);
     let later = "/testaccount/container/docs/z.txt";
-    assert_eq!(server.put(later, &[], b"other").status(), 201);
+    server.put(later, &[], b"other").expect(201);
 
     let query = "/testaccount/container?restype=container&maxresults=1&comp=list&include=metadata&prefix=docs%2F";
-    let first = server.request(Method::GET, query, &[], b"");
-    assert_eq!(first.status(), 200);
+    let first = server.request(Method::GET, query, &[], b"").expect(200);
     let first = first.text().unwrap();
     assert!(first.contains("<Name>docs/a&amp;b.txt</Name>"));
     assert!(first.contains("<comment>a &lt; b &amp; c</comment>"));
@@ -439,52 +364,40 @@ fn listing_uses_opaque_markers_and_rejects_unimplemented_options() {
         .unwrap()
         .0;
     assert!(!marker.is_empty());
-    let next = server.request(Method::GET, &format!("{query}&marker={marker}"), &[], b"");
-    assert_eq!(next.status(), 200);
+    let next = server
+        .request(Method::GET, &format!("{query}&marker={marker}"), &[], b"")
+        .expect(200);
     let next = next.text().unwrap();
     assert!(next.contains("<Name>docs/z.txt</Name>"));
     assert!(!next.contains("a&amp;b.txt"));
     assert!(next.contains("<NextMarker></NextMarker>"));
-    error(
-        server.request(
+    server
+        .request(
             Method::GET,
             "/testaccount/container?restype=container&comp=list&include=permissions",
             &[],
             b"",
-        ),
-        501,
-        "NotImplemented",
-    );
-    error(
-        server.request(Method::GET, &format!("{query}&marker=bad%25"), &[], b""),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    error(
-        server.request(Method::GET, BLOB, &[("x-ms-version", "2099-01-01")], b""),
-        400,
-        "InvalidHeaderValue",
-    );
-    error(
-        server.request(Method::PUT, &format!("{BLOB}?comp=query"), &[], b""),
-        501,
-        "NotImplemented",
-    );
-    assert_eq!(
-        server.request(Method::DELETE, CONTAINER, &[], b"").status(),
-        202
-    );
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        404,
-        "ContainerNotFound",
-    );
+        )
+        .expect_error(501, "NotImplemented");
+    server
+        .request(Method::GET, &format!("{query}&marker=bad%25"), &[], b"")
+        .expect_error(400, "InvalidQueryParameterValue");
+    server
+        .request(Method::GET, BLOB, &[("x-ms-version", "2099-01-01")], b"")
+        .expect_error(400, "InvalidHeaderValue");
+    server
+        .request(Method::PUT, &format!("{BLOB}?comp=query"), &[], b"")
+        .expect_error(501, "NotImplemented");
+    server
+        .request(Method::DELETE, CONTAINER, &[], b"")
+        .expect(202);
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(404, "ContainerNotFound");
     server.create_container();
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        404,
-        "BlobNotFound",
-    );
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(404, "BlobNotFound");
 }
 
 #[test]
@@ -497,68 +410,57 @@ fn rejects_unsigned_stale_and_tampered_requests_and_enforces_content_limits() {
         .header("x-ms-version", VERSION)
         .send()
         .unwrap();
-    error(unsigned, 401, "NoAuthenticationInformation");
-    error(
-        server.request_with_key(Method::GET, CONTAINER, &[], b"", &[24; 32]),
-        403,
-        "AuthenticationFailed",
-    );
-    error(
-        server.request(
+    unsigned.expect_error(401, "NoAuthenticationInformation");
+    server
+        .request_with_key(Method::GET, CONTAINER, &[], b"", &[24; 32])
+        .expect_error(403, "AuthenticationFailed");
+    server
+        .request(
             Method::GET,
             CONTAINER,
             &[("x-ms-date", "Fri, 26 Jun 2015 23:39:12 GMT")],
             b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
-    error(
-        server.request(
+        )
+        .expect_error(403, "AuthenticationFailed");
+    server
+        .request(
             Method::GET,
             &format!("{BLOB}?sig=not-implemented"),
             &[],
             b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
-    assert_eq!(server.put(BLOB, &[], b"four").status(), 201);
+        )
+        .expect_error(403, "AuthenticationFailed");
+    server.put(BLOB, &[], b"four").expect(201);
     let other = "/testaccount/container/other";
-    error(server.put(other, &[], b"12"), 507, "InsufficientStorage");
-    error(
-        server.put(other, &[], b"01234567890"),
-        413,
-        "RequestBodyTooLarge",
-    );
-    error(
-        server.request(Method::GET, other, &[], b""),
-        404,
-        "BlobNotFound",
-    );
-    assert_eq!(server.put(BLOB, &[], b"five!").status(), 201);
-    assert_eq!(server.request(Method::DELETE, BLOB, &[], b"").status(), 202);
-    assert_eq!(server.put(other, &[], b"12").status(), 201);
+    server
+        .put(other, &[], b"12")
+        .expect_error(507, "InsufficientStorage");
+    server
+        .put(other, &[], b"01234567890")
+        .expect_error(413, "RequestBodyTooLarge");
+    server
+        .request(Method::GET, other, &[], b"")
+        .expect_error(404, "BlobNotFound");
+    server.put(BLOB, &[], b"five!").expect(201);
+    server.request(Method::DELETE, BLOB, &[], b"").expect(202);
+    server.put(other, &[], b"12").expect(201);
 }
 
 #[test]
 fn newer_version_fallback_is_opt_in_and_does_not_change_auth_or_operations() {
     let newer = [("x-ms-version", "2027-03-07")];
     let strict = Emulator::start(None, &[]);
-    error(
-        strict.request(Method::PUT, CONTAINER, &newer, b""),
-        400,
-        "InvalidHeaderValue",
-    );
-    error(
-        strict.request(Method::GET, CONTAINER, &[], b""),
-        404,
-        "ContainerNotFound",
-    );
+    strict
+        .request(Method::PUT, CONTAINER, &newer, b"")
+        .expect_error(400, "InvalidHeaderValue");
+    strict
+        .request(Method::GET, CONTAINER, &[], b"")
+        .expect_error(404, "ContainerNotFound");
 
     let compatible = Emulator::start(None, &["--skip-api-version-check"]);
-    let created = compatible.request(Method::PUT, CONTAINER, &newer, b"");
-    assert_eq!(created.status(), 201);
+    let created = compatible
+        .request(Method::PUT, CONTAINER, &newer, b"")
+        .expect(201);
     let export = emulator_command()
         .args(["conformance", "export"])
         .output()
@@ -569,19 +471,16 @@ fn newer_version_fallback_is_opt_in_and_does_not_change_auth_or_operations() {
         created.headers()["x-ms-version"],
         manifest["api_version"].as_str().unwrap()
     );
-    let read = compatible.request(Method::GET, CONTAINER, &[], b"");
-    assert_eq!(read.status(), 200);
+    let read = compatible
+        .request(Method::GET, CONTAINER, &[], b"")
+        .expect(200);
     assert_eq!(etag(&read), etag(&created));
-    error(
-        compatible.request_with_key(Method::GET, CONTAINER, &newer, b"", &[24; 32]),
-        403,
-        "AuthenticationFailed",
-    );
-    error(
-        compatible.request(Method::PUT, &format!("{BLOB}?comp=query"), &newer, b""),
-        501,
-        "NotImplemented",
-    );
+    compatible
+        .request_with_key(Method::GET, CONTAINER, &newer, b"", &[24; 32])
+        .expect_error(403, "AuthenticationFailed");
+    compatible
+        .request(Method::PUT, &format!("{BLOB}?comp=query"), &newer, b"")
+        .expect_error(501, "NotImplemented");
     for version in [
         "2009-09-18",
         "2014-12-01",
@@ -590,42 +489,37 @@ fn newer_version_fallback_is_opt_in_and_does_not_change_auth_or_operations() {
         "2026-4-06",
         "nonsense",
     ] {
-        error(
-            compatible.request(Method::GET, CONTAINER, &[("x-ms-version", version)], b""),
-            400,
-            "InvalidHeaderValue",
-        );
+        compatible
+            .request(Method::GET, CONTAINER, &[("x-ms-version", version)], b"")
+            .expect_error(400, "InvalidHeaderValue");
     }
     // Older published versions are served with baseline behavior, in strict mode too.
-    let older = compatible.request(
-        Method::GET,
-        CONTAINER,
-        &[("x-ms-version", "2014-02-14")],
-        b"",
-    );
-    assert_eq!(older.status(), 200);
-    assert_eq!(older.headers()["x-ms-version"], VERSION);
-    error(
-        strict.request(
+    let older = compatible
+        .request(
             Method::GET,
             CONTAINER,
             &[("x-ms-version", "2014-02-14")],
             b"",
-        ),
-        404,
-        "ContainerNotFound",
-    );
+        )
+        .expect(200);
+    assert_eq!(older.headers()["x-ms-version"], VERSION);
+    strict
+        .request(
+            Method::GET,
+            CONTAINER,
+            &[("x-ms-version", "2014-02-14")],
+            b"",
+        )
+        .expect_error(404, "ContainerNotFound");
     // A date Azure never published is refused in strict mode too.
-    error(
-        strict.request(
+    strict
+        .request(
             Method::GET,
             CONTAINER,
             &[("x-ms-version", "2014-12-01")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
 }
 
 #[test]
@@ -649,12 +543,10 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
         }
         let server = Emulator::spawn(command);
         server.create_container();
-        assert_eq!(server.put(BLOB, &[], &b"1234"[..limit]).status(), 201);
-        error(
-            server.put(BLOB, &[], &b"12345"[..=limit]),
-            413,
-            "RequestBodyTooLarge",
-        );
+        server.put(BLOB, &[], &b"1234"[..limit]).expect(201);
+        server
+            .put(BLOB, &[], &b"12345"[..=limit])
+            .expect_error(413, "RequestBodyTooLarge");
     }
     let location = root.path().join("selected from CLI");
     let mut command = emulator_command();
@@ -679,12 +571,10 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
         .arg(&location);
     let mut server = Emulator::spawn(command);
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"abcdef").status(), 201);
-    error(
-        server.put(BLOB, &[], b"too big"),
-        413,
-        "RequestBodyTooLarge",
-    );
+    server.put(BLOB, &[], b"abcdef").expect(201);
+    server
+        .put(BLOB, &[], b"too big")
+        .expect_error(413, "RequestBodyTooLarge");
     assert!(
         server
             .process
@@ -694,8 +584,7 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
             .success()
     );
     let restarted = Emulator::start(Some(&location), &[]);
-    let saved = restarted.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(saved.status(), 200);
+    let saved = restarted.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(saved.bytes().unwrap().as_ref(), b"abcdef");
 }
 
@@ -704,8 +593,7 @@ fn upload_timeout_flag_aborts_an_overwrite_without_changing_the_blob() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &["--upload-timeout-seconds", "1"]);
     server.create_container();
-    let saved = server.put(BLOB, &[], b"committed");
-    assert_eq!(saved.status(), 201);
+    let saved = server.put(BLOB, &[], b"committed").expect(201);
     let saved_tag = etag(&saved);
 
     let mut stalled = server.start_partial_upload(BLOB, 32, b"incomplete");
@@ -716,16 +604,12 @@ fn upload_timeout_flag_aborts_an_overwrite_without_changing_the_blob() {
     stalled.read_to_string(&mut reply).unwrap();
     assert!(reply.starts_with("HTTP/1.1 408 "), "{reply}");
     assert!(reply.contains("<Code>OperationTimedOut</Code>"), "{reply}");
-    let current = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(current.status(), 200);
+    let current = server.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(etag(&current), saved_tag);
     assert_eq!(current.bytes().unwrap().as_ref(), b"committed");
-    assert_eq!(
-        server
-            .put(BLOB, &[("if-match", &saved_tag)], b"replacement")
-            .status(),
-        201
-    );
+    server
+        .put(BLOB, &[("if-match", &saved_tag)], b"replacement")
+        .expect(201);
 }
 
 #[test]
@@ -808,8 +692,7 @@ fn only_one_concurrent_overwrite_can_use_the_same_etag() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     server.create_container();
-    let first = server.put(BLOB, &[], b"one");
-    assert_eq!(first.status(), 201);
+    let first = server.put(BLOB, &[], b"one").expect(201);
     let prior = etag(&first);
     let start = Barrier::new(2);
     let candidates: [&[u8]; 2] = [b"two distinct", b"three distinct"];
@@ -830,12 +713,11 @@ fn only_one_concurrent_overwrite_can_use_the_same_etag() {
         if response.status() == 201 {
             assert!(winning.replace((etag(&response), bytes)).is_none());
         } else {
-            error(response, 412, "ConditionNotMet");
+            response.expect_error(412, "ConditionNotMet");
         }
     }
     let (tag, bytes) = winning.expect("exactly one update must commit");
-    let saved = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(saved.status(), 200);
+    let saved = server.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(etag(&saved), tag);
     assert_eq!(saved.bytes().unwrap().as_ref(), bytes);
 }
@@ -845,7 +727,7 @@ fn a_busy_data_directory_and_a_truncated_extent_fail_explicitly() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"complete").status(), 201);
+    server.put(BLOB, &[], b"complete").expect(201);
     let second = emulator_command()
         .args(["serve", "--port", "0", "--admin-port", "0", "--location"])
         .arg(location.path())
@@ -861,8 +743,7 @@ fn a_busy_data_directory_and_a_truncated_extent_fail_explicitly() {
             .unwrap()
             .contains("storage directory is already in use")
     );
-    let saved = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(saved.status(), 200);
+    let saved = server.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(saved.bytes().unwrap().as_ref(), b"complete");
 
     let content = fs::read_dir(location.path().join("content"))
@@ -873,15 +754,13 @@ fn a_busy_data_directory_and_a_truncated_extent_fail_explicitly() {
         panic!("expected exactly one committed extent")
     };
     fs::write(extent, b"short").unwrap();
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        500,
-        "InternalError",
-    );
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(500, "InternalError");
     let dest = "/testaccount/container/rejected-copy.txt";
     let source = blob_url(&server, BLOB);
-    error(
-        server.request(
+    server
+        .request(
             Method::PUT,
             dest,
             &[
@@ -889,23 +768,18 @@ fn a_busy_data_directory_and_a_truncated_extent_fail_explicitly() {
                 ("x-ms-copy-source", &source),
             ],
             b"",
-        ),
-        500,
-        "InternalError",
-    );
-    error(
-        server.request(Method::GET, dest, &[], b""),
-        404,
-        "BlobNotFound",
-    );
+        )
+        .expect_error(500, "InternalError");
+    server
+        .request(Method::GET, dest, &[], b"")
+        .expect_error(404, "BlobNotFound");
 }
 
 #[test]
 fn rejected_requests_never_change_the_stored_blob() {
     let server = Emulator::start(None, &[]);
     server.create_container();
-    let put = server.put(BLOB, &[], b"original");
-    assert_eq!(put.status(), 201);
+    let put = server.put(BLOB, &[], b"original").expect(201);
     let original = etag(&put);
     for (header, expected_status, expected_code) in [
         (("x-ms-meta-bad-name", "no"), 400, "InvalidHeaderValue"),
@@ -918,18 +792,13 @@ fn rejected_requests_never_change_the_stored_blob() {
             expected_code,
         );
     }
-    error(
-        server.request(Method::PUT, BLOB, &[("x-ms-blob-type", "PageBlob")], b""),
-        400,
-        "MissingRequiredHeader",
-    );
-    error(
-        server.request(Method::PUT, BLOB, &[], b"not a typed upload"),
-        400,
-        "InvalidHeaderValue",
-    );
-    let current = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(current.status(), 200);
+    server
+        .request(Method::PUT, BLOB, &[("x-ms-blob-type", "PageBlob")], b"")
+        .expect_error(400, "MissingRequiredHeader");
+    server
+        .request(Method::PUT, BLOB, &[], b"not a typed upload")
+        .expect_error(400, "InvalidHeaderValue");
+    let current = server.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(etag(&current), original);
     assert_eq!(current.bytes().unwrap().as_ref(), b"original");
 }
@@ -964,16 +833,14 @@ fn upload_saturation_returns_backpressure_and_recovers_after_disconnects() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"keep me").status(), 201);
+    server.put(BLOB, &[], b"keep me").expect(201);
     let stalled: Vec<_> = (0..16)
         .map(|_| server.start_partial_upload(BLOB, 32, b"incomplete"))
         .collect();
     wait_for_staged_uploads(&location.path().join("content"), stalled.len());
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        503,
-        "ServerBusy",
-    );
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(503, "ServerBusy");
     drop(stalled);
     wait_for_staged_uploads(&location.path().join("content"), 0);
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1004,14 +871,13 @@ fn persistent_blob_names_do_not_inherit_host_filesystem_rules() {
     let server = Emulator::start(Some(root.path()), &[]);
     server.create_container();
     for (path, data) in cases {
-        assert_eq!(server.put(path, &[], data).status(), 201);
+        server.put(path, &[], data).expect(201);
     }
 
     drop(server);
     let restarted = Emulator::start(Some(root.path()), &[]);
     for (path, data) in cases {
-        let response = restarted.request(Method::GET, path, &[], b"");
-        assert_eq!(response.status(), 200);
+        let response = restarted.request(Method::GET, path, &[], b"").expect(200);
         assert_eq!(response.bytes().unwrap().as_ref(), data);
     }
 }
@@ -1021,8 +887,7 @@ fn staged_blocks_survive_restart_and_commit_in_selection_order() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     server.create_container();
-    let put = server.put(BLOB, &[], b"preceding");
-    assert_eq!(put.status(), 201);
+    let put = server.put(BLOB, &[], b"preceding").expect(201);
     let preceding = etag(&put);
     let block_list = format!("{BLOB}?comp=blocklist");
     let all = format!("{block_list}&blocklisttype=all");
@@ -1032,13 +897,14 @@ fn staged_blocks_survive_restart_and_commit_in_selection_order() {
         ("QQ==", &b"one"[..]),
         ("Qg==", &b"last"[..]),
     ] {
-        let response = server.request(
-            Method::PUT,
-            &format!("{BLOB}?comp=block&blockid={id}"),
-            &[],
-            bytes,
-        );
-        assert_eq!(response.status(), 201);
+        server
+            .request(
+                Method::PUT,
+                &format!("{BLOB}?comp=block&blockid={id}"),
+                &[],
+                bytes,
+            )
+            .expect(201);
     }
     let unchanged = server.request(Method::GET, BLOB, &[], b"");
     assert_eq!(etag(&unchanged), preceding);
@@ -1046,34 +912,32 @@ fn staged_blocks_survive_restart_and_commit_in_selection_order() {
 
     drop(server);
     let server = Emulator::start(Some(location.path()), &[]);
-    let staged = server.request(Method::GET, &all, &[], b"");
-    assert_eq!(staged.status(), 200);
+    let staged = server.request(Method::GET, &all, &[], b"").expect(200);
     let staged = staged.text().unwrap();
     assert!(staged.contains("<UncommittedBlocks><Block><Name>QQ==</Name><Size>3</Size></Block><Block><Name>Qg==</Name><Size>4</Size></Block></UncommittedBlocks>"));
 
-    error(
-        server.request(
+    server
+        .request(
             Method::PUT,
             &block_list,
             &[],
             b"<BlockList><Latest>Wg==</Latest></BlockList>",
-        ),
-        400,
-        "InvalidBlockList",
-    );
+        )
+        .expect_error(400, "InvalidBlockList");
     let after_rejection = server.request(Method::GET, &all, &[], b"");
     assert_eq!(after_rejection.text().unwrap(), staged);
     let xml = b"<?xml version=\"1.0\" encoding=\"utf-8\"?><BlockList><Latest>Qg==</Latest><Uncommitted>QQ==</Uncommitted><Latest>Qg==</Latest></BlockList>";
-    let commit = server.request(
-        Method::PUT,
-        &block_list,
-        &[
-            ("if-match", &preceding),
-            ("x-ms-blob-content-type", "text/plain"),
-        ],
-        xml,
-    );
-    assert_eq!(commit.status(), 201);
+    let commit = server
+        .request(
+            Method::PUT,
+            &block_list,
+            &[
+                ("if-match", &preceding),
+                ("x-ms-blob-content-type", "text/plain"),
+            ],
+            xml,
+        )
+        .expect(201);
     let committed_tag = etag(&commit);
     assert_ne!(committed_tag, preceding);
     let updated = server.request(Method::GET, BLOB, &[], b"");
@@ -1087,34 +951,26 @@ fn staged_blocks_survive_restart_and_commit_in_selection_order() {
     assert!(listing.contains("<CommittedBlocks><Block><Name>Qg==</Name><Size>4</Size></Block><Block><Name>QQ==</Name><Size>3</Size></Block><Block><Name>Qg==</Name><Size>4</Size></Block></CommittedBlocks>"));
     assert!(listing.contains("<UncommittedBlocks></UncommittedBlocks>"));
 
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                &format!("{BLOB}?comp=block&blockid=Qg=="),
-                &[],
-                b"new"
-            )
-            .status(),
-        201
-    );
+    server
+        .request(
+            Method::PUT,
+            &format!("{BLOB}?comp=block&blockid=Qg=="),
+            &[],
+            b"new",
+        )
+        .expect(201);
     let xml = b"<BlockList><Committed>Qg==</Committed><Latest>QQ==</Latest></BlockList>";
-    error(
-        server.request(Method::PUT, &block_list, &[("if-match", &preceding)], xml),
-        412,
-        "ConditionNotMet",
-    );
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                &block_list,
-                &[("if-match", &committed_tag)],
-                xml
-            )
-            .status(),
-        201
-    );
+    server
+        .request(Method::PUT, &block_list, &[("if-match", &preceding)], xml)
+        .expect_error(412, "ConditionNotMet");
+    server
+        .request(
+            Method::PUT,
+            &block_list,
+            &[("if-match", &committed_tag)],
+            xml,
+        )
+        .expect(201);
     assert_eq!(
         server
             .request(Method::GET, BLOB, &[], b"")
@@ -1145,95 +1001,71 @@ fn rejected_block_requests_leave_staged_bytes_and_quota_intact() {
     let list = format!("{BLOB}?comp=blocklist");
     let all = format!("{list}&blocklisttype=all");
     let crc = [("x-ms-content-crc64", "0GFnV7RfVNI=")];
-    let first = server.request(Method::PUT, &block("QQ=="), &crc, b"\x11");
-    assert_eq!(first.status(), 201);
+    let first = server
+        .request(Method::PUT, &block("QQ=="), &crc, b"\x11")
+        .expect(201);
     assert_eq!(first.headers()["x-ms-content-crc64"], crc[0].1);
-    error(
-        server.request(Method::PUT, &block("QQ=="), &crc, b"wrong"),
-        400,
-        "Crc64Mismatch",
-    );
-    error(
-        server.request(Method::PUT, &block("QUM="), &[], b"wrong width"),
-        413,
-        "RequestBodyTooLarge",
-    );
-    error(
-        server.request(Method::PUT, &block("QUM="), &[], b"wide"),
-        400,
-        "InvalidBlobOrBlock",
-    );
-    assert_eq!(
-        server
-            .request(Method::PUT, &block("Qg=="), &[], b"bcdef")
-            .status(),
-        201
-    );
-    error(
-        server.request(Method::PUT, &block("Qw=="), &[], b"extra"),
-        507,
-        "InsufficientStorage",
-    );
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        404,
-        "BlobNotFound",
-    );
+    server
+        .request(Method::PUT, &block("QQ=="), &crc, b"wrong")
+        .expect_error(400, "Crc64Mismatch");
+    server
+        .request(Method::PUT, &block("QUM="), &[], b"wrong width")
+        .expect_error(413, "RequestBodyTooLarge");
+    server
+        .request(Method::PUT, &block("QUM="), &[], b"wide")
+        .expect_error(400, "InvalidBlobOrBlock");
+    server
+        .request(Method::PUT, &block("Qg=="), &[], b"bcdef")
+        .expect(201);
+    server
+        .request(Method::PUT, &block("Qw=="), &[], b"extra")
+        .expect_error(507, "InsufficientStorage");
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(404, "BlobNotFound");
 
-    let staged = server.request(Method::GET, &all, &[], b"");
-    assert_eq!(staged.status(), 200);
+    let staged = server.request(Method::GET, &all, &[], b"").expect(200);
     assert_eq!(staged.headers()["x-ms-blob-content-length"], "0");
     let staged = staged.text().unwrap();
     assert!(staged.contains("<CommittedBlocks></CommittedBlocks>"));
-    error(
-        server.request(
+    server
+        .request(
             Method::PUT,
             &list,
             &[],
             b"<BlockList><Latest>QQ==</Latest></Wrong>",
-        ),
-        400,
-        "InvalidXmlDocument",
-    );
-    error(
-        server.request(
+        )
+        .expect_error(400, "InvalidXmlDocument");
+    server
+        .request(
             Method::PUT,
             &list,
             &[],
             b"<BlockList><Committed>QQ==</Committed><Latest>QQ==</Latest></BlockList>",
-        ),
-        400,
-        "InvalidBlockList",
-    );
-    error(
-        server.request(
+        )
+        .expect_error(400, "InvalidBlockList");
+    server
+        .request(
             Method::PUT,
             &list,
             &[],
             b"<BlockList><Latest>Qg==</Latest><Latest>Qg==</Latest></BlockList>",
-        ),
-        413,
-        "RequestBodyTooLarge",
-    );
-    error(server.request(Method::PUT, &list, &[], b"<BlockList><Latest>Qg==</Latest><Latest>QQ==</Latest><Latest>QQ==</Latest></BlockList>"), 507, "InsufficientStorage");
+        )
+        .expect_error(413, "RequestBodyTooLarge");
+    server.request(Method::PUT, &list, &[], b"<BlockList><Latest>Qg==</Latest><Latest>QQ==</Latest><Latest>QQ==</Latest></BlockList>").expect_error(507, "InsufficientStorage");
     let oversized_list = format!(
         "<BlockList>{}</BlockList>",
         "<Latest>QQ==</Latest>".repeat(50_001)
     );
-    error(
-        server.request(Method::PUT, &list, &[], oversized_list.as_bytes()),
-        400,
-        "BlockListTooLong",
-    );
+    server
+        .request(Method::PUT, &list, &[], oversized_list.as_bytes())
+        .expect_error(400, "BlockListTooLong");
     assert_eq!(
         server.request(Method::GET, &all, &[], b"").text().unwrap(),
         staged
     );
     let ordered = b"<BlockList><Uncommitted>QQ==</Uncommitted><Latest>Qg==</Latest></BlockList>";
-    assert_eq!(
-        server.request(Method::PUT, &list, &[], ordered).status(),
-        201
-    );
+    server.request(Method::PUT, &list, &[], ordered).expect(201);
     assert_eq!(
         server
             .request(Method::GET, BLOB, &[], b"")
@@ -1250,23 +1082,22 @@ fn zero_length_blocks_commit_and_read_in_memory() {
     server.create_container();
     let block = format!("{BLOB}?comp=block&blockid=QQ==");
     let list = format!("{BLOB}?comp=blocklist");
-    assert_eq!(server.request(Method::PUT, &block, &[], b"").status(), 201);
-    let response = server.request(
-        Method::PUT,
-        &list,
-        &[],
-        b"<BlockList><Latest>QQ==</Latest></BlockList>",
-    );
-    assert_eq!(response.status(), 201);
+    server.request(Method::PUT, &block, &[], b"").expect(201);
+    let response = server
+        .request(
+            Method::PUT,
+            &list,
+            &[],
+            b"<BlockList><Latest>QQ==</Latest></BlockList>",
+        )
+        .expect(201);
     let tag = etag(&response);
-    let read = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(read.status(), 200);
+    let read = server.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(etag(&read), tag);
     assert_eq!(read.headers()["content-length"], "0");
     assert!(read.bytes().unwrap().is_empty());
 
-    let committed = server.request(Method::GET, &list, &[], b"");
-    assert_eq!(committed.status(), 200);
+    let committed = server.request(Method::GET, &list, &[], b"").expect(200);
     assert!(
         committed
             .text()
@@ -1324,15 +1155,14 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
         400,
         "ContentLengthMustBeZero",
     );
-    let created = server.dfs(Method::PUT, FILESYSTEM, &[], b"");
-    assert_eq!(created.status(), 201);
+    let created = server.dfs(Method::PUT, FILESYSTEM, &[], b"").expect(201);
     assert_eq!(created.headers()["x-ms-namespace-enabled"], "true");
     let container_tag = etag(&created);
-    let blob_container = server.request(Method::HEAD, CONTAINER, &[], b"");
-    assert_eq!(blob_container.status(), 200);
+    let blob_container = server
+        .request(Method::HEAD, CONTAINER, &[], b"")
+        .expect(200);
     assert_eq!(etag(&blob_container), container_tag);
-    let properties = server.dfs(Method::HEAD, FILESYSTEM, &[], b"");
-    assert_eq!(properties.status(), 200);
+    let properties = server.dfs(Method::HEAD, FILESYSTEM, &[], b"").expect(200);
     assert_eq!(etag(&properties), container_tag);
     dfs_error(
         server.dfs(Method::PUT, FILESYSTEM, &[], b""),
@@ -1340,24 +1170,22 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
         "FilesystemAlreadyExists",
     );
 
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                "/testaccount/second?restype=container",
-                &[],
-                b"",
-            )
-            .status(),
-        201,
-    );
-    let page = server.dfs(
-        Method::GET,
-        "/testaccount?resource=account&maxresults=1",
-        &[],
-        b"",
-    );
-    assert_eq!(page.status(), 200);
+    server
+        .request(
+            Method::PUT,
+            "/testaccount/second?restype=container",
+            &[],
+            b"",
+        )
+        .expect(201);
+    let page = server
+        .dfs(
+            Method::GET,
+            "/testaccount?resource=account&maxresults=1",
+            &[],
+            b"",
+        )
+        .expect(200);
     let marker = page.headers()["x-ms-continuation"]
         .to_str()
         .unwrap()
@@ -1369,13 +1197,14 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
         listed["filesystems"][0]["etag"],
         container_tag.trim_matches('"')
     );
-    let next = server.dfs(
-        Method::GET,
-        &format!("/testaccount?resource=account&maxresults=1&continuation={marker}"),
-        &[],
-        b"",
-    );
-    assert_eq!(next.status(), 200);
+    let next = server
+        .dfs(
+            Method::GET,
+            &format!("/testaccount?resource=account&maxresults=1&continuation={marker}"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert!(!next.headers().contains_key("x-ms-continuation"));
     let listed: serde_json::Value = serde_json::from_slice(&next.bytes().unwrap()).unwrap();
     assert_eq!(listed["filesystems"][0]["name"], "second");
@@ -1390,38 +1219,39 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
         "InvalidQueryParameterValue",
     );
 
-    let written = server.put(BLOB, &[("x-ms-meta-origin", "blob")], b"shared bytes");
-    assert_eq!(written.status(), 201);
+    let written = server
+        .put(BLOB, &[("x-ms-meta-origin", "blob")], b"shared bytes")
+        .expect(201);
     let tag = etag(&written);
     drop(server);
     let server = start("dfs");
-    let metadata = server.dfs(Method::HEAD, BLOB, &[], b"");
-    assert_eq!(metadata.status(), 200);
+    let metadata = server.dfs(Method::HEAD, BLOB, &[], b"").expect(200);
     assert_eq!(metadata.headers()["x-ms-resource-type"], "file");
     assert_eq!(metadata.headers()["x-ms-properties"], "origin=YmxvYg==");
     assert_eq!(metadata.headers()["content-length"], "12");
     assert_eq!(etag(&metadata), tag);
     assert!(metadata.bytes().unwrap().is_empty());
 
-    let full = server.dfs(Method::GET, BLOB, &[], b"");
-    assert_eq!(full.status(), 200);
+    let full = server.dfs(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(etag(&full), tag);
     assert_eq!(full.bytes().unwrap().as_ref(), b"shared bytes");
-    let unchanged = server.dfs(Method::GET, BLOB, &[("if-none-match", &tag)], b"");
-    assert_eq!(unchanged.status(), 304);
+    let unchanged = server
+        .dfs(Method::GET, BLOB, &[("if-none-match", &tag)], b"")
+        .expect(304);
     assert!(unchanged.bytes().unwrap().is_empty());
 
-    let ranged = server.dfs(
-        Method::GET,
-        BLOB,
-        &[
-            ("range", "bytes=7-11"),
-            ("if-match", &tag),
-            ("x-ms-version", "2026-04-06"),
-        ],
-        b"",
-    );
-    assert_eq!(ranged.status(), 206);
+    let ranged = server
+        .dfs(
+            Method::GET,
+            BLOB,
+            &[
+                ("range", "bytes=7-11"),
+                ("if-match", &tag),
+                ("x-ms-version", "2026-04-06"),
+            ],
+            b"",
+        )
+        .expect(206);
     assert_eq!(ranged.headers()["x-ms-version"], VERSION);
     assert_eq!(ranged.headers()["content-range"], "bytes 7-11/12");
     assert_eq!(ranged.bytes().unwrap().as_ref(), b"bytes");
@@ -1438,13 +1268,14 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
         404,
         "PathNotFound",
     );
-    let access = server.dfs(
-        Method::HEAD,
-        &format!("{BLOB}?action=getAccessControl"),
-        &[],
-        b"",
-    );
-    assert_eq!(access.status(), 200);
+    let access = server
+        .dfs(
+            Method::HEAD,
+            &format!("{BLOB}?action=getAccessControl"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert_eq!(access.headers()["x-ms-owner"], "$superuser");
     assert_eq!(access.headers()["x-ms-permissions"], "rw-r-----");
     assert_eq!(
@@ -1453,15 +1284,10 @@ fn dfs_filesystems_and_blob_bytes_share_the_same_persistent_store() {
     );
     drop(server);
     let server = start("blob,dfs");
-    assert_eq!(
-        server.dfs(Method::DELETE, FILESYSTEM, &[], b"").status(),
-        202
-    );
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        404,
-        "ContainerNotFound",
-    );
+    server.dfs(Method::DELETE, FILESYSTEM, &[], b"").expect(202);
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(404, "ContainerNotFound");
     dfs_error(
         server.dfs(Method::GET, BLOB, &[], b""),
         404,
@@ -1491,22 +1317,24 @@ fn dfs_directory_lifecycle_shares_identity_and_pages_the_tree() {
     };
     let emulator = start();
     emulator.create_container();
-    let account = emulator.request(
-        Method::HEAD,
-        "/testaccount?comp=properties&restype=account",
-        &[],
-        b"",
-    );
-    assert_eq!(account.status(), 200);
+    let account = emulator
+        .request(
+            Method::HEAD,
+            "/testaccount?comp=properties&restype=account",
+            &[],
+            b"",
+        )
+        .expect(200);
     assert_eq!(account.headers()["x-ms-is-hns-enabled"], "true");
 
-    let created = emulator.dfs(
-        Method::PUT,
-        &format!("{EMPTY}?resource=directory"),
-        &[("if-none-match", "*")],
-        b"",
-    );
-    assert_eq!(created.status(), 201);
+    let created = emulator
+        .dfs(
+            Method::PUT,
+            &format!("{EMPTY}?resource=directory"),
+            &[("if-none-match", "*")],
+            b"",
+        )
+        .expect(201);
     let dir_tag = etag(&created);
     dfs_error(
         emulator.dfs(
@@ -1519,17 +1347,14 @@ fn dfs_directory_lifecycle_shares_identity_and_pages_the_tree() {
         "PathAlreadyExists",
     );
     let body = b"visible on both endpoints";
-    let file = emulator.put(BLOB, &[], body);
-    assert_eq!(file.status(), 201);
+    let file = emulator.put(BLOB, &[], body).expect(201);
     let file_tag = etag(&file);
-    assert_eq!(
-        emulator
-            .put("/testaccount/container/docs2/other", &[], b"not under docs")
-            .status(),
-        201,
-    );
-    let root_page = emulator.dfs(Method::GET, &format!("{ROOT}&maxresults=2"), &[], b"");
-    assert_eq!(root_page.status(), 200);
+    emulator
+        .put("/testaccount/container/docs2/other", &[], b"not under docs")
+        .expect(201);
+    let root_page = emulator
+        .dfs(Method::GET, &format!("{ROOT}&maxresults=2"), &[], b"")
+        .expect(200);
     let token = root_page.headers()["x-ms-continuation"]
         .to_str()
         .unwrap()
@@ -1539,13 +1364,14 @@ fn dfs_directory_lifecycle_shares_identity_and_pages_the_tree() {
     assert_eq!(page["paths"][0]["name"], "docs");
     assert_eq!(page["paths"][0]["isDirectory"], "true");
     assert_eq!(page["paths"][1]["name"], "docs2");
-    let next = emulator.dfs(
-        Method::GET,
-        &format!("{ROOT}&maxresults=2&continuation={token}"),
-        &[],
-        b"",
-    );
-    assert_eq!(next.status(), 200);
+    let next = emulator
+        .dfs(
+            Method::GET,
+            &format!("{ROOT}&maxresults=2&continuation={token}"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert!(!next.headers().contains_key("x-ms-continuation"));
     let page: serde_json::Value = serde_json::from_slice(&next.bytes().unwrap()).unwrap();
     assert_eq!(page["paths"].as_array().unwrap().len(), 1);
@@ -1553,20 +1379,19 @@ fn dfs_directory_lifecycle_shares_identity_and_pages_the_tree() {
 
     drop(emulator);
     let emulator = start();
-    let head = emulator.dfs(Method::HEAD, EMPTY, &[], b"");
-    assert_eq!(head.status(), 200);
+    let head = emulator.dfs(Method::HEAD, EMPTY, &[], b"").expect(200);
     assert_eq!(etag(&head), dir_tag);
     assert_eq!(head.headers()["x-ms-resource-type"], "directory");
-    let blob_head = emulator.request(Method::HEAD, EMPTY, &[], b"");
-    assert_eq!(blob_head.status(), 200);
+    let blob_head = emulator.request(Method::HEAD, EMPTY, &[], b"").expect(200);
     assert_eq!(etag(&blob_head), dir_tag);
-    let listed = emulator.dfs(
-        Method::GET,
-        "/testaccount/container?directory=docs&recursive=true&resource=filesystem",
-        &[],
-        b"",
-    );
-    assert_eq!(listed.status(), 200);
+    let listed = emulator
+        .dfs(
+            Method::GET,
+            "/testaccount/container?directory=docs&recursive=true&resource=filesystem",
+            &[],
+            b"",
+        )
+        .expect(200);
     let page: serde_json::Value = serde_json::from_slice(&listed.bytes().unwrap()).unwrap();
     assert_eq!(page["paths"].as_array().unwrap().len(), 1);
     assert_eq!(page["paths"][0]["name"], "docs/a&b.txt");
@@ -1611,21 +1436,15 @@ fn dfs_directory_lifecycle_shares_identity_and_pages_the_tree() {
         412,
         "ConditionNotMet",
     );
-    assert_eq!(
-        emulator
-            .dfs(
-                Method::DELETE,
-                &format!("{EMPTY}?recursive=false"),
-                &[("if-match", &dir_tag)],
-                b""
-            )
-            .status(),
-        200,
-    );
-    assert_eq!(
-        emulator.request(Method::HEAD, EMPTY, &[], b"").status(),
-        404
-    );
+    emulator
+        .dfs(
+            Method::DELETE,
+            &format!("{EMPTY}?recursive=false"),
+            &[("if-match", &dir_tag)],
+            b"",
+        )
+        .expect(200);
+    emulator.request(Method::HEAD, EMPTY, &[], b"").expect(404);
     assert_eq!(
         emulator
             .request(Method::GET, BLOB, &[], b"")
@@ -1642,18 +1461,15 @@ fn hns_blob_commits_do_not_replace_directories_or_publish_staged_paths() {
     const PARENT: &str = "/testaccount/container/automatic";
     let emulator = Emulator::start_services(None, "blob,dfs", &["--hns-accounts", ACCOUNT]);
     emulator.create_container();
-    assert_eq!(
-        emulator
-            .request(
-                Method::PUT,
-                &format!("{PATH}?comp=block&blockid=YQ%3D%3D"),
-                &[],
-                b"block"
-            )
-            .status(),
-        201,
-    );
-    assert_eq!(emulator.dfs(Method::HEAD, PARENT, &[], b"").status(), 404);
+    emulator
+        .request(
+            Method::PUT,
+            &format!("{PATH}?comp=block&blockid=YQ%3D%3D"),
+            &[],
+            b"block",
+        )
+        .expect(201);
+    emulator.dfs(Method::HEAD, PARENT, &[], b"").expect(404);
     let commit = |id| {
         emulator.request(
             Method::PUT,
@@ -1662,23 +1478,17 @@ fn hns_blob_commits_do_not_replace_directories_or_publish_staged_paths() {
             format!("<BlockList><Latest>{id}</Latest></BlockList>").as_bytes(),
         )
     };
-    error(commit("Yg=="), 400, "InvalidBlockList");
-    assert_eq!(emulator.dfs(Method::HEAD, PARENT, &[], b"").status(), 404);
-    let committed = commit("YQ==");
-    assert_eq!(committed.status(), 201);
-    let parent = emulator.dfs(Method::HEAD, PARENT, &[], b"");
-    assert_eq!(parent.status(), 200);
+    commit("Yg==").expect_error(400, "InvalidBlockList");
+    emulator.dfs(Method::HEAD, PARENT, &[], b"").expect(404);
+    let committed = commit("YQ==").expect(201);
+    let parent = emulator.dfs(Method::HEAD, PARENT, &[], b"").expect(200);
     assert_eq!(parent.headers()["x-ms-resource-type"], "directory");
-    error(
-        emulator.put(PARENT, &[], b"overwrite"),
-        409,
-        "OperationNotAllowedInCurrentState",
-    );
-    error(
-        emulator.put(&format!("{PATH}/child"), &[], b"child"),
-        409,
-        "BlobOperationNotSupported",
-    );
+    emulator
+        .put(PARENT, &[], b"overwrite")
+        .expect_error(409, "OperationNotAllowedInCurrentState");
+    emulator
+        .put(&format!("{PATH}/child"), &[], b"child")
+        .expect_error(409, "BlobOperationNotSupported");
     dfs_error(
         emulator.dfs(Method::PUT, &format!("{PATH}?resource=directory"), &[], b""),
         409,
@@ -1694,8 +1504,7 @@ fn enabling_hns_keeps_existing_blob_identity_and_creates_missing_parents() {
     let location = tempfile::tempdir().unwrap();
     let flat = Emulator::start(Some(location.path()), &[]);
     flat.create_container();
-    let written = flat.put(BLOB, &[], b"prior data");
-    assert_eq!(written.status(), 201);
+    let written = flat.put(BLOB, &[], b"prior data").expect(201);
     let tag = etag(&written);
     drop(flat);
 
@@ -1704,8 +1513,9 @@ fn enabling_hns_keeps_existing_blob_identity_and_creates_missing_parents() {
         "blob,dfs",
         &["--hns-accounts", ACCOUNT],
     );
-    let directory = hns.dfs(Method::HEAD, "/testaccount/container/docs", &[], b"");
-    assert_eq!(directory.status(), 200);
+    let directory = hns
+        .dfs(Method::HEAD, "/testaccount/container/docs", &[], b"")
+        .expect(200);
     assert_eq!(directory.headers()["x-ms-resource-type"], "directory");
     let file = hns.dfs(Method::GET, BLOB, &[], b"");
     assert_eq!(etag(&file), tag);
@@ -1716,19 +1526,19 @@ fn enabling_hns_keeps_existing_blob_identity_and_creates_missing_parents() {
 fn dfs_cannot_delete_a_file_protected_by_a_blob_lease() {
     let emulator = Emulator::start_services(None, "blob,dfs", &["--hns-accounts", ACCOUNT]);
     emulator.create_container();
-    let blob = emulator.put(BLOB, &[], b"protected by a lease");
-    assert_eq!(blob.status(), 201);
+    let blob = emulator.put(BLOB, &[], b"protected by a lease").expect(201);
 
-    let leased = emulator.request(
-        Method::PUT,
-        &format!("{BLOB}?comp=lease"),
-        &[
-            ("x-ms-lease-action", "acquire"),
-            ("x-ms-lease-duration", "-1"),
-        ],
-        b"",
-    );
-    assert_eq!(leased.status(), 201);
+    let leased = emulator
+        .request(
+            Method::PUT,
+            &format!("{BLOB}?comp=lease"),
+            &[
+                ("x-ms-lease-action", "acquire"),
+                ("x-ms-lease-duration", "-1"),
+            ],
+            b"",
+        )
+        .expect(201);
     let lease = leased.headers()["x-ms-lease-id"].to_str().unwrap();
     dfs_error(
         emulator.dfs(Method::DELETE, BLOB, &[], b""),
@@ -1737,13 +1547,10 @@ fn dfs_cannot_delete_a_file_protected_by_a_blob_lease() {
     );
     let still_exists = emulator.request(Method::HEAD, BLOB, &[], b"");
     assert_eq!(etag(&still_exists), etag(&blob));
-    assert_eq!(
-        emulator
-            .dfs(Method::DELETE, BLOB, &[("x-ms-lease-id", lease)], b"")
-            .status(),
-        200,
-    );
-    assert_eq!(emulator.request(Method::HEAD, BLOB, &[], b"").status(), 404);
+    emulator
+        .dfs(Method::DELETE, BLOB, &[("x-ms-lease-id", lease)], b"")
+        .expect(200);
+    emulator.request(Method::HEAD, BLOB, &[], b"").expect(404);
 }
 
 #[test]
@@ -1752,8 +1559,8 @@ fn enabling_hns_rejects_existing_file_parent_conflicts_without_changing_flat_dat
     let location = tempfile::tempdir().unwrap();
     let flat = Emulator::start(Some(location.path()), &[]);
     flat.create_container();
-    assert_eq!(flat.put(FILE, &[], b"parent file").status(), 201);
-    assert_eq!(flat.put(BLOB, &[], b"nested file").status(), 201);
+    flat.put(FILE, &[], b"parent file").expect(201);
+    flat.put(BLOB, &[], b"nested file").expect(201);
     drop(flat);
 
     let result = emulator_command()
@@ -1779,8 +1586,7 @@ fn enabling_hns_rejects_existing_file_parent_conflicts_without_changing_flat_dat
 
     let flat = Emulator::start(Some(location.path()), &[]);
     for (name, bytes) in [(FILE, b"parent file"), (BLOB, b"nested file")] {
-        let response = flat.request(Method::GET, name, &[], b"");
-        assert_eq!(response.status(), 200);
+        let response = flat.request(Method::GET, name, &[], b"").expect(200);
         assert_eq!(response.bytes().unwrap().as_ref(), bytes);
     }
 }
@@ -1791,8 +1597,7 @@ fn restart_preserves_acknowledged_data_and_recovers_an_interrupted_upload() {
     let location = root.path().join("store with spaces");
     let mut server = Emulator::start(Some(&location), &[]);
     server.create_container();
-    let put = server.put(BLOB, &[], b"committed");
-    assert_eq!(put.status(), 201);
+    let put = server.put(BLOB, &[], b"committed").expect(201);
     let saved_tag = etag(&put);
     let content = location.join("content");
 
@@ -1805,15 +1610,12 @@ fn restart_preserves_acknowledged_data_and_recovers_an_interrupted_upload() {
     fs::write(&orphan, b"durable but never referenced").unwrap();
 
     let restarted = Emulator::start(Some(&location), &[]);
-    let committed = restarted.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(committed.status(), 200);
+    let committed = restarted.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(etag(&committed), saved_tag);
     assert_eq!(committed.bytes().unwrap().as_ref(), b"committed");
-    error(
-        restarted.request(Method::GET, partially_sent, &[], b""),
-        404,
-        "BlobNotFound",
-    );
+    restarted
+        .request(Method::GET, partially_sent, &[], b"")
+        .expect_error(404, "BlobNotFound");
     let entries: Vec<PathBuf> = fs::read_dir(&content)
         .unwrap()
         .map(|item| item.unwrap().path())
@@ -1908,62 +1710,49 @@ fn guarded_writes(server: &Emulator, lease: Option<&str>) -> Vec<(&'static str, 
 fn blob_leases_follow_the_state_machine_and_guard_every_write() {
     let server = Emulator::clocked();
     server.create_container();
-    assert_eq!(server.put(LEASED, &[], b"v1").status(), 201);
-    error(
-        lease_call(&server, LEASED_LEASE, &[("x-ms-lease-duration", "15")]),
-        400,
-        "MissingRequiredHeader",
-    );
-    error(
-        lease_call(
-            &server,
-            "/testaccount/container/absent?comp=lease",
-            &[
-                ("x-ms-lease-action", "acquire"),
-                ("x-ms-lease-duration", "15"),
-            ],
-        ),
-        404,
-        "BlobNotFound",
-    );
+    server.put(LEASED, &[], b"v1").expect(201);
+    lease_call(&server, LEASED_LEASE, &[("x-ms-lease-duration", "15")])
+        .expect_error(400, "MissingRequiredHeader");
+    lease_call(
+        &server,
+        "/testaccount/container/absent?comp=lease",
+        &[
+            ("x-ms-lease-action", "acquire"),
+            ("x-ms-lease-duration", "15"),
+        ],
+    )
+    .expect_error(404, "BlobNotFound");
     for bad in ["14", "61", "0", "abc"] {
-        error(
-            lease_call(
-                &server,
-                LEASED_LEASE,
-                &[
-                    ("x-ms-lease-action", "acquire"),
-                    ("x-ms-lease-duration", bad),
-                ],
-            ),
-            400,
-            "InvalidHeaderValue",
-        );
-    }
-    assert_eq!(lease_view(&server, LEASED).0, "available");
-
-    let original = server.request(Method::HEAD, LEASED, &[], b"");
-    let stale_tag = "\"00000000000000000000000000000000\"";
-    error(
         lease_call(
             &server,
             LEASED_LEASE,
             &[
                 ("x-ms-lease-action", "acquire"),
-                ("x-ms-lease-duration", "15"),
-                ("if-match", stale_tag),
+                ("x-ms-lease-duration", bad),
             ],
-        ),
-        412,
-        "ConditionNotMet",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
+    }
+    assert_eq!(lease_view(&server, LEASED).0, "available");
+
+    let original = server.request(Method::HEAD, LEASED, &[], b"");
+    let stale_tag = "\"00000000000000000000000000000000\"";
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[
+            ("x-ms-lease-action", "acquire"),
+            ("x-ms-lease-duration", "15"),
+            ("if-match", stale_tag),
+        ],
+    )
+    .expect_error(412, "ConditionNotMet");
     let pairs = acquire("15", LEASE_A);
     let refs: Vec<(&str, &str)> = pairs
         .iter()
         .map(|(name, value)| (*name, value.as_str()))
         .collect();
-    let acquired = lease_call(&server, LEASED_LEASE, &refs);
-    assert_eq!(acquired.status(), 201);
+    let acquired = lease_call(&server, LEASED_LEASE, &refs).expect(201);
     assert_eq!(header_text(&acquired, "x-ms-lease-id"), LEASE_A);
     assert_eq!(
         etag(&acquired),
@@ -1992,97 +1781,68 @@ fn blob_leases_follow_the_state_machine_and_guard_every_write() {
             "{name}"
         );
     }
-    assert_eq!(
-        server
-            .put(LEASED, &[("x-ms-lease-id", LEASE_A)], b"v2")
-            .status(),
-        201
-    );
+    server
+        .put(LEASED, &[("x-ms-lease-id", LEASE_A)], b"v2")
+        .expect(201);
     assert_eq!(
         lease_view(&server, LEASED).0,
         "leased",
         "a write keeps the lease"
     );
     // Reads need no id, but a supplied id must match.
-    assert_eq!(server.request(Method::GET, LEASED, &[], b"").status(), 200);
-    assert_eq!(
-        server
-            .request(Method::GET, LEASED, &[("x-ms-lease-id", LEASE_A)], b"")
-            .status(),
-        200
-    );
-    error(
-        server.request(Method::GET, LEASED, &[("x-ms-lease-id", LEASE_B)], b""),
-        412,
-        "LeaseIdMismatchWithBlobOperation",
-    );
+    server.request(Method::GET, LEASED, &[], b"").expect(200);
+    server
+        .request(Method::GET, LEASED, &[("x-ms-lease-id", LEASE_A)], b"")
+        .expect(200);
+    server
+        .request(Method::GET, LEASED, &[("x-ms-lease-id", LEASE_B)], b"")
+        .expect_error(412, "LeaseIdMismatchWithBlobOperation");
     // Set tier tolerates a missing id but rejects a wrong one.
     let tier = format!("{LEASED}?comp=tier");
-    assert_eq!(
-        server
-            .request(Method::PUT, &tier, &[("x-ms-access-tier", "Cool")], b"")
-            .status(),
-        200
-    );
-    error(
-        server.request(
+    server
+        .request(Method::PUT, &tier, &[("x-ms-access-tier", "Cool")], b"")
+        .expect(200);
+    server
+        .request(
             Method::PUT,
             &tier,
             &[("x-ms-access-tier", "Hot"), ("x-ms-lease-id", LEASE_B)],
             b"",
-        ),
-        412,
-        "LeaseIdMismatchWithBlobOperation",
-    );
+        )
+        .expect_error(412, "LeaseIdMismatchWithBlobOperation");
 
     // Conflicting lease operations.
     let other = acquire("15", LEASE_B);
     let other: Vec<(&str, &str)> = other.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    error(
-        lease_call(&server, LEASED_LEASE, &other),
-        409,
-        "LeaseAlreadyPresent",
-    );
-    error(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_B)],
-        ),
-        409,
-        "LeaseIdMismatchWithLeaseOperation",
-    );
-    error(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
-        ),
-        409,
-        "LeaseIdMismatchWithLeaseOperation",
-    );
-    error(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[
-                ("x-ms-lease-action", "change"),
-                ("x-ms-lease-id", LEASE_B),
-                ("x-ms-proposed-lease-id", LEASE_A),
-            ],
-        ),
-        409,
-        "LeaseIdMismatchWithLeaseOperation",
-    );
-    assert_eq!(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_A)]
-        )
-        .status(),
-        200
-    );
+    lease_call(&server, LEASED_LEASE, &other).expect_error(409, "LeaseAlreadyPresent");
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_B)],
+    )
+    .expect_error(409, "LeaseIdMismatchWithLeaseOperation");
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
+    )
+    .expect_error(409, "LeaseIdMismatchWithLeaseOperation");
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[
+            ("x-ms-lease-action", "change"),
+            ("x-ms-lease-id", LEASE_B),
+            ("x-ms-proposed-lease-id", LEASE_A),
+        ],
+    )
+    .expect_error(409, "LeaseIdMismatchWithLeaseOperation");
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_A)],
+    )
+    .expect(200);
     let changed = lease_call(
         &server,
         LEASED_LEASE,
@@ -2091,14 +1851,12 @@ fn blob_leases_follow_the_state_machine_and_guard_every_write() {
             ("x-ms-lease-id", LEASE_A),
             ("x-ms-proposed-lease-id", LEASE_B),
         ],
-    );
-    assert_eq!(changed.status(), 200);
+    )
+    .expect(200);
     assert_eq!(header_text(&changed, "x-ms-lease-id"), LEASE_B);
-    error(
-        server.put(LEASED, &[("x-ms-lease-id", LEASE_A)], b"v3"),
-        412,
-        "LeaseIdMismatchWithBlobOperation",
-    );
+    server
+        .put(LEASED, &[("x-ms-lease-id", LEASE_A)], b"v3")
+        .expect_error(412, "LeaseIdMismatchWithBlobOperation");
 
     // Breaking: the old id still writes until the period ends.
     let broken = lease_call(
@@ -2108,159 +1866,127 @@ fn blob_leases_follow_the_state_machine_and_guard_every_write() {
             ("x-ms-lease-action", "break"),
             ("x-ms-lease-break-period", "5"),
         ],
-    );
-    assert_eq!(broken.status(), 202);
+    )
+    .expect(202);
     assert_eq!(header_text(&broken, "x-ms-lease-time"), "5");
     assert_eq!(lease_view(&server, LEASED).0, "breaking");
-    assert_eq!(
-        server
-            .put(LEASED, &[("x-ms-lease-id", LEASE_B)], b"v3")
-            .status(),
-        201
-    );
-    error(server.put(LEASED, &[], b"v4"), 412, "LeaseIdMissing");
+    server
+        .put(LEASED, &[("x-ms-lease-id", LEASE_B)], b"v3")
+        .expect(201);
+    server
+        .put(LEASED, &[], b"v4")
+        .expect_error(412, "LeaseIdMissing");
     let again: Vec<(&str, &str)> = vec![
         ("x-ms-lease-action", "acquire"),
         ("x-ms-lease-duration", "15"),
         ("x-ms-proposed-lease-id", LEASE_B),
     ];
-    error(
-        lease_call(&server, LEASED_LEASE, &again),
-        409,
-        "LeaseIsBreakingAndCannotBeAcquired",
-    );
+    lease_call(&server, LEASED_LEASE, &again)
+        .expect_error(409, "LeaseIsBreakingAndCannotBeAcquired");
     let foreign: Vec<(&str, &str)> = vec![
         ("x-ms-lease-action", "acquire"),
         ("x-ms-lease-duration", "15"),
         ("x-ms-proposed-lease-id", LEASE_A),
     ];
-    error(
-        lease_call(&server, LEASED_LEASE, &foreign),
-        409,
-        "LeaseAlreadyPresent",
-    );
-    error(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_B)],
-        ),
-        409,
-        "LeaseIsBrokenAndCannotBeRenewed",
-    );
-    error(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[
-                ("x-ms-lease-action", "change"),
-                ("x-ms-lease-id", LEASE_B),
-                ("x-ms-proposed-lease-id", LEASE_A),
-            ],
-        ),
-        409,
-        "LeaseIsBreakingAndCannotBeChanged",
-    );
+    lease_call(&server, LEASED_LEASE, &foreign).expect_error(409, "LeaseAlreadyPresent");
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_B)],
+    )
+    .expect_error(409, "LeaseIsBrokenAndCannotBeRenewed");
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[
+            ("x-ms-lease-action", "change"),
+            ("x-ms-lease-id", LEASE_B),
+            ("x-ms-proposed-lease-id", LEASE_A),
+        ],
+    )
+    .expect_error(409, "LeaseIsBreakingAndCannotBeChanged");
     server.advance(6);
     assert_eq!(
         lease_view(&server, LEASED),
         ("broken".into(), "unlocked".into(), None)
     );
-    error(
-        server.put(LEASED, &[("x-ms-lease-id", LEASE_B)], b"v4"),
-        412,
-        "LeaseLost",
-    );
-    assert_eq!(server.put(LEASED, &[], b"v4").status(), 201);
-    error(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_B)],
-        ),
-        409,
-        "LeaseIsBrokenAndCannotBeRenewed",
-    );
-    let released = lease_call(
+    server
+        .put(LEASED, &[("x-ms-lease-id", LEASE_B)], b"v4")
+        .expect_error(412, "LeaseLost");
+    server.put(LEASED, &[], b"v4").expect(201);
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_B)],
+    )
+    .expect_error(409, "LeaseIsBrokenAndCannotBeRenewed");
+    lease_call(
         &server,
         LEASED_LEASE,
         &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
-    );
-    assert_eq!(released.status(), 200);
+    )
+    .expect(200);
     assert_eq!(lease_view(&server, LEASED).0, "available");
-    error(
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
+    )
+    .expect_error(409, "LeaseNotPresentWithLeaseOperation");
+    for action in ["renew", "break"] {
         lease_call(
             &server,
             LEASED_LEASE,
-            &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
-        ),
-        409,
-        "LeaseNotPresentWithLeaseOperation",
-    );
-    for action in ["renew", "break"] {
-        error(
-            lease_call(
-                &server,
-                LEASED_LEASE,
-                &[("x-ms-lease-action", action), ("x-ms-lease-id", LEASE_B)],
-            ),
-            409,
-            "LeaseNotPresentWithLeaseOperation",
-        );
+            &[("x-ms-lease-action", action), ("x-ms-lease-id", LEASE_B)],
+        )
+        .expect_error(409, "LeaseNotPresentWithLeaseOperation");
     }
-    error(
-        server.put(LEASED, &[("x-ms-lease-id", LEASE_B)], b"v5"),
-        412,
-        "LeaseNotPresentWithBlobOperation",
-    );
+    server
+        .put(LEASED, &[("x-ms-lease-id", LEASE_B)], b"v5")
+        .expect_error(412, "LeaseNotPresentWithBlobOperation");
 
     // A fixed lease expires with the clock and can be renewed until another is taken.
-    let fixed = lease_call(&server, LEASED_LEASE, &refs);
-    assert_eq!(fixed.status(), 201);
+    lease_call(&server, LEASED_LEASE, &refs).expect(201);
     server.advance(14);
     assert_eq!(lease_view(&server, LEASED).0, "leased");
-    error(server.put(LEASED, &[], b"v5"), 412, "LeaseIdMissing");
+    server
+        .put(LEASED, &[], b"v5")
+        .expect_error(412, "LeaseIdMissing");
     server.advance(1);
     assert_eq!(
         lease_view(&server, LEASED),
         ("expired".into(), "unlocked".into(), None)
     );
-    assert_eq!(server.put(LEASED, &[], b"v5").status(), 201);
-    assert_eq!(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_A)]
-        )
-        .status(),
-        200
-    );
+    server.put(LEASED, &[], b"v5").expect(201);
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_A)],
+    )
+    .expect(200);
     assert_eq!(lease_view(&server, LEASED).0, "leased");
-    assert_eq!(
-        lease_call(
-            &server,
-            LEASED_LEASE,
-            &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_A)]
-        )
-        .status(),
-        200
-    );
+    lease_call(
+        &server,
+        LEASED_LEASE,
+        &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_A)],
+    )
+    .expect(200);
 
     // An infinite lease never expires and breaks immediately without a period.
     let infinite = acquire("-1", LEASE_A);
     let infinite: Vec<(&str, &str)> = infinite.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    assert_eq!(lease_call(&server, LEASED_LEASE, &infinite).status(), 201);
+    lease_call(&server, LEASED_LEASE, &infinite).expect(201);
     server.advance(7200);
     assert_eq!(
         lease_view(&server, LEASED),
         ("leased".into(), "locked".into(), Some("infinite".into()))
     );
-    let immediate = lease_call(&server, LEASED_LEASE, &[("x-ms-lease-action", "break")]);
-    assert_eq!(immediate.status(), 202);
+    let immediate =
+        lease_call(&server, LEASED_LEASE, &[("x-ms-lease-action", "break")]).expect(202);
     assert_eq!(header_text(&immediate, "x-ms-lease-time"), "0");
     assert_eq!(lease_view(&server, LEASED).0, "broken");
     // Breaking a fixed lease without a period waits out the remainder.
-    assert_eq!(lease_call(&server, LEASED_LEASE, &refs).status(), 201);
+    lease_call(&server, LEASED_LEASE, &refs).expect(201);
     let remainder = lease_call(&server, LEASED_LEASE, &[("x-ms-lease-action", "break")]);
     assert_eq!(header_text(&remainder, "x-ms-lease-time"), "15");
     assert_eq!(lease_view(&server, LEASED).0, "breaking");
@@ -2291,10 +2017,9 @@ fn blob_leases_follow_the_state_machine_and_guard_every_write() {
 fn container_leases_guard_delete_and_report_state_in_properties_and_listings() {
     let server = Emulator::clocked();
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"inside").status(), 201);
+    server.put(BLOB, &[], b"inside").expect(201);
     let view = |server: &Emulator| {
-        let properties = server.request(Method::GET, CONTAINER, &[], b"");
-        assert_eq!(properties.status(), 200);
+        let properties = server.request(Method::GET, CONTAINER, &[], b"").expect(200);
         (
             header_text(&properties, "x-ms-lease-state"),
             header_text(&properties, "x-ms-lease-status"),
@@ -2307,8 +2032,7 @@ fn container_leases_guard_delete_and_report_state_in_properties_and_listings() {
     assert_eq!(view(&server).0, "available");
     let pairs = acquire("-1", LEASE_A);
     let refs: Vec<(&str, &str)> = pairs.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    let acquired = server.lease(CONTAINER_LEASE, &refs);
-    assert_eq!(acquired.status(), 201);
+    let acquired = server.lease(CONTAINER_LEASE, &refs).expect(201);
     assert_eq!(header_text(&acquired, "x-ms-lease-id"), LEASE_A);
     assert_eq!(
         view(&server),
@@ -2320,67 +2044,51 @@ fn container_leases_guard_delete_and_report_state_in_properties_and_listings() {
         .unwrap();
     assert!(containers.contains("<LeaseStatus>locked</LeaseStatus><LeaseState>leased</LeaseState><LeaseDuration>infinite</LeaseDuration>"), "{containers}");
 
-    error(
-        server.request(Method::DELETE, CONTAINER, &[], b""),
-        412,
-        "LeaseIdMissing",
-    );
-    error(
-        server.request(
+    server
+        .request(Method::DELETE, CONTAINER, &[], b"")
+        .expect_error(412, "LeaseIdMissing");
+    server
+        .request(
             Method::DELETE,
             CONTAINER,
             &[("x-ms-lease-id", LEASE_B)],
             b"",
-        ),
-        412,
-        "LeaseIdMismatchWithContainerOperation",
-    );
-    error(
-        server.request(Method::GET, CONTAINER, &[("x-ms-lease-id", LEASE_B)], b""),
-        412,
-        "LeaseIdMismatchWithContainerOperation",
-    );
+        )
+        .expect_error(412, "LeaseIdMismatchWithContainerOperation");
+    server
+        .request(Method::GET, CONTAINER, &[("x-ms-lease-id", LEASE_B)], b"")
+        .expect_error(412, "LeaseIdMismatchWithContainerOperation");
     // Metadata and listing tolerate a missing id.
     let metadata = "/testaccount/container?restype=container&comp=metadata";
-    assert_eq!(
-        server
-            .request(Method::PUT, metadata, &[("x-ms-meta-owner", "ops")], b"")
-            .status(),
-        200
-    );
-    error(
-        server.request(
+    server
+        .request(Method::PUT, metadata, &[("x-ms-meta-owner", "ops")], b"")
+        .expect(200);
+    server
+        .request(
             Method::PUT,
             metadata,
             &[("x-ms-meta-owner", "ops"), ("x-ms-lease-id", LEASE_B)],
             b"",
-        ),
-        412,
-        "LeaseIdMismatchWithContainerOperation",
-    );
-    assert_eq!(
-        server
-            .request(
-                Method::GET,
-                "/testaccount/container?restype=container&comp=list",
-                &[("x-ms-lease-id", LEASE_A)],
-                b""
-            )
-            .status(),
-        200
-    );
-    error(
-        server.lease(
+        )
+        .expect_error(412, "LeaseIdMismatchWithContainerOperation");
+    server
+        .request(
+            Method::GET,
+            "/testaccount/container?restype=container&comp=list",
+            &[("x-ms-lease-id", LEASE_A)],
+            b"",
+        )
+        .expect(200);
+    server
+        .lease(
             CONTAINER_LEASE,
             &[
                 ("x-ms-lease-action", "acquire"),
                 ("x-ms-lease-duration", "15"),
                 ("x-ms-proposed-lease-id", LEASE_B),
             ],
-        ),
-        409,
-        "LeaseAlreadyPresent",
-    );
+        )
+        .expect_error(409, "LeaseAlreadyPresent");
     let changed = server.lease(
         CONTAINER_LEASE,
         &[
@@ -2390,33 +2098,30 @@ fn container_leases_guard_delete_and_report_state_in_properties_and_listings() {
         ],
     );
     assert_eq!(header_text(&changed, "x-ms-lease-id"), LEASE_B);
-    let released = server.lease(
-        CONTAINER_LEASE,
-        &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
-    );
-    assert_eq!(released.status(), 200);
-    error(
-        server.request(
+    server
+        .lease(
+            CONTAINER_LEASE,
+            &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
+        )
+        .expect(200);
+    server
+        .request(
             Method::DELETE,
             CONTAINER,
             &[("x-ms-lease-id", LEASE_B)],
             b"",
-        ),
-        412,
-        "LeaseNotPresentWithContainerOperation",
-    );
-    error(
-        server.lease(
+        )
+        .expect_error(412, "LeaseNotPresentWithContainerOperation");
+    server
+        .lease(
             CONTAINER_LEASE,
             &[("x-ms-lease-action", "release"), ("x-ms-lease-id", LEASE_B)],
-        ),
-        409,
-        "LeaseNotPresentWithLeaseOperation",
-    );
+        )
+        .expect_error(409, "LeaseNotPresentWithLeaseOperation");
 
     let fixed = acquire("15", LEASE_A);
     let fixed: Vec<(&str, &str)> = fixed.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    assert_eq!(server.lease(CONTAINER_LEASE, &fixed).status(), 201);
+    server.lease(CONTAINER_LEASE, &fixed).expect(201);
     let broke = server.lease(
         CONTAINER_LEASE,
         &[
@@ -2426,20 +2131,17 @@ fn container_leases_guard_delete_and_report_state_in_properties_and_listings() {
     );
     assert_eq!(header_text(&broke, "x-ms-lease-time"), "10");
     assert_eq!(view(&server).0, "breaking");
-    error(
-        server.lease(
+    server
+        .lease(
             CONTAINER_LEASE,
             &[("x-ms-lease-action", "renew"), ("x-ms-lease-id", LEASE_A)],
-        ),
-        409,
-        "LeaseIsBrokenAndCannotBeRenewed",
-    );
+        )
+        .expect_error(409, "LeaseIsBrokenAndCannotBeRenewed");
     server.advance(10);
     assert_eq!(view(&server).0, "broken");
-    assert_eq!(
-        server.request(Method::DELETE, CONTAINER, &[], b"").status(),
-        202
-    );
+    server
+        .request(Method::DELETE, CONTAINER, &[], b"")
+        .expect(202);
 }
 
 #[test]
@@ -2447,22 +2149,19 @@ fn leases_and_their_deadlines_survive_a_restart() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &["--test-clock"]);
     server.create_container();
-    assert_eq!(server.put(LEASED, &[], b"held").status(), 201);
+    server.put(LEASED, &[], b"held").expect(201);
     let infinite = acquire("-1", LEASE_A);
     let infinite: Vec<(&str, &str)> = infinite.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    assert_eq!(server.lease(LEASED_LEASE, &infinite).status(), 201);
-    assert_eq!(
-        server
-            .lease(
-                CONTAINER_LEASE,
-                &acquire("15", LEASE_B)
-                    .iter()
-                    .map(|(n, v)| (*n, v.as_str()))
-                    .collect::<Vec<_>>()
-            )
-            .status(),
-        201
-    );
+    server.lease(LEASED_LEASE, &infinite).expect(201);
+    server
+        .lease(
+            CONTAINER_LEASE,
+            &acquire("15", LEASE_B)
+                .iter()
+                .map(|(n, v)| (*n, v.as_str()))
+                .collect::<Vec<_>>(),
+        )
+        .expect(201);
     drop(server);
 
     let restarted = Emulator::start(Some(location.path()), &["--test-clock"]);
@@ -2470,13 +2169,12 @@ fn leases_and_their_deadlines_survive_a_restart() {
         lease_view(&restarted, LEASED),
         ("leased".into(), "locked".into(), Some("infinite".into()))
     );
-    error(restarted.put(LEASED, &[], b"x"), 412, "LeaseIdMissing");
-    assert_eq!(
-        restarted
-            .put(LEASED, &[("x-ms-lease-id", LEASE_A)], b"x")
-            .status(),
-        201
-    );
+    restarted
+        .put(LEASED, &[], b"x")
+        .expect_error(412, "LeaseIdMissing");
+    restarted
+        .put(LEASED, &[("x-ms-lease-id", LEASE_A)], b"x")
+        .expect(201);
     let properties = restarted.request(Method::GET, CONTAINER, &[], b"");
     assert_eq!(header_text(&properties, "x-ms-lease-state"), "leased");
     // The container lease was 15 seconds long; a clock moved on after the restart expires it.
@@ -2511,8 +2209,7 @@ fn blob_properties_metadata_and_content_headers_round_trip() {
     assert_eq!(put.status(), 201);
     let first_tag = etag(&put);
     for method in [Method::GET, Method::HEAD] {
-        let read = server.request(method, BLOB, &[], b"");
-        assert_eq!(read.status(), 200);
+        let read = server.request(method, BLOB, &[], b"").expect(200);
         let headers = read.headers().clone();
         assert_eq!(headers["content-type"], "text/x-test");
         assert_eq!(headers["content-encoding"], "gzip");
@@ -2533,21 +2230,18 @@ fn blob_properties_metadata_and_content_headers_round_trip() {
     }
     // Plain content headers also set properties on Put Blob.
     let plain = "/testaccount/container/plain.json";
-    assert_eq!(
-        server
-            .put(
-                plain,
-                &[
-                    ("content-type", "application/json"),
-                    ("content-language", "fr"),
-                    ("cache-control", "max-age=1"),
-                    ("content-encoding", "br")
-                ],
-                b"{}"
-            )
-            .status(),
-        201
-    );
+    server
+        .put(
+            plain,
+            &[
+                ("content-type", "application/json"),
+                ("content-language", "fr"),
+                ("cache-control", "max-age=1"),
+                ("content-encoding", "br"),
+            ],
+            b"{}",
+        )
+        .expect(201);
     let plain_read = server.request(Method::HEAD, plain, &[], b"");
     assert_eq!(plain_read.headers()["content-type"], "application/json");
     assert_eq!(plain_read.headers()["content-language"], "fr");
@@ -2556,16 +2250,17 @@ fn blob_properties_metadata_and_content_headers_round_trip() {
 
     // Set Blob Properties replaces every content property; metadata and bytes stay.
     let properties = format!("{BLOB}?comp=properties");
-    let set = server.request(
-        Method::PUT,
-        &properties,
-        &[
-            ("x-ms-blob-cache-control", "max-age=5"),
-            ("x-ms-blob-content-md5", "1B2M2Y8AsgTpgAmY7PhCfg=="),
-        ],
-        b"",
-    );
-    assert_eq!(set.status(), 200);
+    let set = server
+        .request(
+            Method::PUT,
+            &properties,
+            &[
+                ("x-ms-blob-cache-control", "max-age=5"),
+                ("x-ms-blob-content-md5", "1B2M2Y8AsgTpgAmY7PhCfg=="),
+            ],
+            b"",
+        )
+        .expect(200);
     assert_ne!(etag(&set), first_tag);
     assert!(set.headers().contains_key("last-modified"));
     let after = server.request(Method::GET, BLOB, &[], b"");
@@ -2592,58 +2287,52 @@ fn blob_properties_metadata_and_content_headers_round_trip() {
 
     // Set Blob Metadata replaces all user metadata; Get Blob Metadata returns it.
     let metadata = format!("{BLOB}?comp=metadata");
-    let replaced = server.request(Method::PUT, &metadata, &[("x-ms-meta-only", "this")], b"");
-    assert_eq!(replaced.status(), 200);
+    let replaced = server
+        .request(Method::PUT, &metadata, &[("x-ms-meta-only", "this")], b"")
+        .expect(200);
     assert_ne!(etag(&replaced), etag(&untouched));
     for method in [Method::GET, Method::HEAD] {
-        let read = server.request(method, &metadata, &[], b"");
-        assert_eq!(read.status(), 200);
+        let read = server.request(method, &metadata, &[], b"").expect(200);
         assert_eq!(read.headers()["x-ms-meta-only"], "this");
         assert!(!read.headers().contains_key("x-ms-meta-owner"));
         assert_eq!(etag(&read), etag(&replaced));
         assert!(read.bytes().unwrap().is_empty());
     }
-    error(
-        server.request(Method::PUT, &metadata, &[("x-ms-meta-bad-name", "1")], b""),
-        400,
-        "InvalidHeaderValue",
-    );
-    error(
-        server.request(
+    server
+        .request(Method::PUT, &metadata, &[("x-ms-meta-bad-name", "1")], b"")
+        .expect_error(400, "InvalidHeaderValue");
+    server
+        .request(
             Method::PUT,
             "/testaccount/container/absent?comp=metadata",
             &[],
             b"",
-        ),
-        404,
-        "BlobNotFound",
-    );
+        )
+        .expect_error(404, "BlobNotFound");
 
     // Put Block List carries the same headers, metadata, and tier.
     let committed = "/testaccount/container/committed.bin";
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                &format!("{committed}?comp=block&blockid=QQ=="),
-                &[],
-                b"abc"
-            )
-            .status(),
-        201
-    );
-    let list = server.request(
-        Method::PUT,
-        &format!("{committed}?comp=blocklist"),
-        &[
-            ("x-ms-blob-content-type", "image/png"),
-            ("x-ms-blob-content-md5", "XUFAKrxLKna5cZ2REBfFkg=="),
-            ("x-ms-meta-kind", "list"),
-            ("x-ms-access-tier", "Cool"),
-        ],
-        b"<BlockList><Latest>QQ==</Latest></BlockList>",
-    );
-    assert_eq!(list.status(), 201);
+    server
+        .request(
+            Method::PUT,
+            &format!("{committed}?comp=block&blockid=QQ=="),
+            &[],
+            b"abc",
+        )
+        .expect(201);
+    server
+        .request(
+            Method::PUT,
+            &format!("{committed}?comp=blocklist"),
+            &[
+                ("x-ms-blob-content-type", "image/png"),
+                ("x-ms-blob-content-md5", "XUFAKrxLKna5cZ2REBfFkg=="),
+                ("x-ms-meta-kind", "list"),
+                ("x-ms-access-tier", "Cool"),
+            ],
+            b"<BlockList><Latest>QQ==</Latest></BlockList>",
+        )
+        .expect(201);
     let read = server.request(Method::HEAD, committed, &[], b"");
     assert_eq!(read.headers()["content-type"], "image/png");
     assert_eq!(read.headers()["content-md5"], "XUFAKrxLKna5cZ2REBfFkg==");
@@ -2655,16 +2344,17 @@ fn blob_properties_metadata_and_content_headers_round_trip() {
 #[test]
 fn container_metadata_and_properties_round_trip_with_listings() {
     let server = Emulator::start(None, &[]);
-    let created = server.request(
-        Method::PUT,
-        CONTAINER,
-        &[
-            ("x-ms-meta-purpose", "tests"),
-            ("x-ms-blob-public-access", "blob"),
-        ],
-        b"",
-    );
-    assert_eq!(created.status(), 201);
+    server
+        .request(
+            Method::PUT,
+            CONTAINER,
+            &[
+                ("x-ms-meta-purpose", "tests"),
+                ("x-ms-blob-public-access", "blob"),
+            ],
+            b"",
+        )
+        .expect(201);
     let properties = server.request(Method::GET, CONTAINER, &[], b"");
     assert_eq!(properties.headers()["x-ms-meta-purpose"], "tests");
     assert_eq!(properties.headers()["x-ms-blob-public-access"], "blob");
@@ -2680,8 +2370,9 @@ fn container_metadata_and_properties_round_trip_with_listings() {
             .contains_key("x-ms-default-encryption-scope")
     );
     let metadata = "/testaccount/container?restype=container&comp=metadata";
-    let set = server.request(Method::PUT, metadata, &[("x-ms-meta-owner", "ops")], b"");
-    assert_eq!(set.status(), 200);
+    let set = server
+        .request(Method::PUT, metadata, &[("x-ms-meta-owner", "ops")], b"")
+        .expect(200);
     assert_ne!(etag(&set), etag(&properties));
     for method in [Method::GET, Method::HEAD] {
         let read = server.request(method, metadata, &[], b"");
@@ -2689,16 +2380,12 @@ fn container_metadata_and_properties_round_trip_with_listings() {
         assert!(!read.headers().contains_key("x-ms-meta-purpose"));
         assert_eq!(etag(&read), etag(&set));
     }
-    error(
-        server.request(Method::PUT, metadata, &[("if-unmodified-since", PAST)], b""),
-        412,
-        "ConditionNotMet",
-    );
-    error(
-        server.request(Method::PUT, metadata, &[("if-match", "*")], b""),
-        501,
-        "NotImplemented",
-    );
+    server
+        .request(Method::PUT, metadata, &[("if-unmodified-since", PAST)], b"")
+        .expect_error(412, "ConditionNotMet");
+    server
+        .request(Method::PUT, metadata, &[("if-match", "*")], b"")
+        .expect_error(501, "NotImplemented");
     let listing = server
         .request(
             Method::GET,
@@ -2721,16 +2408,14 @@ fn container_metadata_and_properties_round_trip_with_listings() {
         .text()
         .unwrap();
     assert!(!plain.contains("<Metadata>"));
-    error(
-        server.request(
+    server
+        .request(
             Method::PUT,
             CONTAINER,
             &[("x-ms-blob-public-access", "everyone")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
 }
 
 #[test]
@@ -2744,46 +2429,22 @@ fn conditional_headers_apply_to_reads_and_writes() {
     let get = |headers: &[(&str, &str)]| server.request(Method::GET, BLOB, headers, b"");
 
     // Date conditions on reads: 304 when unmodified since, 412 when modified since.
-    assert_eq!(get(&[("if-modified-since", &modified)]).status(), 304);
-    assert_eq!(get(&[("if-modified-since", PAST)]).status(), 200);
-    assert_eq!(get(&[("if-modified-since", FUTURE)]).status(), 304);
-    assert_eq!(get(&[("if-unmodified-since", &modified)]).status(), 200);
-    error(
-        get(&[("if-unmodified-since", PAST)]),
-        412,
-        "ConditionNotMet",
-    );
-    assert_eq!(
-        server
-            .request(Method::HEAD, BLOB, &[("if-modified-since", FUTURE)], b"")
-            .status(),
-        304
-    );
+    get(&[("if-modified-since", &modified)]).expect(304);
+    get(&[("if-modified-since", PAST)]).expect(200);
+    get(&[("if-modified-since", FUTURE)]).expect(304);
+    get(&[("if-unmodified-since", &modified)]).expect(200);
+    get(&[("if-unmodified-since", PAST)]).expect_error(412, "ConditionNotMet");
+    server
+        .request(Method::HEAD, BLOB, &[("if-modified-since", FUTURE)], b"")
+        .expect(304);
     // Both ETag conditions together.
-    assert_eq!(
-        get(&[("if-match", &tag), ("if-none-match", other)]).status(),
-        200
-    );
-    assert_eq!(
-        get(&[("if-match", &tag), ("if-none-match", &tag)]).status(),
-        304
-    );
-    error(
-        get(&[("if-match", other), ("if-none-match", other)]),
-        412,
-        "ConditionNotMet",
-    );
-    assert_eq!(get(&[("if-match", "*")]).status(), 200);
+    get(&[("if-match", &tag), ("if-none-match", other)]).expect(200);
+    get(&[("if-match", &tag), ("if-none-match", &tag)]).expect(304);
+    get(&[("if-match", other), ("if-none-match", other)]).expect_error(412, "ConditionNotMet");
+    get(&[("if-match", "*")]).expect(200);
     // A combination of ETag and date conditions.
-    assert_eq!(
-        get(&[("if-match", &tag), ("if-unmodified-since", FUTURE)]).status(),
-        200
-    );
-    error(
-        get(&[("if-match", &tag), ("if-unmodified-since", PAST)]),
-        412,
-        "ConditionNotMet",
-    );
+    get(&[("if-match", &tag), ("if-unmodified-since", FUTURE)]).expect(200);
+    get(&[("if-match", &tag), ("if-unmodified-since", PAST)]).expect_error(412, "ConditionNotMet");
 
     // The same conditions guard writes with 412 (never 304).
     for headers in [
@@ -2792,65 +2453,52 @@ fn conditional_headers_apply_to_reads_and_writes() {
         vec![("if-match", other)],
         vec![("if-none-match", tag.as_str())],
     ] {
-        error(server.put(BLOB, &headers, b"nope"), 412, "ConditionNotMet");
-        error(
-            server.request(Method::DELETE, BLOB, &headers, b""),
-            412,
-            "ConditionNotMet",
-        );
-        error(
-            server.request(Method::PUT, &format!("{BLOB}?comp=metadata"), &headers, b""),
-            412,
-            "ConditionNotMet",
-        );
-        error(
-            server.request(
+        server
+            .put(BLOB, &headers, b"nope")
+            .expect_error(412, "ConditionNotMet");
+        server
+            .request(Method::DELETE, BLOB, &headers, b"")
+            .expect_error(412, "ConditionNotMet");
+        server
+            .request(Method::PUT, &format!("{BLOB}?comp=metadata"), &headers, b"")
+            .expect_error(412, "ConditionNotMet");
+        server
+            .request(
                 Method::PUT,
                 &format!("{BLOB}?comp=properties"),
                 &headers,
                 b"",
-            ),
-            412,
-            "ConditionNotMet",
-        );
+            )
+            .expect_error(412, "ConditionNotMet");
     }
     assert_eq!(get(&[]).bytes().unwrap().as_ref(), b"conditions");
-    assert_eq!(
-        server
-            .put(
-                BLOB,
-                &[
-                    ("if-match", &tag),
-                    ("if-unmodified-since", FUTURE),
-                    ("if-none-match", other)
-                ],
-                b"two"
-            )
-            .status(),
-        201
-    );
-    error(
-        get(&[("if-modified-since", "not a date")]),
-        400,
-        "InvalidHeaderValue",
-    );
-    error(
-        server.request(
+    server
+        .put(
+            BLOB,
+            &[
+                ("if-match", &tag),
+                ("if-unmodified-since", FUTURE),
+                ("if-none-match", other),
+            ],
+            b"two",
+        )
+        .expect(201);
+    get(&[("if-modified-since", "not a date")]).expect_error(400, "InvalidHeaderValue");
+    server
+        .request(
             Method::GET,
             &format!("{BLOB}?comp=blocklist"),
             &[("if-match", other)],
             b"",
-        ),
-        412,
-        "ConditionNotMet",
-    );
+        )
+        .expect_error(412, "ConditionNotMet");
 }
 
 #[test]
 fn range_reads_can_return_a_checksum_of_the_range() {
     let server = Emulator::start(None, &[]);
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"hello world").status(), 201);
+    server.put(BLOB, &[], b"hello world").expect(201);
     let block = server.request(
         Method::PUT,
         "/testaccount/container/crc?comp=block&blockid=QQ==",
@@ -2858,16 +2506,17 @@ fn range_reads_can_return_a_checksum_of_the_range() {
         b"hello",
     );
     let hello_crc = header_text(&block, "x-ms-content-crc64");
-    let ranged = server.request(
-        Method::GET,
-        BLOB,
-        &[
-            ("x-ms-range", "bytes=0-4"),
-            ("x-ms-range-get-content-md5", "true"),
-        ],
-        b"",
-    );
-    assert_eq!(ranged.status(), 206);
+    let ranged = server
+        .request(
+            Method::GET,
+            BLOB,
+            &[
+                ("x-ms-range", "bytes=0-4"),
+                ("x-ms-range-get-content-md5", "true"),
+            ],
+            b"",
+        )
+        .expect(206);
     assert_eq!(ranged.headers()["content-md5"], "XUFAKrxLKna5cZ2REBfFkg==");
     assert_eq!(ranged.bytes().unwrap().as_ref(), b"hello");
     let crc = server.request(
@@ -2882,16 +2531,17 @@ fn range_reads_can_return_a_checksum_of_the_range() {
     assert_eq!(crc.headers()["x-ms-content-crc64"], hello_crc.as_str());
     assert!(!crc.headers().contains_key("content-md5"));
     // Without a range the stored digest is returned and the flag is ignored.
-    let whole = server.request(
-        Method::GET,
-        BLOB,
-        &[("x-ms-range-get-content-md5", "true")],
-        b"",
-    );
-    assert_eq!(whole.status(), 200);
+    let whole = server
+        .request(
+            Method::GET,
+            BLOB,
+            &[("x-ms-range-get-content-md5", "true")],
+            b"",
+        )
+        .expect(200);
     assert_eq!(whole.headers()["content-md5"], "XrY7u+Ae7tCTyyK7j1rNww==");
-    error(
-        server.request(
+    server
+        .request(
             Method::GET,
             BLOB,
             &[
@@ -2900,10 +2550,8 @@ fn range_reads_can_return_a_checksum_of_the_range() {
                 ("x-ms-range-get-content-crc64", "true"),
             ],
             b"",
-        ),
-        400,
-        "BothCrc64AndMd5RangeHeaderPresent",
-    );
+        )
+        .expect_error(400, "BothCrc64AndMd5RangeHeaderPresent");
 }
 
 #[test]
@@ -2911,16 +2559,13 @@ fn listings_collapse_delimited_prefixes_and_page_through_them() {
     let server = Emulator::start(None, &[]);
     server.create_container();
     for name in ["a/1", "a/2", "b", "c/d/e", "c/f"] {
-        assert_eq!(
-            server
-                .put(
-                    &format!("/testaccount/container/{name}"),
-                    &[("x-ms-meta-n", "v")],
-                    b"x"
-                )
-                .status(),
-            201
-        );
+        server
+            .put(
+                &format!("/testaccount/container/{name}"),
+                &[("x-ms-meta-n", "v")],
+                b"x",
+            )
+            .expect(201);
     }
     let base = "/testaccount/container?restype=container&comp=list";
     let names = |body: &str, tag: &str| -> Vec<String> {
@@ -3008,17 +2653,14 @@ fn listings_collapse_delimited_prefixes_and_page_through_them() {
     assert_eq!(names(&long, "BlobPrefix"), ["c/d/"]);
 
     // Uncommitted blobs and copy/metadata sections appear only when asked for.
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                "/testaccount/container/pending?comp=block&blockid=QQ==",
-                &[],
-                b"abc"
-            )
-            .status(),
-        201
-    );
+    server
+        .request(
+            Method::PUT,
+            "/testaccount/container/pending?comp=block&blockid=QQ==",
+            &[],
+            b"abc",
+        )
+        .expect(201);
     let hidden = server.request(Method::GET, base, &[], b"").text().unwrap();
     assert!(!hidden.contains("pending"));
     let shown = server
@@ -3066,19 +2708,16 @@ fn listings_collapse_delimited_prefixes_and_page_through_them() {
 fn access_tiers_are_stored_and_archived_blobs_cannot_be_read() {
     let server = Emulator::start(None, &[]);
     server.create_container();
-    assert_eq!(
-        server
-            .put(BLOB, &[("x-ms-access-tier", "Cold")], b"tiered")
-            .status(),
-        201
-    );
+    server
+        .put(BLOB, &[("x-ms-access-tier", "Cold")], b"tiered")
+        .expect(201);
     assert_eq!(
         server.request(Method::HEAD, BLOB, &[], b"").headers()["x-ms-access-tier"],
         "Cold"
     );
     let tier = format!("{BLOB}?comp=tier");
     let set = |value: &str| server.request(Method::PUT, &tier, &[("x-ms-access-tier", value)], b"");
-    assert_eq!(set("Cool").status(), 200);
+    set("Cool").expect(200);
     let head = server.request(Method::HEAD, BLOB, &[], b"");
     assert_eq!(head.headers()["x-ms-access-tier"], "Cool");
     assert!(head.headers().contains_key("x-ms-access-tier-change-time"));
@@ -3093,18 +2732,16 @@ fn access_tiers_are_stored_and_archived_blobs_cannot_be_read() {
         .text()
         .unwrap();
     assert!(listing.contains("<AccessTier>Cool</AccessTier>"));
-    assert_eq!(set("Archive").status(), 200);
-    error(
-        server.request(Method::GET, BLOB, &[], b""),
-        409,
-        "BlobArchived",
-    );
+    set("Archive").expect(200);
+    server
+        .request(Method::GET, BLOB, &[], b"")
+        .expect_error(409, "BlobArchived");
     let source = blob_url(&server, BLOB);
     let dest = "/testaccount/container/tier-copy.bin";
-    assert_eq!(server.put(dest, &[], b"keep").status(), 201);
+    server.put(dest, &[], b"keep").expect(201);
     let before = etag(&server.request(Method::HEAD, dest, &[], b""));
-    error(
-        server.request(
+    server
+        .request(
             Method::PUT,
             dest,
             &[
@@ -3112,10 +2749,8 @@ fn access_tiers_are_stored_and_archived_blobs_cannot_be_read() {
                 ("x-ms-copy-source", &source),
             ],
             b"",
-        ),
-        409,
-        "BlobArchived",
-    );
+        )
+        .expect_error(409, "BlobArchived");
     let unchanged = server.request(Method::GET, dest, &[], b"");
     assert_eq!(etag(&unchanged), before);
     assert_eq!(unchanged.bytes().unwrap().as_ref(), b"keep");
@@ -3132,24 +2767,20 @@ fn access_tiers_are_stored_and_archived_blobs_cannot_be_read() {
             .as_ref(),
         b"tiered"
     );
-    error(set("Lukewarm"), 400, "InvalidHeaderValue");
-    error(
-        server.request(Method::PUT, &tier, &[], b""),
-        400,
-        "MissingRequiredHeader",
-    );
-    error(
-        server.request(
+    set("Lukewarm").expect_error(400, "InvalidHeaderValue");
+    server
+        .request(Method::PUT, &tier, &[], b"")
+        .expect_error(400, "MissingRequiredHeader");
+    server
+        .request(
             Method::PUT,
             "/testaccount/container/absent?comp=tier",
             &[("x-ms-access-tier", "Hot")],
             b"",
-        ),
-        404,
-        "BlobNotFound",
-    );
+        )
+        .expect_error(404, "BlobNotFound");
     // Overwriting a blob drops its explicit tier.
-    assert_eq!(server.put(BLOB, &[], b"again").status(), 201);
+    server.put(BLOB, &[], b"again").expect(201);
     assert_eq!(
         server.request(Method::HEAD, BLOB, &[], b"").headers()["x-ms-access-tier-inferred"],
         "true"
@@ -3172,12 +2803,9 @@ fn sas_request(server: &Emulator, method: Method, path: &str, sas: &str, body: &
 fn service_sas_tokens_authorize_by_resource_permission_and_time() {
     let server = Emulator::clocked();
     server.create_container();
-    assert_eq!(
-        server
-            .put(BLOB, &[("x-ms-meta-k", "v")], b"sas body")
-            .status(),
-        201
-    );
+    server
+        .put(BLOB, &[("x-ms-meta-k", "v")], b"sas body")
+        .expect(201);
     let far = "2099-01-01T00:00:00Z";
     let blob_sas =
         |permissions: &str| service_sas("container", Some(BLOB_NAME), permissions, far).build();
@@ -3194,10 +2822,7 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         "no x-ms-version or Authorization needed"
     );
     assert_eq!(read.bytes().unwrap().as_ref(), b"sas body");
-    assert_eq!(
-        sas_request(&server, Method::HEAD, BLOB, &blob_sas("r"), b"").status(),
-        200
-    );
+    sas_request(&server, Method::HEAD, BLOB, &blob_sas("r"), b"").expect(200);
     denied(
         sas_request(&server, Method::PUT, BLOB, &blob_sas("r"), b"x"),
         403,
@@ -3213,47 +2838,32 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         403,
         "AuthorizationPermissionMismatch",
     );
-    assert_eq!(
-        sas_request(&server, Method::PUT, BLOB, &blob_sas("w"), b"written").status(),
-        201
-    );
+    sas_request(&server, Method::PUT, BLOB, &blob_sas("w"), b"written").expect(201);
     // Create-only SAS refuses overwriting an existing blob, and can create a new one (ADR-0044).
     denied(
         sas_request(&server, Method::PUT, BLOB, &blob_sas("c"), b"created"),
         403,
         "UnauthorizedBlobOverwrite",
     );
-    assert_eq!(
-        sas_request(
-            &server,
-            Method::PUT,
-            "/testaccount/container/fresh-by-c.txt",
-            &container_sas("c"),
-            b"created"
-        )
-        .status(),
-        201
-    );
+    sas_request(
+        &server,
+        Method::PUT,
+        "/testaccount/container/fresh-by-c.txt",
+        &container_sas("c"),
+        b"created",
+    )
+    .expect(201);
     let props = format!("{BLOB}?comp=properties");
-    assert_eq!(
-        sas_request(&server, Method::PUT, &props, &blob_sas("w"), b"").status(),
-        200
-    );
+    sas_request(&server, Method::PUT, &props, &blob_sas("w"), b"").expect(200);
     denied(
         sas_request(&server, Method::PUT, &props, &blob_sas("r"), b""),
         403,
         "AuthorizationPermissionMismatch",
     );
     let meta = format!("{BLOB}?comp=metadata");
-    assert_eq!(
-        sas_request(&server, Method::PUT, &meta, &blob_sas("racwdl"), b"").status(),
-        200
-    );
-    assert_eq!(
-        sas_request(&server, Method::DELETE, BLOB, &blob_sas("d"), b"").status(),
-        202
-    );
-    assert_eq!(server.put(BLOB, &[], b"back").status(), 201);
+    sas_request(&server, Method::PUT, &meta, &blob_sas("racwdl"), b"").expect(200);
+    sas_request(&server, Method::DELETE, BLOB, &blob_sas("d"), b"").expect(202);
+    server.put(BLOB, &[], b"back").expect(201);
 
     // A blob SAS cannot reach other blobs or the container; a container SAS reaches both.
     denied(
@@ -3272,23 +2882,14 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         403,
         "AuthorizationResourceTypeMismatch",
     );
-    assert_eq!(
-        sas_request(&server, Method::GET, BLOB, &container_sas("r"), b"").status(),
-        200
-    );
-    assert_eq!(
-        sas_request(&server, Method::GET, listing, &container_sas("l"), b"").status(),
-        200
-    );
+    sas_request(&server, Method::GET, BLOB, &container_sas("r"), b"").expect(200);
+    sas_request(&server, Method::GET, listing, &container_sas("l"), b"").expect(200);
     denied(
         sas_request(&server, Method::GET, listing, &container_sas("r"), b""),
         403,
         "AuthorizationPermissionMismatch",
     );
-    assert_eq!(
-        sas_request(&server, Method::GET, CONTAINER, &container_sas("r"), b"").status(),
-        200
-    );
+    sas_request(&server, Method::GET, CONTAINER, &container_sas("r"), b"").expect(200);
     let elsewhere = service_sas("elsewhere", None, "rl", far).build();
     denied(
         sas_request(&server, Method::GET, BLOB, &elsewhere, b""),
@@ -3353,10 +2954,7 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         "AuthenticationFailed",
     );
     server.advance(61);
-    assert_eq!(
-        sas_request(&server, Method::GET, BLOB, &windowed, b"").status(),
-        200
-    );
+    sas_request(&server, Method::GET, BLOB, &windowed, b"").expect(200);
     server.advance(60);
     denied(
         sas_request(&server, Method::GET, BLOB, &windowed, b""),
@@ -3384,10 +2982,7 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
     );
     let mut both = service_sas("container", Some(BLOB_NAME), "r", far);
     both.protocol = "https,http".into();
-    assert_eq!(
-        sas_request(&server, Method::GET, BLOB, &both.build(), b"").status(),
-        200
-    );
+    sas_request(&server, Method::GET, BLOB, &both.build(), b"").expect(200);
     // Signed IP (`sip`) is enforced against the peer address across single IPs, inclusive ranges,
     // and malformed/reversed ranges (ADR-0047).
     for matching in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
@@ -3456,7 +3051,7 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
 fn stored_access_policies_drive_service_sas_permissions_and_expiry() {
     let server = Emulator::clocked();
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"policy").status(), 201);
+    server.put(BLOB, &[], b"policy").expect(201);
     let acl_path = "/testaccount/container?restype=container&comp=acl";
     let policies = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers>\
@@ -3467,16 +3062,16 @@ fn stored_access_policies_drive_service_sas_permissions_and_expiry() {
         in_seconds(30)
     );
     let before = server.request(Method::GET, CONTAINER, &[], b"");
-    let set = server.request(
-        Method::PUT,
-        acl_path,
-        &[("x-ms-blob-public-access", "container")],
-        policies.as_bytes(),
-    );
-    assert_eq!(set.status(), 200);
+    let set = server
+        .request(
+            Method::PUT,
+            acl_path,
+            &[("x-ms-blob-public-access", "container")],
+            policies.as_bytes(),
+        )
+        .expect(200);
     assert_ne!(etag(&set), etag(&before));
-    let read = server.request(Method::GET, acl_path, &[], b"");
-    assert_eq!(read.status(), 200);
+    let read = server.request(Method::GET, acl_path, &[], b"").expect(200);
     assert_eq!(read.headers()["x-ms-blob-public-access"], "container");
     assert_eq!(etag(&read), etag(&set));
     let body = read.text().unwrap();
@@ -3496,107 +3091,77 @@ fn stored_access_policies_drive_service_sas_permissions_and_expiry() {
         sas.build()
     };
     let listing = "/testaccount/container?restype=container&comp=list";
-    assert_eq!(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &by_policy("reader", Some(BLOB_NAME)),
-            b""
-        )
-        .status(),
-        200
-    );
-    assert_eq!(
-        sas_request(&server, Method::GET, BLOB, &by_policy("reader", None), b"").status(),
-        200
-    );
-    assert_eq!(
-        sas_request(
-            &server,
-            Method::GET,
-            listing,
-            &by_policy("reader", None),
-            b""
-        )
-        .status(),
-        200
-    );
-    error(
-        sas_request(
-            &server,
-            Method::PUT,
-            BLOB,
-            &by_policy("reader", Some(BLOB_NAME)),
-            b"x",
-        ),
-        403,
-        "AuthorizationPermissionMismatch",
-    );
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &by_policy("old", Some(BLOB_NAME)),
-            b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &by_policy("missing", Some(BLOB_NAME)),
-            b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
-    assert_eq!(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &by_policy("short", Some(BLOB_NAME)),
-            b""
-        )
-        .status(),
-        200
-    );
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &by_policy("reader", Some(BLOB_NAME)),
+        b"",
+    )
+    .expect(200);
+    sas_request(&server, Method::GET, BLOB, &by_policy("reader", None), b"").expect(200);
+    sas_request(
+        &server,
+        Method::GET,
+        listing,
+        &by_policy("reader", None),
+        b"",
+    )
+    .expect(200);
+    sas_request(
+        &server,
+        Method::PUT,
+        BLOB,
+        &by_policy("reader", Some(BLOB_NAME)),
+        b"x",
+    )
+    .expect_error(403, "AuthorizationPermissionMismatch");
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &by_policy("old", Some(BLOB_NAME)),
+        b"",
+    )
+    .expect_error(403, "AuthenticationFailed");
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &by_policy("missing", Some(BLOB_NAME)),
+        b"",
+    )
+    .expect_error(403, "AuthenticationFailed");
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &by_policy("short", Some(BLOB_NAME)),
+        b"",
+    )
+    .expect(200);
     server.advance(31);
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &by_policy("short", Some(BLOB_NAME)),
-            b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &by_policy("short", Some(BLOB_NAME)),
+        b"",
+    )
+    .expect_error(403, "AuthenticationFailed");
 
     // Replacing the ACL revokes the policy and, with no header, makes the container private.
-    assert_eq!(
-        server
-            .request(Method::PUT, acl_path, &[], b"<SignedIdentifiers />")
-            .status(),
-        200
-    );
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &by_policy("reader", Some(BLOB_NAME)),
-            b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
+    server
+        .request(Method::PUT, acl_path, &[], b"<SignedIdentifiers />")
+        .expect(200);
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &by_policy("reader", Some(BLOB_NAME)),
+        b"",
+    )
+    .expect_error(403, "AuthenticationFailed");
     let cleared = server.request(Method::GET, acl_path, &[], b"");
     assert!(!cleared.headers().contains_key("x-ms-blob-public-access"));
     assert!(cleared.text().unwrap().contains("<SignedIdentifiers>"));
@@ -3606,11 +3171,9 @@ fn stored_access_policies_drive_service_sas_permissions_and_expiry() {
         "<SignedIdentifiers><SignedIdentifier><Id>a</Id><AccessPolicy><Expiry>someday</Expiry></AccessPolicy></SignedIdentifier></SignedIdentifiers>",
         "<Wrong/>",
     ] {
-        error(
-            server.request(Method::PUT, acl_path, &[], bad.as_bytes()),
-            400,
-            "InvalidXmlDocument",
-        );
+        server
+            .request(Method::PUT, acl_path, &[], bad.as_bytes())
+            .expect_error(400, "InvalidXmlDocument");
     }
     let many = format!(
         "<SignedIdentifiers>{}</SignedIdentifiers>",
@@ -3618,21 +3181,17 @@ fn stored_access_policies_drive_service_sas_permissions_and_expiry() {
             .map(|n| format!("<SignedIdentifier><Id>p{n}</Id></SignedIdentifier>"))
             .collect::<String>()
     );
-    error(
-        server.request(Method::PUT, acl_path, &[], many.as_bytes()),
-        400,
-        "InvalidXmlDocument",
-    );
-    error(
-        server.request(
+    server
+        .request(Method::PUT, acl_path, &[], many.as_bytes())
+        .expect_error(400, "InvalidXmlDocument");
+    server
+        .request(
             Method::PUT,
             "/testaccount/absent?restype=container&comp=acl",
             &[],
             b"",
-        ),
-        404,
-        "ContainerNotFound",
-    );
+        )
+        .expect_error(404, "ContainerNotFound");
 }
 
 #[test]
@@ -3640,16 +3199,9 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
     let server = Emulator::start(None, &[]);
     let far = "2099-01-01T00:00:00Z";
     let all = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "rwdlac", "b", "sco", far);
-    assert_eq!(
-        sas_request(&server, Method::GET, "/testaccount/?comp=list", &all, b"").status(),
-        200
-    );
-    let create = sas_request(&server, Method::PUT, CONTAINER, &all, b"");
-    assert_eq!(create.status(), 201);
-    assert_eq!(
-        sas_request(&server, Method::PUT, BLOB, &all, b"account").status(),
-        201
-    );
+    sas_request(&server, Method::GET, "/testaccount/?comp=list", &all, b"").expect(200);
+    sas_request(&server, Method::PUT, CONTAINER, &all, b"").expect(201);
+    sas_request(&server, Method::PUT, BLOB, &all, b"account").expect(201);
     assert_eq!(
         sas_request(&server, Method::GET, BLOB, &all, b"")
             .bytes()
@@ -3658,10 +3210,7 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
         b"account"
     );
     let listing = "/testaccount/container?restype=container&comp=list";
-    assert_eq!(
-        sas_request(&server, Method::GET, listing, &all, b"").status(),
-        200
-    );
+    sas_request(&server, Method::GET, listing, &all, b"").expect(200);
     assert_eq!(
         sas_request(
             &server,
@@ -3674,78 +3223,51 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
         200,
         "service reads need `r`"
     );
-    assert_eq!(
-        sas_request(&server, Method::DELETE, BLOB, &all, b"").status(),
-        202
-    );
-    assert_eq!(
-        sas_request(&server, Method::DELETE, CONTAINER, &all, b"").status(),
-        202
-    );
+    sas_request(&server, Method::DELETE, BLOB, &all, b"").expect(202);
+    sas_request(&server, Method::DELETE, CONTAINER, &all, b"").expect(202);
 
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"x").status(), 201);
+    server.put(BLOB, &[], b"x").expect(201);
     let object_read = sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "r", "b", "o", far);
-    assert_eq!(
-        sas_request(&server, Method::GET, BLOB, &object_read, b"").status(),
-        200
-    );
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            "/testaccount/?comp=list",
-            &object_read,
-            b"",
+    sas_request(&server, Method::GET, BLOB, &object_read, b"").expect(200);
+    sas_request(
+        &server,
+        Method::GET,
+        "/testaccount/?comp=list",
+        &object_read,
+        b"",
+    )
+    .expect_error(403, "AuthorizationResourceTypeMismatch");
+    sas_request(&server, Method::GET, listing, &object_read, b"")
+        .expect_error(403, "AuthorizationResourceTypeMismatch");
+    sas_request(&server, Method::PUT, BLOB, &object_read, b"x")
+        .expect_error(403, "AuthorizationPermissionMismatch");
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "r", "f", "o", far),
+        b"",
+    )
+    .expect_error(403, "AuthorizationServiceMismatch");
+    sas_request(
+        &server,
+        Method::GET,
+        BLOB,
+        &sas::account_query(
+            SharedKey(ACCOUNT, &KEY),
+            VERSION,
+            "r",
+            "b",
+            "o",
+            "2020-01-01T00:00:00Z",
         ),
-        403,
-        "AuthorizationResourceTypeMismatch",
-    );
-    error(
-        sas_request(&server, Method::GET, listing, &object_read, b""),
-        403,
-        "AuthorizationResourceTypeMismatch",
-    );
-    error(
-        sas_request(&server, Method::PUT, BLOB, &object_read, b"x"),
-        403,
-        "AuthorizationPermissionMismatch",
-    );
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &sas::account_query(SharedKey(ACCOUNT, &KEY), VERSION, "r", "f", "o", far),
-            b"",
-        ),
-        403,
-        "AuthorizationServiceMismatch",
-    );
-    error(
-        sas_request(
-            &server,
-            Method::GET,
-            BLOB,
-            &sas::account_query(
-                SharedKey(ACCOUNT, &KEY),
-                VERSION,
-                "r",
-                "b",
-                "o",
-                "2020-01-01T00:00:00Z",
-            ),
-            b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
+        b"",
+    )
+    .expect_error(403, "AuthenticationFailed");
     let tampered = object_read.replace("sp=r", "sp=rd");
-    error(
-        sas_request(&server, Method::DELETE, BLOB, &tampered, b""),
-        403,
-        "AuthenticationFailed",
-    );
+    sas_request(&server, Method::DELETE, BLOB, &tampered, b"")
+        .expect_error(403, "AuthenticationFailed");
     // Account information needs only a valid token.
     let info = sas_request(
         &server,
@@ -3753,8 +3275,8 @@ fn account_sas_tokens_check_services_resource_types_and_permissions() {
         "/testaccount/?restype=account&comp=properties",
         &object_read,
         b"",
-    );
-    assert_eq!(info.status(), 200);
+    )
+    .expect(200);
     assert_eq!(info.headers()["x-ms-account-kind"], "StorageV2");
     assert_eq!(info.headers()["x-ms-sku-name"], "Standard_LRS");
     assert_eq!(info.headers()["x-ms-is-hns-enabled"], "false");
@@ -3792,63 +3314,52 @@ fn shared_key_lite_authenticates_the_same_operations() {
     let lite = |method, path: &str, extra: &[(&str, &str)], body: &[u8]| {
         lite_request(&server, method, path, extra, body, &KEY)
     };
-    assert_eq!(lite(Method::PUT, CONTAINER, &[], b"").status(), 201);
-    assert_eq!(
-        lite(
-            Method::PUT,
-            BLOB,
-            &[
-                ("x-ms-blob-type", "BlockBlob"),
-                ("content-type", "text/plain"),
-                ("x-ms-meta-a", "b")
-            ],
-            b"lite"
-        )
-        .status(),
-        201
-    );
-    let read = lite(Method::GET, BLOB, &[], b"");
-    assert_eq!(read.status(), 200);
+    lite(Method::PUT, CONTAINER, &[], b"").expect(201);
+    lite(
+        Method::PUT,
+        BLOB,
+        &[
+            ("x-ms-blob-type", "BlockBlob"),
+            ("content-type", "text/plain"),
+            ("x-ms-meta-a", "b"),
+        ],
+        b"lite",
+    )
+    .expect(201);
+    let read = lite(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(read.bytes().unwrap().as_ref(), b"lite");
     let listing = lite(
         Method::GET,
         "/testaccount/container?restype=container&comp=list&prefix=docs",
         &[],
         b"",
-    );
-    assert_eq!(listing.status(), 200);
+    )
+    .expect(200);
     assert!(listing.text().unwrap().contains("a&amp;b.txt"));
-    assert_eq!(
-        lite(
-            Method::PUT,
-            &format!("{BLOB}?comp=metadata"),
-            &[("x-ms-meta-c", "d")],
-            b""
-        )
-        .status(),
-        200
-    );
-    error(
-        lite_request(&server, Method::GET, BLOB, &[], b"", &[24; 32]),
-        403,
-        "AuthenticationFailed",
-    );
+    lite(
+        Method::PUT,
+        &format!("{BLOB}?comp=metadata"),
+        &[("x-ms-meta-c", "d")],
+        b"",
+    )
+    .expect(200);
+    lite_request(&server, Method::GET, BLOB, &[], b"", &[24; 32])
+        .expect_error(403, "AuthenticationFailed");
     // Shared Key and Shared Key Lite signatures are not interchangeable.
-    let shared = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(shared.status(), 200);
+    server.request(Method::GET, BLOB, &[], b"").expect(200);
 }
 
 #[test]
 fn anonymous_access_follows_the_container_public_access_level() {
     let server = Emulator::start(None, &[]);
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"public?").status(), 201);
+    server.put(BLOB, &[], b"public?").expect(201);
     let listing = "/testaccount/container?restype=container&comp=list";
     let acl = "/testaccount/container?restype=container&comp=acl";
     let anon = |method, path: &str| server.raw(method, path, &[], b"");
 
     // Private: nothing is readable anonymously, and blobs look absent.
-    error(anon(Method::GET, BLOB), 401, "NoAuthenticationInformation");
+    anon(Method::GET, BLOB).expect_error(401, "NoAuthenticationInformation");
     let head = anon(Method::HEAD, BLOB);
     assert_eq!(
         (
@@ -3857,73 +3368,35 @@ fn anonymous_access_follows_the_container_public_access_level() {
         ),
         (401, "NoAuthenticationInformation".into())
     );
-    error(
-        anon(Method::GET, listing),
-        401,
-        "NoAuthenticationInformation",
-    );
-    error(
-        anon(Method::GET, CONTAINER),
-        401,
-        "NoAuthenticationInformation",
-    );
-    error(
-        anon(Method::GET, "/testaccount/?comp=list"),
-        403,
-        "AuthenticationFailed",
-    );
-    error(
-        server.raw(Method::PUT, BLOB, &[("x-ms-blob-type", "BlockBlob")], b""),
-        403,
-        "AuthenticationFailed",
-    );
-    error(
-        anon(Method::GET, "/testaccount/absent/blob"),
-        404,
-        "ResourceNotFound",
-    );
+    anon(Method::GET, listing).expect_error(401, "NoAuthenticationInformation");
+    anon(Method::GET, CONTAINER).expect_error(401, "NoAuthenticationInformation");
+    anon(Method::GET, "/testaccount/?comp=list").expect_error(403, "AuthenticationFailed");
+    server
+        .raw(Method::PUT, BLOB, &[("x-ms-blob-type", "BlockBlob")], b"")
+        .expect_error(403, "AuthenticationFailed");
+    anon(Method::GET, "/testaccount/absent/blob").expect_error(404, "ResourceNotFound");
 
     // Blob level: blobs are readable, the container is not.
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                acl,
-                &[("x-ms-blob-public-access", "blob")],
-                b""
-            )
-            .status(),
-        200
-    );
-    let public = anon(Method::GET, BLOB);
-    assert_eq!(public.status(), 200);
+    server
+        .request(
+            Method::PUT,
+            acl,
+            &[("x-ms-blob-public-access", "blob")],
+            b"",
+        )
+        .expect(200);
+    let public = anon(Method::GET, BLOB).expect(200);
     assert_eq!(public.bytes().unwrap().as_ref(), b"public?");
-    assert_eq!(anon(Method::HEAD, BLOB).status(), 200);
-    assert_eq!(
-        anon(Method::GET, &format!("{BLOB}?comp=metadata")).status(),
-        200
-    );
-    assert_eq!(
-        anon(Method::GET, &format!("{BLOB}?comp=blocklist")).status(),
-        200
-    );
-    error(
-        anon(Method::GET, listing),
-        401,
-        "NoAuthenticationInformation",
-    );
-    error(
-        anon(Method::GET, CONTAINER),
-        401,
-        "NoAuthenticationInformation",
-    );
-    error(anon(Method::GET, acl), 403, "AuthenticationFailed");
-    error(
-        server.raw(Method::PUT, BLOB, &[("x-ms-blob-type", "BlockBlob")], b""),
-        403,
-        "AuthenticationFailed",
-    );
-    error(anon(Method::DELETE, BLOB), 403, "AuthenticationFailed");
+    anon(Method::HEAD, BLOB).expect(200);
+    anon(Method::GET, &format!("{BLOB}?comp=metadata")).expect(200);
+    anon(Method::GET, &format!("{BLOB}?comp=blocklist")).expect(200);
+    anon(Method::GET, listing).expect_error(401, "NoAuthenticationInformation");
+    anon(Method::GET, CONTAINER).expect_error(401, "NoAuthenticationInformation");
+    anon(Method::GET, acl).expect_error(403, "AuthenticationFailed");
+    server
+        .raw(Method::PUT, BLOB, &[("x-ms-blob-type", "BlockBlob")], b"")
+        .expect_error(403, "AuthenticationFailed");
+    anon(Method::DELETE, BLOB).expect_error(403, "AuthenticationFailed");
     let ranged = server.raw(Method::GET, BLOB, &[("range", "bytes=0-5")], b"");
     assert_eq!(ranged.bytes().unwrap().as_ref(), b"public");
     assert_eq!(
@@ -3932,55 +3405,45 @@ fn anonymous_access_follows_the_container_public_access_level() {
     );
 
     // Container level: listing and properties too, but never the ACL or writes.
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                acl,
-                &[("x-ms-blob-public-access", "container")],
-                b""
-            )
-            .status(),
-        200
-    );
-    assert_eq!(anon(Method::GET, listing).status(), 200);
-    assert_eq!(anon(Method::GET, CONTAINER).status(), 200);
-    assert_eq!(anon(Method::GET, BLOB).status(), 200);
-    assert_eq!(
-        anon(
-            Method::GET,
-            "/testaccount/container?restype=container&comp=metadata"
+    server
+        .request(
+            Method::PUT,
+            acl,
+            &[("x-ms-blob-public-access", "container")],
+            b"",
         )
-        .status(),
-        200
-    );
-    error(anon(Method::GET, acl), 403, "AuthenticationFailed");
-    error(anon(Method::PUT, CONTAINER), 403, "AuthenticationFailed");
-    error(
-        anon(Method::GET, "/testaccount/?comp=list"),
-        403,
-        "AuthenticationFailed",
-    );
-    let created = server.request(
-        Method::PUT,
-        "/testaccount/second?restype=container",
-        &[("x-ms-blob-public-access", "container")],
-        b"",
-    );
-    assert_eq!(created.status(), 201);
+        .expect(200);
+    anon(Method::GET, listing).expect(200);
+    anon(Method::GET, CONTAINER).expect(200);
+    anon(Method::GET, BLOB).expect(200);
+    anon(
+        Method::GET,
+        "/testaccount/container?restype=container&comp=metadata",
+    )
+    .expect(200);
+    anon(Method::GET, acl).expect_error(403, "AuthenticationFailed");
+    anon(Method::PUT, CONTAINER).expect_error(403, "AuthenticationFailed");
+    anon(Method::GET, "/testaccount/?comp=list").expect_error(403, "AuthenticationFailed");
+    server
+        .request(
+            Method::PUT,
+            "/testaccount/second?restype=container",
+            &[("x-ms-blob-public-access", "container")],
+            b"",
+        )
+        .expect(201);
     // Setting the ACL without the header makes the container private again.
-    assert_eq!(server.request(Method::PUT, acl, &[], b"").status(), 200);
-    error(anon(Method::GET, BLOB), 401, "NoAuthenticationInformation");
+    server.request(Method::PUT, acl, &[], b"").expect(200);
+    anon(Method::GET, BLOB).expect_error(401, "NoAuthenticationInformation");
 }
 
 #[test]
 fn service_properties_cors_stats_and_account_information() {
     let server = Emulator::start(None, &[]);
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"cors").status(), 201);
+    server.put(BLOB, &[], b"cors").expect(201);
     let path = "/testaccount/?restype=service&comp=properties";
-    let defaults = server.request(Method::GET, path, &[], b"");
-    assert_eq!(defaults.status(), 200);
+    let defaults = server.request(Method::GET, path, &[], b"").expect(200);
     let text = defaults.text().unwrap();
     for expected in [
         "<Logging><Version>1.0</Version>",
@@ -4005,11 +3468,7 @@ fn service_properties_cors_stats_and_account_information() {
             b"",
         )
     };
-    error(
-        preflight("https://app.test", "GET", ""),
-        403,
-        "CorsPreflightFailure",
-    );
+    preflight("https://app.test", "GET", "").expect_error(403, "CorsPreflightFailure");
 
     let rules = "<?xml version=\"1.0\" encoding=\"utf-8\"?><StorageServiceProperties>\
         <Cors><CorsRule><AllowedOrigins>https://app.test</AllowedOrigins><AllowedMethods>GET,PUT</AllowedMethods>\
@@ -4017,8 +3476,9 @@ fn service_properties_cors_stats_and_account_information() {
         <CorsRule><AllowedOrigins>*</AllowedOrigins><AllowedMethods>HEAD</AllowedMethods><MaxAgeInSeconds>5</MaxAgeInSeconds><ExposedHeaders></ExposedHeaders><AllowedHeaders>*</AllowedHeaders></CorsRule></Cors>\
         <DefaultServiceVersion>2023-11-03</DefaultServiceVersion>\
         <DeleteRetentionPolicy><Enabled>true</Enabled><Days>7</Days></DeleteRetentionPolicy></StorageServiceProperties>";
-    let set = server.request(Method::PUT, path, &[], rules.as_bytes());
-    assert_eq!(set.status(), 202);
+    server
+        .request(Method::PUT, path, &[], rules.as_bytes())
+        .expect(202);
     let stored = server.request(Method::GET, path, &[], b"").text().unwrap();
     assert!(stored.contains("<AllowedOrigins>https://app.test</AllowedOrigins><AllowedMethods>GET,PUT</AllowedMethods><MaxAgeInSeconds>120</MaxAgeInSeconds>"), "{stored}");
     assert!(stored.contains("<DefaultServiceVersion>2023-11-03</DefaultServiceVersion>"));
@@ -4028,8 +3488,7 @@ fn service_properties_cors_stats_and_account_information() {
         "an update leaves unspecified groups alone"
     );
 
-    let allowed = preflight("https://app.test", "PUT", "X-Ms-Meta-Owner, Content-Type");
-    assert_eq!(allowed.status(), 200);
+    let allowed = preflight("https://app.test", "PUT", "X-Ms-Meta-Owner, Content-Type").expect(200);
     assert_eq!(
         allowed.headers()["access-control-allow-origin"],
         "https://app.test"
@@ -4045,23 +3504,10 @@ fn service_properties_cors_stats_and_account_information() {
         "true"
     );
     assert_eq!(allowed.headers()["vary"], "Origin");
-    error(
-        preflight("https://other.test", "GET", ""),
-        403,
-        "CorsPreflightFailure",
-    );
-    error(
-        preflight("https://app.test", "DELETE", ""),
-        403,
-        "CorsPreflightFailure",
-    );
-    error(
-        preflight("https://app.test", "GET", "authorization"),
-        403,
-        "CorsPreflightFailure",
-    );
-    let wildcard = preflight("https://anywhere.test", "HEAD", "x-custom");
-    assert_eq!(wildcard.status(), 200);
+    preflight("https://other.test", "GET", "").expect_error(403, "CorsPreflightFailure");
+    preflight("https://app.test", "DELETE", "").expect_error(403, "CorsPreflightFailure");
+    preflight("https://app.test", "GET", "authorization").expect_error(403, "CorsPreflightFailure");
+    let wildcard = preflight("https://anywhere.test", "HEAD", "x-custom").expect(200);
     assert_eq!(wildcard.headers()["access-control-allow-origin"], "*");
     assert!(
         !wildcard
@@ -4069,45 +3515,39 @@ fn service_properties_cors_stats_and_account_information() {
             .contains_key("access-control-allow-credentials")
     );
     // A preflight without Origin or Access-Control-Request-Method is malformed, not refused.
-    error(
-        server.raw(
+    server
+        .raw(
             Method::OPTIONS,
             BLOB,
             &[("origin", "https://app.test")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    error(
-        server.raw(
+        )
+        .expect_error(400, "InvalidHeaderValue");
+    server
+        .raw(
             Method::OPTIONS,
             BLOB,
             &[("access-control-request-method", "GET")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
 
     // Real requests get headers only for a matching origin and method.
-    assert_eq!(
-        server
-            .put(
-                "/testaccount/container/c.txt",
-                &[("x-ms-meta-owner", "ops")],
-                b"x"
-            )
-            .status(),
-        201
-    );
-    let with_origin = server.request(
-        Method::GET,
-        "/testaccount/container/c.txt",
-        &[("origin", "https://app.test")],
-        b"",
-    );
-    assert_eq!(with_origin.status(), 200);
+    server
+        .put(
+            "/testaccount/container/c.txt",
+            &[("x-ms-meta-owner", "ops")],
+            b"x",
+        )
+        .expect(201);
+    let with_origin = server
+        .request(
+            Method::GET,
+            "/testaccount/container/c.txt",
+            &[("origin", "https://app.test")],
+            b"",
+        )
+        .expect(200);
     assert_eq!(
         with_origin.headers()["access-control-allow-origin"],
         "https://app.test"
@@ -4120,8 +3560,9 @@ fn service_properties_cors_stats_and_account_information() {
         exposed.contains("x-ms-meta-owner") && exposed.contains("etag"),
         "{exposed}"
     );
-    let foreign = server.request(Method::GET, BLOB, &[("origin", "https://other.test")], b"");
-    assert_eq!(foreign.status(), 200);
+    let foreign = server
+        .request(Method::GET, BLOB, &[("origin", "https://other.test")], b"")
+        .expect(200);
     assert!(
         !foreign
             .headers()
@@ -4148,21 +3589,17 @@ fn service_properties_cors_stats_and_account_information() {
         "<Other/>",
         "<StorageServiceProperties>",
     ] {
-        error(
-            server.request(Method::PUT, path, &[], bad.as_bytes()),
-            400,
-            "InvalidXmlDocument",
-        );
+        server
+            .request(Method::PUT, path, &[], bad.as_bytes())
+            .expect_error(400, "InvalidXmlDocument");
     }
     let six = format!(
         "<StorageServiceProperties><Cors>{}</Cors></StorageServiceProperties>",
         "<CorsRule><AllowedOrigins>*</AllowedOrigins><AllowedMethods>GET</AllowedMethods><MaxAgeInSeconds>1</MaxAgeInSeconds></CorsRule>".repeat(6)
     );
-    error(
-        server.request(Method::PUT, path, &[], six.as_bytes()),
-        400,
-        "InvalidXmlDocument",
-    );
+    server
+        .request(Method::PUT, path, &[], six.as_bytes())
+        .expect_error(400, "InvalidXmlDocument");
     assert!(
         server
             .request(Method::GET, path, &[], b"")
@@ -4171,17 +3608,14 @@ fn service_properties_cors_stats_and_account_information() {
             .contains("https://app.test")
     );
     // An empty Cors element clears the rules.
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                path,
-                &[],
-                b"<StorageServiceProperties><Cors /></StorageServiceProperties>"
-            )
-            .status(),
-        202
-    );
+    server
+        .request(
+            Method::PUT,
+            path,
+            &[],
+            b"<StorageServiceProperties><Cors /></StorageServiceProperties>",
+        )
+        .expect(202);
     assert!(
         server
             .request(Method::GET, path, &[], b"")
@@ -4191,16 +3625,14 @@ fn service_properties_cors_stats_and_account_information() {
     );
 
     // Replication statistics exist only on the secondary endpoint (see blob3_http).
-    error(
-        server.request(
+    server
+        .request(
             Method::GET,
             "/testaccount/?restype=service&comp=stats",
             &[],
             b"",
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
+        )
+        .expect_error(400, "InvalidQueryParameterValue");
     for target in [
         "/testaccount/?restype=account&comp=properties",
         "/testaccount/container?restype=account&comp=properties",
@@ -4224,11 +3656,8 @@ fn copy_sources_may_encode_path_separators_but_never_double_decode() {
     let server = Emulator::start(None, &[]);
     server.create_container();
     let blob = |name: &str| format!("/testaccount/container/{name}");
-    assert_eq!(
-        server.put(&blob("dir/src.txt"), &[], b"hello").status(),
-        201
-    );
-    assert_eq!(server.put(&blob("p%252Fq"), &[], b"percent").status(), 201);
+    server.put(&blob("dir/src.txt"), &[], b"hello").expect(201);
+    server.put(&blob("p%252Fq"), &[], b"percent").expect(201);
     let copy = |name: &str, source: &str| {
         server.request(
             Method::PUT,
@@ -4251,7 +3680,7 @@ fn copy_sources_may_encode_path_separators_but_never_double_decode() {
     }
     // `%252F` names a blob whose name holds the text `%2F`.
     let literal = format!("{host}/testaccount/container/p%252Fq");
-    assert_eq!(copy("literal", &literal).status(), 202);
+    copy("literal", &literal).expect(202);
     let read = server.request(Method::GET, &blob("literal"), &[], b"");
     assert_eq!(read.bytes().unwrap().as_ref(), b"percent");
     let double = format!("{host}/testaccount/container/dir%252Fsrc.txt");
@@ -4271,10 +3700,9 @@ fn copy_sources_may_encode_path_separators_but_never_double_decode() {
             "{bad}: {}",
             refused.status()
         );
-        assert_eq!(
-            server.request(Method::GET, &blob("bad"), &[], b"").status(),
-            404
-        );
+        server
+            .request(Method::GET, &blob("bad"), &[], b"")
+            .expect(404);
     }
 }
 
@@ -4284,24 +3712,24 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
     server.create_container();
     let source = "/testaccount/container/source.txt";
     let dest = "/testaccount/container/dest.txt";
-    let put = server.put(
-        source,
-        &[
-            ("x-ms-blob-content-type", "text/x-source"),
-            ("x-ms-blob-cache-control", "no-store"),
-            ("x-ms-meta-origin", "source"),
-        ],
-        b"copy me",
-    );
-    assert_eq!(put.status(), 201);
+    server
+        .put(
+            source,
+            &[
+                ("x-ms-blob-content-type", "text/x-source"),
+                ("x-ms-blob-cache-control", "no-store"),
+                ("x-ms-meta-origin", "source"),
+            ],
+            b"copy me",
+        )
+        .expect(201);
     let source_url = blob_url(&server, source);
     let copy = |dest: &str, extra: &[(&str, &str)]| {
         let mut headers = vec![("x-ms-copy-source", source_url.as_str())];
         headers.extend_from_slice(extra);
         server.request(Method::PUT, dest, &headers, b"")
     };
-    let copied = copy(dest, &[]);
-    assert_eq!(copied.status(), 202);
+    let copied = copy(dest, &[]).expect(202);
     assert_eq!(copied.headers()["x-ms-copy-status"], "success");
     let copy_id = header_text(&copied, "x-ms-copy-id");
     assert_eq!(copy_id.len(), 36);
@@ -4338,7 +3766,7 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
     assert!(listing.contains(&format!("<CopyId>{copy_id}</CopyId><CopySource>{source_url}</CopySource><CopyStatus>success</CopyStatus><CopyProgress>7/7</CopyProgress>")), "{listing}");
 
     // Source and destination are independent afterwards; supplied metadata replaces the source's.
-    assert_eq!(server.put(source, &[], b"changed").status(), 201);
+    server.put(source, &[], b"changed").expect(201);
     assert_eq!(
         server
             .request(Method::GET, dest, &[], b"")
@@ -4347,11 +3775,11 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
             .as_ref(),
         b"copy me"
     );
-    let replaced = copy(
+    copy(
         "/testaccount/container/replaced.txt",
         &[("x-ms-meta-own", "yes"), ("x-ms-access-tier", "Cool")],
-    );
-    assert_eq!(replaced.status(), 202);
+    )
+    .expect(202);
     let head = server.request(
         Method::HEAD,
         "/testaccount/container/replaced.txt",
@@ -4363,32 +3791,22 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
     assert_eq!(head.headers()["x-ms-access-tier"], "Cool");
 
     // Overwrite rules: conditions on the destination, its lease, and source conditions.
-    error(
-        copy(dest, &[("if-none-match", "*")]),
-        409,
-        "BlobAlreadyExists",
-    );
-    error(
-        copy(
-            dest,
-            &[("if-match", "\"00000000000000000000000000000002\"")],
-        ),
-        412,
-        "ConditionNotMet",
-    );
-    error(
-        copy(
-            dest,
-            &[(
-                "x-ms-source-if-match",
-                "\"00000000000000000000000000000002\"",
-            )],
-        ),
-        412,
-        "SourceConditionNotMet",
-    );
+    copy(dest, &[("if-none-match", "*")]).expect_error(409, "BlobAlreadyExists");
+    copy(
+        dest,
+        &[("if-match", "\"00000000000000000000000000000002\"")],
+    )
+    .expect_error(412, "ConditionNotMet");
+    copy(
+        dest,
+        &[(
+            "x-ms-source-if-match",
+            "\"00000000000000000000000000000002\"",
+        )],
+    )
+    .expect_error(412, "SourceConditionNotMet");
     let tag = etag(&server.request(Method::HEAD, source, &[], b""));
-    assert_eq!(copy(dest, &[("x-ms-source-if-match", &tag)]).status(), 202);
+    copy(dest, &[("x-ms-source-if-match", &tag)]).expect(202);
     assert_eq!(
         server
             .request(Method::GET, dest, &[], b"")
@@ -4397,56 +3815,44 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
             .as_ref(),
         b"changed"
     );
-    assert_eq!(
-        server
-            .lease(
-                &format!("{dest}?comp=lease"),
-                &[
-                    ("x-ms-lease-action", "acquire"),
-                    ("x-ms-lease-duration", "-1"),
-                    ("x-ms-proposed-lease-id", LEASE_A)
-                ]
-            )
-            .status(),
-        201
-    );
-    error(copy(dest, &[]), 412, "LeaseIdMissing");
-    assert_eq!(copy(dest, &[("x-ms-lease-id", LEASE_A)]).status(), 202);
-    assert_eq!(
-        server
-            .lease(
-                &format!("{source}?comp=lease"),
-                &[
-                    ("x-ms-lease-action", "acquire"),
-                    ("x-ms-lease-duration", "-1"),
-                    ("x-ms-proposed-lease-id", LEASE_B)
-                ]
-            )
-            .status(),
-        201
-    );
-    error(
-        copy(
-            dest,
+    server
+        .lease(
+            &format!("{dest}?comp=lease"),
             &[
-                ("x-ms-lease-id", LEASE_A),
-                ("x-ms-source-lease-id", LEASE_A),
+                ("x-ms-lease-action", "acquire"),
+                ("x-ms-lease-duration", "-1"),
+                ("x-ms-proposed-lease-id", LEASE_A),
             ],
-        ),
-        412,
-        "LeaseIdMismatchWithBlobOperation",
-    );
-    assert_eq!(
-        copy(
-            dest,
-            &[
-                ("x-ms-lease-id", LEASE_A),
-                ("x-ms-source-lease-id", LEASE_B)
-            ]
         )
-        .status(),
-        202
-    );
+        .expect(201);
+    copy(dest, &[]).expect_error(412, "LeaseIdMissing");
+    copy(dest, &[("x-ms-lease-id", LEASE_A)]).expect(202);
+    server
+        .lease(
+            &format!("{source}?comp=lease"),
+            &[
+                ("x-ms-lease-action", "acquire"),
+                ("x-ms-lease-duration", "-1"),
+                ("x-ms-proposed-lease-id", LEASE_B),
+            ],
+        )
+        .expect(201);
+    copy(
+        dest,
+        &[
+            ("x-ms-lease-id", LEASE_A),
+            ("x-ms-source-lease-id", LEASE_A),
+        ],
+    )
+    .expect_error(412, "LeaseIdMismatchWithBlobOperation");
+    copy(
+        dest,
+        &[
+            ("x-ms-lease-id", LEASE_A),
+            ("x-ms-source-lease-id", LEASE_B),
+        ],
+    )
+    .expect(202);
 
     // Missing sources, other hosts, and malformed URLs.
     let missing = server.request(
@@ -4458,7 +3864,7 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
         )],
         b"",
     );
-    error(missing, 404, "CannotVerifyCopySource");
+    missing.expect_error(404, "CannotVerifyCopySource");
     let remote = server.request(
         Method::PUT,
         "/testaccount/container/x",
@@ -4468,14 +3874,14 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
         )],
         b"",
     );
-    error(remote, 501, "NotImplemented");
+    remote.expect_error(501, "NotImplemented");
     let malformed = server.request(
         Method::PUT,
         "/testaccount/container/x",
         &[("x-ms-copy-source", "not a url")],
         b"",
     );
-    error(malformed, 400, "InvalidHeaderValue");
+    malformed.expect_error(400, "InvalidHeaderValue");
 
     // Abort Copy: every copy has already completed.
     let abort = |id: &str| {
@@ -4490,49 +3896,39 @@ fn copy_blob_completes_synchronously_for_same_instance_sources() {
         &server.request(Method::HEAD, dest, &[], b""),
         "x-ms-copy-id",
     );
-    error(abort(&last), 409, "NoPendingCopyOperation");
-    error(
-        abort("00000000-0000-0000-0000-000000000000"),
-        409,
-        "CopyIdMismatch",
-    );
-    error(
-        server.request(
+    abort(&last).expect_error(409, "NoPendingCopyOperation");
+    abort("00000000-0000-0000-0000-000000000000").expect_error(409, "CopyIdMismatch");
+    server
+        .request(
             Method::PUT,
             &format!("{source}?comp=copy&copyid=x"),
             &[("x-ms-copy-action", "abort"), ("x-ms-lease-id", LEASE_B)],
             b"",
-        ),
-        409,
-        "NoPendingCopyOperation",
-    );
-    error(
-        server.request(
+        )
+        .expect_error(409, "NoPendingCopyOperation");
+    server
+        .request(
             Method::PUT,
             &format!("{dest}?comp=copy&copyid={last}"),
             &[("x-ms-lease-id", LEASE_A)],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    error(
-        server.request(
+        )
+        .expect_error(400, "InvalidHeaderValue");
+    server
+        .request(
             Method::PUT,
             "/testaccount/container/absent?comp=copy&copyid=x",
             &[("x-ms-copy-action", "abort")],
             b"",
-        ),
-        404,
-        "BlobNotFound",
-    );
+        )
+        .expect_error(404, "BlobNotFound");
 }
 
 #[test]
 fn copy_sources_are_authorized_by_sas_account_key_or_public_access() {
     let server = Emulator::clocked();
     server.create_container();
-    assert_eq!(server.put(BLOB, &[], b"guarded").status(), 201);
+    server.put(BLOB, &[], b"guarded").expect(201);
     let dest = "/testaccount/container/copy.txt";
     let far = "2099-01-01T00:00:00Z";
     let with = |sas: &str| format!("{}?{sas}", blob_url(&server, BLOB));
@@ -4540,35 +3936,25 @@ fn copy_sources_are_authorized_by_sas_account_key_or_public_access() {
         |url: &str| server.request(Method::PUT, dest, &[("x-ms-copy-source", url)], b"");
 
     // The account key reads same-account sources; a read SAS on the source is honoured too.
-    assert_eq!(copy_from(&blob_url(&server, BLOB)).status(), 202);
+    copy_from(&blob_url(&server, BLOB)).expect(202);
     let read = service_sas("container", Some(BLOB_NAME), "r", far).build();
-    assert_eq!(copy_from(&with(&read)).status(), 202);
+    copy_from(&with(&read)).expect(202);
     let write_only = service_sas("container", Some(BLOB_NAME), "w", far).build();
-    error(copy_from(&with(&write_only)), 403, "CannotVerifyCopySource");
-    error(
-        copy_from(&with(&read.replace("sp=r", "sp=rd"))),
-        403,
-        "CannotVerifyCopySource",
-    );
-    error(
-        copy_from(&with(
-            &service_sas("container", Some(BLOB_NAME), "r", "2020-01-01T00:00:00Z").build(),
-        )),
-        403,
-        "CannotVerifyCopySource",
-    );
-    assert_eq!(
-        copy_from(&with(&sas::account_query(
-            SharedKey(ACCOUNT, &KEY),
-            VERSION,
-            "r",
-            "b",
-            "o",
-            far
-        )))
-        .status(),
-        202
-    );
+    copy_from(&with(&write_only)).expect_error(403, "CannotVerifyCopySource");
+    copy_from(&with(&read.replace("sp=r", "sp=rd"))).expect_error(403, "CannotVerifyCopySource");
+    copy_from(&with(
+        &service_sas("container", Some(BLOB_NAME), "r", "2020-01-01T00:00:00Z").build(),
+    ))
+    .expect_error(403, "CannotVerifyCopySource");
+    copy_from(&with(&sas::account_query(
+        SharedKey(ACCOUNT, &KEY),
+        VERSION,
+        "r",
+        "b",
+        "o",
+        far,
+    )))
+    .expect(202);
 
     // A destination authorized only by a write SAS has no right to read a private source.
     let dest_sas = service_sas("container", Some("copy.txt"), "wc", far).build();
@@ -4580,26 +3966,19 @@ fn copy_sources_are_authorized_by_sas_account_key_or_public_access() {
             b"",
         )
     };
-    error(
-        by_sas(&blob_url(&server, BLOB)),
-        403,
-        "CannotVerifyCopySource",
-    );
-    assert_eq!(by_sas(&with(&read)).status(), 202);
+    by_sas(&blob_url(&server, BLOB)).expect_error(403, "CannotVerifyCopySource");
+    by_sas(&with(&read)).expect(202);
     // Public sources can be copied anonymously-style.
     let acl = "/testaccount/container?restype=container&comp=acl";
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                acl,
-                &[("x-ms-blob-public-access", "blob")],
-                b""
-            )
-            .status(),
-        200
-    );
-    assert_eq!(by_sas(&blob_url(&server, BLOB)).status(), 202);
+    server
+        .request(
+            Method::PUT,
+            acl,
+            &[("x-ms-blob-public-access", "blob")],
+            b"",
+        )
+        .expect(200);
+    by_sas(&blob_url(&server, BLOB)).expect(202);
 }
 
 #[test]
@@ -4607,19 +3986,16 @@ fn put_blob_and_put_block_from_url_read_same_instance_sources() {
     let server = Emulator::start(None, &[]);
     server.create_container();
     let source = "/testaccount/container/source.bin";
-    assert_eq!(
-        server
-            .put(
-                source,
-                &[
-                    ("x-ms-blob-content-type", "application/x-src"),
-                    ("x-ms-meta-from", "source")
-                ],
-                b"0123456789"
-            )
-            .status(),
-        201
-    );
+    server
+        .put(
+            source,
+            &[
+                ("x-ms-blob-content-type", "application/x-src"),
+                ("x-ms-meta-from", "source"),
+            ],
+            b"0123456789",
+        )
+        .expect(201);
     let url = blob_url(&server, source);
     let dest = "/testaccount/container/from-url.bin";
     let put = |extra: &[(&str, &str)]| {
@@ -4630,8 +4006,7 @@ fn put_blob_and_put_block_from_url_read_same_instance_sources() {
         headers.extend_from_slice(extra);
         server.request(Method::PUT, dest, &headers, b"")
     };
-    let created = put(&[("x-ms-meta-mine", "dest")]);
-    assert_eq!(created.status(), 201);
+    let created = put(&[("x-ms-meta-mine", "dest")]).expect(201);
     assert!(created.headers().contains_key("content-md5"));
     let read = server.request(Method::GET, dest, &[], b"");
     assert_eq!(
@@ -4643,16 +4018,16 @@ fn put_blob_and_put_block_from_url_read_same_instance_sources() {
     assert!(!read.headers().contains_key("x-ms-meta-from"));
     assert!(!read.headers().contains_key("x-ms-copy-id"));
     assert_eq!(read.bytes().unwrap().as_ref(), b"0123456789");
-    let own = put(&[
+    put(&[
         ("x-ms-copy-source-blob-properties", "false"),
         ("x-ms-blob-content-type", "text/own"),
-    ]);
-    assert_eq!(own.status(), 201);
+    ])
+    .expect(201);
     assert_eq!(
         server.request(Method::HEAD, dest, &[], b"").headers()["content-type"],
         "text/own"
     );
-    error(put(&[("if-none-match", "*")]), 409, "BlobAlreadyExists");
+    put(&[("if-none-match", "*")]).expect_error(409, "BlobAlreadyExists");
     let absent = server.request(
         Method::PUT,
         dest,
@@ -4665,7 +4040,7 @@ fn put_blob_and_put_block_from_url_read_same_instance_sources() {
         ],
         b"",
     );
-    error(absent, 404, "CannotVerifyCopySource");
+    absent.expect_error(404, "CannotVerifyCopySource");
 
     // Put Block From URL stages a source range, which a block list then commits in order.
     let target = "/testaccount/container/assembled.bin";
@@ -4681,16 +4056,17 @@ fn put_blob_and_put_block_from_url_read_same_instance_sources() {
             b"",
         )
     };
-    assert_eq!(stage("QQ==", Some("bytes=2-4")).status(), 201);
-    assert_eq!(stage("Qg==", None).status(), 201);
-    error(stage("Qw==", Some("bytes=20-30")), 416, "InvalidRange");
-    let committed = server.request(
-        Method::PUT,
-        &format!("{target}?comp=blocklist"),
-        &[],
-        b"<BlockList><Latest>Qg==</Latest><Latest>QQ==</Latest></BlockList>",
-    );
-    assert_eq!(committed.status(), 201);
+    stage("QQ==", Some("bytes=2-4")).expect(201);
+    stage("Qg==", None).expect(201);
+    stage("Qw==", Some("bytes=20-30")).expect_error(416, "InvalidRange");
+    server
+        .request(
+            Method::PUT,
+            &format!("{target}?comp=blocklist"),
+            &[],
+            b"<BlockList><Latest>Qg==</Latest><Latest>QQ==</Latest></BlockList>",
+        )
+        .expect(201);
     assert_eq!(
         server
             .request(Method::GET, target, &[], b"")
@@ -4720,22 +4096,15 @@ fn host_style_addressing_names_the_account_in_the_host() {
         headers.extend_from_slice(extra);
         server.request(method, path, &headers, body)
     };
-    assert_eq!(
-        styled(Method::PUT, "/container?restype=container", &[], b"").status(),
-        201
-    );
-    assert_eq!(
-        styled(
-            Method::PUT,
-            "/container/docs/a%26b.txt",
-            &[("x-ms-blob-type", "BlockBlob")],
-            b"host style"
-        )
-        .status(),
-        201
-    );
-    let read = styled(Method::GET, "/container/docs/a%26b.txt", &[], b"");
-    assert_eq!(read.status(), 200);
+    styled(Method::PUT, "/container?restype=container", &[], b"").expect(201);
+    styled(
+        Method::PUT,
+        "/container/docs/a%26b.txt",
+        &[("x-ms-blob-type", "BlockBlob")],
+        b"host style",
+    )
+    .expect(201);
+    let read = styled(Method::GET, "/container/docs/a%26b.txt", &[], b"").expect(200);
     assert_eq!(read.bytes().unwrap().as_ref(), b"host style");
     // The same data is reachable path-style.
     assert_eq!(
@@ -4746,8 +4115,7 @@ fn host_style_addressing_names_the_account_in_the_host() {
             .as_ref(),
         b"host style"
     );
-    let containers = styled(Method::GET, "/?comp=list", &[], b"");
-    assert_eq!(containers.status(), 200);
+    let containers = styled(Method::GET, "/?comp=list", &[], b"").expect(200);
     assert!(
         containers
             .text()
@@ -4768,46 +4136,41 @@ fn host_style_addressing_names_the_account_in_the_host() {
     );
     // SAS and anonymous requests also resolve the account from the host.
     let sas = service_sas("container", Some(BLOB_NAME), "r", "2099-01-01T00:00:00Z").build();
-    let by_sas = server.raw(
-        Method::GET,
-        &format!("/container/docs/a%26b.txt?{sas}"),
-        &[("host", &host)],
-        b"",
-    );
-    assert_eq!(by_sas.status(), 200);
-    error(
-        server.raw(
+    server
+        .raw(
+            Method::GET,
+            &format!("/container/docs/a%26b.txt?{sas}"),
+            &[("host", &host)],
+            b"",
+        )
+        .expect(200);
+    server
+        .raw(
             Method::GET,
             "/container/docs/a%26b.txt",
             &[("host", &host)],
             b"",
-        ),
-        401,
-        "NoAuthenticationInformation",
-    );
+        )
+        .expect_error(401, "NoAuthenticationInformation");
     // An unknown account, or a signature made for a different account, fails.
     let unknown = format!("nobodyhere.blob.localhost:{port}");
-    error(
-        server.request(
+    server
+        .request(
             Method::GET,
             "/container?restype=container",
             &[("host", &unknown)],
             b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
+        )
+        .expect_error(403, "AuthenticationFailed");
     // A host naming another service is path-style, so the first path segment is taken as the account.
-    error(
-        server.request(
+    server
+        .request(
             Method::GET,
             "/container?restype=container",
             &[("host", &format!("testaccount.queue.localhost:{port}"))],
             b"",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
+        )
+        .expect_error(403, "AuthenticationFailed");
 }
 
 #[test]
@@ -4837,11 +4200,15 @@ fn version_header_and_client_request_id_follow_the_wire_contract() {
     for (name, value) in headers {
         request = request.header(name, value);
     }
-    error(request.send().unwrap(), 400, "InvalidHeaderValue");
-    assert_eq!(server.put(BLOB, &[], b"v").status(), 201);
+    request
+        .send()
+        .unwrap()
+        .expect_error(400, "InvalidHeaderValue");
+    server.put(BLOB, &[], b"v").expect(201);
     let sas = service_sas("container", Some(BLOB_NAME), "r", "2099-01-01T00:00:00Z").build();
-    let unversioned = server.raw(Method::GET, &format!("{BLOB}?{sas}"), &[], b"");
-    assert_eq!(unversioned.status(), 200);
+    let unversioned = server
+        .raw(Method::GET, &format!("{BLOB}?{sas}"), &[], b"")
+        .expect(200);
     assert_eq!(unversioned.headers()["x-ms-version"], VERSION);
     let older = server.raw(
         Method::GET,
@@ -4857,17 +4224,15 @@ fn version_header_and_client_request_id_follow_the_wire_contract() {
         &[("x-ms-version", "2009-09-18")],
         b"",
     );
-    error(too_old, 400, "InvalidHeaderValue");
+    too_old.expect_error(400, "InvalidHeaderValue");
 }
 
 #[test]
 fn the_test_clock_is_opt_in_and_loopback_only() {
     let server = Emulator::start(None, &[]);
-    error(
-        server.raw(Method::GET, "/_azuifer/clock", &[], b""),
-        400,
-        "InvalidResourceName",
-    );
+    server
+        .raw(Method::GET, "/_azuifer/clock", &[], b"")
+        .expect_error(400, "InvalidResourceName");
     let enabled = Emulator::clocked();
     let now = enabled
         .client
@@ -4908,31 +4273,27 @@ fn per_request_limits_are_configurable_and_default_to_azure_scale() {
         ],
     );
     server.create_container();
-    error(
-        server.request(
+    server
+        .request(
             Method::PUT,
             &format!("{BLOB}?comp=block&blockid=QQ=="),
             &[],
             b"four",
-        ),
-        413,
-        "RequestBodyTooLarge",
-    );
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                &format!("{BLOB}?comp=block&blockid=QQ=="),
-                &[],
-                b"abc"
-            )
-            .status(),
-        201
-    );
+        )
+        .expect_error(413, "RequestBodyTooLarge");
+    server
+        .request(
+            Method::PUT,
+            &format!("{BLOB}?comp=block&blockid=QQ=="),
+            &[],
+            b"abc",
+        )
+        .expect(201);
     // Beyond the former 16 MiB ceiling, a single Put Blob works.
     let big = vec![7u8; 17 * 1024 * 1024];
-    let uploaded = server.put("/testaccount/container/big.bin", &[], &big);
-    assert_eq!(uploaded.status(), 201);
+    server
+        .put("/testaccount/container/big.bin", &[], &big)
+        .expect(201);
     assert_eq!(
         server
             .request(Method::HEAD, "/testaccount/container/big.bin", &[], b"")
@@ -4989,8 +4350,7 @@ fn a_data_directory_from_the_previous_schema_opens_and_gains_the_new_features() 
     .unwrap();
 
     let server = Emulator::start(Some(location.path()), &["--test-clock"]);
-    let read = server.request(Method::GET, BLOB, &[], b"");
-    assert_eq!(read.status(), 200);
+    let read = server.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(
         read.headers()["etag"],
         "\"22222222222222222222222222222222\""
@@ -5012,32 +4372,26 @@ fn a_data_directory_from_the_previous_schema_opens_and_gains_the_new_features() 
     assert_eq!(container.headers()["x-ms-lease-state"], "available");
     assert!(!container.headers().contains_key("x-ms-blob-public-access"));
     // The upgraded rows take the new features: leases, metadata, properties.
-    assert_eq!(
-        server
-            .lease(
-                LEASED_LEASE
-                    .replace("leased.txt", "docs/a%26b.txt")
-                    .as_str(),
-                &[
-                    ("x-ms-lease-action", "acquire"),
-                    ("x-ms-lease-duration", "-1"),
-                    ("x-ms-proposed-lease-id", LEASE_A)
-                ]
-            )
-            .status(),
-        201
-    );
-    assert_eq!(
-        server
-            .request(
-                Method::PUT,
-                &format!("{BLOB}?comp=metadata"),
-                &[("x-ms-lease-id", LEASE_A), ("x-ms-meta-new", "1")],
-                b""
-            )
-            .status(),
-        200
-    );
+    server
+        .lease(
+            LEASED_LEASE
+                .replace("leased.txt", "docs/a%26b.txt")
+                .as_str(),
+            &[
+                ("x-ms-lease-action", "acquire"),
+                ("x-ms-lease-duration", "-1"),
+                ("x-ms-proposed-lease-id", LEASE_A),
+            ],
+        )
+        .expect(201);
+    server
+        .request(
+            Method::PUT,
+            &format!("{BLOB}?comp=metadata"),
+            &[("x-ms-lease-id", LEASE_A), ("x-ms-meta-new", "1")],
+            b"",
+        )
+        .expect(200);
     drop(server);
     let again = Emulator::start(Some(location.path()), &[]);
     let head = again.request(Method::HEAD, BLOB, &[], b"");
@@ -5165,18 +4519,12 @@ fn the_web_host_serves_the_web_container_as_a_static_website() {
         )
     };
     let settings = "/testaccount?restype=service&comp=properties";
-    assert_eq!(
-        server
-            .request(Method::PUT, settings, &[], site(true).as_bytes())
-            .status(),
-        202
-    );
-    assert_eq!(
-        server
-            .request(Method::PUT, "/testaccount/$web?restype=container", &[], b"")
-            .status(),
-        201
-    );
+    server
+        .request(Method::PUT, settings, &[], site(true).as_bytes())
+        .expect(202);
+    server
+        .request(Method::PUT, "/testaccount/$web?restype=container", &[], b"")
+        .expect(201);
     for (name, body) in [
         ("index.html", "home"),
         ("docs/index.html", "docs home"),
@@ -5195,8 +4543,9 @@ fn the_web_host_serves_the_web_container_as_a_static_website() {
         assert_eq!(put.status(), 201, "{name}");
     }
     // SDKs may percent-encode the `$` of the container name.
-    let encoded = server.request(Method::GET, "/testaccount/%24web/index.html", &[], b"");
-    assert_eq!(encoded.status(), 200);
+    let encoded = server
+        .request(Method::GET, "/testaccount/%24web/index.html", &[], b"")
+        .expect(200);
     assert_eq!(encoded.text().unwrap(), "home");
     let client = Client::builder()
         .no_proxy()
@@ -5211,8 +4560,7 @@ fn the_web_host_serves_the_web_container_as_a_static_website() {
             .unwrap()
     };
 
-    let home = get(Method::GET, "/");
-    assert_eq!(home.status(), 200);
+    let home = get(Method::GET, "/").expect(200);
     assert_eq!(home.headers()["content-type"], "text/html");
     assert_eq!(home.text().unwrap(), "home");
     assert_eq!(get(Method::GET, "/docs/").text().unwrap(), "docs home");
@@ -5220,53 +4568,41 @@ fn the_web_host_serves_the_web_container_as_a_static_website() {
         get(Method::GET, "/docs/page.html").text().unwrap(),
         "a page"
     );
-    let redirect = get(Method::GET, "/docs?x=1");
-    assert_eq!(redirect.status(), 302);
+    let redirect = get(Method::GET, "/docs?x=1").expect(302);
     assert_eq!(redirect.headers()["location"], "/docs/?x=1");
 
-    let missing = get(Method::GET, "/nothing.html");
-    assert_eq!(missing.status(), 404);
+    let missing = get(Method::GET, "/nothing.html").expect(404);
     assert_eq!(missing.text().unwrap(), "custom missing");
     let missing_range = client
         .get(format!("{}/nothing.html", server.blob_url()))
         .header("host", &host)
         .header("range", "bytes=0-1")
         .send()
-        .unwrap();
-    assert_eq!(missing_range.status(), 404);
+        .unwrap()
+        .expect(404);
     assert!(!missing_range.headers().contains_key("content-range"));
     assert_eq!(missing_range.text().unwrap(), "custom missing");
-    let head = get(Method::HEAD, "/docs/page.html");
-    assert_eq!(head.status(), 200);
+    let head = get(Method::HEAD, "/docs/page.html").expect(200);
     assert_eq!(head.headers()["content-length"], "6");
-    assert_eq!(get(Method::PUT, "/index.html").status(), 405);
+    get(Method::PUT, "/index.html").expect(405);
 
     // Path-style access still needs authorization; the website setting does not open it.
-    assert_eq!(
-        server
-            .raw(Method::GET, "/testaccount/$web/index.html", &[], b"")
-            .status(),
-        401
-    );
+    server
+        .raw(Method::GET, "/testaccount/$web/index.html", &[], b"")
+        .expect(401);
 
     // Turning the website off answers 404 with the web error code.
     server.request(Method::PUT, settings, &[], site(false).as_bytes());
-    let off = get(Method::GET, "/");
-    assert_eq!(off.status(), 404);
+    let off = get(Method::GET, "/").expect(404);
     assert_eq!(off.headers()["x-ms-error-code"], "WebContentNotFound");
 
     let without_index = site(true).replace("<IndexDocument>index.html</IndexDocument>", "");
-    assert_eq!(
-        server
-            .request(Method::PUT, settings, &[], without_index.as_bytes())
-            .status(),
-        202
-    );
-    let asset = get(Method::GET, "/docs/%70age.html");
-    assert_eq!(asset.status(), 200);
+    server
+        .request(Method::PUT, settings, &[], without_index.as_bytes())
+        .expect(202);
+    let asset = get(Method::GET, "/docs/%70age.html").expect(200);
     assert_eq!(asset.text().unwrap(), "a page");
-    let no_index = get(Method::GET, "/");
-    assert_eq!(no_index.status(), 404);
+    let no_index = get(Method::GET, "/").expect(404);
     assert_eq!(no_index.text().unwrap(), "custom missing");
 }
 
@@ -5275,35 +4611,25 @@ fn a_static_website_does_not_hide_a_damaged_error_document() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     let settings = "/testaccount?restype=service&comp=properties";
-    assert_eq!(
-        server.request(
+    server.request(
             Method::PUT, settings, &[],
             b"<StorageServiceProperties><StaticWebsite><Enabled>true</Enabled>\
               <IndexDocument>index.html</IndexDocument><ErrorDocument404Path>404.html</ErrorDocument404Path>\
               </StaticWebsite></StorageServiceProperties>"
-        ).status(),
-        202
-    );
-    assert_eq!(
-        server
-            .request(Method::PUT, "/testaccount/$web?restype=container", &[], b"")
-            .status(),
-        201
-    );
+        ).expect(202);
+    server
+        .request(Method::PUT, "/testaccount/$web?restype=container", &[], b"")
+        .expect(201);
     let host = format!(
         "testaccount.web.localhost:{}",
         server.blob_url().rsplit(':').next().unwrap()
     );
     let get_missing = || server.raw(Method::GET, "/absent", &[("host", &host)], b"");
-    let missing = get_missing();
-    assert_eq!(missing.status(), 404);
+    let missing = get_missing().expect(404);
     assert_eq!(missing.headers()["x-ms-error-code"], "WebContentNotFound");
-    assert_eq!(
-        server
-            .put("/testaccount/$web/404.html", &[], b"custom")
-            .status(),
-        201
-    );
+    server
+        .put("/testaccount/$web/404.html", &[], b"custom")
+        .expect(201);
     assert_eq!(get_missing().text().unwrap(), "custom");
     let extent = fs::read_dir(location.path().join("content"))
         .unwrap()
@@ -5312,7 +4638,7 @@ fn a_static_website_does_not_hide_a_damaged_error_document() {
         .unwrap()
         .path();
     fs::write(extent, b"short").unwrap();
-    error(get_missing(), 500, "InternalError");
+    get_missing().expect_error(500, "InternalError");
 }
 
 #[test]
@@ -5320,14 +4646,13 @@ fn root_and_logs_containers_are_ordinary_and_the_root_has_an_implicit_path() {
     let server = Emulator::start(None, &[]);
     for name in ["$root", "$logs"] {
         let path = format!("/testaccount/{name}?restype=container");
-        assert_eq!(server.request(Method::PUT, &path, &[], b"").status(), 201);
-        assert_eq!(server.request(Method::HEAD, &path, &[], b"").status(), 200);
+        server.request(Method::PUT, &path, &[], b"").expect(201);
+        server.request(Method::HEAD, &path, &[], b"").expect(200);
     }
     // A blob written under the explicit name is readable at the short path, and the reverse.
-    assert_eq!(
-        server.put("/testaccount/$root/a.txt", &[], b"one").status(),
-        201
-    );
+    server
+        .put("/testaccount/$root/a.txt", &[], b"one")
+        .expect(201);
     assert_eq!(
         server
             .request(Method::GET, "/testaccount/a.txt", &[], b"")
@@ -5336,7 +4661,7 @@ fn root_and_logs_containers_are_ordinary_and_the_root_has_an_implicit_path() {
             .as_ref(),
         b"one"
     );
-    assert_eq!(server.put("/testaccount/B.txt", &[], b"two").status(), 201);
+    server.put("/testaccount/B.txt", &[], b"two").expect(201);
     assert_eq!(
         server
             .request(Method::GET, "/testaccount/$root/B.txt", &[], b"")
@@ -5355,28 +4680,21 @@ fn root_and_logs_containers_are_ordinary_and_the_root_has_an_implicit_path() {
         .text()
         .unwrap();
     assert!(listing.contains("<Name>a.txt</Name>") && listing.contains("<Name>B.txt</Name>"));
-    assert_eq!(
-        server
-            .request(Method::DELETE, "/testaccount/B.txt", &[], b"")
-            .status(),
-        202
-    );
-    error(
-        server.request(Method::GET, "/testaccount/$root/B.txt", &[], b""),
-        404,
-        "BlobNotFound",
-    );
+    server
+        .request(Method::DELETE, "/testaccount/B.txt", &[], b"")
+        .expect(202);
+    server
+        .request(Method::GET, "/testaccount/$root/B.txt", &[], b"")
+        .expect_error(404, "BlobNotFound");
     // Containers named with restype=container are never mistaken for root blobs.
-    error(
-        server.request(
+    server
+        .request(
             Method::GET,
             "/testaccount/absent?restype=container",
             &[],
             b"",
-        ),
-        404,
-        "ContainerNotFound",
-    );
+        )
+        .expect_error(404, "ContainerNotFound");
     let account = server
         .request(Method::GET, "/testaccount?comp=list", &[], b"")
         .text()
@@ -5394,15 +4712,12 @@ fn root_and_logs_containers_are_ordinary_and_the_root_has_an_implicit_path() {
     assert!(
         with_system.contains("<Name>$root</Name>") && with_system.contains("<Name>$logs</Name>")
     );
-    assert_eq!(
-        server
-            .request(
-                Method::DELETE,
-                "/testaccount/$logs?restype=container",
-                &[],
-                b""
-            )
-            .status(),
-        202
-    );
+    server
+        .request(
+            Method::DELETE,
+            "/testaccount/$logs?restype=container",
+            &[],
+            b"",
+        )
+        .expect(202);
 }

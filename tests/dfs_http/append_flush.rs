@@ -22,8 +22,7 @@ fn append(server: &Emulator, url: &str, position: u64, flush: &str, data: &[u8])
 }
 
 fn read(server: &Emulator, url: &str) -> (Vec<u8>, String) {
-    let response = server.dfs("GET", url, &[], b"");
-    assert_eq!(response.status(), 200);
+    let response = server.dfs("GET", url, &[], b"").expect(200);
     let tag = etag(&response);
     (response.bytes().unwrap().to_vec(), tag)
 }
@@ -65,11 +64,9 @@ fn single_request_upload(server: &Emulator) {
 
     // Chunks staged without a flush stay invisible; the last one publishes them all.
     let (url, empty) = create(server, "chunks.txt");
-    let staged = append(server, &url, 0, "", b"hello ");
-    assert_eq!(staged.status(), 202);
+    let staged = append(server, &url, 0, "", b"hello ").expect(202);
     assert!(!staged.headers().contains_key("etag"), "no flush, no ETag");
-    let explicit = append(server, &url, 6, "&flush=false", b"wor");
-    assert_eq!(explicit.status(), 202);
+    append(server, &url, 6, "&flush=false", b"wor").expect(202);
     assert_eq!(read(server, &url), (Vec::new(), empty));
     assert!(
         server
@@ -79,8 +76,7 @@ fn single_request_upload(server: &Emulator) {
             .is_empty(),
         "unflushed data is invisible to Blob"
     );
-    let last = append(server, &url, 9, "&flush=true", b"ld");
-    assert_eq!(last.status(), 202);
+    let last = append(server, &url, 9, "&flush=true", b"ld").expect(202);
     assert_eq!(
         read(server, &url),
         (b"hello world".to_vec(), etag(&last)),
@@ -96,7 +92,7 @@ fn single_request_upload(server: &Emulator) {
 fn staged_data_beyond_the_flush_stays_staged(server: &Emulator) {
     server.filesystem();
     let (url, _) = create(server, "ooo.txt");
-    assert_eq!(append(server, &url, 5, "", b"world").status(), 202);
+    append(server, &url, 5, "", b"world").expect(202);
     let first = append(server, &url, 0, "&flush=true", b"hello");
     assert_eq!(read(server, &url), (b"hello".to_vec(), etag(&first)));
     let rest = server.dfs(
@@ -218,8 +214,8 @@ fn leases(server: &Emulator) {
             ("x-ms-proposed-lease-id", PROPOSED),
         ],
         b"abc",
-    );
-    assert_eq!(acquired.status(), 202);
+    )
+    .expect(202);
     assert_eq!(header(&acquired, "x-ms-lease-id"), PROPOSED);
     assert_eq!(state(server), "leased");
     assert_eq!(read(server, &url).0, b"abc");
@@ -239,7 +235,7 @@ fn leases(server: &Emulator) {
         "InvalidFlushPosition",
     );
 
-    let renewed = send(
+    send(
         3,
         "&flush=true",
         &[
@@ -247,8 +243,8 @@ fn leases(server: &Emulator) {
             ("x-ms-lease-id", PROPOSED),
         ],
         b"def",
-    );
-    assert_eq!(renewed.status(), 202);
+    )
+    .expect(202);
     assert_eq!(read(server, &url).0, b"abcdef");
     assert_eq!(state(server), "leased");
 
@@ -267,7 +263,7 @@ fn leases(server: &Emulator) {
         "InvalidHeaderValue",
     );
     assert_eq!(state(server), "leased");
-    let released = send(
+    send(
         6,
         "&flush=true",
         &[
@@ -275,12 +271,12 @@ fn leases(server: &Emulator) {
             ("x-ms-lease-id", PROPOSED),
         ],
         b"g",
-    );
-    assert_eq!(released.status(), 202);
+    )
+    .expect(202);
     assert_eq!(read(server, &url).0, b"abcdefg");
     assert_eq!(state(server), "available");
 
-    let transient = send(
+    send(
         7,
         "&flush=true",
         &[
@@ -288,8 +284,8 @@ fn leases(server: &Emulator) {
             ("x-ms-lease-duration", "-1"),
         ],
         b"h",
-    );
-    assert_eq!(transient.status(), 202);
+    )
+    .expect(202);
     assert_eq!(read(server, &url).0, b"abcdefgh");
     assert_eq!(state(server), "available");
 }
