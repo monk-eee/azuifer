@@ -9,7 +9,7 @@
 mod common;
 
 use crate::common::{
-    server,
+    http, server,
     signing::{KeyScheme, SharedKey},
 };
 
@@ -17,7 +17,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Url, blocking::Client};
 use rusqlite::Connection;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs,
     io::Read as _,
     path::{Path, PathBuf},
@@ -166,45 +166,6 @@ struct Reply {
     body: String,
 }
 
-/// A Shared Key signed request to one of the server's listeners, not yet sent.
-fn signed(
-    server: &Server,
-    service: &str,
-    method: &str,
-    path: &str,
-    extra: &[(&str, &str)],
-    body: &[u8],
-) -> reqwest::blocking::RequestBuilder {
-    let url = Url::parse(&format!("{}{path}", server.url(service))).unwrap();
-    let mut headers = BTreeMap::from([
-        (
-            "x-ms-date".to_owned(),
-            httpdate::fmt_http_date(SystemTime::now()),
-        ),
-        ("x-ms-version".to_owned(), VERSION.to_owned()),
-    ]);
-    for (name, value) in extra {
-        headers.insert((*name).to_owned(), (*value).to_owned());
-    }
-    let length = if body.is_empty() {
-        String::new()
-    } else {
-        body.len().to_string()
-    };
-    let auth =
-        SharedKey(ACCOUNT, KEY).authorization(KeyScheme::Full, method, &url, &headers, &length);
-    let mut request = client()
-        .request(method.parse().unwrap(), url)
-        .header("authorization", auth);
-    for (name, value) in &headers {
-        request = request.header(name, value);
-    }
-    if matches!(method, "PUT" | "POST") {
-        request = request.body(body.to_vec());
-    }
-    request
-}
-
 fn call(
     server: &Server,
     service: &str,
@@ -213,7 +174,18 @@ fn call(
     extra: &[(&str, &str)],
     body: &[u8],
 ) -> Reply {
-    let response = signed(server, service, method, path, extra, body)
+    let url = Url::parse(&format!("{}{path}", server.url(service))).unwrap();
+    let headers = common::signing::request_headers(SystemTime::now(), Some(VERSION), None, extra);
+    let length = if body.is_empty() {
+        String::new()
+    } else {
+        body.len().to_string()
+    };
+    let auth =
+        SharedKey(ACCOUNT, KEY).authorization(KeyScheme::Full, method, &url, &headers, &length);
+    let headers = std::iter::once(("authorization".to_owned(), auth)).chain(headers);
+    let body = matches!(method, "PUT" | "POST").then_some(body);
+    let response = http::request(&client(), method.parse().unwrap(), url, headers, body)
         .send()
         .unwrap();
     Reply {

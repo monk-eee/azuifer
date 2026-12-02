@@ -6,10 +6,7 @@
 
 mod common;
 
-use crate::common::{
-    sas, server,
-    signing::{KeyScheme, SharedKey},
-};
+use crate::common::{http, sas, server, signing::SharedKey};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use quick_xml::{Reader, events::Event};
@@ -17,11 +14,7 @@ use reqwest::{
     Method, Url,
     blocking::{Client, Response},
 };
-use std::{
-    collections::BTreeMap,
-    process::Stdio,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{process::Stdio, time::SystemTime};
 
 const ACCOUNT: &str = "acctone";
 const OTHER: &str = "accttwo";
@@ -75,33 +68,9 @@ impl Emulator {
         body: &[u8],
     ) -> Response {
         let url = Url::parse(&format!("{}{path}", self.file)).unwrap();
-        let date = httpdate::fmt_http_date(SystemTime::now());
-        let mut headers: BTreeMap<String, String> = BTreeMap::from([
-            ("x-ms-date".into(), date),
-            ("x-ms-version".into(), VERSION.into()),
-        ]);
-        for (name, value) in extra {
-            headers.insert((*name).to_ascii_lowercase(), (*value).into());
-        }
-        let length = if body.is_empty() {
-            String::new()
-        } else {
-            body.len().to_string()
-        };
-        let auth = SharedKey(account, key).authorization(
-            KeyScheme::Full,
-            method.as_str(),
-            &url,
-            &headers,
-            &length,
-        );
-        let mut request = self.client.request(method, url);
-        for (name, value) in &headers {
-            request = request.header(name, value);
-        }
-        request
-            .header("authorization", auth)
-            .body(body.to_vec())
+        SharedKey(account, key)
+            .at(VERSION, SystemTime::now())
+            .implicit_length(&self.client, method, url, extra, body)
             .send()
             .unwrap()
     }
@@ -114,13 +83,10 @@ impl Emulator {
         extra: &[(&str, &str)],
         body: &[u8],
     ) -> Response {
-        let sep = if path.contains('?') { '&' } else { '?' };
-        let url = format!("{}{path}{sep}{sas}", self.file);
-        let mut request = self.client.request(method, url);
-        for (name, value) in extra {
-            request = request.header(*name, *value);
-        }
-        request.body(body.to_vec()).send().unwrap()
+        let url = sas::with_token(&format!("{}{path}", self.file), sas);
+        http::request(&self.client, method, url, extra.iter().copied(), Some(body))
+            .send()
+            .unwrap()
     }
 
     fn create_share(&self, share: &str) {
@@ -180,28 +146,6 @@ impl Emulator {
     }
 }
 
-fn iso(offset_secs: i64) -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-        + offset_secs;
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if mo <= 2 { y + 1 } else { y };
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
-}
-
 fn file_sas(
     account: &str,
     key: &[u8],
@@ -210,15 +154,13 @@ fn file_sas(
     sp: &str,
     se: &str,
 ) -> String {
-    let (sr, canonical) = match file {
-        Some(path) => ("f", format!("/file/{account}/{share}/{path}")),
-        None => ("s", format!("/file/{account}/{share}")),
-    };
-    sas::form_query(&sas::service_sas(
-        sas::Service::File,
-        &canonical,
-        key,
-        &[("sv", VERSION), ("sr", sr), ("sp", sp), ("se", se)],
+    sas::form_query(&sas::file_sas(
+        SharedKey(account, key),
+        VERSION,
+        share,
+        file,
+        sp,
+        se,
     ))
 }
 
@@ -255,7 +197,7 @@ fn share_snapshot_copy_enforces_same_share_and_matching_signed_access() {
     server.create_file("alpha", "range-dst.txt", b"00000");
     server.create_file("beta", "range-dst.txt", b"00000");
 
-    let expiry = iso(3600);
+    let expiry = sas::time_from_now(3600);
     let read_sas = file_sas(ACCOUNT, &KEY_ONE, "alpha", None, "r", &expiry);
     let write_sas = file_sas(ACCOUNT, &KEY_ONE, "alpha", None, "cw", &expiry);
 
@@ -403,7 +345,7 @@ fn cross_account_copy_refuses_source_account_with_file_service_disabled() {
     server.create_share("dst");
     server.create_file("dst", "target.txt", b"00000");
 
-    let expiry = iso(3600);
+    let expiry = sas::time_from_now(3600);
     let foreign_sas = file_sas(OTHER, &KEY_TWO, "src", Some("a.txt"), "r", &expiry);
     let path_source = format!("{}/{OTHER}/src/a.txt?{foreign_sas}", server.file);
     let host_source = format!("http://{OTHER}.file.core.windows.net/src/a.txt?{foreign_sas}");

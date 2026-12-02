@@ -5,6 +5,7 @@
 mod common;
 
 use crate::common::{
+    http::{self, etag, header_text as header},
     sas::{self, encode},
     server,
     signing::{KeyScheme, SharedKey},
@@ -128,8 +129,7 @@ impl Emulator {
     ) -> Response {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let path = match auth {
-            Auth::Sas(token) if path.contains('?') => format!("{path}&{token}"),
-            Auth::Sas(token) => format!("{path}?{token}"),
+            Auth::Sas(token) => sas::with_token(path, token),
             _ => path.to_owned(),
         };
         let url = Url::parse(&format!("{base}{path}")).unwrap();
@@ -145,14 +145,9 @@ impl Emulator {
                 all
             }
         };
-        let mut request = self.client.request(method, url);
-        for (name, value) in signed {
-            request = request.header(name, value);
-        }
-        if has_body {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("HTTP request completed")
+        http::request(&self.client, method, url, signed, has_body.then_some(body))
+            .send()
+            .expect("HTTP request completed")
     }
 
     fn dfs(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Response {
@@ -279,43 +274,15 @@ fn token(oid: &str) -> String {
     )
 }
 
-fn iso8601(seconds: u64) -> String {
-    let days = (seconds / 86_400) as i64;
-    let rest = seconds % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
 fn in_seconds(emulator: &Emulator, offset: i64) -> String {
     let now = emulator.now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
-    iso8601((now + offset) as u64)
+    sas::timestamp((now + offset) as u64)
 }
 
 /// A service SAS (`sr` b, c or d) signed per the documented version 2023-11-03 layout. A
 /// directory SAS signs `path` and states its depth in `sdd`.
 fn service_sas(resource: &str, path: Option<&str>, permissions: &str, expiry: &str) -> String {
-    let canonical = match path {
-        Some(path) => format!("/blob/{ACCOUNT}/lake/{path}"),
-        None => format!("/blob/{ACCOUNT}/lake"),
-    };
+    let (_, canonical) = sas::blob_resource(ACCOUNT, "lake", path);
     let mut fields = vec![
         ("sv", VERSION),
         ("sr", resource),
@@ -360,20 +327,6 @@ fn dfs_error(response: Response, status: u16, code: &str) {
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["error"]["code"], code);
     }
-}
-
-fn etag(response: &Response) -> String {
-    response.headers()["etag"].to_str().unwrap().to_owned()
-}
-
-fn header(response: &Response, name: &str) -> String {
-    response
-        .headers()
-        .get(name)
-        .unwrap_or_else(|| panic!("missing {name}"))
-        .to_str()
-        .unwrap()
-        .to_owned()
 }
 
 fn json_body(response: Response) -> Value {

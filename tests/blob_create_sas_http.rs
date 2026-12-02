@@ -6,8 +6,8 @@
 mod common;
 
 use crate::common::{
-    sas, server,
-    signing::{KeyScheme, SharedKey, sign},
+    http, sas, server,
+    signing::{SharedKey, sign},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -16,7 +16,6 @@ use reqwest::{
     blocking::{Client, Response},
 };
 use std::{
-    collections::BTreeMap,
     fs,
     path::Path,
     process::Stdio,
@@ -58,45 +57,24 @@ impl Emulator {
 
     fn key_req(&self, method: Method, path: &str, extra: &[(&str, &str)], body: &[u8]) -> Response {
         let url = Url::parse(&self.url(path)).unwrap();
-        let date = httpdate::fmt_http_date(SystemTime::now());
-        let mut headers: BTreeMap<String, String> = BTreeMap::from([
-            ("x-ms-date".into(), date),
-            ("x-ms-version".into(), VERSION.into()),
-        ]);
-        for (name, value) in extra {
-            headers.insert((*name).to_ascii_lowercase(), (*value).into());
-        }
-        let length = if body.is_empty() {
-            String::new()
-        } else {
-            body.len().to_string()
-        };
-        let auth = SharedKey(ACCOUNT, &KEY).authorization(
-            KeyScheme::Full,
-            method.as_str(),
-            &url,
-            &headers,
-            &length,
-        );
-        let mut request = self.client.request(method, url);
-        for (name, value) in &headers {
-            request = request.header(name, value);
-        }
-        request
-            .header("authorization", auth)
-            .body(body.to_vec())
+        SharedKey(ACCOUNT, &KEY)
+            .at(VERSION, SystemTime::now())
+            .implicit_length(&self.client, method, url, extra, body)
             .send()
             .unwrap()
     }
 
     fn put_sas(&self, path: &str, sas: &str, extra: &[(&str, &str)], body: &[u8]) -> Response {
-        let separator = if path.contains('?') { '&' } else { '?' };
-        let url = format!("{}{path}{separator}{sas}", self.blob);
-        let mut request = self.client.put(url);
-        for (name, value) in extra {
-            request = request.header(*name, *value);
-        }
-        request.body(body.to_vec()).send().unwrap()
+        let url = sas::with_token(&format!("{}{path}", self.blob), sas);
+        http::request(
+            &self.client,
+            Method::PUT,
+            url,
+            extra.iter().copied(),
+            Some(body),
+        )
+        .send()
+        .unwrap()
     }
 
     fn put_block(&self, path: &str, sas: &str, body: &[u8]) -> Response {
@@ -126,49 +104,9 @@ impl Emulator {
     }
 }
 
-fn iso(offset_secs: i64) -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-        + offset_secs;
-    // Simple civil conversion via httpdate-free UTC formatting using chrono-free arithmetic.
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if mo <= 2 { y + 1 } else { y };
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
-}
-
 fn service_sas(blob: Option<&str>, sp: &str, si: Option<&str>, expiry: &str) -> String {
-    let sr = if blob.is_some() { "b" } else { "c" };
-    let canonical = match blob {
-        Some(name) => format!("/blob/{ACCOUNT}/{CONTAINER}/{name}"),
-        None => format!("/blob/{ACCOUNT}/{CONTAINER}"),
-    };
-    let fields = [
-        ("sv", VERSION),
-        ("sr", sr),
-        ("sp", sp),
-        ("se", expiry),
-        ("si", si.unwrap_or("")),
-    ];
-    let signature = sas::service_signature(
-        sas::Service::Blob { selector: "" },
-        &canonical,
-        &KEY,
-        &fields,
-    );
-    let mut params = vec![("sv", VERSION), ("sr", sr), ("sig", signature.as_str())];
+    let (sr, canonical) = sas::blob_resource(ACCOUNT, CONTAINER, blob);
+    let mut params = vec![("sv", VERSION), ("sr", sr)];
     if !sp.is_empty() {
         params.push(("sp", sp));
     }
@@ -178,6 +116,13 @@ fn service_sas(blob: Option<&str>, sp: &str, si: Option<&str>, expiry: &str) -> 
     if let Some(id) = si {
         params.push(("si", id));
     }
+    let signature = sas::service_signature(
+        sas::Service::Blob { selector: "" },
+        &canonical,
+        &KEY,
+        &params,
+    );
+    params.insert(2, ("sig", &signature));
     sas::form_query(&params)
 }
 
@@ -237,7 +182,7 @@ fn create_only_sas_creates_new_blobs_but_refuses_overwriting_existing_blobs_acro
     for location in [None, Some(dir.path())] {
         let server = Emulator::start(location, &[]);
         server.create_container();
-        let expiry = iso(3600);
+        let expiry = sas::time_from_now(3600);
         let c_sas = service_sas(None, "c", None, &expiry);
         let w_sas = service_sas(None, "w", None, &expiry);
         let cw_sas = service_sas(None, "cw", None, &expiry);
@@ -507,7 +452,7 @@ fn create_only_sas_creates_new_blobs_but_refuses_overwriting_existing_blobs_acro
         // 6. Stored Access Policy with Permission="c" (no sp in query string) enforces the same rule.
         let acl_xml = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>createonly</Id><AccessPolicy><Start>{}</Start><Expiry>{expiry}</Expiry><Permission>c</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>",
-            iso(-60)
+            sas::time_from_now(-60)
         );
         assert_eq!(
             server
@@ -541,8 +486,8 @@ fn user_delegation_create_only_sas_refuses_overwrite() {
     let server = Emulator::start(None, &["--tls-generate", "--oauth", "basic"]);
     server.create_container();
 
-    let start = iso(-60);
-    let expiry = iso(3600);
+    let start = sas::time_from_now(-60);
+    let expiry = sas::time_from_now(3600);
     let key_xml = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><KeyInfo><Start>{start}</Start><Expiry>{expiry}</Expiry></KeyInfo>"
     );

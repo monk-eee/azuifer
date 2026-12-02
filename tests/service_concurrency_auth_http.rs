@@ -197,44 +197,26 @@ impl Server {
         } else {
             "2023-11-03"
         };
-        let date = httpdate::fmt_http_date(SystemTime::now());
-        let mut headers = BTreeMap::from([
-            ("x-ms-date".into(), date.clone()),
-            ("x-ms-version".into(), version.into()),
-        ]);
-        if !body.is_empty() {
-            headers.insert("content-length".into(), body.len().to_string());
-        }
-        headers.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        let now = SystemTime::now();
+        let body = (!body.is_empty()).then_some(body);
+        let headers =
+            common::signing::request_headers(now, Some(version), body.map(<[u8]>::len), extra);
         let key = SharedKey(ACCOUNT, &KEY);
         let auth = if self.service == "table" {
             key.table(
                 KeyScheme::Full,
                 method.as_str(),
                 headers.get("content-type").map_or("", String::as_str),
-                &date,
+                &httpdate::fmt_http_date(now),
                 &format!("/{ACCOUNT}{}", url.path()),
             )
         } else {
-            key.authorization(
-                KeyScheme::Full,
-                method.as_str(),
-                &url,
-                &headers,
-                headers.get("content-length").map_or("", String::as_str),
-            )
+            key.sign_declared(KeyScheme::Full, &method, &url, &headers)
         };
-        let mut request = self
-            .client
-            .request(method, url)
-            .header("authorization", auth);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if !body.is_empty() {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("data request completed")
+        let headers = std::iter::once(("authorization".to_owned(), auth)).chain(headers);
+        common::http::request(&self.client, method, url, headers, body)
+            .send()
+            .expect("data request completed")
     }
 }
 

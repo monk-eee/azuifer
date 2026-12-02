@@ -2,7 +2,12 @@
 
 mod common;
 
-use crate::common::{sas, server, signing::SharedKey};
+use crate::common::{
+    blob::{self, PageRequests, expect_error as error},
+    http::{body, etag, has_header, header_text},
+    sas, server,
+    signing::SharedKey,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crc::{CRC_64_NVME, Crc};
@@ -12,7 +17,6 @@ use reqwest::{
     blocking::{Client, Response},
 };
 use std::{
-    collections::BTreeMap,
     fs,
     io::{Read as _, Write as _},
     net::TcpStream,
@@ -35,6 +39,17 @@ struct Emulator {
     blob: String,
     admin: String,
     client: Client,
+}
+
+impl PageRequests for Emulator {
+    fn request(&self, method: Method, path: &str, extra: &[(&str, &str)], body: &[u8]) -> Response {
+        let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
+        let body = (method == Method::PUT).then_some(body);
+        let request = SharedKey(ACCOUNT, &KEY)
+            .at(VERSION, SystemTime::now())
+            .signed(&self.client, method, url, extra, body);
+        request.send().expect("HTTP request completed")
+    }
 }
 
 impl Emulator {
@@ -61,20 +76,6 @@ impl Emulator {
         started
     }
 
-    fn request(&self, method: Method, path: &str, extra: &[(&str, &str)], body: &[u8]) -> Response {
-        let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
-        let length = (method == Method::PUT).then_some(body.len());
-        let headers = signed(&method, &url, extra, length);
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if length.is_some() {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("HTTP request completed")
-    }
-
     /// A request authenticated only by what the path carries (a SAS).
     fn anonymous(
         &self,
@@ -83,15 +84,7 @@ impl Emulator {
         extra: &[(&str, &str)],
         body: &[u8],
     ) -> Response {
-        let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
-        let mut request = self.client.request(method.clone(), url);
-        for (name, value) in extra {
-            request = request.header(*name, *value);
-        }
-        if method == Method::PUT {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("HTTP request completed")
+        blob::unsigned(&self.client, &self.blob, method, path, extra, body)
     }
 
     fn create_container(&self) {
@@ -100,53 +93,6 @@ impl Emulator {
 
     fn source_url(&self, path: &str) -> String {
         format!("{}{path}", self.blob)
-    }
-
-    fn create_page(&self, path: &str, size: u64, extra: &[(&str, &str)]) -> Response {
-        let size = size.to_string();
-        let mut headers = vec![
-            ("x-ms-blob-type", "PageBlob"),
-            ("x-ms-blob-content-length", size.as_str()),
-        ];
-        headers.extend_from_slice(extra);
-        self.request(Method::PUT, path, &headers, b"")
-    }
-
-    fn create_append(&self, path: &str, extra: &[(&str, &str)]) -> Response {
-        let mut headers = vec![("x-ms-blob-type", "AppendBlob")];
-        headers.extend_from_slice(extra);
-        self.request(Method::PUT, path, &headers, b"")
-    }
-
-    fn put_block_blob(&self, path: &str, body: &[u8]) -> Response {
-        self.request(Method::PUT, path, &[("x-ms-blob-type", "BlockBlob")], body)
-    }
-
-    /// Put Page update of `start..start + body.len()`.
-    fn write_pages(&self, path: &str, start: u64, body: &[u8], extra: &[(&str, &str)]) -> Response {
-        let range = format!("bytes={start}-{}", start + body.len() as u64 - 1);
-        let mut headers = vec![
-            ("x-ms-page-write", "update"),
-            ("x-ms-range", range.as_str()),
-        ];
-        headers.extend_from_slice(extra);
-        self.request(Method::PUT, &format!("{path}?comp=page"), &headers, body)
-    }
-
-    fn clear_pages(&self, path: &str, start: u64, length: u64, extra: &[(&str, &str)]) -> Response {
-        let range = format!("bytes={start}-{}", start + length - 1);
-        let mut headers = vec![("x-ms-page-write", "clear"), ("x-ms-range", range.as_str())];
-        headers.extend_from_slice(extra);
-        self.request(Method::PUT, &format!("{path}?comp=page"), &headers, b"")
-    }
-
-    fn append(&self, path: &str, body: &[u8], extra: &[(&str, &str)]) -> Response {
-        self.request(
-            Method::PUT,
-            &format!("{path}?comp=appendblock"),
-            extra,
-            body,
-        )
     }
 
     /// The server rejects the declared length before reading the body. Send only headers
@@ -176,31 +122,6 @@ impl Emulator {
         assert!(body.contains("<Code>RequestBodyTooLarge</Code>"), "{body}");
     }
 
-    fn page_ranges(&self, path: &str, query: &str, extra: &[(&str, &str)]) -> Response {
-        self.request(
-            Method::GET,
-            &format!("{path}?comp=pagelist{query}"),
-            extra,
-            b"",
-        )
-    }
-
-    fn read(&self, path: &str, range: Option<&str>) -> Response {
-        let extra: Vec<(&str, &str)> = range
-            .map(|range| ("x-ms-range", range))
-            .into_iter()
-            .collect();
-        self.request(Method::GET, path, &extra, b"")
-    }
-
-    fn head(&self, path: &str) -> Response {
-        self.request(Method::HEAD, path, &[], b"")
-    }
-
-    fn set_properties(&self, path: &str, extra: &[(&str, &str)]) -> Response {
-        self.request(Method::PUT, &format!("{path}?comp=properties"), extra, b"")
-    }
-
     fn start_partial_request(
         &self,
         path: &str,
@@ -211,7 +132,14 @@ impl Emulator {
         let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
         let address = url.socket_addrs(|| None).unwrap()[0];
         let mut socket = TcpStream::connect(address).unwrap();
-        let headers = signed(&Method::PUT, &url, extra, Some(length));
+        let headers = SharedKey(ACCOUNT, &KEY).headers(
+            "PUT",
+            &url,
+            extra,
+            Some(length),
+            Some(VERSION),
+            SystemTime::now(),
+        );
         let target = format!(
             "{}{}",
             url.path(),
@@ -230,55 +158,6 @@ impl Emulator {
         socket.write_all(bytes).unwrap();
         socket
     }
-}
-
-fn signed(
-    method: &Method,
-    url: &Url,
-    extra: &[(&str, &str)],
-    length: Option<usize>,
-) -> BTreeMap<String, String> {
-    SharedKey(ACCOUNT, &KEY).headers(
-        method.as_str(),
-        url,
-        extra,
-        length,
-        Some(VERSION),
-        SystemTime::now(),
-    )
-}
-
-fn header_text(response: &Response, name: &str) -> String {
-    response
-        .headers()
-        .get(name)
-        .unwrap_or_else(|| panic!("missing {name}"))
-        .to_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn has_header(response: &Response, name: &str) -> bool {
-    response.headers().contains_key(name)
-}
-
-fn etag(response: &Response) -> String {
-    header_text(response, "etag")
-}
-
-fn error(response: Response, status: u16, code: &str) {
-    assert_eq!(response.status().as_u16(), status);
-    assert_eq!(response.headers()["x-ms-error-code"], code);
-    assert!(
-        response
-            .text()
-            .unwrap()
-            .contains(&format!("<Code>{code}</Code>"))
-    );
-}
-
-fn body(response: Response) -> Vec<u8> {
-    response.bytes().unwrap().to_vec()
 }
 
 fn md5_text(bytes: &[u8]) -> String {

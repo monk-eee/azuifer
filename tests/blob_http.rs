@@ -1,6 +1,8 @@
 mod common;
 
 use crate::common::{
+    blob::{self, expect_error as error},
+    http::{self, etag, header_text},
     sas, server,
     signing::{KeyScheme, SharedKey},
 };
@@ -120,16 +122,12 @@ impl Emulator {
         key: &[u8],
     ) -> Response {
         let url = Url::parse(&format!("{endpoint}{path}")).unwrap();
-        let length = (method == Method::PUT).then_some(body.len());
-        let headers = signed(&method, &url, extra, length, key);
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if length.is_some() {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("HTTP request completed")
+        let body = (method == Method::PUT).then_some(body);
+        SharedKey(ACCOUNT, key)
+            .at(VERSION, server_now())
+            .signed(&self.client, method, url, extra, body)
+            .send()
+            .expect("HTTP request completed")
     }
 
     fn create_container(&self) {
@@ -142,15 +140,7 @@ impl Emulator {
 
     /// A request without Authorization, optionally with extra headers (such as `host` or `origin`).
     fn raw(&self, method: Method, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Response {
-        let url = Url::parse(&format!("{}{path}", self.blob_url())).unwrap();
-        let mut request = self.client.request(method.clone(), url);
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        if method == Method::PUT {
-            request = request.body(body.to_vec());
-        }
-        request.send().expect("HTTP request completed")
+        blob::unsigned(&self.client, self.blob_url(), method, path, headers, body)
     }
 
     /// Moves the server's `--test-clock` forward and keeps signed dates in step.
@@ -186,12 +176,13 @@ impl Emulator {
         let url = Url::parse(&format!("{}{path}", self.blob_url())).unwrap();
         let address = url.socket_addrs(|| None).unwrap()[0];
         let mut socket = TcpStream::connect(address).unwrap();
-        let headers = signed(
-            &Method::PUT,
+        let headers = SharedKey(ACCOUNT, &KEY).headers(
+            "PUT",
             &url,
             &[("x-ms-blob-type", "BlockBlob")],
             Some(length),
-            &KEY,
+            Some(VERSION),
+            server_now(),
         );
         write!(
             socket,
@@ -207,23 +198,6 @@ impl Emulator {
     }
 }
 
-fn signed(
-    method: &Method,
-    url: &Url,
-    extra: &[(&str, &str)],
-    length: Option<usize>,
-    key: &[u8],
-) -> BTreeMap<String, String> {
-    SharedKey(ACCOUNT, key).headers(
-        method.as_str(),
-        url,
-        extra,
-        length,
-        Some(VERSION),
-        server_now(),
-    )
-}
-
 /// The test server's current time: the real clock plus how far this test advanced it.
 fn server_now() -> SystemTime {
     SystemTime::now() + Duration::from_secs(CLOCK_OFFSET.get())
@@ -233,35 +207,9 @@ fn unix_seconds(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
-/// `YYYY-MM-DDThh:mm:ssZ` for a Unix time (Howard Hinnant's civil-from-days).
-fn iso8601(seconds: u64) -> String {
-    let days = (seconds / 86_400) as i64;
-    let rest = seconds % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
 fn in_seconds(offset: i64) -> String {
     let now = unix_seconds(server_now()) as i64;
-    iso8601((now + offset) as u64)
+    sas::timestamp((now + offset) as u64)
 }
 
 /// A service SAS for `container` (and `blob` for `sr=b`) per the documented
@@ -296,10 +244,8 @@ struct SasBuilder {
 
 impl SasBuilder {
     fn build(&self) -> String {
-        let (resource, canonical) = match &self.blob {
-            Some(blob) => ("b", format!("/blob/{ACCOUNT}/{}/{blob}", self.container)),
-            None => ("c", format!("/blob/{ACCOUNT}/{}", self.container)),
-        };
+        let (resource, canonical) =
+            sas::blob_resource(ACCOUNT, &self.container, self.blob.as_deref());
         let mut fields = vec![("sv", self.version.as_str()), ("sr", resource)];
         for (name, value) in [
             ("sp", &self.permissions),
@@ -321,31 +267,6 @@ impl SasBuilder {
             &fields,
         ))
     }
-}
-
-fn header_text(response: &Response, name: &str) -> String {
-    response
-        .headers()
-        .get(name)
-        .unwrap_or_else(|| panic!("missing {name}"))
-        .to_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn etag(response: &Response) -> String {
-    response.headers()["etag"].to_str().unwrap().to_owned()
-}
-
-fn error(response: Response, status: u16, code: &str) {
-    assert_eq!(response.status().as_u16(), status);
-    assert_eq!(response.headers()["x-ms-error-code"], code);
-    assert!(
-        response
-            .text()
-            .unwrap()
-            .contains(&format!("<Code>{code}</Code>"))
-    );
 }
 
 #[test]
@@ -3238,14 +3159,13 @@ fn access_tiers_are_stored_and_archived_blobs_cannot_be_read() {
 const BLOB_NAME: &str = "docs/a&b.txt";
 
 fn sas_request(server: &Emulator, method: Method, path: &str, sas: &str, body: &[u8]) -> Response {
-    let separator = if path.contains('?') { '&' } else { '?' };
     let creates_blob = !path.contains("restype=") && !path.contains("comp=");
     let headers: &[(&str, &str)] = if method == Method::PUT && creates_blob {
         &[("x-ms-blob-type", "BlockBlob")]
     } else {
         &[]
     };
-    server.raw(method, &format!("{path}{separator}{sas}"), headers, body)
+    server.raw(method, &sas::with_token(path, sas), headers, body)
 }
 
 #[test]
@@ -3860,14 +3780,10 @@ fn lite_request(
     let auth =
         SharedKey(ACCOUNT, key).authorization(KeyScheme::Lite, method.as_str(), &url, &headers, "");
     headers.insert("authorization".into(), auth);
-    let mut request = server.client.request(method.clone(), url);
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-    if method == Method::PUT {
-        request = request.body(body.to_vec());
-    }
-    request.send().unwrap()
+    let body = (method == Method::PUT).then_some(body);
+    http::request(&server.client, method, url, headers, body)
+        .send()
+        .unwrap()
 }
 
 #[test]
@@ -4908,7 +4824,14 @@ fn version_header_and_client_request_id_follow_the_wire_contract() {
     assert_eq!(echoed.headers()["x-ms-version"], VERSION);
     // A signed request must name its version; SAS and anonymous ones may omit it.
     let url = format!("{}{CONTAINER}", server.blob_url());
-    let mut headers = signed(&Method::GET, &Url::parse(&url).unwrap(), &[], None, &KEY);
+    let mut headers = SharedKey(ACCOUNT, &KEY).headers(
+        "GET",
+        &Url::parse(&url).unwrap(),
+        &[],
+        None,
+        Some(VERSION),
+        server_now(),
+    );
     headers.remove("x-ms-version");
     let mut request = server.client.get(&url);
     for (name, value) in headers {
