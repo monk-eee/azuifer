@@ -2,7 +2,8 @@
 //! live in `azuifer_core::tags`.
 
 use crate::{
-    blob, blob::exec::Context, protocol::Operation, respond::empty, server::App, store::TaggedBlob,
+    blob, blob::app::App, blob::exec::Context, protocol::Operation, respond::empty,
+    store::TaggedBlob,
 };
 use axum::{body::Body, http::StatusCode, response::Response};
 use azuifer_core::{
