@@ -7,15 +7,15 @@ use super::{
     error::{Kind, TableError},
     handlers, protocol,
 };
-use crate::{
-    cors as shared,
-    service_props::{self, CorsRule},
-};
 use axum::{
     http::{HeaderMap, request::Parts},
     response::Response,
 };
 use azuifer_core::xml_tree;
+use azuifer_core::{
+    cors as shared,
+    service_props::{self, CorsRule},
+};
 use std::time::SystemTime;
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

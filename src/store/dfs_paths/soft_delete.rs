@@ -12,12 +12,12 @@ use crate::{
     blob::encryption::BlobEncryption,
     blob::lifecycle::LifecycleError,
     blob::page::BlobKind,
-    conditions::Guard,
     store::{
         Mode, Store, blob_params, blobs::guard_delete, container, db_error, immutability,
         remove_staged, require_blob, row_uint, snapshots,
     },
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{
         AccessTier, BlobKey, ContainerKey, ContentHeaders, ContentLength, Entity, Error, Result,
@@ -563,11 +563,10 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use crate::{domain::ContainerCreate, store::dfs_paths::CreatePath};
+    use azuifer_core::{
         clock::Clock,
-        domain::ContainerCreate,
         service_props::{Retention, ServiceProperties},
-        store::dfs_paths::CreatePath,
     };
     use azuifer_core::{
         domain::{

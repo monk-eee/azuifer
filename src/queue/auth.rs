@@ -6,14 +6,16 @@ use super::{
     time,
 };
 use crate::{
-    auth::{self, Query, canonical_lite as lite_string, header},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
-    oauth::{self, Principal},
-    sas::Sas,
 };
 use axum::http::request::Parts;
 use azuifer_core::domain::AccountName;
+use azuifer_core::{
+    auth::{self, Query, canonical_lite as lite_string, header},
+    oauth::{self, Principal},
+    sas::Sas,
+};
 use std::{net::IpAddr, time::SystemTime};
 
 /// Authenticates a request with Shared Key, Shared Key Lite, an account SAS, a
@@ -63,7 +65,7 @@ pub(super) async fn authorize(
                 request,
                 Some(&principal),
                 now,
-                crate::sas::peer_ip(parts),
+                azuifer_core::sas::peer_ip(parts),
             )
             .await?;
             Ok(Some(principal))
@@ -109,7 +111,15 @@ pub(super) async fn authorize(
             _ => Err(QueueError::InvalidAuthenticationInfo),
         },
         (None, true) => {
-            authorize_sas(app, keys, request, None, now, crate::sas::peer_ip(parts)).await?;
+            authorize_sas(
+                app,
+                keys,
+                request,
+                None,
+                now,
+                azuifer_core::sas::peer_ip(parts),
+            )
+            .await?;
             Ok(None)
         }
     }

@@ -2,15 +2,12 @@
 //! what an operation does not implement.
 
 use super::{BLOB_PROPERTIES, MAX_COMMITTED_BLOCKS, UploadOptions};
-use crate::{
-    auth::{Query, header},
-    blob::auth::Target,
-    compat::Relax,
-    conditions::{Guard, lease_id},
-    config::Config,
-    domain::BlobWrite,
-};
+use crate::{blob::auth::Target, compat::Relax, config::Config, domain::BlobWrite};
 use axum::http::HeaderMap;
+use azuifer_core::{
+    auth::{Query, header},
+    conditions::{Guard, lease_id},
+};
 use azuifer_core::{
     checksum::Checksum,
     domain::{

@@ -14,18 +14,18 @@ Previously in Azuifer:
 
 ## Decision and scope
 
-### 1. One shared `sip` validator in `src/sas.rs`
+### 1. One shared `sip` validator in `crates/azuifer-core/src/sas.rs`
 
-- Add `sas::check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()>` and `Sas::check_ip(&self, client_ip: Option<IpAddr>) -> Result<()>` in `src/sas.rs`, removing the Blob-only `ip_in_range` helper from `src/blob/sas.rs`.
+- Add `sas::check_ip(sip: &str, client_ip: Option<IpAddr>) -> Result<()>` and `Sas::check_ip(&self, client_ip: Option<IpAddr>) -> Result<()>` in `crates/azuifer-core/src/sas.rs`, removing the Blob-only `ip_in_range` helper from `src/blob/sas.rs`.
 - Behavior:
   - Empty `sip` returns `Ok(())`.
   - Parse `sip` as either a single IP address or `start-end` (split on one `-`), canonicalizing IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d` -> `a.b.c.d`) via `IpAddr::to_canonical()`.
   - Reject unparseable addresses, extra `-` separators, mismatched address families (`IPv4-IPv6`), and reversed ranges (`end < start`) with `Error::AuthenticationFailed` (`403 AuthenticationFailed`), even when `client_ip` is `None`.
   - When `client_ip` is `Some(peer)`, canonicalize `peer` and return `Ok(())` if it equals the single IP or falls within `[start, end]` inclusively, or `Err(Error::SourceIpMismatch)` (`403 AuthorizationSourceIPMismatch`) otherwise.
 
-### 2. Expose peer addresses on every listener (`src/sas.rs`, `src/server.rs`)
+### 2. Expose peer addresses on every listener (`crates/azuifer-core/src/sas.rs`, `src/server.rs`)
 
-- Define a crate-local `sas::Peer(IpAddr)` connect-info type in `src/sas.rs` implementing `axum::extract::connect_info::Connected` for both `IncomingStream<'_, TcpListener>` and `IncomingStream<'_, TlsListener>` (solving Rust's orphan rule for `SocketAddr` on the custom `TlsListener`), plus `sas::peer_ip(&Parts) -> Option<IpAddr>` reading `ConnectInfo<Peer>` with a `ConnectInfo<SocketAddr>` fallback.
+- Define a crate-local `sas::Peer(IpAddr)` connect-info type in `crates/azuifer-core/src/sas.rs` implementing `axum::extract::connect_info::Connected` for both `IncomingStream<'_, TcpListener>` and `IncomingStream<'_, TlsListener>` (solving Rust's orphan rule for `SocketAddr` on the custom `TlsListener`), plus `sas::peer_ip(&Parts) -> Option<IpAddr>` reading `ConnectInfo<Peer>` with a `ConnectInfo<SocketAddr>` fallback.
 - Serve every storage listener (plain HTTP and TLS) in `src/server.rs` using `router.into_make_service_with_connect_info::<crate::sas::Peer>()`, and wire `into_make_service_with_connect_info::<SocketAddr>()` in `src/queue/mod.rs`'s in-process test server helper.
 
 ### 3. Enforce `sip` consistently across all five services
@@ -48,6 +48,6 @@ Previously in Azuifer:
 
 ## Verification criteria
 
-- Unit tests in `src/sas.rs` verify single IPv4, IPv4 inclusive range bounds (low, mid, high, outside), IPv6, IPv4-mapped IPv6 canonicalization (`::ffff:127.0.0.1` matching `127.0.0.1`), reversed range, malformed IP, extra dash, and mixed address families.
+- Unit tests in `crates/azuifer-core/src/sas.rs` verify single IPv4, IPv4 inclusive range bounds (low, mid, high, outside), IPv6, IPv4-mapped IPv6 canonicalization (`::ffff:127.0.0.1` matching `127.0.0.1`), reversed range, malformed IP, extra dash, and mixed address families.
 - Failing-first HTTP integration tests across Blob (`tests/blob_http.rs`), DFS (`tests/dfs_http.rs`), Queue (`tests/queue_http.rs`), Table (`tests/table_http.rs`), and FileREST (`tests/files_http.rs`) verify that valid `sip=127.0.0.1` and `sip=127.0.0.0-127.0.0.255` succeed for Account SAS and Service SAS, non-matching `sip=203.0.113.10` and `sip=10.0.0.1-10.0.0.5` return `403 AuthorizationSourceIPMismatch`, and malformed/reversed `sip` returns `403 AuthenticationFailed` (`403 AuthorizationFailure` on DFS).
 - `tests/tls_auth_http.rs` verifies User Delegation SAS `sip` enforcement over HTTPS (`TlsListener`).

@@ -39,7 +39,7 @@ Azuifer already follows an explicit opt-in pattern for test-only admin controls:
 
 **One shared middleware across all five surfaces.**
 
-- Implement rule storage, validation, matching, delay, and Azure-shaped error rendering in `src/faults.rs`, and attach one Axum middleware layer in `src/server.rs` across all five storage routers (`blob`, `dfs`, `file`, `queue`, `table`) when `config.fault_injection` is enabled.
+- Implement rule storage, validation, matching, delay, and Azure-shaped error rendering in `crates/azuifer-core/src/faults.rs`, and attach one Axum middleware layer in `src/server.rs` across all five storage routers (`blob`, `dfs`, `file`, `queue`, `table`) when `config.fault_injection` is enabled.
 - Place the fault middleware **inside** `wire::drain_unread_body` and `telemetry::instrument` so:
   - injected early errors on requests carrying bodies (`PUT`, `PATCH`, `POST`) still drain bounded unread bodies cleanly without TCP resets, letting SDKs reuse HTTP/1.1 keep-alive connections across retries;
   - telemetry records injected status codes, latencies, and `x-ms-request-id` values normally.

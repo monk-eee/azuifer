@@ -4,16 +4,16 @@
 //! authentication, version and compatibility checks, as Azure answers it anonymously.
 
 use super::{App, error::Error, response::correlated_error_with};
-use crate::cors::{self, Refusal};
 use axum::{
     body::Body,
     http::{StatusCode, request::Parts},
     response::Response,
 };
+use azuifer_core::cors::{self, Refusal};
 
 /// The account's stored rules; none when the account has no properties or they cannot
 /// be read, as no rule can match then.
-async fn rules(app: &App, parts: &Parts) -> Vec<crate::service_props::CorsRule> {
+async fn rules(app: &App, parts: &Parts) -> Vec<azuifer_core::service_props::CorsRule> {
     let Some(account) = cors::account_of("file", parts) else {
         return Vec::new();
     };

@@ -6,10 +6,7 @@
 //! segment, the same two forms every service resolves. A request that names no configured
 //! account is passed on untouched: the service rejects it as it always has.
 
-use crate::{
-    config::{Config, Service},
-    faults::{FaultSpec, error_response},
-};
+use crate::config::{Config, Service};
 use axum::{
     Router,
     extract::{Request, State},
@@ -17,6 +14,7 @@ use axum::{
     middleware::{self, Next},
     response::Response,
 };
+use azuifer_core::faults::{FaultSpec, error_response};
 use azuifer_core::{address, domain::AccountName};
 use std::sync::Arc;
 

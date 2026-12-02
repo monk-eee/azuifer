@@ -15,9 +15,9 @@ use crate::{
     blob::immutability::{PolicyMode, Protection},
     blob::snapshot::Selector,
     blob::tags::Tags,
-    conditions::Guard,
     domain::BlobRead,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{
         AccountName, BlobKey, BlockList, BlockListKind, ContentLength, Entity, Error, Metadata,

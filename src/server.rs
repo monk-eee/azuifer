@@ -4,15 +4,11 @@ use crate::{
     blob::auth::Authorization,
     blob::exec::Context,
     blob::sas::Connection,
-    clock::{self, Clock},
     config::{Config, PERMIT_WAIT, Service},
-    cors, dfs,
-    faults::{self, Faults},
-    files, oauth, protocol, queue,
+    dfs, files, protocol, queue,
     respond::{self, error_response},
     store::Store,
     table,
-    tls::{self, TlsListener},
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
@@ -30,6 +26,13 @@ use axum::{
 use azuifer_core::{
     address,
     domain::{AccountName, Error, Result},
+};
+use azuifer_core::{
+    clock::{self, Clock},
+    cors,
+    faults::{self, Faults},
+    oauth,
+    tls::{self, TlsListener},
 };
 use futures_util::StreamExt as _;
 use std::{net::SocketAddr, sync::Arc};
@@ -200,7 +203,9 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
             None => router,
         };
         let router = account_guard::attach(&config, router, service);
-        let router = router.layer(axum::middleware::from_fn(crate::wire::drain_unread_body));
+        let router = router.layer(axum::middleware::from_fn(
+            azuifer_core::wire::drain_unread_body,
+        ));
         let router = telemetry::instrument(router, &telemetry, service);
         tracing::info!(service = service.name(), %address, "listening");
         println!("{}_url={}://{address}", service.name(), config.scheme());
@@ -257,7 +262,11 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
     tracing::info!(admin = %admin_address, "listening");
     println!("admin_url=http://{admin_address}");
     services.push((admin, admin_router, None));
-    tokio::spawn(oauth::refresh_keys(config.clone(), stop.clone()));
+    tokio::spawn({
+        let config = config.clone();
+        let stop = stop.clone();
+        async move { azuifer_core::oauth::refresh_keys(&config.oauth, stop).await }
+    });
     let tasks = futures_util::future::try_join_all(services.into_iter().map(
         |(listener, router, acceptor)| {
             let stop = stop.clone();
@@ -267,7 +276,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                     Some(acceptor) => {
                         axum::serve(
                             TlsListener::new(listener, acceptor)?,
-                            router.into_make_service_with_connect_info::<crate::sas::Peer>(),
+                            router.into_make_service_with_connect_info::<azuifer_core::sas::Peer>(),
                         )
                         .with_graceful_shutdown(shutdown)
                         .await
@@ -275,7 +284,7 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                     None => {
                         axum::serve(
                             listener,
-                            router.into_make_service_with_connect_info::<crate::sas::Peer>(),
+                            router.into_make_service_with_connect_info::<azuifer_core::sas::Peer>(),
                         )
                         .with_graceful_shutdown(shutdown)
                         .await
@@ -415,7 +424,9 @@ pub(crate) async fn dispatch(State(app): State<Arc<App>>, request: Request) -> R
     if let Some(id) = client_request_id {
         response.headers_mut().insert("x-ms-client-request-id", id);
     }
-    if crate::wire::request_headers(response.headers_mut(), &request_id, app.clock.now()).is_err() {
+    if azuifer_core::wire::request_headers(response.headers_mut(), &request_id, app.clock.now())
+        .is_err()
+    {
         return error_response(Error::Internal);
     }
     // After the standard headers, so an exposed `x-ms-*` pattern covers them.
@@ -446,7 +457,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
     let now = app.clock.now();
     let connection = Connection {
         now,
-        client_ip: crate::sas::peer_ip(parts),
+        client_ip: azuifer_core::sas::peer_ip(parts),
         https: app.config.tls.is_some(),
     };
     let parsed = async {
@@ -486,7 +497,10 @@ fn account_of(config: &Config, parts: &Parts) -> Option<AccountName> {
     address::account_of_or_secondary_with_host("blob", parts, !config.disable_product_style_url)
 }
 
-async fn cors_rules(app: &App, parts: &Parts) -> Option<Vec<crate::service_props::CorsRule>> {
+async fn cors_rules(
+    app: &App,
+    parts: &Parts,
+) -> Option<Vec<azuifer_core::service_props::CorsRule>> {
     let account = account_of(&app.config, parts)?;
     let properties = app.store.service_properties(account).await.ok()?;
     properties.cors

@@ -1,4 +1,4 @@
-use azuifer_core::jwt::KeySet;
+use crate::jwt::KeySet;
 use layered::{Execute, Service, Stack};
 use recoverable::{Recovery, RecoveryInfo};
 use seatbelt::{ResilienceContext, retry::Retry, timeout::Timeout};

@@ -5,11 +5,9 @@ use super::{
     },
 };
 use crate::blob;
-use crate::{
-    auth::Query,
-    compat::{self, Relax},
-};
+use crate::compat::{self, Relax};
 use axum::http::{HeaderMap, Method, request::Parts};
+use azuifer_core::auth::Query;
 use azuifer_core::{
     address,
     domain::{AccountName, PageRequest, xml_safe},
@@ -441,7 +439,7 @@ fn list_options(query: &Query) -> Result<ListOptions> {
 }
 
 fn preflight(headers: &HeaderMap) -> Result<Preflight> {
-    let ask = crate::cors::Preflight::parse(headers)
+    let ask = azuifer_core::cors::Preflight::parse(headers)
         .map_err(|missing| QueueError::MissingCorsHeader(missing.name()))?;
     Ok(Preflight {
         origin: ask.origin.to_owned(),

@@ -1,15 +1,17 @@
 //! HNS deleted-path listing and restore on the Blob endpoint (D-21).
 use crate::{
-    auth::header,
     blob::encryption::insert_encryption_identity,
     blob::lifecycle::LifecycleError,
     respond::{content_elements, http_date, tier_elements},
     store::{DeletedPathsPage, Undeleted, parse_deleted_cursor},
-    wire::{Xml, entity_response},
 };
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
+};
+use azuifer_core::{
+    auth::header,
+    wire::{Xml, entity_response},
 };
 use azuifer_core::{
     domain::{BlobKey, Error, PageRequest, Result},

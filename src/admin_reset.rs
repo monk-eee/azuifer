@@ -5,9 +5,7 @@
 //! services (or a selected subset via `?service=...`) without restarting Azuifer.
 
 use crate::{
-    clock::Clock,
     config::{Config, Service},
-    faults::Faults,
     files::{self, FilesReset},
     queue::{self, QueueReset},
     seed,
@@ -21,6 +19,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::post,
 };
+use azuifer_core::{clock::Clock, faults::Faults};
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use std::{collections::BTreeSet, sync::Arc};

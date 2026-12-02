@@ -147,7 +147,7 @@ fn load(service: Service, data: &str) -> Result<Manifest> {
         "invalid {name} API version"
     );
     ensure!(
-        manifest.api_version == crate::versions::baseline_of(service)?,
+        manifest.api_version == azuifer_core::versions::baseline_of(service)?,
         "{name}: the manifest's API version differs from the baseline in specs/versions.json"
     );
     ensure!(!manifest.operations.is_empty(), "{name} manifest is empty");
@@ -291,7 +291,7 @@ struct JsonReport<'a> {
     operation_summary: OperationSummary,
     live_azure_evidence: EvidenceSummary,
     compatibility: compat::Description,
-    api_versions: crate::versions::Description,
+    api_versions: azuifer_core::versions::Description,
 }
 
 fn json_report<'a>(catalog: &'a Catalog, policy: &compat::Policy) -> Result<JsonReport<'a>> {
@@ -333,7 +333,7 @@ fn json_report<'a>(catalog: &'a Catalog, policy: &compat::Policy) -> Result<Json
         operation_summary,
         live_azure_evidence,
         compatibility: policy.description(),
-        api_versions: crate::versions::describe()?,
+        api_versions: azuifer_core::versions::describe()?,
     })
 }
 
@@ -341,7 +341,7 @@ fn markdown_report(
     output: &mut impl Write,
     catalog: &Catalog,
     policy: &compat::Policy,
-    versions: &crate::versions::Description,
+    versions: &azuifer_core::versions::Description,
 ) -> io::Result<()> {
     fn cell(text: &str) -> String {
         text.replace('\\', "\\\\")
@@ -438,7 +438,12 @@ pub(crate) fn export(format: Format, policy: &compat::Policy) -> Result<()> {
             writeln!(output)?;
         }
         Format::Markdown => {
-            markdown_report(&mut output, &catalog, policy, &crate::versions::describe()?)?;
+            markdown_report(
+                &mut output,
+                &catalog,
+                policy,
+                &azuifer_core::versions::describe()?,
+            )?;
         }
     }
     output.flush().context("could not write conformance report")

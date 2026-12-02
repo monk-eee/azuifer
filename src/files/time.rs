@@ -1,7 +1,7 @@
 //! Wire forms of the timestamps FileREST exchanges. Share and file bookkeeping
 //! times are Unix milliseconds; SMB timestamps keep 100 ns ticks.
 
-use crate::{clock, sas};
+use azuifer_core::{clock, sas};
 use std::time::{Duration, UNIX_EPOCH};
 
 pub(crate) const TICKS_PER_MILLI: i64 = 10_000;

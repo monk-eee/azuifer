@@ -7,17 +7,19 @@ use super::{
     store::Store,
 };
 use crate::{
-    auth::{self, Query, header, verify_signature},
     config::Service,
     delegation::{self, DelegatedCheck, SignedService},
-    oauth::{self, OAuth, Principal},
-    sas::Sas,
 };
 use axum::http::{HeaderMap, Method};
 use azuifer_core::domain::AccountName;
+use azuifer_core::{
+    auth::{self, Query, header, verify_signature},
+    oauth::{self, OAuth, Principal},
+    sas::Sas,
+};
 use std::{net::IpAddr, time::SystemTime};
 
-pub(super) use crate::sas::account_string as account_sas_string_to_sign;
+pub(super) use azuifer_core::sas::account_string as account_sas_string_to_sign;
 
 /// What a request is allowed to do, established once the signature is verified.
 #[derive(Debug)]

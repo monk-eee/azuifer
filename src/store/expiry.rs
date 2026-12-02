@@ -10,8 +10,8 @@ use crate::{
     blob::expiry::ExpiryOption,
     blob::immutability::{PolicyMode, Protection},
     blob::lifecycle::{Incremental, Lifecycle, LifecycleError},
-    conditions::Guard,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, Entity, Error, Result},
     lease::{LeaseNeed, LeaseOwner},

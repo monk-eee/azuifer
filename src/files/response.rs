@@ -7,12 +7,12 @@ use super::{
     store::{Listing, ShareRef},
     time, xml,
 };
-use crate::wire::{Xml, correlated_error_message, xml_error, xml_error_with_details};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
+use azuifer_core::wire::{Xml, correlated_error_message, xml_error, xml_error_with_details};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{ops::Range, time::SystemTime};
 

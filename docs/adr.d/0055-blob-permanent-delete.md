@@ -4,7 +4,7 @@
 
 ## Context
 
-`src/service_props.rs` already parses, persists, and renders `<DeleteRetentionPolicy><AllowPermanentDelete>` on Blob Service Properties, but `DELETE /{account}/{container}/{blob}?deletetype=permanent` previously answered `501 NotImplemented` because `src/protocol/blob.rs` only allowed `snapshot` and `versionid` query parameters on `Delete Blob`.
+`crates/azuifer-core/src/service_props.rs` already parses, persists, and renders `<DeleteRetentionPolicy><AllowPermanentDelete>` on Blob Service Properties, but `DELETE /{account}/{container}/{blob}?deletetype=permanent` previously answered `501 NotImplemented` because `src/protocol/blob.rs` only allowed `snapshot` and `versionid` query parameters on `Delete Blob`.
 
 Microsoft Learn's [Delete Blob](https://learn.microsoft.com/en-us/rest/api/storageservices/delete-blob#permanent-delete), [Soft delete for blobs](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview#feature-interactions), [Create a service SAS](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#construct-a-service-sas), [Create an account SAS](https://learn.microsoft.com/en-us/rest/api/storageservices/create-account-sas#account-sas-permissions-by-operation), and [Create a user delegation SAS](https://learn.microsoft.com/en-us/rest/api/storageservices/create-user-delegation-sas#construct-a-user-delegation-sas) — together with `Azure/azure-rest-api-specs` (`BlobStorage/Common/routes.tsp`, `BlobStorage/Common/models.tsp`) and the official `.NET`, `Python`, `Go`, and `JavaScript` Blob SDKs — document the contract:
 

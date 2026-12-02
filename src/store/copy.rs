@@ -2,7 +2,8 @@ use super::{
     Mode, Store, Uploaded, UploadedData, io_error, open_extent, read_memory_slice, snapshots,
     staging_file,
 };
-use crate::{blob::snapshot::Selector, conditions::Guard, domain::BlobInfo};
+use crate::{blob::snapshot::Selector, domain::BlobInfo};
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ByteRange, ContentLength, Error, Result},

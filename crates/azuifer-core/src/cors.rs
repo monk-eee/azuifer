@@ -10,7 +10,7 @@ use axum::{
 
 /// A stored CORS rule. Each service keeps its rules in its own record, so the matcher
 /// reads them through this instead of fixing one layout.
-pub(crate) trait Rule {
+pub trait Rule {
     fn allowed_origins(&self) -> &str;
     fn allowed_methods(&self) -> &str;
     fn allowed_headers(&self) -> &str;
@@ -38,14 +38,14 @@ impl Rule for CorsRule {
 
 /// A required preflight header that the request lacks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Missing {
+pub enum Missing {
     Origin,
     RequestMethod,
 }
 
 impl Missing {
     /// The header's name as Azure's error detail spells it.
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Origin => "Origin",
             Self::RequestMethod => "Access-Control-Request-Method",
@@ -54,16 +54,16 @@ impl Missing {
 }
 
 /// What a browser's `OPTIONS` preflight asks.
-pub(crate) struct Preflight<'a> {
-    pub(crate) origin: &'a str,
-    pub(crate) method: &'a str,
-    pub(crate) headers: Option<&'a str>,
+pub struct Preflight<'a> {
+    pub origin: &'a str,
+    pub method: &'a str,
+    pub headers: Option<&'a str>,
 }
 
 impl<'a> Preflight<'a> {
     /// `Origin` and `Access-Control-Request-Method` are required, and a request that
     /// lacks either is malformed rather than refused.
-    pub(crate) fn parse(headers: &'a HeaderMap) -> Result<Self, Missing> {
+    pub fn parse(headers: &'a HeaderMap) -> Result<Self, Missing> {
         let text = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
         Ok(Self {
             origin: text("origin").ok_or(Missing::Origin)?,
@@ -72,7 +72,7 @@ impl<'a> Preflight<'a> {
         })
     }
 
-    pub(crate) fn response<R: Rule>(&self, rules: &[R]) -> Option<Response> {
+    pub fn response<R: Rule>(&self, rules: &[R]) -> Option<Response> {
         let rule = find(rules, self.origin, self.method, self.headers)?;
         let mut response = crate::wire::empty(StatusCode::OK);
         response
@@ -115,7 +115,7 @@ fn origin_matches(allowed: &str, origin: &str) -> bool {
 ///
 /// As Learn describes it, the first rule whose origin and method match is the one: if it
 /// does not allow every requested header the request fails, and later rules are not tried.
-pub(crate) fn find<'a, R: Rule>(
+pub fn find<'a, R: Rule>(
     rules: &'a [R],
     origin: &str,
     method: &str,
@@ -153,7 +153,7 @@ fn insert(headers: &mut HeaderMap, name: &'static str, value: &str) {
 }
 
 /// Adds the headers for a non-preflight request that a rule allows.
-pub(crate) fn apply(rule: &impl Rule, origin: &str, headers: &mut HeaderMap) {
+pub fn apply(rule: &impl Rule, origin: &str, headers: &mut HeaderMap) {
     let (name, value, specific) = allow_origin(rule, origin);
     insert(headers, name, &value);
     if specific {
@@ -174,7 +174,7 @@ pub(crate) fn apply(rule: &impl Rule, origin: &str, headers: &mut HeaderMap) {
 }
 
 /// The headers of a successful preflight response.
-pub(crate) fn preflight(
+pub fn preflight(
     rule: &impl Rule,
     origin: &str,
     method: &str,
@@ -201,7 +201,7 @@ pub(crate) fn preflight(
 
 /// Why a preflight was not answered with `200`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     /// A required header is missing: `400`.
     Malformed(Missing),
     /// CORS is off or no rule matches: `403`.
@@ -210,13 +210,13 @@ pub(crate) enum Refusal {
 
 /// Evaluates a preflight against `rules` and returns the `Access-Control-*` headers of
 /// the `200` answer.
-pub(crate) fn answer<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<HeaderMap, Refusal> {
+pub fn answer<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<HeaderMap, Refusal> {
     let ask = Preflight::parse(headers).map_err(Refusal::Malformed)?;
     let rule = find(rules, ask.origin, ask.method, ask.headers).ok_or(Refusal::NoRule)?;
     Ok(preflight(rule, ask.origin, ask.method, ask.headers))
 }
 
-pub(crate) fn respond<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Response, Refusal> {
+pub fn respond<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Response, Refusal> {
     Preflight::parse(headers)
         .map_err(Refusal::Malformed)?
         .response(rules)
@@ -225,12 +225,7 @@ pub(crate) fn respond<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Respo
 
 /// Adds the headers a rule allows to the response of an actual request. A request without
 /// `Origin`, or that no rule's origin and method admit, is left as it is.
-pub(crate) fn decorate<R: Rule>(
-    rules: &[R],
-    request: &HeaderMap,
-    method: &str,
-    response: &mut HeaderMap,
-) {
+pub fn decorate<R: Rule>(rules: &[R], request: &HeaderMap, method: &str, response: &mut HeaderMap) {
     let Some(origin) = request.get("origin").and_then(|value| value.to_str().ok()) else {
         return;
     };
@@ -241,12 +236,12 @@ pub(crate) fn decorate<R: Rule>(
 
 /// The account a request names, for the services whose rules are looked up by account:
 /// the host label of a host-style request, else the first path segment.
-pub(crate) fn account_of(
+pub fn account_of(
     service: &str,
     parts: &axum::http::request::Parts,
-) -> Option<azuifer_core::domain::AccountName> {
-    let (path, _) = azuifer_core::address::resolve(service, parts);
-    azuifer_core::domain::AccountName::parse(path.strip_prefix('/')?.split('/').next()?).ok()
+) -> Option<crate::domain::AccountName> {
+    let (path, _) = crate::address::resolve(service, parts);
+    crate::domain::AccountName::parse(path.strip_prefix('/')?.split('/').next()?).ok()
 }
 
 #[cfg(test)]

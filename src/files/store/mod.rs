@@ -37,11 +37,11 @@ use super::{
     },
     name::EntryPath,
 };
-use crate::{
-    clock::Clock,
-    store::guard::{require_database, require_directory, require_file_if_present, sync_directory},
+use crate::store::guard::{
+    require_database, require_directory, require_file_if_present, sync_directory,
 };
 use anyhow::Context as _;
+use azuifer_core::clock::Clock;
 use azuifer_core::{extent_readers::Readers, runtime_metrics};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{

@@ -1,16 +1,13 @@
 //! Maps Blob errors to Azure status codes, headers, and XML diagnostics.
 
 use super::{empty, http_date, set};
-use crate::{
-    blob::lifecycle::LifecycleError,
-    blob::page::PageError,
-    wire::{correlated_error_message, xml_error, xml_error_with_details},
-};
+use crate::{blob::lifecycle::LifecycleError, blob::page::PageError};
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
 };
 use azuifer_core::domain::{Error, Result};
+use azuifer_core::wire::{correlated_error_message, xml_error, xml_error_with_details};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The Azure status, error code, and message for a domain error.

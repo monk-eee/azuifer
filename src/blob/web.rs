@@ -3,7 +3,6 @@
 //! static website service property.
 
 use crate::{
-    conditions::Guard,
     domain::BlobRead,
     protocol,
     respond::{self, set},
@@ -15,6 +14,7 @@ use axum::{
     http::{Method, StatusCode, request::Parts},
     response::Response,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     address,
     domain::{AccountName, BlobKey, BlobPath, ByteRange, ContainerKey, ContainerName, Error},

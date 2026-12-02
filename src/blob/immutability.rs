@@ -1,8 +1,9 @@
 //! Time-based immutability policies and legal holds on a blob: the state machine
 //! and the Azure errors that block writes and deletes while a blob is protected.
 
-use crate::{auth::header, blob::lifecycle::LifecycleError};
+use crate::blob::lifecycle::LifecycleError;
 use axum::http::HeaderMap;
+use azuifer_core::auth::header;
 use azuifer_core::domain::{Error, Result};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,7 +49,7 @@ impl PolicyRequest {
         let mode = header(headers, "x-ms-immutability-policy-mode")?
             .map_or(Ok(PolicyMode::Unlocked), PolicyMode::parse)?;
         Ok(Self {
-            until: crate::clock::to_millis(until),
+            until: azuifer_core::clock::to_millis(until),
             mode,
         })
     }

@@ -26,10 +26,10 @@ mod service;
 mod snapshots;
 mod tags;
 
-use crate::clock::Clock;
 use crate::domain::BlobInfo;
 use anyhow::Context as _;
 use azuifer_core::checksum::{Checksum, Checksums, Hasher};
+use azuifer_core::clock::Clock;
 use azuifer_core::domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::lease::{LeaseId, StoredLease};

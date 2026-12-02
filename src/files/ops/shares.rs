@@ -10,8 +10,8 @@ use crate::files::{
     store::{ListSharesRequest, NfsShareSettings, ShareOptions},
     xml,
 };
-use crate::versions::Feature;
 use axum::{body::Body, http::StatusCode, response::Response};
+use azuifer_core::versions::Feature;
 
 const MAX_QUOTA_GIB: u64 = 102_400;
 const TIERS: [&str; 3] = ["TransactionOptimized", "Hot", "Cool"];

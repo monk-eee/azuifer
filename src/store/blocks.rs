@@ -10,9 +10,9 @@ use super::{
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
     blob::page::require_block,
-    conditions::Guard,
     domain::BlobWrite,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{
         BlobKey, BlockId, BlockList, BlockListKind, BlockSelection, BlockSource, ContentLength,

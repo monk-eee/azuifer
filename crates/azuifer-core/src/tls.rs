@@ -6,7 +6,6 @@
 //! `*.{blob,queue,table,dfs,file}.localhost` host-style names. The stack is
 //! rustls with the `ring` provider, so it builds without system OpenSSL.
 
-use crate::config::Config;
 use anyhow::{Context as _, Result, bail, ensure};
 use clap::Args;
 use rustls::{
@@ -43,32 +42,32 @@ const DEV_NAMES: [&str; 8] = [
 ];
 
 #[derive(Args, Default)]
-pub(crate) struct TlsOptions {
+pub struct TlsOptions {
     /// PEM certificate chain served by every service (with `--tls-key`).
     #[arg(long = "tls-cert", env = "AZUIFER_TLS_CERT", global = true)]
-    pub(crate) cert: Option<PathBuf>,
+    pub cert: Option<PathBuf>,
     /// PEM private key for `--tls-cert`.
     #[arg(long = "tls-key", env = "AZUIFER_TLS_KEY", global = true)]
-    pub(crate) key: Option<PathBuf>,
+    pub key: Option<PathBuf>,
     /// PKCS#12 (PFX) file holding the certificate chain and key.
     #[arg(long = "tls-pfx", env = "AZUIFER_TLS_PFX", global = true)]
-    pub(crate) pfx: Option<PathBuf>,
+    pub pfx: Option<PathBuf>,
     /// Password of the `--tls-pfx` file; empty when omitted.
     #[arg(
         long = "tls-pfx-password",
         env = "AZUIFER_TLS_PFX_PASSWORD",
         global = true
     )]
-    pub(crate) pfx_password: Option<String>,
+    pub pfx_password: Option<String>,
     /// Create (or reuse) a self-signed development certificate under the data directory.
     #[arg(long = "tls-generate", env = "AZUIFER_TLS_GENERATE", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-    pub(crate) generate: Option<bool>,
+    pub generate: Option<bool>,
 }
 
 /// The `[tls]` table of the TOML configuration.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct FileSettings {
+pub struct FileSettings {
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
     pfx: Option<PathBuf>,
@@ -78,14 +77,14 @@ pub(crate) struct FileSettings {
 
 /// Where the certificate comes from. Absent from the configuration means plain HTTP.
 #[derive(Clone)]
-pub(crate) enum Settings {
+pub enum Settings {
     Pem { cert: PathBuf, key: PathBuf },
     Pfx { path: PathBuf, password: String },
     Generate,
 }
 
 impl Settings {
-    pub(crate) fn resolve(options: TlsOptions, file: FileSettings) -> Result<Option<Self>> {
+    pub fn resolve(options: TlsOptions, file: FileSettings) -> Result<Option<Self>> {
         let cert = options.cert.or(file.cert);
         let key = options.key.or(file.key);
         let pfx = options.pfx.or(file.pfx);
@@ -124,25 +123,18 @@ impl Settings {
     }
 }
 
-impl Config {
-    /// `https` when the listeners terminate TLS, otherwise `http`.
-    pub(crate) fn scheme(&self) -> &'static str {
-        if self.tls.is_some() { "https" } else { "http" }
-    }
-}
-
 /// A ready TLS acceptor, plus the certificate file clients should trust when it
 /// was generated.
-pub(crate) struct Tls {
-    pub(crate) acceptor: TlsAcceptor,
-    pub(crate) generated: Option<PathBuf>,
+pub struct Tls {
+    pub acceptor: TlsAcceptor,
+    pub generated: Option<PathBuf>,
     // Keeps an in-memory run's generated files alive until the server stops.
     _scratch: Option<tempfile::TempDir>,
 }
 
 /// Loads (or generates) the certificate. `location` is the data directory, or
 /// `None` for an in-memory run, which generates into a temporary directory.
-pub(crate) async fn prepare(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
+pub async fn prepare(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
     let (settings, location) = (settings.clone(), location.map(Path::to_owned));
     tokio::task::spawn_blocking(move || build(&settings, location.as_deref()))
         .await
@@ -243,7 +235,7 @@ fn write_development_certificate(cert: &Path, key: &Path) -> Result<()> {
 }
 
 /// A self-signed ECDSA P-256 certificate and its PKCS#8 key, both PEM.
-pub(crate) fn generate() -> Result<(String, String)> {
+pub fn generate() -> Result<(String, String)> {
     use rcgen::{DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose};
     let mut params = rcgen::CertificateParams::new(DEV_NAMES.map(str::to_owned).to_vec())
         .context("could not describe the development certificate")?;
@@ -285,13 +277,13 @@ fn write_private(path: &Path, contents: &str) -> Result<()> {
 
 /// Terminates TLS for one service. Handshakes run on their own tasks, so a slow
 /// or stalled client never delays other connections.
-pub(crate) struct TlsListener {
+pub struct TlsListener {
     address: SocketAddr,
     accepted: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
 }
 
 impl TlsListener {
-    pub(crate) fn new(listener: TcpListener, acceptor: TlsAcceptor) -> std::io::Result<Self> {
+    pub fn new(listener: TcpListener, acceptor: TlsAcceptor) -> std::io::Result<Self> {
         let address = listener.local_addr()?;
         let (sender, accepted) = mpsc::channel(64);
         tokio::spawn(accept_loop(listener, acceptor, sender));

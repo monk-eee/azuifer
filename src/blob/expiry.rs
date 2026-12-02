@@ -1,8 +1,8 @@
 //! Set Blob Expiry: the four expiry options and how each becomes a deadline on the
 //! shared clock (ADR-0012). A blob past its deadline is removed lazily by the store.
 
-use crate::auth::header;
 use axum::http::HeaderMap;
+use azuifer_core::auth::header;
 use azuifer_core::domain::{Error, Result};
 
 /// `x-ms-expiry-option` with the meaning of `x-ms-expiry-time` for that option.
@@ -38,7 +38,7 @@ impl ExpiryOption {
             "absolute" => {
                 let at = httpdate::parse_http_date(time.ok_or(Error::MissingHeader)?)
                     .map_err(|_| Error::InvalidHeader)?;
-                Ok(Self::Absolute(crate::clock::to_millis(at)))
+                Ok(Self::Absolute(azuifer_core::clock::to_millis(at)))
             }
             _ => Err(Error::InvalidHeader),
         }
@@ -166,7 +166,7 @@ mod tests {
     fn deadlines_print_as_http_dates() {
         let time =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
-        assert_eq!(crate::clock::to_millis(time), 1_700_000_000_000);
+        assert_eq!(azuifer_core::clock::to_millis(time), 1_700_000_000_000);
         assert_eq!(
             http_time(1_700_000_000_999).unwrap(),
             "Tue, 14 Nov 2023 22:13:20 GMT"

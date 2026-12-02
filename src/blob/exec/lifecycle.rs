@@ -8,10 +8,10 @@ use crate::{
     respond::{empty, entity_response, http_date, lease_elements, set},
     server::App,
     store::ListedContainer,
-    wire::Xml,
 };
 use axum::{http::StatusCode, response::Response};
 use azuifer_core::domain::{CopyRecord, Error, Page, Result};
+use azuifer_core::wire::Xml;
 use uuid::Uuid;
 
 pub(super) async fn execute(

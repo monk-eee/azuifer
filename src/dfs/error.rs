@@ -1,14 +1,12 @@
 //! Maps DFS failures to the Azure status, error code and JSON error body.
 
-use crate::{
-    store::PathError,
-    wire::{self, correlated_error_message, empty, json_response},
-};
+use crate::store::PathError;
 use axum::{
     http::{HeaderValue, StatusCode},
     response::Response,
 };
 use azuifer_core::domain::Error;
+use azuifer_core::wire::{self, correlated_error_message, empty, json_response};
 use std::time::SystemTime;
 
 pub(super) const JSON: &str = "application/json;charset=utf-8";

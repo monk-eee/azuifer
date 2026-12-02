@@ -7,16 +7,15 @@ use super::{
     SOURCE_BEARER, SOURCE_CHECKSUMS, TAGS, UploadOptions, blob_write, upload_options,
 };
 use crate::{
-    auth::header,
     blob::encryption::{BLOB_WRITE_HEADERS, EncryptionRequest},
     blob::page::{
         AppendCondition, AppendWrite, Creation, MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES,
         PageOperation, PageWrite, RangeQuery, SequenceConditions, page_blob_length, page_range,
         sequence_number,
     },
-    conditions::Guard,
 };
 use axum::http::Method;
+use azuifer_core::{auth::header, conditions::Guard};
 use azuifer_core::{
     domain::{BlobKey, ByteRange, Error, Result},
     stamp::Ticks,

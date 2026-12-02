@@ -48,5 +48,5 @@ overlaps, and safety findings.
 - Require explicit justification for any new dependency in `Cargo.toml`.
 
 ## 5. Merge Order
-- Prefer merging branches closest to `main` and scoped to a single service before branches touching shared core modules (`src/domain.rs`, `src/protocol.rs`, `src/respond.rs`, `src/server.rs`, `src/wire.rs`).
+- Prefer merging branches closest to `main` and scoped to a single service before branches touching shared core modules (`src/domain.rs`, `src/protocol.rs`, `src/respond.rs`, `src/server.rs`, `crates/azuifer-core/src/wire.rs`).
 - Every branch must pass `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace --all-features` after rebasing onto `main`.

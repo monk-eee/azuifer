@@ -34,12 +34,12 @@ SEED_CORPORA = {
     "fuzz_delegation_key_and_bindings": "delegation_key",
 }
 MODULES = (
-    "src/conditions.rs",
+    "crates/azuifer-core/src/conditions.rs",
     "crates/azuifer-core/src/ranges.rs",
     "crates/azuifer-core/src/lease.rs",
     "src/files/lease.rs",
-    "src/sas.rs",
-    "src/auth.rs",
+    "crates/azuifer-core/src/sas.rs",
+    "crates/azuifer-core/src/auth.rs",
     "crates/azuifer-core/src/posix.rs",
     "src/table/filter.rs",
     "src/blob/query/sql/eval.rs",

@@ -27,12 +27,12 @@ Keep Azuifer as a binary-only crate (`src/main.rs`) with no library fuzzing faca
 
 Measure test strength against mechanical AST mutations using the external `cargo-mutants` CLI rather than maintaining a parallel library of hand-edited `.patch` files.
 
-- Scope campaigns to high-value pure-logic modules (`src/conditions.rs`, `crates/azuifer-core/src/ranges.rs`, `crates/azuifer-core/src/lease.rs`, `src/files/lease.rs`, `src/sas.rs`, `src/auth.rs`, `crates/azuifer-core/src/posix.rs`, `src/table/filter.rs`, `src/blob/query/sql/eval.rs`, `src/files/sd.rs`) and run them on-demand locally or in scheduled nightly CI, never in normal `cargo test` or PR checks.
+- Scope campaigns to high-value pure-logic modules (`crates/azuifer-core/src/conditions.rs`, `crates/azuifer-core/src/ranges.rs`, `crates/azuifer-core/src/lease.rs`, `src/files/lease.rs`, `crates/azuifer-core/src/sas.rs`, `crates/azuifer-core/src/auth.rs`, `crates/azuifer-core/src/posix.rs`, `src/table/filter.rs`, `src/blob/query/sql/eval.rs`, `src/files/sd.rs`) and run them on-demand locally or in scheduled nightly CI, never in normal `cargo test` or PR checks.
 - Report caught, missed, timeout, and unviable counts per module. Do not enforce a single aggregate mutation-score gate, do not write tests that assert implementation details solely to kill compiler noise, and never cite mutation results as proof of Azure compatibility (live Azure cassettes remain the parity authority).
 
 ### 3. Deterministic exact-tick and interrupted-upload testing without `turmoil`
 
-- Add a `#[cfg(test)] Clock::fixed(SystemTime)` constructor in `src/clock.rs` whose `advance()` moves by exact milliseconds and `reset()` returns to the initial frozen instant, enabling flake-free `-1 ms` / `0 ms` boundary tests for SAS validity, queue visibility, queue TTL, and leases.
+- Add a `#[cfg(test)] Clock::fixed(SystemTime)` constructor in `crates/azuifer-core/src/clock.rs` whose `advance()` moves by exact milliseconds and `reset()` returns to the initial frozen instant, enabling flake-free `-1 ms` / `0 ms` boundary tests for SAS validity, queue visibility, queue TTL, and leases.
 - Verify interrupted/truncated client uploads via direct raw `TcpStream` disconnects against the running HTTP server (`tests/concurrency_durability_http/durability.rs`), asserting that partial uploads never commit, existing blobs keep their bytes and ETag, and no staging extent leaks.
 
 ### Phased rollout

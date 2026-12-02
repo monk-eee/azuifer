@@ -5,12 +5,12 @@
 use super::error::DfsError;
 use crate::blob;
 use crate::{
-    auth::{Query, header},
     blob::auth::{Credentials, Presented, Target},
     config::{Config, Service},
     protocol,
 };
 use axum::http::request::Parts;
+use azuifer_core::auth::{Query, header};
 use azuifer_core::{
     address,
     domain::{ApiVersion, BlobKey, BlobPath, Error},

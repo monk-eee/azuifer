@@ -7,12 +7,12 @@ use crate::{
     domain::ContainerInfo,
     respond::{http_date, lease_headers},
     store::{PathRead, PathView},
-    wire::{self, entity_response, json_response, modified, set},
 };
 use axum::{
     http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
 };
+use azuifer_core::wire::{self, entity_response, json_response, modified, set};
 use azuifer_core::{
     domain::{Entity, Metadata, Page, PathEntry, Result},
     posix::Attributes,
@@ -193,7 +193,7 @@ pub(super) fn path_view(view: PathView, body: bool, kind: View) -> Result<Respon
             let (created, expires) = (download.info.created, download.info.lifecycle.expires);
             let encryption = download.info.encryption.clone();
             let range_checksum = download.range_checksum.clone();
-            let (mut response, metadata) = wire::download_response(*download)?;
+            let (mut response, metadata) = crate::respond::raw_download_response(*download)?;
             let headers = response.headers_mut();
             headers.insert("x-ms-resource-type", HeaderValue::from_static("file"));
             read_response_headers(headers, &encryption);

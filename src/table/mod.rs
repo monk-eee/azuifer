@@ -17,8 +17,6 @@ mod store;
 pub(crate) use store::{SCHEMA_VERSION, Store, TableReset};
 
 use crate::{
-    auth::header,
-    clock::Clock,
     config::{Config, Service},
     telemetry,
 };
@@ -31,6 +29,7 @@ use axum::{
     response::Response,
 };
 use azuifer_core::domain::ApiVersion;
+use azuifer_core::{auth::header, clock::Clock};
 use error::{Kind, Result, TableError};
 use std::{net::SocketAddr, sync::Arc, time::SystemTime};
 use tracing::Instrument as _;
@@ -198,8 +197,8 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     if let Some(value) = client_request_id {
         headers.insert("x-ms-client-request-id", value);
     }
-    if crate::wire::set(headers, "x-ms-version", &version)
-        .and_then(|()| crate::wire::request_headers(headers, &request_id, now))
+    if azuifer_core::wire::set(headers, "x-ms-version", &version)
+        .and_then(|()| azuifer_core::wire::request_headers(headers, &request_id, now))
         .is_err()
     {
         return handlers::request_error_response(
@@ -259,7 +258,7 @@ async fn handle(
         batch: matches!(target, protocol::Target::Batch),
         now,
         https: app.config.tls.is_some(),
-        client_ip: crate::sas::peer_ip(parts),
+        client_ip: azuifer_core::sas::peer_ip(parts),
     };
     let authenticate = telemetry::authenticate_span();
     let credential = async {

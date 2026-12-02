@@ -5,15 +5,17 @@ use super::super::*;
 use super::*;
 use crate::{
     blob::snapshot::DeleteSnapshots,
-    clock::Clock,
     domain::{BlobRead, ContainerCreate},
-    service_props::{Retention, ServiceProperties},
     store::{PathRead, Payload},
 };
 use azuifer_core::{
     checksum::Hasher,
     domain::{ContainerKey, Include, ListRequest, PageRequest, PublicAccess},
     prng::Rng,
+};
+use azuifer_core::{
+    clock::Clock,
+    service_props::{Retention, ServiceProperties},
 };
 use std::{
     collections::{BTreeMap, HashMap},

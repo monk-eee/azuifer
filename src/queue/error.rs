@@ -1,7 +1,7 @@
 use super::time;
-use crate::wire;
 use axum::{http::StatusCode, response::Response};
 use azuifer_core::domain;
+use azuifer_core::wire;
 
 pub(super) type Result<T> = std::result::Result<T, QueueError>;
 
@@ -310,11 +310,9 @@ impl From<rusqlite::Error> for QueueError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        clock::Clock,
-        config::{Config, Options},
-    };
+    use crate::config::{Config, Options};
     use axum::body::to_bytes;
+    use azuifer_core::clock::Clock;
     use azuifer_core::xml_tree;
     use std::sync::Arc;
 

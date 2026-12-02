@@ -7,13 +7,12 @@ use crate::{
     blob::immutability::{PolicyRequest, Protection},
     blob::sas::{Need, Public, ScopePolicy},
     blob::snapshot::Selector,
-    conditions::Guard,
     domain::BlobWrite,
     protocol::SourceRequest,
     respond::set,
-    wire::Xml,
 };
 use axum::http::HeaderMap;
+use azuifer_core::{conditions::Guard, wire::Xml};
 use azuifer_core::{
     domain::{BlobKey, ContainerKey, Result},
     stamp::Ticks,

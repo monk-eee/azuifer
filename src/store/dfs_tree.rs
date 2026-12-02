@@ -12,8 +12,8 @@ use super::{
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     blob::snapshot::DeleteSnapshots,
-    conditions::Guard,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContainerKey, Entity, Error, Metadata, Result},
     lease::{LeaseNeed, LeaseOwner},

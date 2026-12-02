@@ -2,10 +2,8 @@ use super::{
     Store, db_error, entity_row, internal, lease_row, metadata_column, new_entity, reclaim,
     snapshots, sqlite_int, write_lease,
 };
-use crate::{
-    conditions::Guard,
-    domain::{ContainerCreate, ContainerInfo},
-};
+use crate::domain::{ContainerCreate, ContainerInfo};
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{
         AccountName, ContainerKey, Entity, Error, Metadata, Page, PageRequest, PublicAccess,

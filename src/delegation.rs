@@ -6,15 +6,15 @@
 //! so a restart invalidates every user-delegation SAS (a key is valid for at most
 //! seven days anyway).
 
-use crate::{
+use axum::{
+    http::{HeaderMap, HeaderName, StatusCode},
+    response::Response,
+};
+use azuifer_core::{
     auth::Query,
     oauth::Principal,
     sas::{self, Sas},
     wire::{Xml, correlated_error_message, xml_error_with_details},
-};
-use axum::{
-    http::{HeaderMap, HeaderName, StatusCode},
-    response::Response,
 };
 use azuifer_core::{
     domain::{AccountName, Error, Result, xml_safe},

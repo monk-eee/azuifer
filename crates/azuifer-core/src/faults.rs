@@ -7,7 +7,7 @@
 
 use crate::{
     clock::Clock,
-    config::Service,
+    service::Service,
     wire::{Xml, correlated_error_message, json_error_body, json_response},
 };
 use axum::{
@@ -28,9 +28,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Hard cap on simultaneously active fault rules to keep memory and matching bounded.
-pub(crate) const MAX_RULES: usize = 64;
+pub const MAX_RULES: usize = 64;
 /// Hard cap on artificial delay per request (30 seconds).
-pub(crate) const MAX_DELAY_MS: u64 = 30_000;
+pub const MAX_DELAY_MS: u64 = 30_000;
 /// Hard cap on `Retry-After` header seconds (24 hours).
 const MAX_RETRY_AFTER_SECS: u64 = 86_400;
 /// Maximum JSON request body accepted by `POST /_admin/faults`.
@@ -45,7 +45,7 @@ const TABLE_JSON: &str = "application/json;odata=minimalmetadata;streaming=true;
 
 /// Shared fault-injection state wired into the admin router and storage routers.
 #[derive(Clone)]
-pub(crate) struct Faults {
+pub struct Faults {
     inner: Arc<Inner>,
 }
 
@@ -63,7 +63,7 @@ struct StateData {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct SavedRules {
+pub struct SavedRules {
     next_id: u64,
     rules: Vec<RuleView>,
 }
@@ -80,7 +80,7 @@ struct Rule {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct FaultSpec {
+pub struct FaultSpec {
     status: StatusCode,
     code: String,
     message: String,
@@ -188,7 +188,7 @@ impl Rule {
 }
 
 impl FaultSpec {
-    pub(crate) fn new(status: StatusCode, code: &str, message: &str) -> Self {
+    pub fn new(status: StatusCode, code: &str, message: &str) -> Self {
         Self {
             status,
             code: code.to_owned(),
@@ -208,7 +208,7 @@ impl FaultSpec {
 }
 
 impl Faults {
-    pub(crate) fn snapshot(&self) -> SavedRules {
+    pub fn snapshot(&self) -> SavedRules {
         let state = self.lock();
         SavedRules {
             next_id: state.next_id,
@@ -216,7 +216,7 @@ impl Faults {
         }
     }
 
-    pub(crate) fn restore(&self, saved: &SavedRules) -> anyhow::Result<()> {
+    pub fn restore(&self, saved: &SavedRules) -> anyhow::Result<()> {
         anyhow::ensure!(saved.rules.len() <= MAX_RULES, "too many saved fault rules");
         let mut rules = Vec::new();
         let mut previous = 0;
@@ -248,7 +248,7 @@ impl Faults {
         Ok(())
     }
 
-    pub(crate) fn new(clock: Clock, version: HeaderValue, stop: CancellationToken) -> Self {
+    pub fn new(clock: Clock, version: HeaderValue, stop: CancellationToken) -> Self {
         Self {
             inner: Arc::new(Inner {
                 state: Mutex::new(StateData::default()),
@@ -260,7 +260,7 @@ impl Faults {
     }
 
     /// Wraps one storage service router with the shared fault-injection middleware.
-    pub(crate) fn attach(&self, router: Router, service: Service) -> Router {
+    pub fn attach(&self, router: Router, service: Service) -> Router {
         router.layer(middleware::from_fn_with_state(
             (self.clone(), service),
             inject,
@@ -300,7 +300,7 @@ impl Faults {
         true
     }
 
-    pub(crate) fn clear(&self) {
+    pub fn clear(&self) {
         self.lock().rules.clear();
     }
 
@@ -355,7 +355,7 @@ impl Faults {
 
 /// An Azure-shaped error for `service`: XML for Blob, Queue and Files, JSON for Data Lake
 /// and Table, with the headers Azure sends. `stamp` is the response's API version and time.
-pub(crate) fn error_response(
+pub fn error_response(
     service: Service,
     head: bool,
     client_request_id: Option<&HeaderValue>,
@@ -408,7 +408,7 @@ pub(crate) fn error_response(
 }
 
 /// The fault-injection admin endpoints mounted at `/_admin/faults` when enabled.
-pub(crate) fn router(faults: Faults) -> Router {
+pub fn router(faults: Faults) -> Router {
     Router::new()
         .route(
             "/_admin/faults",

@@ -7,12 +7,12 @@ use super::{
 use crate::{
     blob::immutability::Protection,
     blob::snapshot::{DeleteSnapshots, Removal, Selector},
-    conditions::Guard,
     store::{
         BlobRow, Mode, Store, blob, blob_params, blobs::guard_delete, container, db_error,
         immutability, page_history, pages, remove_staged, require_blob,
     },
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, Error, Result},
     stamp::Ticks,

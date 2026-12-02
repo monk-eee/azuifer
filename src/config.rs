@@ -127,9 +127,9 @@ pub(crate) struct Options {
     #[command(flatten)]
     pub(crate) telemetry: telemetry::TelemetryOptions,
     #[command(flatten)]
-    pub(crate) tls: crate::tls::TlsOptions,
+    pub(crate) tls: azuifer_core::tls::TlsOptions,
     #[command(flatten)]
-    pub(crate) oauth: crate::oauth::OAuthOptions,
+    pub(crate) oauth: azuifer_core::oauth::OAuthOptions,
 }
 
 #[derive(Default, Deserialize)]
@@ -170,8 +170,8 @@ struct FileConfig {
     prometheus: Option<bool>,
     log_format: Option<telemetry::LogFormat>,
     log_file: Option<PathBuf>,
-    tls: crate::tls::FileSettings,
-    oauth: crate::oauth::FileSettings,
+    tls: azuifer_core::tls::FileSettings,
+    oauth: azuifer_core::oauth::FileSettings,
     accounts: Vec<AccountConfig>,
 }
 
@@ -246,7 +246,7 @@ pub(crate) struct Config {
     /// Requests the inspector keeps; 0 when it is off (ADR-0070).
     pub(crate) request_log_size: usize,
     pub(crate) upload_timeout: Duration,
-    pub(crate) versions: crate::versions::Versions,
+    pub(crate) versions: azuifer_core::versions::Versions,
     pub(crate) compat: crate::compat::Policy,
     pub(crate) accounts: HashMap<AccountName, Vec<Vec<u8>>>,
     /// The services an account is limited to; an account not listed has all of them.
@@ -261,8 +261,8 @@ pub(crate) struct Config {
     pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
     pub(crate) dev_key_on_non_loopback: bool,
-    pub(crate) tls: Option<crate::tls::Settings>,
-    pub(crate) oauth: crate::oauth::OAuth,
+    pub(crate) tls: Option<azuifer_core::tls::Settings>,
+    pub(crate) oauth: azuifer_core::oauth::OAuth,
     pub(crate) delegation: crate::delegation::Keys,
     /// The Blob baseline, for the services and helpers that report it.
     pub(crate) api_version: ApiVersion,
@@ -528,7 +528,8 @@ impl Config {
             "--request-log-size is at most {}",
             crate::request_log::MAX_ENTRIES
         );
-        let versions = crate::versions::Versions::load(pick!(skip_api_version_check, false))?;
+        let versions =
+            azuifer_core::versions::Versions::load(pick!(skip_api_version_check, false))?;
         let api_version = ApiVersion::parse(versions.baseline(Service::Blob).as_str())
             .map_err(|_| anyhow::anyhow!("invalid Blob API version in the version manifest"))?;
         Ok(Self {
@@ -570,8 +571,8 @@ impl Config {
                 .then(|| Duration::from_secs(async_copy_delay_seconds)),
             disable_product_style_url: options.disable_product_style_url,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
-            tls: crate::tls::Settings::resolve(options.tls, file.tls)?,
-            oauth: crate::oauth::OAuth::resolve(options.oauth, file.oauth, all_loopback)?,
+            tls: azuifer_core::tls::Settings::resolve(options.tls, file.tls)?,
+            oauth: azuifer_core::oauth::OAuth::resolve(options.oauth, file.oauth, all_loopback)?,
             delegation: crate::delegation::Keys::default(),
             api_version,
             telemetry: telemetry::Settings::resolve(
@@ -760,3 +761,10 @@ fn env_value(name: &str) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests;
+
+impl Config {
+    /// `https` when the listeners terminate TLS, otherwise `http`.
+    pub(crate) fn scheme(&self) -> &'static str {
+        if self.tls.is_some() { "https" } else { "http" }
+    }
+}

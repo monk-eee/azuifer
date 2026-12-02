@@ -1,8 +1,8 @@
 use crate::{
     blob::encryption::{BlobEncryption, ContainerEncryption, CustomerKey, EncryptionRequest},
     blob::tags::Tags,
-    conditions::Guard,
 };
+use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{
         AccessTier, ByteRange, ContentHeaders, ContentLength, CopyInfo, CopyRecord, Entity,

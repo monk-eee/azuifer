@@ -7,12 +7,9 @@
 //! `src/lib.rs` facade.
 
 use crate::{
-    auth, blob, checkpoints,
-    conditions::{Conditions, Guard, STANDARD},
+    blob, checkpoints,
     delegation::{self, IssueRequest, Keys, SignedService},
-    dfs, files,
-    oauth::Principal,
-    protocol, request_log, sas, seed, service_props, table,
+    dfs, files, protocol, request_log, seed, table,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use azuifer_core::{
@@ -23,6 +20,12 @@ use azuifer_core::{
     ranges::RangeMap,
     redact::Redactor,
     xml_tree,
+};
+use azuifer_core::{
+    auth,
+    conditions::{Conditions, Guard, STANDARD},
+    oauth::Principal,
+    sas, service_props,
 };
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},

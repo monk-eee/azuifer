@@ -1,4 +1,4 @@
-use crate::store::{Download, Payload};
+use crate::domain::{Entity, Error, Metadata, Result};
 use axum::{
     body::{Body, BodyDataStream, Bytes, HttpBody as _},
     extract::Request,
@@ -6,8 +6,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use azuifer_core::domain::{Entity, Error, Metadata, Result};
-use futures_util::{Stream, StreamExt as _, TryStreamExt as _};
+use futures_util::{Stream, StreamExt as _};
 use std::{
     future::Future,
     pin::Pin,
@@ -15,8 +14,7 @@ use std::{
     task::{Context, Poll},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::{io::AsyncReadExt as _, sync::OwnedSemaphorePermit};
-use tokio_util::io::ReaderStream;
+use tokio::sync::OwnedSemaphorePermit;
 
 /// Maximum unread request-body bytes drained on an early response to avoid TCP RST while
 /// bounding work against oversized or hostile uploads.
@@ -24,13 +22,13 @@ const EARLY_ERROR_DRAIN_LIMIT: usize = 1024 * 1024;
 /// Total wall-clock budget for draining an unread request body before closing the socket.
 const EARLY_ERROR_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
-pub(crate) fn empty(status: StatusCode) -> Response {
+pub fn empty(status: StatusCode) -> Response {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = status;
     response
 }
 
-pub(crate) fn set(headers: &mut HeaderMap, name: &'static str, value: &str) -> Result<()> {
+pub fn set(headers: &mut HeaderMap, name: &'static str, value: &str) -> Result<()> {
     let value = HeaderValue::from_str(value).map_err(|_| {
         tracing::error!(header = name, "could not encode response header");
         Error::Internal
@@ -39,37 +37,37 @@ pub(crate) fn set(headers: &mut HeaderMap, name: &'static str, value: &str) -> R
     Ok(())
 }
 
-pub(crate) fn request_headers(
-    headers: &mut HeaderMap,
-    request_id: &str,
-    now: SystemTime,
-) -> Result<()> {
+pub fn request_headers(headers: &mut HeaderMap, request_id: &str, now: SystemTime) -> Result<()> {
     set(headers, "x-ms-request-id", request_id)?;
     set(headers, "date", &httpdate::fmt_http_date(now))
 }
 
-pub(crate) fn modified(entity: Entity) -> Result<String> {
-    if entity.modified >= 253_402_300_800 {
+pub fn http_date(seconds: u64) -> Result<String> {
+    if seconds >= 253_402_300_800 {
         tracing::error!("metadata timestamp is outside the HTTP date range");
         return Err(Error::Internal);
     }
     Ok(httpdate::fmt_http_date(
-        UNIX_EPOCH + Duration::from_secs(entity.modified),
+        UNIX_EPOCH + Duration::from_secs(seconds),
     ))
 }
 
-pub(crate) fn entity_headers(headers: &mut HeaderMap, entity: Entity) -> Result<()> {
+pub fn modified(entity: Entity) -> Result<String> {
+    http_date(entity.modified)
+}
+
+pub fn entity_headers(headers: &mut HeaderMap, entity: Entity) -> Result<()> {
     set(headers, "etag", entity.etag().as_str())?;
     set(headers, "last-modified", &modified(entity)?)
 }
 
-pub(crate) fn entity_response(status: StatusCode, entity: Entity) -> Result<Response> {
+pub fn entity_response(status: StatusCode, entity: Entity) -> Result<Response> {
     let mut response = empty(status);
     entity_headers(response.headers_mut(), entity)?;
     Ok(response)
 }
 
-pub(crate) fn directory_response(status: StatusCode, entity: Entity) -> Result<Response> {
+pub fn directory_response(status: StatusCode, entity: Entity) -> Result<Response> {
     let mut response = entity_response(status, entity)?;
     let headers = response.headers_mut();
     headers.insert("x-ms-resource-type", HeaderValue::from_static("directory"));
@@ -77,66 +75,7 @@ pub(crate) fn directory_response(status: StatusCode, entity: Entity) -> Result<R
     Ok(response)
 }
 
-/// A directory as the Blob API shows it: the user-defined properties as metadata,
-/// plus the `hdi_isfolder` marker Data Lake directories carry.
-pub(crate) fn blob_directory_response(
-    status: StatusCode,
-    entity: Entity,
-    mut metadata: Metadata,
-    encryption: &crate::blob::encryption::BlobEncryption,
-) -> Result<Response> {
-    let mut response = directory_response(status, entity)?;
-    crate::blob::encryption::read_response_headers(response.headers_mut(), encryption);
-    metadata.insert("hdi_isfolder".to_owned(), "true".to_owned());
-    crate::respond::metadata_headers(response.headers_mut(), metadata)?;
-    Ok(response)
-}
-
-pub(crate) fn download_response(download: Download) -> Result<(Response, Metadata)> {
-    let Download {
-        info,
-        range,
-        payload,
-        ..
-    } = download;
-    let status = if range.is_some() {
-        StatusCode::PARTIAL_CONTENT
-    } else {
-        StatusCode::OK
-    };
-    let mut response = entity_response(status, info.entity)?;
-    let headers = response.headers_mut();
-    let size = if let Some(range) = range {
-        set(
-            headers,
-            "content-range",
-            &format!("bytes {}-{}/{}", range.start, range.end - 1, info.length.0),
-        )?;
-        range.end - range.start
-    } else {
-        if let Some(md5) = &info.md5 {
-            set(headers, "content-md5", md5)?;
-        }
-        info.length.0
-    };
-    set(headers, "content-length", &size.to_string())?;
-    set(headers, "content-type", &info.headers.content_type)?;
-    headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
-    *response.body_mut() = match payload {
-        Some(Payload::Disk(file)) => {
-            let reader = tokio::fs::File::from_std(file).take(size);
-            Body::from_stream(ReaderStream::new(reader).inspect_err(|error| {
-                tracing::error!(kind = ?error.kind(), "content read failed");
-            }))
-        }
-        Some(Payload::Memory(bytes)) => Body::from(bytes),
-        Some(Payload::Ranges(body)) => Body::from_stream(body.into_stream()),
-        None => Body::empty(),
-    };
-    Ok((response, info.metadata))
-}
-
-pub(crate) fn retain_download_permit(response: &mut Response, permit: OwnedSemaphorePermit) {
+pub fn retain_download_permit(response: &mut Response, permit: OwnedSemaphorePermit) {
     let body = std::mem::replace(response.body_mut(), Body::empty());
     *response.body_mut() = Body::from_stream(body.into_data_stream().map(move |item| {
         let _permit = &permit;
@@ -144,15 +83,15 @@ pub(crate) fn retain_download_permit(response: &mut Response, permit: OwnedSemap
     }));
 }
 
-pub(crate) fn unsatisfied_range(headers: &mut HeaderMap, length: u64) -> Result<()> {
+pub fn unsatisfied_range(headers: &mut HeaderMap, length: u64) -> Result<()> {
     set(headers, "content-range", &format!("bytes */{length}"))
 }
 
 /// Minimal XML writer shared by every XML-speaking service.
-pub(crate) struct Xml(String);
+pub struct Xml(String);
 
 impl Xml {
-    pub(crate) fn root(name: &str, attributes: &[(&str, &str)]) -> Self {
+    pub fn root(name: &str, attributes: &[(&str, &str)]) -> Self {
         let mut xml = Self("<?xml version=\"1.0\" encoding=\"utf-8\"?>".to_owned());
         xml.0.push('<');
         xml.0.push_str(name);
@@ -167,19 +106,45 @@ impl Xml {
         xml
     }
 
-    pub(crate) fn open(&mut self, tag: &str) {
+    pub fn open(&mut self, tag: &str) {
         self.0.push('<');
         self.0.push_str(tag);
         self.0.push('>');
     }
 
-    pub(crate) fn close(&mut self, tag: &str) {
+    pub fn close(&mut self, tag: &str) {
         self.0.push_str("</");
         self.0.push_str(tag);
         self.0.push('>');
     }
 
-    pub(crate) fn text(&mut self, value: &str) {
+    pub fn entity(&mut self, entity: Entity) -> Result<()> {
+        self.entity_properties(entity.modified, entity.etag().as_str())
+    }
+
+    pub fn entity_properties(&mut self, modified: u64, etag: &str) -> Result<()> {
+        self.element("Last-Modified", &http_date(modified)?);
+        self.element("Etag", etag);
+        Ok(())
+    }
+
+    pub fn metadata(&mut self, metadata: Metadata) {
+        self.open("Metadata");
+        for (name, value) in metadata {
+            self.element(&name, &value);
+        }
+        self.close("Metadata");
+    }
+
+    pub fn blob_metadata(&mut self, metadata: Metadata, cpk: bool) {
+        if cpk && !metadata.is_empty() {
+            self.element_with("Metadata", &[("Encrypted", "true")], "");
+        } else {
+            self.metadata(metadata);
+        }
+    }
+
+    pub fn text(&mut self, value: &str) {
         for ch in value.chars() {
             match ch {
                 '&' => self.0.push_str("&amp;"),
@@ -192,13 +157,13 @@ impl Xml {
         }
     }
 
-    pub(crate) fn element(&mut self, tag: &str, value: &str) {
+    pub fn element(&mut self, tag: &str, value: &str) {
         self.open(tag);
         self.text(value);
         self.close(tag);
     }
 
-    pub(crate) fn element_with(&mut self, tag: &str, attributes: &[(&str, &str)], value: &str) {
+    pub fn element_with(&mut self, tag: &str, attributes: &[(&str, &str)], value: &str) {
         self.0.push('<');
         self.0.push_str(tag);
         for (key, attr_value) in attributes {
@@ -213,7 +178,7 @@ impl Xml {
         self.close(tag);
     }
 
-    pub(crate) fn finish(mut self, root: &str, status: StatusCode) -> Response {
+    pub fn finish(mut self, root: &str, status: StatusCode) -> Response {
         self.close(root);
         let mut response = Response::new(Body::from(self.0));
         *response.status_mut() = status;
@@ -226,18 +191,18 @@ impl Xml {
 }
 
 /// Azure-shaped XML error with the `x-ms-error-code` header.
-pub(crate) fn xml_error(status: StatusCode, code: &'static str, message: &str) -> Response {
+pub fn xml_error(status: StatusCode, code: &'static str, message: &str) -> Response {
     xml_error_with_details(status, code, message, &[])
 }
 
-pub(crate) fn correlated_error_message(message: &str, request_id: &str, now: SystemTime) -> String {
+pub fn correlated_error_message(message: &str, request_id: &str, now: SystemTime) -> String {
     format!(
         "{message}\nRequestId:{request_id}\nTime:{}",
         crate::sas::format_time(now)
     )
 }
 
-pub(crate) fn xml_error_with_details(
+pub fn xml_error_with_details(
     status: StatusCode,
     code: &'static str,
     message: &str,
@@ -263,11 +228,11 @@ fn json_error_value(code: &str, message: &str) -> serde_json::Value {
 }
 
 /// The JSON error document shared by top-level and batch-part Table errors.
-pub(crate) fn json_error_body(code: &str, message: &str) -> String {
+pub fn json_error_body(code: &str, message: &str) -> String {
     json_error_value(code, message).to_string()
 }
 
-pub(crate) fn json_response(
+pub fn json_response(
     status: StatusCode,
     body: serde_json::Value,
     content_type: &'static str,
@@ -339,7 +304,7 @@ impl Drop for WatchStream {
 /// Drains bounded unread request bodies when a handler returns early (RFC 9112 §9.6) so
 /// HTTP/1.1 clients receive the error response instead of a TCP reset and can reuse healthy
 /// keep-alive sockets; falls back to `Connection: close` if the body exceeds the cap or stalls.
-pub(crate) async fn drain_unread_body(request: Request, next: Next) -> Response {
+pub async fn drain_unread_body(request: Request, next: Next) -> Response {
     drain_unread_body_with(
         EARLY_ERROR_DRAIN_LIMIT,
         EARLY_ERROR_DRAIN_TIMEOUT,

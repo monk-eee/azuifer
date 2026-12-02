@@ -7,15 +7,17 @@
 //! because it depends on the operation and on stored container state.
 
 use crate::{
-    auth::{self, Query, header},
     blob::sas::{Connection, Need, Overrides, Public, Resource, Token, VerifyRequest},
     config::Service,
     delegation::Keys,
-    oauth::{self, OAuth, Principal},
     store::Store,
 };
 use axum::http::{HeaderMap, Method};
 use azuifer_core::domain::{AccountName, BlobKey, ContainerKey, Error, PublicAccess, Result};
+use azuifer_core::{
+    auth::{self, Query, header},
+    oauth::{self, OAuth, Principal},
+};
 use std::time::SystemTime;
 
 /// The resource a request addresses.
@@ -426,7 +428,7 @@ mod tests {
             scope: crate::blob::sas::ScopePolicy::Standard,
         };
         let conn = Connection {
-            now: crate::sas::parse_time("2029-01-01T00:00:00Z").unwrap(),
+            now: azuifer_core::sas::parse_time("2029-01-01T00:00:00Z").unwrap(),
             client_ip: None,
             https: true,
         };

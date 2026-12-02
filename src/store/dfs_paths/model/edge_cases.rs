@@ -7,8 +7,6 @@ use crate::{
     blob::expiry::ExpiryOption,
     blob::lifecycle::LifecycleError,
     blob::snapshot::{DeleteSnapshots, Removal},
-    clock::Clock,
-    conditions::{Conditions, Guard},
     domain::ContainerCreate,
     store::{
         PathRead, Store,
@@ -17,6 +15,10 @@ use crate::{
         dfs_paths::{AccessUpdate, Caller, CreatePath, PathError, PropertyUpdate},
         dfs_tree::Rename,
     },
+};
+use azuifer_core::{
+    clock::Clock,
+    conditions::{Conditions, Guard},
 };
 use azuifer_core::{
     domain::{BlobPath, ByteRange, ContentHeaders, ContentLength, Metadata, PublicAccess},
@@ -158,7 +160,7 @@ async fn directory_leases_ranges_properties_and_group_permissions_enforce_contra
     let mut headers = axum::http::HeaderMap::new();
     headers.insert("if-match", "\"0xdeadbeef\"".parse().unwrap());
     let wrong_etag = Guard {
-        conditions: Conditions::parse(&headers, &crate::conditions::STANDARD).unwrap(),
+        conditions: Conditions::parse(&headers, &azuifer_core::conditions::STANDARD).unwrap(),
         ..Guard::default()
     };
     assert_eq!(
