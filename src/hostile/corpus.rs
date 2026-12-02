@@ -1,6 +1,13 @@
-use crate::{address, auth, blob_batch, conditions::Guard, domain, protocol, sas, service_props};
+use crate::{
+    address, auth, blob_batch, checkpoints, conditions::Guard, cors, delegation, domain,
+    oauth::Principal, protocol, sas, seed, service_props, table,
+};
 use axum::http::{HeaderMap, Request, request::Parts};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 /// Replays a directory of fixed protocol cases in file-name order on a small stack.
 pub(crate) fn replay(category: &str, check: impl Fn(&[u8]) -> bool + Send + 'static) {
@@ -34,7 +41,7 @@ pub(crate) fn replay(category: &str, check: impl Fn(&[u8]) -> bool + Send + 'sta
     });
 }
 
-fn request_parts(input: &[u8]) -> Option<Parts> {
+pub(super) fn request_parts(input: &[u8]) -> Option<Parts> {
     let mut lines = std::str::from_utf8(input).ok()?.lines();
     let (method, uri) = lines.next()?.split_once(' ')?;
     let mut request = Request::builder().method(method).uri(uri);
@@ -43,6 +50,115 @@ fn request_parts(input: &[u8]) -> Option<Parts> {
         request = request.header(name, value.trim_start());
     }
     Some(request.body(()).ok()?.into_parts().0)
+}
+
+pub(super) fn headers(input: &[u8]) -> Option<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for line in std::str::from_utf8(input).ok()?.lines() {
+        let (name, value) = line.split_once(':')?;
+        headers.append(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).ok()?,
+            axum::http::HeaderValue::from_str(value.trim_start()).ok()?,
+        );
+    }
+    Some(headers)
+}
+
+pub(super) fn table_batch(input: &[u8]) -> bool {
+    let Some(at) = input.iter().position(|&b| b == b'\n') else {
+        return false;
+    };
+    let Ok(content_type) = std::str::from_utf8(&input[..at]) else {
+        return false;
+    };
+    table::fuzz_table_batch(content_type.trim_end_matches('\r'), &input[at + 1..])
+}
+
+pub(super) fn cors_preflight(input: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(input) else {
+        return false;
+    };
+    let Some((xml, request)) = text.split_once("\n\n") else {
+        return false;
+    };
+    let Ok(properties) = service_props::ServiceProperties::parse(xml.as_bytes()) else {
+        return false;
+    };
+    let Some(headers) = headers(request.as_bytes()) else {
+        return false;
+    };
+    let rules = properties.cors.unwrap_or_default();
+    let mut actual = HeaderMap::new();
+    cors::decorate(&rules, &headers, "GET", &mut actual);
+    cors::respond(&headers, &rules).is_ok()
+}
+
+pub(super) fn delegation_key(input: &[u8]) -> bool {
+    delegation::respond_for_service(
+        &delegation::Keys::default(),
+        &delegation::IssueRequest {
+            service: delegation::SignedService::Blob,
+            account: &domain::AccountName::parse("testaccount").unwrap(),
+            principal: &Principal::default(),
+            body: input,
+            now: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+            version: "2025-07-05",
+            request_id: "00000000-0000-0000-0000-000000000000",
+        },
+    )
+    .is_ok_and(|response| response.status().is_success())
+}
+
+pub(super) fn checkpoint_name(input: &[u8]) -> bool {
+    serde_json::from_slice::<String>(input).is_ok_and(|name| checkpoints::fuzz_name(&name))
+}
+
+#[test]
+fn replay_seed_and_checkpoint_corpus() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("payload.bin"), b"fixture").unwrap();
+    replay("seed_toml", move |input| {
+        seed::fuzz_seeds(input, root.path())
+    });
+    replay("seed_entity_json", |input| {
+        table::SeedEntity::parse(input).is_ok()
+    });
+    let root = tempfile::tempdir().unwrap();
+    replay("checkpoint_manifest", move |input| {
+        checkpoints::fuzz_manifest(input, root.path())
+    });
+    replay("checkpoint_name", checkpoint_name);
+}
+
+#[test]
+fn replay_table_batch_and_shared_headers_corpus() {
+    replay("table_batch_multipart", table_batch);
+    replay("cors_preflight", cors_preflight);
+    replay("lease_headers", |input| {
+        headers(input).is_some_and(|headers| protocol::lease_action(&headers).is_ok())
+    });
+    replay("delegation_key", delegation_key);
+}
+
+#[test]
+fn redaction_property_distinguishes_public_text_from_its_appended_secret() {
+    for prefix in [".fTOPSECRET9\u{b}", "public=TOPSECRET99", ""] {
+        super::bolero::assert_query_signature_redacted(prefix);
+    }
+}
+
+#[test]
+fn nested_seed_and_checkpoint_documents_are_rejected_on_a_small_stack() {
+    super::on_small_stack(|| {
+        let root = tempfile::tempdir().unwrap();
+        let nested = format!("{}0{}", "[".repeat(1024), "]".repeat(1024));
+        assert!(!seed::fuzz_seeds(
+            format!("containers = {nested}").as_bytes(),
+            root.path()
+        ));
+        assert!(!checkpoints::fuzz_manifest(nested.as_bytes(), root.path()));
+        assert!(table::SeedEntity::parse(nested.as_bytes()).is_err());
+    });
 }
 
 #[test]

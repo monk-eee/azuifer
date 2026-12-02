@@ -1,0 +1,8 @@
+multipart/mixed; boundary="batch_fixture"
+--batch_fixture
+Content-Type: application/http
+
+GET /testaccount/People(PartitionKey='p',RowKey='r') HTTP/1.1
+Accept: application/json
+
+--batch_fixture--

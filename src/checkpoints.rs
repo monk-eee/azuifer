@@ -139,6 +139,17 @@ fn name(value: String) -> Result<String, ApiError> {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn fuzz_name(value: &str) -> bool {
+    name(value.to_owned()).is_ok()
+}
+
+#[cfg(test)]
+pub(crate) fn fuzz_manifest(input: &[u8], root: &std::path::Path) -> bool {
+    std::fs::write(root.join("state.json"), input).expect("write synthetic checkpoint manifest");
+    image::Image::open(root.to_owned()).is_ok()
+}
+
 impl Admin {
     async fn run<T: Send + 'static>(
         self,

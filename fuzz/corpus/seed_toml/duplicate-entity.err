@@ -1,0 +1,1 @@
+tables = [{ name = "People", entities = ['{"PartitionKey":"p","RowKey":"r"}', '{"PartitionKey":"p","RowKey":"r"}'] }]

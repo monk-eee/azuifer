@@ -1,0 +1,5 @@
+<StorageServiceProperties><Cors><CorsRule><AllowedOrigins>https://*.example</AllowedOrigins><AllowedMethods>GET,PUT</AllowedMethods><AllowedHeaders>x-ms-meta-*,content-type</AllowedHeaders><ExposedHeaders>x-ms-*</ExposedHeaders><MaxAgeInSeconds>60</MaxAgeInSeconds></CorsRule></Cors></StorageServiceProperties>
+
+origin: https://a.example
+access-control-request-method: PUT
+access-control-request-headers: X-MS-META-note,Content-Type

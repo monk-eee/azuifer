@@ -7,19 +7,20 @@
 //! `src/lib.rs` facade.
 
 use crate::{
-    address, auth, blob_batch, blob_encryption, blob_query,
+    address, auth, blob_batch, blob_encryption, blob_query, checkpoints,
     conditions::{Conditions, Guard, STANDARD},
     delegation::{self, IssueRequest, Keys, SignedService},
     dfs,
     domain::{AccountName, ByteRange, ContentLength},
     files,
+    lease::{LeaseDuration, LeaseId},
     oauth::Principal,
     posix, protocol,
     ranges::RangeMap,
     redact::Redactor,
-    request_log, sas, service_props, table, xml_tree,
+    request_log, sas, seed, service_props, table, xml_tree,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::{Duration, UNIX_EPOCH},
@@ -54,13 +55,92 @@ fn fuzz_blob_batch_multipart() {
 
 #[test]
 fn fuzz_table_batch_multipart() {
-    bolero::check!()
+    bolero::check!(name = "table_batch_multipart")
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
+            super::corpus::table_batch(input);
             table::fuzz_table_batch("multipart/mixed; boundary=batch_fuzz", input);
             if let Ok(text) = std::str::from_utf8(input) {
                 table::fuzz_table_batch(text, b"--batch_fuzz--");
+            }
+        });
+}
+
+#[test]
+fn fuzz_seed_toml() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("payload.bin"), b"fixture").unwrap();
+    bolero::check!(name = "seed_toml")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            seed::fuzz_seeds(input, root.path());
+        });
+}
+
+#[test]
+fn fuzz_seed_entity_json() {
+    bolero::check!(name = "seed_entity_json")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            let _ = table::SeedEntity::parse(input);
+        });
+}
+
+#[test]
+fn fuzz_checkpoint_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    bolero::check!(name = "checkpoint_manifest")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            checkpoints::fuzz_manifest(input, root.path());
+        });
+}
+
+#[test]
+fn fuzz_checkpoint_name() {
+    bolero::check!(name = "checkpoint_name")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            super::corpus::checkpoint_name(input);
+            if let Ok(text) = std::str::from_utf8(input) {
+                checkpoints::fuzz_name(text);
+            }
+        });
+}
+
+#[test]
+fn fuzz_cors_rules_and_headers() {
+    bolero::check!(name = "cors_preflight")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            let _ = service_props::ServiceProperties::parse(input);
+            super::corpus::cors_preflight(input);
+        });
+}
+
+#[test]
+fn fuzz_lease_headers() {
+    bolero::check!(name = "lease_headers")
+        .with_iterations(PR_ITERATIONS)
+        .with_max_len(MAX_INPUT_LEN)
+        .for_each(|input: &[u8]| {
+            if let Some(headers) = super::corpus::headers(input) {
+                let _ = protocol::lease_action(&headers);
+                let _ = Guard::parse(&headers);
+            }
+            if let Ok(text) = std::str::from_utf8(input) {
+                if let Ok(id) = LeaseId::parse(text) {
+                    assert_eq!(LeaseId::parse(&id.text()).unwrap(), id);
+                }
+                if let Ok(LeaseDuration::Seconds(seconds)) = LeaseDuration::parse(text) {
+                    assert!((15..=60).contains(&seconds));
+                }
             }
         });
 }
@@ -162,51 +242,38 @@ fn prop_sas_window_boundaries() {
 #[test]
 fn fuzz_shared_key_canonicalization() {
     let account = AccountName::parse("testaccount").expect("valid synthetic account name");
-    bolero::check!()
+    bolero::check!(name = "shared_key")
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
-            let Ok(text) = std::str::from_utf8(input) else {
+            let Some(parts) = super::corpus::request_parts(input) else {
                 return;
             };
-            let mut lines = text.lines();
-            let Some(uri) = lines.next() else { return };
-            let mut builder = Request::builder().method(Method::GET).uri(uri);
-            let mut pairs = Vec::new();
-            for line in lines.take(32) {
-                if let Some((name, value)) = line.split_once(':')
-                    && let Ok(hname) = HeaderName::from_bytes(name.trim().as_bytes())
-                    && let Ok(hval) = HeaderValue::from_str(value.trim())
-                {
-                    pairs.push((hname.clone(), hval.clone()));
-                    builder = builder.header(hname, hval);
-                }
-            }
-            let Ok(request) = builder.body(()) else {
-                return;
-            };
-            let (parts, ()) = request.into_parts();
             let (path, _) = address::resolve("blob", &parts);
             let _ = protocol::parse_target(&path);
             let _ = Guard::parse(&parts.headers);
             let _ = Conditions::parse(&parts.headers, &STANDARD);
-            if let Ok(query) = protocol::parse_query(parts.uri.query())
-                && let Ok(forward) = auth::canonical(
+            if let Ok(query) = protocol::parse_query(parts.uri.query()) {
+                let canonical = |headers| {
+                    auth::canonical(&account, &parts.method, parts.uri.path(), &query, headers)
+                };
+                let lite = |headers| {
+                    auth::canonical_lite(&account, &parts.method, parts.uri.path(), &query, headers)
+                };
+                let _ = sas::account_string(account.as_str(), &query);
+                let _ = auth::key_credentials(
                     &account,
-                    &parts.method,
-                    parts.uri.path(),
-                    &query,
+                    "testaccount:synthetic",
                     &parts.headers,
-                )
-            {
+                    UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+                );
+                let pairs: Vec<_> = parts.headers.iter().collect();
                 let mut reversed = HeaderMap::new();
                 for (name, value) in pairs.into_iter().rev() {
-                    reversed.append(name, value);
+                    reversed.append(name, value.clone());
                 }
-                let backward =
-                    auth::canonical(&account, &parts.method, parts.uri.path(), &query, &reversed)
-                        .expect("canonicalization must not fail when only header order changes");
-                assert_eq!(forward, backward);
+                assert_eq!(canonical(&parts.headers), canonical(&reversed));
+                assert_eq!(lite(&parts.headers), lite(&reversed));
             }
         });
 }
@@ -350,7 +417,7 @@ fn fuzz_delegation_key_and_bindings() {
     let account = AccountName::parse("testaccount").expect("valid synthetic account name");
     let principal = Principal::default();
     let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    bolero::check!()
+    bolero::check!(name = "delegation_key")
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
@@ -413,7 +480,6 @@ fn fuzz_request_log_filter_parser() {
 /// the request inspector applies to every recorded query (ADR-0070).
 #[test]
 fn prop_request_log_query_redaction_never_keeps_a_signature() {
-    let redactor = Redactor::new([]);
     bolero::check!()
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
@@ -421,12 +487,21 @@ fn prop_request_log_query_redaction_never_keeps_a_signature() {
             let Ok(text) = std::str::from_utf8(input) else {
                 return;
             };
-            for name in ["sig", "SIG", "%73ig", "Signature", "token", "access_token"] {
-                let query = format!("{text}&{name}=TOPSECRET9");
-                assert!(
-                    !redactor.query(&query).contains("TOPSECRET9"),
-                    "{query:?} kept the secret"
-                );
-            }
+            assert_query_signature_redacted(text);
         });
+}
+
+pub(super) fn assert_query_signature_redacted(text: &str) {
+    let redactor = Redactor::new([]);
+    let mut secret = String::from("TOPSECRET9");
+    while text.contains(&secret) {
+        secret.push('9');
+    }
+    for name in ["sig", "SIG", "%73ig", "Signature", "token", "access_token"] {
+        let query = format!("{text}&{name}={secret}");
+        assert!(
+            !redactor.query(&query).contains(&secret),
+            "{query:?} kept the secret"
+        );
+    }
 }

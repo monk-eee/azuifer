@@ -379,10 +379,18 @@ pub(crate) fn fuzz_odata_filter(text: &str) {
 }
 
 #[cfg(test)]
-pub(crate) fn fuzz_table_batch(content_type: &str, body: &[u8]) {
+pub(crate) fn fuzz_table_batch(content_type: &str, body: &[u8]) -> bool {
     let policy = crate::compat::Policy::default();
     let relax = crate::compat::Relax::new(&policy, "table", "fuzz");
-    let _ = batch::parse(content_type, body, "testaccount", &relax);
+    match batch::parse(content_type, body, "testaccount", &relax) {
+        Ok(batch) => {
+            assert!(!batch.requests.is_empty());
+            assert!(batch.requests.len() <= batch::MAX_OPERATIONS);
+            assert!(batch.transaction || batch.requests.len() == 1);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]
