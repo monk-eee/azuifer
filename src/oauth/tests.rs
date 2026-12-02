@@ -3,6 +3,7 @@ use crate::jwt::tests::{jwks, sign};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 mod remote;
+mod remote_errors;
 
 const NOW: u64 = 1_900_000_000;
 

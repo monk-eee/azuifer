@@ -275,6 +275,9 @@ pub(crate) fn fuzz_sql(text: &str) {
 }
 
 #[cfg(test)]
+mod tests_cov;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

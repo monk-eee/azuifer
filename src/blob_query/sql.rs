@@ -12,6 +12,8 @@ mod parse;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cov;
+#[cfg(test)]
 mod tests_ext;
 
 use datetime::{DatePart, Timestamp};
