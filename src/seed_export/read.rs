@@ -504,6 +504,29 @@ mod tests {
     }
 
     #[test]
+    fn every_admitted_fixture_uses_up_one_payload_file() {
+        let mut budget = Budget {
+            files: 2,
+            ..Budget::default()
+        };
+        assert!(budget.admit("one", 1));
+        assert!(budget.admit("two", 1));
+        assert!(!budget.admit("three", 1));
+        assert!(budget.skipped[0].contains("1,024"));
+    }
+
+    #[test]
+    fn admitted_fixtures_spend_the_file_and_byte_budget_exactly() {
+        let mut budget = Budget::default();
+        assert!(budget.admit("one", 100));
+        for _ in 0..3 {
+            assert!(budget.admit("chunk", MAX_FILE_BYTES));
+        }
+        assert!(budget.admit("rest", MAX_TOTAL_BYTES - 3 * MAX_FILE_BYTES - 100));
+        assert!(!budget.admit("three", 1));
+    }
+
+    #[test]
     fn only_the_generated_entity_properties_are_dropped() {
         for key in [
             "odata.type",
