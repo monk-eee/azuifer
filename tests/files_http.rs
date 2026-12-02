@@ -2822,8 +2822,10 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
             ("SAS naming the destination account", url(&other_name)),
             ("account that is not configured", unknown),
         ] {
+            // Azure answers a source of another account with no SAS with 401 (live, F-29).
+            let status = if label == "no SAS" { 401 } else { 403 };
             for reply in [copy("denied.txt", &source), range(&source)] {
-                assert_eq!(reply.status, 403, "{mode}: {label}: {}", reply.text());
+                assert_eq!(reply.status, status, "{mode}: {label}: {}", reply.text());
                 assert_eq!(reply.header("x-ms-error-code"), "CannotVerifyCopySource");
             }
         }

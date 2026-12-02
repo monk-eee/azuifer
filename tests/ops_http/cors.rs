@@ -185,7 +185,8 @@ fn one_rule_gives_the_same_preflight_answer_on_every_service() {
                 "x-ms-meta-owner, Content-Type",
                 "120",
                 "true",
-                "Origin"
+                // Azure Files sends no Vary on a preflight (live, F-32); the other services are unrecorded.
+                if service == "file" { "" } else { "Origin" }
             ],
             "{service}"
         );

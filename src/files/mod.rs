@@ -194,7 +194,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
     let head = parts.method == Method::HEAD;
     let preflight = parts.method == Method::OPTIONS;
     let mut response = if preflight {
-        cors::preflight(&app, &parts).await
+        cors::preflight(&app, &parts, &request_id).await
     } else {
         match handle(&app, &parts, body, &request_id).await {
             Ok(response) => response,

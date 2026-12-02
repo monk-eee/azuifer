@@ -16,7 +16,7 @@ const HEAD: Method = Method::HEAD;
 const GET: Method = Method::GET;
 
 /// The public emulator key every local Azuifer account accepts.
-const LOCAL_KEY: &str =
+pub(super) const LOCAL_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
 /// The account key for `source`: the disposable account's own key, read once and kept in memory.

@@ -346,6 +346,15 @@ fn with_local_service<T>(
     service: Service,
     observe: impl FnOnce(&Client, &Url, &str) -> Result<T>,
 ) -> Result<T> {
+    with_local_service_env(service, &[], observe)
+}
+
+/// The same with environment variables for the server, such as `AZURITE_ACCOUNTS`.
+fn with_local_service_env<T>(
+    service: Service,
+    env: &[(&str, &str)],
+    observe: impl FnOnce(&Client, &Url, &str) -> Result<T>,
+) -> Result<T> {
     // Files setup and the newer-version Queue, Table and Files journeys need the version check off.
     let is_file = matches!(service, Service::File | Service::Queue | Service::Table);
     let service = service.name();
@@ -361,7 +370,7 @@ fn with_local_service<T>(
     if is_file {
         args.push("--skip-api-version-check");
     }
-    let server = Server::start(&args, &[]);
+    let server = Server::start(&args, env);
     let trusting = client(Some(&server.generated_certificate()));
     let endpoint = Url::parse(&format!("{}/{ACCOUNT}/", server.url(service)))?;
     observe(&trusting, &endpoint, &basic_token())

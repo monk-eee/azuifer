@@ -29,6 +29,15 @@ pub(super) struct Call {
     shared_key: bool,
     table_key: bool,
     dfs: bool,
+    second: bool,
+}
+
+/// A share of another account (or another share of this one) that a journey also uses.
+pub(super) struct Second {
+    pub(super) endpoint: Url,
+    pub(super) share: String,
+    /// The account key of the second account; `None` when it is the same account.
+    pub(super) key: Option<Vec<u8>>,
 }
 
 /// Which kind of test resource a journey runs inside.
@@ -55,6 +64,7 @@ impl Call {
             shared_key: false,
             table_key: false,
             dfs: false,
+            second: false,
         }
     }
 
@@ -105,6 +115,12 @@ impl Call {
         self
     }
 
+    /// Addressed to the second share of the journey.
+    pub(super) fn on_second(mut self) -> Self {
+        self.second = true;
+        self
+    }
+
     /// No credential at all.
     pub(super) fn anonymous(mut self) -> Self {
         self.anonymous = true;
@@ -125,6 +141,7 @@ pub(super) struct Probe<'a> {
     share: &'a str,
     key: Option<Vec<u8>>,
     dfs: Option<Url>,
+    second: Option<Second>,
     exchanges: Vec<Exchange>,
 }
 
@@ -142,6 +159,7 @@ impl<'a> Probe<'a> {
             share,
             key: None,
             dfs: None,
+            second: None,
             exchanges: Vec::new(),
         }
     }
@@ -150,6 +168,16 @@ impl<'a> Probe<'a> {
     pub(super) fn with_dfs(mut self, dfs: Url) -> Self {
         self.dfs = Some(dfs);
         self
+    }
+
+    /// The second share, for calls marked `on_second`.
+    pub(super) fn with_second(mut self, second: Second) -> Self {
+        self.second = Some(second);
+        self
+    }
+
+    pub(super) fn second(&self) -> Option<&Second> {
+        self.second.as_ref()
     }
 
     /// The account key, held in memory only, for requests marked `shared_key`.
@@ -181,15 +209,21 @@ impl<'a> Probe<'a> {
     }
 
     fn build(&self, call: &Call) -> Result<RequestBuilder> {
+        let second = if call.second {
+            Some(self.second.as_ref().context("no second share")?)
+        } else {
+            None
+        };
+        let share = second.map_or(self.share, |second| second.share.as_str());
         let target = if call.account {
             call.path.clone()
         } else {
-            format!("{}{}", self.share, call.path)
+            format!("{share}{}", call.path)
         };
-        let base = if call.dfs {
-            self.dfs.as_ref().context("no Data Lake endpoint")?
-        } else {
-            self.endpoint
+        let base = match (call.dfs, second) {
+            (true, _) => self.dfs.as_ref().context("no Data Lake endpoint")?,
+            (false, Some(second)) => &second.endpoint,
+            (false, None) => self.endpoint,
         };
         let url = base.join(&target)?;
         let date = httpdate::fmt_http_date(SystemTime::now());
@@ -199,9 +233,9 @@ impl<'a> Probe<'a> {
             .header("x-ms-version", call.version)
             .header("x-ms-date", &date);
         if call.shared_key {
-            let key = self
-                .key
-                .as_deref()
+            let key = second
+                .and_then(|second| second.key.as_deref())
+                .or(self.key.as_deref())
                 .context("no account key for a Shared Key call")?;
             builder = builder.header("authorization", shared_key_header(call, &url, &date, key)?);
         } else if !call.anonymous {
@@ -244,7 +278,7 @@ impl<'a> Probe<'a> {
     }
 }
 
-fn setup_store(
+pub(super) fn setup_store(
     client: &Client,
     endpoint: &Url,
     bearer: &str,
@@ -273,6 +307,10 @@ fn setup_store(
         .header("x-ms-date", httpdate::fmt_http_date(SystemTime::now()))
         .bearer_auth(bearer)
         .body(Vec::new());
+    if store == Store::Share && method == Method::DELETE {
+        // A journey may leave snapshots of its share behind.
+        request = request.header("x-ms-delete-snapshots", "include");
+    }
     if store == Store::Table {
         request = request
             .header("accept", "application/json;odata=nometadata")

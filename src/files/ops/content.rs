@@ -7,7 +7,7 @@ use crate::{
         auth::{Signed, verify_bearer, verify_sas},
         error::{Error, Result},
         model::{Metadata, NodeInfo, TimeSpec},
-        name::ShareName,
+        name::{EntryPath, ShareName},
         request::{ByteRange, Operation, Query, RawTarget, Target},
         response::{self, empty, etag_headers, set},
         store::{CopyRequest, CopySource, ReadOptions, ReadRange, ShareRef},
@@ -181,10 +181,23 @@ async fn write_range(
 /// A SAS on a same-account source URL must itself allow reading that file, whatever the
 /// request is signed with; a source URL without one is read with the request's own
 /// credentials, as Learn describes for a source in the same account (ADR-0032).
-async fn verify_source_sas(ctx: &Context<'_>, source: &RawTarget, query: &Query) -> Result<()> {
+async fn verify_source_sas(
+    ctx: &Context<'_>,
+    source: &RawTarget,
+    query: &Query,
+    keep_trailing_dots: bool,
+) -> Result<()> {
     if query.get("sig").is_none() {
         return Ok(());
     }
+    // Azure signs the name it resolves, so a trailing dot the request did not keep is not signed.
+    let path = if source.has_trailing_dot() && !keep_trailing_dots {
+        EntryPath::parse(&source.decoded, false)
+            .map(|path| path.components().join("/"))
+            .unwrap_or_else(|_| source.decoded.clone())
+    } else {
+        source.decoded.clone()
+    };
     let refused = |_| Error::CopySourceNotAuthorized;
     let keys = ctx
         .app
@@ -212,7 +225,7 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &RawTarget, query: &Query)
         https: ctx.app.config.tls.is_some(),
         principal: None,
         share: source.share.as_ref().map(ShareName::as_str),
-        path: &source.decoded,
+        path: &path,
         client_ip: ctx.client_ip,
     };
     let grant = verify_sas(&signed, policy.as_ref()).map_err(refused)?;
@@ -288,10 +301,11 @@ async fn authorized_source(
     let (raw, query) = local_source_raw(ctx, url)?;
     let source_has_sas = query.get("sig").is_some();
     let foreign = raw.account != ctx.target.account;
+    // Azure answers a source of another account that carries no SAS with 401 (live, F-29).
     if foreign && !source_has_sas {
-        return Err(Error::CopySourceNotAuthorized);
+        return Err(Error::CopySourceTokenRefused);
     }
-    verify_source_sas(ctx, &raw, &query).await?;
+    verify_source_sas(ctx, &raw, &query, keep).await?;
     if needs_source_token && !source_has_sas {
         verify_source_token(ctx, &raw).await?;
     }

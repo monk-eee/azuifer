@@ -9,7 +9,7 @@
 use super::{
     MAX_CASSETTE_BYTES, Service,
     cassette::{ApiVersion, Header, Source, error_message, flat_xml},
-    read_bounded, send, with_local_service,
+    finish_cleanup, read_bounded, send, with_local_service_env,
 };
 use anyhow::{Context as _, Result, ensure};
 use quick_xml::{Reader, events::Event};
@@ -26,8 +26,10 @@ mod blob;
 mod blob_config;
 mod delegated;
 mod dfs_deletes;
+mod files_cross;
 mod files_keys;
 mod files_more;
+mod files_names_cors;
 mod files_nfs;
 mod files_sas_copy;
 mod files_smb;
@@ -75,6 +77,13 @@ const EXACT: &[&str] = &[
     "x-ms-server-encrypted",
     "x-ms-type",
     "x-ms-version",
+    "access-control-allow-origin",
+    "access-control-allow-methods",
+    "access-control-allow-headers",
+    "access-control-max-age",
+    "access-control-expose-headers",
+    "access-control-allow-credentials",
+    "vary",
 ];
 /// Error-body elements whose text may be kept: the synthetic input Azure echoes back.
 const ECHOED: &[&str] = &[
@@ -152,6 +161,11 @@ pub(super) enum Case {
     FilesBinaryPermissions,
     FilesBinaryPermissionHeaders,
     FilesRangeCrc64Errors,
+    FilesCrossAccountCopy,
+    FilesSnapshotCopies,
+    FilesEncodedNames,
+    FilesServiceCors,
+    FilesTrailingDotHeaders,
 }
 
 impl Case {
@@ -176,6 +190,8 @@ impl Case {
     fn known_gaps(self) -> &'static [&'static str] {
         match self {
             Self::FilesBinaryPermissions => files_smb::PERMISSION_GAPS,
+            Self::FilesCrossAccountCopy => files_cross::CROSS_GAPS,
+            Self::FilesSnapshotCopies => files_cross::SNAPSHOT_GAPS,
             _ => &[],
         }
     }
@@ -251,6 +267,11 @@ impl Case {
             Self::FilesBinaryPermissions => "files-binary-permissions",
             Self::FilesBinaryPermissionHeaders => "files-binary-permission-headers",
             Self::FilesRangeCrc64Errors => "files-range-crc64-errors",
+            Self::FilesCrossAccountCopy => "files-cross-account-copy",
+            Self::FilesSnapshotCopies => "files-snapshot-copies",
+            Self::FilesEncodedNames => "files-encoded-names",
+            Self::FilesServiceCors => "files-service-cors",
+            Self::FilesTrailingDotHeaders => "files-trailing-dot-headers",
         }
     }
 }
@@ -308,7 +329,7 @@ impl Exchange {
                 && text.len() <= 96
                 && text
                     .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" -_.()=/,".contains(&b))
+                    .all(|b| b.is_ascii_alphanumeric() || b" -_.()=/,:*".contains(&b))
         };
         ensure!(word(&self.step), "invalid step name");
         ensure!(word(&self.version), "invalid API version");
@@ -601,6 +622,22 @@ fn anonymize(text: &str) -> String {
     }
 }
 
+/// Records `Encoded="true"`, which marks a listed name that was percent-encoded for XML.
+fn encoded_flag(
+    tag: &quick_xml::events::BytesStart<'_>,
+    path: &[String],
+    out: &mut Vec<(String, String)>,
+) {
+    if tag
+        .try_get_attribute("Encoded")
+        .ok()
+        .flatten()
+        .is_some_and(|attribute| attribute.value.as_ref() == "true")
+    {
+        out.push((format!("{}@Encoded", path.join("/")), "true".to_owned()));
+    }
+}
+
 /// The text leaves of an XML listing as `path -> text`, keeping only allow-listed values.
 fn leaves(bytes: &[u8], exact: &[&str]) -> Result<Vec<(String, String)>> {
     let text = std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}');
@@ -613,11 +650,13 @@ fn leaves(bytes: &[u8], exact: &[&str]) -> Result<Vec<(String, String)>> {
         match reader.read_event()? {
             Event::Start(tag) => {
                 path.push(tag.name().into_inner().to_owned());
+                encoded_flag(&tag, &path, &mut out);
                 childless = true;
             }
             Event::Empty(tag) => {
                 let name = tag.name().into_inner();
                 path.push(name.to_owned());
+                encoded_flag(&tag, &path, &mut out);
                 out.push((path.join("/"), "(empty)".to_owned()));
                 path.pop();
             }
@@ -708,6 +747,64 @@ pub(super) fn project(
     })
 }
 
+/// Runs the journey of `case`.
+fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
+    match case {
+        Case::Directories => probe.directories()?,
+        Case::Files => probe.files()?,
+        Case::Metadata => probe.metadata()?,
+        Case::Listing => probe.listing()?,
+        Case::Intent => probe.intent()?,
+        Case::ManagementApis => probe.management()?,
+        Case::Leases => probe.leases()?,
+        Case::Permissions => probe.permissions()?,
+        Case::Copies => probe.copies()?,
+        Case::TrailingDots => probe.trailing_dots()?,
+        Case::RangeAllocation => probe.range_allocation()?,
+        Case::ManagementVersions => probe.management_versions()?,
+        Case::BlobSealedCopy => probe.sealed_copy()?,
+        Case::BlobTags => probe.tags()?,
+        Case::BlobSourceChecksums => probe.source_checksums()?,
+        Case::BlobQuerySql => probe.query_sql()?,
+        Case::BlobPublicAccess => probe.public_access()?,
+        Case::BlobEncryption => probe.encryption()?,
+        Case::FilesSharedKeyIntent => probe.shared_key_intent()?,
+        Case::FilesShareAcl => probe.share_acl()?,
+        Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
+        Case::TableAclAndSas => probe.table_acl_and_sas()?,
+        Case::DfsPathSoftDelete | Case::DfsPathDelete => {
+            anyhow::bail!("HNS cases run through observe_hns")
+        }
+        Case::FilesNfsLinks => probe.nfs_links()?,
+        Case::FilesNfsSymlinkDefaults => probe.nfs_symlink_defaults()?,
+        Case::FilesNfsMissingParent => probe.nfs_missing_parent()?,
+        Case::FilesNfsListLink => probe.nfs_list_link()?,
+        Case::FilesNfsRecreateLinked => probe.nfs_recreate_linked()?,
+        Case::FilesNfsShareProperties => probe.nfs_share_properties()?,
+        Case::FilesNfsHeaderModels => probe.nfs_header_models()?,
+        Case::FilesNfsCopyPosix => probe.nfs_copy_posix()?,
+        Case::QueueDelegation => probe.queue_delegation()?,
+        Case::TableDelegation => probe.table_delegation()?,
+        Case::FilesDelegation => probe.files_delegation()?,
+        Case::BlobCreateOnlySas => probe.create_only_sas()?,
+        Case::TableKeyOrder => probe.table_key_order()?,
+        Case::FilesShareLifecycle => probe.share_lifecycle()?,
+        Case::FilesCopySourceSas => probe.copy_with_source_sas()?,
+        Case::FilesRangeChecksums => probe.range_source_checksums()?,
+        Case::FilesServiceProperties => probe.service_properties()?,
+        Case::FilesCopyTamperedSas => probe.copy_with_tampered_source_sas()?,
+        Case::FilesBinaryPermissions => probe.binary_permissions()?,
+        Case::FilesBinaryPermissionHeaders => probe.binary_permission_headers()?,
+        Case::FilesRangeCrc64Errors => probe.range_crc64_errors()?,
+        Case::FilesEncodedNames => probe.encoded_names()?,
+        Case::FilesServiceCors => probe.service_cors()?,
+        Case::FilesCrossAccountCopy => probe.cross_account_copy()?,
+        Case::FilesSnapshotCopies => probe.snapshot_copies()?,
+        Case::FilesTrailingDotHeaders => probe.trailing_dot_headers()?,
+    }
+    Ok(())
+}
+
 pub(super) fn observe(
     client: &Client,
     endpoint: &Url,
@@ -731,56 +828,25 @@ pub(super) fn observe(
                 | Case::FilesBinaryPermissions
                 | Case::FilesBinaryPermissionHeaders
                 | Case::FilesRangeCrc64Errors
+                | Case::FilesCrossAccountCopy
+                | Case::FilesSnapshotCopies
+                | Case::FilesEncodedNames
+                | Case::FilesServiceCors
+                | Case::FilesTrailingDotHeaders
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
-        match case {
-            Case::Directories => probe.directories()?,
-            Case::Files => probe.files()?,
-            Case::Metadata => probe.metadata()?,
-            Case::Listing => probe.listing()?,
-            Case::Intent => probe.intent()?,
-            Case::ManagementApis => probe.management()?,
-            Case::Leases => probe.leases()?,
-            Case::Permissions => probe.permissions()?,
-            Case::Copies => probe.copies()?,
-            Case::TrailingDots => probe.trailing_dots()?,
-            Case::RangeAllocation => probe.range_allocation()?,
-            Case::ManagementVersions => probe.management_versions()?,
-            Case::BlobSealedCopy => probe.sealed_copy()?,
-            Case::BlobTags => probe.tags()?,
-            Case::BlobSourceChecksums => probe.source_checksums()?,
-            Case::BlobQuerySql => probe.query_sql()?,
-            Case::BlobPublicAccess => probe.public_access()?,
-            Case::BlobEncryption => probe.encryption()?,
-            Case::FilesSharedKeyIntent => probe.shared_key_intent()?,
-            Case::FilesShareAcl => probe.share_acl()?,
-            Case::QueueAclAndSas => probe.queue_acl_and_sas()?,
-            Case::TableAclAndSas => probe.table_acl_and_sas()?,
-            Case::DfsPathSoftDelete | Case::DfsPathDelete => {
-                anyhow::bail!("HNS cases run through observe_hns")
+        let teardown = match files_cross::second_share(case, (client, endpoint, bearer, source))? {
+            Some((second, teardown)) => {
+                probe = probe.with_second(second);
+                Some(teardown)
             }
-            Case::FilesNfsLinks => probe.nfs_links()?,
-            Case::FilesNfsSymlinkDefaults => probe.nfs_symlink_defaults()?,
-            Case::FilesNfsMissingParent => probe.nfs_missing_parent()?,
-            Case::FilesNfsListLink => probe.nfs_list_link()?,
-            Case::FilesNfsRecreateLinked => probe.nfs_recreate_linked()?,
-            Case::FilesNfsShareProperties => probe.nfs_share_properties()?,
-            Case::FilesNfsHeaderModels => probe.nfs_header_models()?,
-            Case::FilesNfsCopyPosix => probe.nfs_copy_posix()?,
-            Case::QueueDelegation => probe.queue_delegation()?,
-            Case::TableDelegation => probe.table_delegation()?,
-            Case::FilesDelegation => probe.files_delegation()?,
-            Case::BlobCreateOnlySas => probe.create_only_sas()?,
-            Case::TableKeyOrder => probe.table_key_order()?,
-            Case::FilesShareLifecycle => probe.share_lifecycle()?,
-            Case::FilesCopySourceSas => probe.copy_with_source_sas()?,
-            Case::FilesRangeChecksums => probe.range_source_checksums()?,
-            Case::FilesServiceProperties => probe.service_properties()?,
-            Case::FilesCopyTamperedSas => probe.copy_with_tampered_source_sas()?,
-            Case::FilesBinaryPermissions => probe.binary_permissions()?,
-            Case::FilesBinaryPermissionHeaders => probe.binary_permission_headers()?,
-            Case::FilesRangeCrc64Errors => probe.range_crc64_errors()?,
+            None => None,
+        };
+        let outcome = run_case(&mut probe, case);
+        match teardown {
+            Some(teardown) => finish_cleanup(outcome, teardown.run())?,
+            None => outcome?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -810,7 +876,12 @@ pub(super) fn local_hns(case: Case) -> Result<Cassette> {
 }
 
 pub(super) fn local(case: Case) -> Result<Cassette> {
-    with_local_service(case.service(), |client, endpoint, bearer| {
+    let accounts = files_cross::local_accounts(case);
+    let env: Vec<(&str, &str)> = accounts
+        .iter()
+        .map(|accounts| ("AZURITE_ACCOUNTS", accounts.as_str()))
+        .collect();
+    with_local_service_env(case.service(), &env, |client, endpoint, bearer| {
         observe(client, endpoint, bearer, Source::Synthetic, case)
     })
 }
@@ -1054,6 +1125,31 @@ fn replay_files_binary_permission_headers() -> Result<()> {
 #[test]
 fn replay_files_range_crc64_errors() -> Result<()> {
     reviewed(Case::FilesRangeCrc64Errors)?.compare(&local(Case::FilesRangeCrc64Errors)?)
+}
+
+#[test]
+fn replay_files_cross_account_copy() -> Result<()> {
+    reviewed(Case::FilesCrossAccountCopy)?.compare(&local(Case::FilesCrossAccountCopy)?)
+}
+
+#[test]
+fn replay_files_snapshot_copies() -> Result<()> {
+    reviewed(Case::FilesSnapshotCopies)?.compare(&local(Case::FilesSnapshotCopies)?)
+}
+
+#[test]
+fn replay_files_encoded_names() -> Result<()> {
+    reviewed(Case::FilesEncodedNames)?.compare(&local(Case::FilesEncodedNames)?)
+}
+
+#[test]
+fn replay_files_service_cors() -> Result<()> {
+    reviewed(Case::FilesServiceCors)?.compare(&local(Case::FilesServiceCors)?)
+}
+
+#[test]
+fn replay_files_trailing_dot_headers() -> Result<()> {
+    reviewed(Case::FilesTrailingDotHeaders)?.compare(&local(Case::FilesTrailingDotHeaders)?)
 }
 
 #[test]
