@@ -3335,6 +3335,162 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-116",
+      "service": "blob",
+      "operation": "Copy Blob (writes to a pending destination)",
+      "category": "undocumented_live",
+      "summary": "While a copy between accounts is pending, Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob acquire and Delete Blob (with snapshots) succeed.",
+      "expected_by_docs_or_sdk": "ADR-0068 had Azuifer answer 409 PendingCopyOperation to every change and snapshot of a pending destination.",
+      "observed_behavior": "Copying a 100 GiB block blob (one 4 MiB block committed 25,000 times) from an account in another region answered 202 with x-ms-copy-status pending; Get Blob Properties then showed pending, length 0 and a progress. On a fresh pending copy each of Set Blob Metadata (200), Snapshot Blob (201), Put Blob (201, which replaces the destination and cancels the copy), Delete Blob with x-ms-delete-snapshots include (202) and Lease Blob acquire (201) succeeded. Azuifer now allows those five. A second copy onto a pending destination answered 409 PendingCopyOperation in the same account while the first was still being aborted, and Put Block, Set Blob Properties and Set Blob Tier were not recorded, so Azuifer keeps refusing those.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/copy-blob",
+          "detail": "Says the destination cannot be modified while a copy is pending without listing which operations are refused."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Set%20Blob%20Metadata%20on%20the%20pending%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Snapshot%20Blob%20on%20the%20pending%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Put%20Blob%20on%20the%20pending%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Delete%20Blob%20on%20the%20pending%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=202."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Lease%20Blob%20acquire%20on%20the%20pending%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-117",
+      "service": "blob",
+      "operation": "Abort Copy Blob (nil copy ID)",
+      "category": "undocumented_live",
+      "summary": "Abort Copy Blob with the nil GUID as the copy ID on a pending copy is 400 InvalidInput.",
+      "expected_by_docs_or_sdk": "Azuifer answered 409 CopyIdMismatch for any copy ID that did not match.",
+      "observed_behavior": "Abort Copy Blob with 00000000-0000-0000-0000-000000000000 on a pending destination returned 400 InvalidInput (\"One of the request inputs is not valid.\"); the right ID returned 204 and the destination then read x-ms-copy-status aborted, length 0 and a completion time; aborting a completed copy returned 409 NoPendingCopyOperation. A well-formed unknown ID is unrecorded, so Azuifer keeps CopyIdMismatch for it.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/abort-copy-blob",
+          "detail": "Lists CopyIdMismatch for a wrong ID without covering the nil GUID."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Abort%20Copy%20Blob%20with%20a%20wrong%20copy%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400; InvalidInput."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Abort%20Copy%20Blob%20with%20the%20right%20copy%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=204."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-abort.json#Get%20Blob%20Properties%20of%20the%20aborted%20destination",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; aborted."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-118",
+      "service": "blob",
+      "operation": "Get Container Properties and Create Container (version-level immutability flag)",
+      "category": "undocumented_live",
+      "summary": "Every container reports x-ms-immutable-storage-with-versioning-enabled, false unless Azure Resource Manager set it, and Create Container accepts and ignores the request header.",
+      "expected_by_docs_or_sdk": "Azuifer omitted the response header when the flag was off and refused the request header with 501.",
+      "observed_behavior": "Get Container Properties of a container made through Resource Manager with --enable-vlw reported true and of a plain container false. Create Container with x-ms-immutable-storage-with-versioning-enabled: true returned 201; List Containers reported the element for both. Azuifer now sends false and accepts the request header without setting the flag.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-container-properties",
+          "detail": "Documents the header for version-level immutability without saying when it is false."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Get%20Container%20Properties%20of%20a%20plain%20container",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; header false."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#Create%20Container%20with%20the%20version-level%20immutability%20request%20header",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=201."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-119",
+      "service": "blob",
+      "operation": "List Blobs (versioned account, pending copy)",
+      "category": "undocumented_live",
+      "summary": "A list of a versioned account carries VersionId and IsCurrentVersion for the current blob, and a pending destination lists CopySource before CopyStatus and an empty Content-MD5.",
+      "expected_by_docs_or_sdk": "Azuifer listed no version for a plain listing, wrote CopyStatus before CopySource, and gave a pending destination the checksum of its empty placeholder.",
+      "observed_behavior": "List Blobs with include=copy during a pending copy, in an account with versioning enabled, listed VersionId and IsCurrentVersion, then CopyId, CopySource, CopyStatus and CopyProgress in that order, and an empty Content-MD5.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-blobs",
+          "detail": "Gives the element order only in the sample."
+        },
+        {
+          "kind": "live",
+          "reference": "1075be95a595514a255b4dbf2dcaa7a25a668bc6:tests/contracts/cassettes/blob-pending-copy-versioning.json#List%20Blobs%20with%20include%3Dcopy%20during%20the%20copy",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [
