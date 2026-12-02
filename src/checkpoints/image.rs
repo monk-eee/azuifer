@@ -391,4 +391,153 @@ mod tests {
         assert_eq!(install(&source, &dest).unwrap(), 5);
         assert_eq!(fs::read(dest).unwrap(), b"saved");
     }
+
+    fn services() -> BTreeSet<Service> {
+        BTreeSet::from([Service::Queue])
+    }
+
+    fn database(version: i64) -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE t (x)").unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        db
+    }
+
+    #[test]
+    fn a_manifest_that_is_missing_unreadable_or_from_another_format_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Image::open(dir.path().join("absent")).is_err());
+        assert!(
+            Image::open(dir.path().to_path_buf()).is_err(),
+            "no state.json"
+        );
+        let state = dir.path().join("state.json");
+        fs::write(&state, b"{ truncated").unwrap();
+        assert!(Image::open(dir.path().to_path_buf()).is_err());
+
+        let image = Image::new(Some(dir.path().to_path_buf()), &services());
+        fs::remove_file(&state).unwrap();
+        image.seal().unwrap();
+        assert!(Image::open(dir.path().to_path_buf()).is_ok());
+        assert!(image.seal().is_err(), "a sealed image is immutable");
+
+        let text = fs::read_to_string(&state)
+            .unwrap()
+            .replace("\"version\":1", "\"version\":2");
+        fs::write(&state, text).unwrap();
+        let error = Image::open(dir.path().to_path_buf()).err().unwrap();
+        assert!(error.to_string().contains("unsupported checkpoint format"));
+    }
+
+    #[test]
+    fn restore_refuses_a_missing_damaged_or_differently_versioned_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut image = Image::new(Some(dir.path().to_path_buf()), &services());
+        let mut live = database(3);
+        let missing = image.restore(Engine::Queue, &mut live, None).unwrap_err();
+        assert!(missing.to_string().contains("queue.sqlite3"), "{missing:#}");
+
+        image.capture(Engine::Queue, &database(3), None).unwrap();
+        let other = image
+            .restore(Engine::Queue, &mut database(4), None)
+            .unwrap_err();
+        assert!(other.to_string().contains("schema version differs"));
+        image.restore(Engine::Queue, &mut live, None).unwrap();
+
+        let path = dir.path().join("queue.sqlite3");
+        let mut bytes = fs::read(&path).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle..].fill(0xAB);
+        fs::write(&path, bytes).unwrap();
+        assert!(image.restore(Engine::Queue, &mut live, None).is_err());
+
+        let memory = Image::new(None, &services());
+        let error = memory.restore(Engine::Queue, &mut live, None).unwrap_err();
+        assert!(error.to_string().contains("lacks a running database"));
+    }
+
+    #[test]
+    fn a_pending_copy_needs_the_matching_backend_and_a_complete_payload() {
+        let held = |length| Held {
+            key: ["a".into(), "b".into(), "c".into()],
+            id: "id".into(),
+            due: 0,
+            md5: [0; 16],
+            length,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut disk = Image::new(Some(dir.path().to_path_buf()), &services());
+        let mut memory = Image::new(None, &services());
+        let payload = dir.path().join("payload");
+        fs::write(&payload, b"abc").unwrap();
+
+        assert!(disk.save_held(held(3), Some(b"abc"), None).is_err());
+        assert!(memory.save_held(held(3), None, Some(&payload)).is_err());
+        assert!(disk.save_held(held(4), None, Some(&payload)).is_err());
+        assert!(disk.meta.held.is_empty() && memory.meta.held.is_empty());
+
+        disk.save_held(held(3), None, Some(&payload)).unwrap();
+        memory.save_held(held(3), Some(b"abc"), None).unwrap();
+        assert_eq!(fs::read(dir.path().join("held-0")).unwrap(), b"abc");
+        assert_eq!(memory.held_bytes(0).unwrap(), b"abc");
+        assert!(memory.held_bytes(1).is_err());
+        assert!(
+            memory.held_file(0).is_err(),
+            "memory images have no directory"
+        );
+        assert!(disk.held_file(1).is_err(), "no such payload");
+        assert!(disk.held_file(0).is_ok());
+    }
+
+    #[test]
+    fn stored_extent_identifiers_must_be_32_hex_digits() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE ranges (extent TEXT)")
+            .unwrap();
+        db.execute("INSERT INTO ranges VALUES ('../escape')", [])
+            .unwrap();
+        let error = Engine::Files.extents(&db).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid stored extent identifier")
+        );
+        db.execute("DELETE FROM ranges", []).unwrap();
+        db.execute(
+            "INSERT INTO ranges VALUES (?1)",
+            [Uuid::nil().simple().to_string()],
+        )
+        .unwrap();
+        assert_eq!(Engine::Files.extents(&db).unwrap().len(), 1);
+        assert!(Engine::Queue.extents(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_existing_extent_of_another_length_is_never_reused_or_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("saved");
+        let dest = dir.path().join("live");
+        fs::write(&source, b"saved").unwrap();
+        fs::write(&dest, b"other").unwrap();
+        // The destination exists, so linking fails; equal lengths are reused untouched.
+        assert_eq!(install(&source, &dest).unwrap(), 5);
+        assert_eq!(fs::read(&dest).unwrap(), b"other");
+        fs::write(&dest, b"longer").unwrap();
+        assert!(install(&source, &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"longer");
+        assert!(install(&dir.path().join("absent"), &dir.path().join("x")).is_err());
+    }
+
+    #[test]
+    fn reclaim_tolerates_a_missing_file_and_reports_other_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        reclaim(&dir.path().join("absent"), None).unwrap();
+        let file = dir.path().join("extent");
+        fs::write(&file, b"x").unwrap();
+        reclaim(&file, None).unwrap();
+        assert!(!file.exists());
+        let subdirectory = dir.path().join("dir");
+        fs::create_dir(&subdirectory).unwrap();
+        assert!(reclaim(&subdirectory, None).is_err());
+    }
 }
