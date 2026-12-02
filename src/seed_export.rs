@@ -17,7 +17,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     collections::BTreeMap,
-    io::{BufRead as _, BufReader, Read as _},
+    io::{BufRead as _, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
@@ -119,22 +119,8 @@ fn start(location: &Path, config: &Path) -> Result<Instance> {
         .stderr(Stdio::piped());
     let mut child = command.spawn().context("could not start the reader")?;
     let stdout = child.stdout.take().context("no reader output")?;
-    let mut stderr = child.stderr.take().context("no reader errors")?;
-    let errors = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&errors);
-    std::thread::spawn(move || {
-        let mut chunk = [0u8; 4096];
-        while let Ok(read) = stderr.read(&mut chunk) {
-            if read == 0 {
-                break;
-            }
-            if let Ok(mut text) = sink.lock()
-                && text.len() < MAX_STDERR
-            {
-                text.extend_from_slice(&chunk[..read]);
-            }
-        }
-    });
+    let stderr = child.stderr.take().context("no reader errors")?;
+    let errors = Errors::capture(stderr);
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -163,11 +149,47 @@ fn start(location: &Path, config: &Path) -> Result<Instance> {
     };
     let _ = child.kill();
     let _ = child.wait();
-    let text = errors.lock().map(|text| text.clone()).unwrap_or_default();
-    bail!(
-        "the reader {reason}: {}",
-        String::from_utf8_lossy(&text).trim()
-    )
+    bail!("the reader {reason}: {}", errors.finish())
+}
+
+/// The reader's standard error, copied off its pipe as it arrives.
+struct Errors {
+    text: Arc<Mutex<Vec<u8>>>,
+    copier: std::thread::JoinHandle<()>,
+}
+
+impl Errors {
+    fn capture(mut source: impl Read + Send + 'static) -> Self {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&text);
+        let copier = std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = source.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                if let Ok(mut text) = sink.lock()
+                    && text.len() < MAX_STDERR
+                {
+                    text.extend_from_slice(&chunk[..read]);
+                }
+            }
+        });
+        Self { text, copier }
+    }
+
+    /// Everything the reader wrote. Call it once the reader has exited: the copier is still
+    /// moving the last bytes when its standard output closes, and reading before it ends loses
+    /// the very message that says why the reader stopped.
+    fn finish(self) -> String {
+        let _ = self.copier.join();
+        let text = self
+            .text
+            .lock()
+            .map(|text| text.clone())
+            .unwrap_or_default();
+        String::from_utf8_lossy(&text).trim().to_owned()
+    }
 }
 
 /// Asks the reader to stop by closing its input, and kills it if it does not. Blocking.
@@ -337,6 +359,27 @@ fn summarize(accounts: &[(bundle::Settings, read::Account)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reader_error_that_arrives_late_is_still_reported() {
+        struct Slow(Vec<&'static [u8]>);
+        impl Read for Slow {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(150));
+                let Some(part) = self.0.pop() else {
+                    return Ok(0);
+                };
+                buf[..part.len()].copy_from_slice(part);
+                Ok(part.len())
+            }
+        }
+        let errors = Errors::capture(Slow(vec![
+            b" in use\n",
+            b"the storage directory is already",
+        ]));
+        assert_eq!(errors.finish(), "the storage directory is already in use");
+        assert_eq!(Errors::capture(Slow(Vec::new())).finish(), "");
+    }
 
     #[test]
     fn the_reader_configuration_names_only_accounts_and_their_switches() {
