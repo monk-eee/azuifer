@@ -41,7 +41,7 @@ pub(crate) fn replay(category: &str, check: impl Fn(&[u8]) -> bool + Send + 'sta
     });
 }
 
-fn request_parts(input: &[u8]) -> Option<Parts> {
+pub(super) fn request_parts(input: &[u8]) -> Option<Parts> {
     let mut lines = std::str::from_utf8(input).ok()?.lines();
     let (method, uri) = lines.next()?.split_once(' ')?;
     let mut request = Request::builder().method(method).uri(uri);

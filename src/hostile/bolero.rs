@@ -20,7 +20,7 @@ use crate::{
     redact::Redactor,
     request_log, sas, seed, service_props, table, xml_tree,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::{Duration, UNIX_EPOCH},
@@ -242,51 +242,38 @@ fn prop_sas_window_boundaries() {
 #[test]
 fn fuzz_shared_key_canonicalization() {
     let account = AccountName::parse("testaccount").expect("valid synthetic account name");
-    bolero::check!()
+    bolero::check!(name = "shared_key")
         .with_iterations(PR_ITERATIONS)
         .with_max_len(MAX_INPUT_LEN)
         .for_each(|input: &[u8]| {
-            let Ok(text) = std::str::from_utf8(input) else {
+            let Some(parts) = super::corpus::request_parts(input) else {
                 return;
             };
-            let mut lines = text.lines();
-            let Some(uri) = lines.next() else { return };
-            let mut builder = Request::builder().method(Method::GET).uri(uri);
-            let mut pairs = Vec::new();
-            for line in lines.take(32) {
-                if let Some((name, value)) = line.split_once(':')
-                    && let Ok(hname) = HeaderName::from_bytes(name.trim().as_bytes())
-                    && let Ok(hval) = HeaderValue::from_str(value.trim())
-                {
-                    pairs.push((hname.clone(), hval.clone()));
-                    builder = builder.header(hname, hval);
-                }
-            }
-            let Ok(request) = builder.body(()) else {
-                return;
-            };
-            let (parts, ()) = request.into_parts();
             let (path, _) = address::resolve("blob", &parts);
             let _ = protocol::parse_target(&path);
             let _ = Guard::parse(&parts.headers);
             let _ = Conditions::parse(&parts.headers, &STANDARD);
-            if let Ok(query) = protocol::parse_query(parts.uri.query())
-                && let Ok(forward) = auth::canonical(
+            if let Ok(query) = protocol::parse_query(parts.uri.query()) {
+                let canonical = |headers| {
+                    auth::canonical(&account, &parts.method, parts.uri.path(), &query, headers)
+                };
+                let lite = |headers| {
+                    auth::canonical_lite(&account, &parts.method, parts.uri.path(), &query, headers)
+                };
+                let _ = sas::account_string(account.as_str(), &query);
+                let _ = auth::key_credentials(
                     &account,
-                    &parts.method,
-                    parts.uri.path(),
-                    &query,
+                    "testaccount:synthetic",
                     &parts.headers,
-                )
-            {
+                    UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+                );
+                let pairs: Vec<_> = parts.headers.iter().collect();
                 let mut reversed = HeaderMap::new();
                 for (name, value) in pairs.into_iter().rev() {
-                    reversed.append(name, value);
+                    reversed.append(name, value.clone());
                 }
-                let backward =
-                    auth::canonical(&account, &parts.method, parts.uri.path(), &query, &reversed)
-                        .expect("canonicalization must not fail when only header order changes");
-                assert_eq!(forward, backward);
+                assert_eq!(canonical(&parts.headers), canonical(&reversed));
+                assert_eq!(lite(&parts.headers), lite(&reversed));
             }
         });
 }

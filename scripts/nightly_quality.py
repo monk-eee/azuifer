@@ -23,6 +23,7 @@ FUZZ_ROOT = ROOT / "src" / "hostile" / "__fuzz__"
 TARGET = re.compile(r"hostile::bolero::[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
 CRASH_LABEL = "fuzz-crash"
 SEED_CORPORA = {
+    "fuzz_shared_key_canonicalization": "shared_key",
     "fuzz_seed_toml": "seed_toml",
     "fuzz_seed_entity_json": "seed_entity_json",
     "fuzz_checkpoint_manifest": "checkpoint_manifest",

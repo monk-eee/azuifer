@@ -72,10 +72,12 @@ The targets retain the 256-iteration / 4 KiB input budget for ordinary tests.
 rotates through the ten ADR-0069 pure-logic modules, one per UTC day, using the
 repository's pinned stable toolchain. Both jobs publish Markdown summaries and
 JSON/log artifacts, including fuzz corpus and crashes.
-The workflow seeds all eight Wave 2 corpora after cache restore; target discovery
+The workflow seeds the eight new corpora and the existing `shared_key` corpus
+after cache restore; target discovery
 automatically includes `fuzz_seed_toml`, `fuzz_seed_entity_json`,
 `fuzz_checkpoint_manifest`, `fuzz_checkpoint_name`, `fuzz_cors_rules_and_headers`,
-`fuzz_lease_headers`, and the extended `fuzz_table_batch_multipart` and
+`fuzz_lease_headers`, and the extended `fuzz_shared_key_canonicalization`,
+`fuzz_table_batch_multipart`, and
 `fuzz_delegation_key_and_bindings` targets. The seed registry lives in
 `scripts/nightly_quality.py`; it must agree with the explicit Bolero work-directory
 names. No separate workflow target allowlist is needed.
