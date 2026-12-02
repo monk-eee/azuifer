@@ -273,9 +273,12 @@ def permission_format_flows(server):
     key = share.create_permission_for_share(sddl)
     created = share.get_directory_client("").create_subdirectory(
         "secured", file_permission=binary, file_permission_format="binary")
-    check("directory created from a binary descriptor",
-          created.get_directory_properties().permission_key == key)
-    check("binary descriptor stored as sddl", share.get_permission_for_share(key) == sddl)
+    # Azure stores a posted SDDL with a null SACL named, so its key differs from the binary one.
+    binary_key = created.get_directory_properties().permission_key
+    check("directory created from a binary descriptor", binary_key != key)
+    check("binary descriptor stored as sddl", share.get_permission_for_share(binary_key) == sddl)
+    check("posted sddl gets a null SACL",
+          share.get_permission_for_share(key) == sddl + "S:NO_ACCESS_CONTROL")
     try:
         share.get_directory_client("").create_subdirectory(
             "broken", file_permission="AAAA", file_permission_format="binary")
