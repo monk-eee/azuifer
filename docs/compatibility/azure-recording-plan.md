@@ -9,9 +9,9 @@ The target is the five Azure Storage REST services, using the operations and aut
 | Blob | 55 | 303 | 1 | 396 | 244 | 640 |
 | DFS | 20 | 118 | 0 | 189 | 97 | 286 |
 | FileREST | 46 | 223 | 0 | 265 | 169 | 434 |
-| Queue | 18 | 79 | 0 | 62 | 52 | 114 |
+| Queue | 18 | 77 | 0 | 111 | 3 | 114 |
 | Table | 20 | 81 | 1 | 82 | 54 | 136 |
-| **Total** | **159** | **804** | **2** | **994** | **616** | **1,610** |
+| **Total** | **159** | **802** | **2** | **1,043** | **567** | **1,610** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
