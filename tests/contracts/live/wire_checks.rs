@@ -228,3 +228,21 @@ fn check_live_blob_create_only_sas() -> Result<()> {
 fn check_live_table_key_order() -> Result<()> {
     live_wire(wire::Case::TableKeyOrder)
 }
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_share_lifecycle() -> Result<()> {
+    live_wire(wire::Case::FilesShareLifecycle)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_copy_source_sas() -> Result<()> {
+    live_wire(wire::Case::FilesCopySourceSas)
+}
+
+#[test]
+#[ignore = "live Azure access: requires a signed-in Azure CLI and an explicitly tagged test account"]
+fn check_live_files_range_checksums() -> Result<()> {
+    live_wire(wire::Case::FilesRangeChecksums)
+}

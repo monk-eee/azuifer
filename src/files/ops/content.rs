@@ -201,9 +201,11 @@ async fn verify_source_sas(ctx: &Context<'_>, source: &RawTarget, query: &Query)
         path: &source.decoded,
         client_ip: ctx.client_ip,
     };
-    verify_sas(&signed, policy.as_ref())
-        .and_then(|grant| grant.authorize(&Operation::GetFile.needs()))
-        .map_err(refused)
+    let grant = verify_sas(&signed, policy.as_ref()).map_err(refused)?;
+    // A valid SAS that lacks the read permission is refused for its permission (live, F-24).
+    grant
+        .authorize(&Operation::GetFile.needs())
+        .map_err(|_| Error::CopySourcePermission)
 }
 
 /// A Put Range From URL made with a bearer token reads a source without a SAS only with a token

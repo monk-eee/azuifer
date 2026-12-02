@@ -29,6 +29,7 @@ mod dfs_deletes;
 mod files_keys;
 mod files_more;
 mod files_nfs;
+mod files_sas_copy;
 mod journeys;
 mod key_sas_blob;
 mod probe;
@@ -134,6 +135,9 @@ pub(super) enum Case {
     FilesDelegation,
     BlobCreateOnlySas,
     TableKeyOrder,
+    FilesShareLifecycle,
+    FilesCopySourceSas,
+    FilesRangeChecksums,
 }
 
 impl Case {
@@ -211,6 +215,9 @@ impl Case {
             Self::FilesDelegation => "files-user-delegation-sas",
             Self::BlobCreateOnlySas => "blob-create-only-sas",
             Self::TableKeyOrder => "table-key-order",
+            Self::FilesShareLifecycle => "files-share-lifecycle",
+            Self::FilesCopySourceSas => "files-copy-source-sas",
+            Self::FilesRangeChecksums => "files-range-source-checksums",
         }
     }
 }
@@ -655,6 +662,8 @@ pub(super) fn observe(
                 | Case::QueueAclAndSas
                 | Case::TableAclAndSas
                 | Case::BlobCreateOnlySas
+                | Case::FilesCopySourceSas
+                | Case::FilesRangeChecksums
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
@@ -693,6 +702,9 @@ pub(super) fn observe(
             Case::FilesDelegation => probe.files_delegation()?,
             Case::BlobCreateOnlySas => probe.create_only_sas()?,
             Case::TableKeyOrder => probe.table_key_order()?,
+            Case::FilesShareLifecycle => probe.share_lifecycle()?,
+            Case::FilesCopySourceSas => probe.copy_with_source_sas()?,
+            Case::FilesRangeChecksums => probe.range_source_checksums()?,
         }
         Ok(Cassette {
             schema_version: 1,
@@ -913,6 +925,21 @@ fn replay_table_key_order() -> Result<()> {
 }
 
 #[test]
+fn replay_files_share_lifecycle() -> Result<()> {
+    reviewed(Case::FilesShareLifecycle)?.compare(&local(Case::FilesShareLifecycle)?)
+}
+
+#[test]
+fn replay_files_copy_source_sas() -> Result<()> {
+    reviewed(Case::FilesCopySourceSas)?.compare(&local(Case::FilesCopySourceSas)?)
+}
+
+#[test]
+fn replay_files_range_checksums() -> Result<()> {
+    reviewed(Case::FilesRangeChecksums)?.compare(&local(Case::FilesRangeChecksums)?)
+}
+
+#[test]
 fn replay_blob_tags() -> Result<()> {
     reviewed(Case::BlobTags)?.compare(&local(Case::BlobTags)?)
 }
@@ -956,6 +983,9 @@ fn dump_local_files_observations() -> Result<()> {
         Case::FilesDelegation,
         Case::BlobCreateOnlySas,
         Case::TableKeyOrder,
+        Case::FilesShareLifecycle,
+        Case::FilesCopySourceSas,
+        Case::FilesRangeChecksums,
     ] {
         std::fs::write(
             directory.join(format!("{}.json", case.file_stem())),

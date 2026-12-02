@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_share_lifecycle",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Share",
+      "version": "2024-11-04",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Share again",
+      "version": "2024-11-04",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ShareAlreadyExists"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ShareAlreadyExists",
+        "message": "The specified share already exists.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Share Metadata",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Share Metadata",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-purpose": {
+          "is": "contract"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Share Properties",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Share Properties",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-meta-purpose": {
+          "is": "contract"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-share-quota": {
+          "is": "10"
+        },
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "List Shares with a prefix and a page of one",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "List Shares resumes at the marker",
+      "version": "2024-11-04",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "other"
+      }
+    },
+    {
+      "step": "Delete Share",
+      "version": "2024-11-04",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Share Properties of the deleted share",
+      "version": "2024-11-04",
+      "status": 404,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "ShareNotFound"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "ShareNotFound",
+        "message": "The specified share does not exist.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

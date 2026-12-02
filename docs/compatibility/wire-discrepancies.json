@@ -2484,6 +2484,64 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-089",
+      "service": "file",
+      "operation": "Copy File / Put Range From URL (source SAS)",
+      "category": "undocumented_live",
+      "summary": "A source SAS without the read permission is refused 403 CannotVerifyCopySource with the message \"This request is not authorized to perform this operation using this permission.\"; an expired source SAS is refused 403 CannotVerifyCopySource with the message \"Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.\"",
+      "expected_by_docs_or_sdk": "Azuifer used one message (\"Could not verify the copy source: the shared access signature on the source URL is invalid, expired, or does not allow reading it.\") for every source SAS refusal.",
+      "observed_behavior": "Copy File with a write-only source SAS and Put Range From URL with an expired source SAS both returned 403 CannotVerifyCopySource, with the two messages above; no destination was created for the refused copy. Azuifer now words the two cases separately; a tampered source SAS is unrecorded and takes the signature message.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/copy-file",
+          "detail": "Describes the source SAS requirement without the refusal text."
+        },
+        {
+          "kind": "live",
+          "reference": "51f65b604b842b5a273300f4b9bd88db65d2e7b1:tests/contracts/cassettes/files-copy-source-sas.json#Copy%20File%20with%20a%20write-only%20source%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; CannotVerifyCopySource, permission message."
+        },
+        {
+          "kind": "live",
+          "reference": "51f65b604b842b5a273300f4b9bd88db65d2e7b1:tests/contracts/cassettes/files-copy-source-sas.json#Put%20Range%20From%20URL%20with%20an%20expired%20source%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; CannotVerifyCopySource, authorization header message."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-090",
+      "service": "file",
+      "operation": "Put Range From URL (source MD5)",
+      "category": "undocumented_live",
+      "summary": "Put Range From URL accepts x-ms-source-content-md5 and ignores it, answering 201 for a value that does not match the source.",
+      "expected_by_docs_or_sdk": "Azuifer answered 501 NotImplemented for the header.",
+      "observed_behavior": "With a source SAS at 2025-07-05, Put Range From URL carrying an x-ms-source-content-md5 of zero bytes wrote the range and returned 201. Azuifer now accepts the header and ignores it.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/put-range-from-url",
+          "detail": "Lists the source CRC64 headers and no source MD5 header."
+        },
+        {
+          "kind": "live",
+          "reference": "51f65b604b842b5a273300f4b9bd88db65d2e7b1:tests/contracts/cassettes/files-range-source-checksums.json#Put%20Range%20From%20URL%20with%20a%20source%20MD5",
+          "source": "azure",
+          "api_version": "2025-07-05",
+          "auth_mode": "service_sas",
+          "detail": "status=201."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

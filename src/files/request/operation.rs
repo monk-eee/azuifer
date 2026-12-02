@@ -462,6 +462,7 @@ impl Operation {
                         "x-ms-copy-source-authorization",
                         "x-ms-source-range",
                         "x-ms-source-content-crc64",
+                        "x-ms-source-content-md5",
                         "x-ms-source-if-match-crc64",
                         "x-ms-source-if-none-match-crc64",
                         "x-ms-source-allow-trailing-dot",
