@@ -54,7 +54,7 @@ def environment():
 
 class Server:
     def __init__(self, binary, *args):
-        command = [binary, "serve", "--port", "0", "--admin-port", "0", "--skip-api-version-check"]
+        command = [binary, "serve", "--port", "0", "--admin-port", "0"]
         command += [*args, "--shutdown-on-stdin-eof"]
         self.process = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment(), text=True

@@ -21,7 +21,7 @@ inputs:
   args:
     description: >-
       Extra arguments for `azuifer serve`, split like a shell command line, for example
-      `--in-memory --skip-api-version-check`.
+      `--in-memory`.
     required: false
     default: ''
   wait-ready:

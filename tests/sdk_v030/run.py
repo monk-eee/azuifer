@@ -60,7 +60,7 @@ def server(binary, root, *options):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_"))}
     args = [binary, "serve", "--config", root / "azuifer.toml", "--port", "0", "--admin-port", "0",
             "--log-file", root / "server.log", "--tls-generate", "--test-clock", "--admin-reset",
-            "--skip-api-version-check", "--shutdown-on-stdin-eof", *options]
+            "--shutdown-on-stdin-eof", *options]
     return running_server(args, root, env)
 
 

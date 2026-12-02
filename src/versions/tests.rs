@@ -88,13 +88,40 @@ fn an_unpublished_date_is_refused_in_both_modes() {
                 );
             }
         }
+        for service in [Service::Blob, Service::Dfs, Service::File, Service::Queue] {
+            assert!(served(skip, service, "2026-10-05").is_none());
+        }
     }
 }
 
 #[test]
-fn strict_mode_refuses_every_version_above_the_baseline() {
+fn strict_mode_admits_published_sdk_versions_without_changing_the_reported_baseline() {
+    for service in [Service::Blob, Service::Dfs, Service::File, Service::Queue] {
+        for requested in ["2024-02-04", "2025-07-05", "2026-04-06", "2026-10-06"] {
+            assert_eq!(
+                served(false, service, requested).as_deref(),
+                Some("2023-11-03")
+            );
+        }
+    }
+    for service in [Service::Blob, Service::Dfs] {
+        assert_eq!(
+            served(false, service, "2026-12-06").as_deref(),
+            Some("2023-11-03"),
+            "{}",
+            service.name()
+        );
+    }
+    for service in [Service::File, Service::Queue, Service::Table] {
+        assert!(served(false, service, "2026-12-06").is_none());
+    }
+    assert!(served(false, Service::Table, "2024-02-04").is_none());
+}
+
+#[test]
+fn strict_mode_refuses_unknown_and_preview_versions() {
     for service in Service::ALL {
-        for requested in ["2024-02-04", "2026-10-06", "2099-01-01"] {
+        for requested in ["2024-02-05", "2026-10-07", "2027-03-07", "2099-01-01"] {
             assert!(served(false, service, requested).is_none(), "{requested}");
         }
     }
@@ -193,6 +220,20 @@ fn a_baseline_must_be_published() {
 }
 
 #[test]
+fn a_strict_maximum_must_be_published_and_cover_the_baseline() {
+    let unpublished = rejected(|v| v["services"]["blob"]["strict_max"] = json!("2026-12-07"));
+    assert!(
+        unpublished.contains("blob: strict_max 2026-12-07 is not a published version"),
+        "{unpublished}"
+    );
+    let below = rejected(|v| v["services"]["queue"]["strict_max"] = json!("2023-08-03"));
+    assert!(
+        below.contains("queue: strict_max precedes the baseline"),
+        "{below}"
+    );
+}
+
+#[test]
 fn every_service_needs_an_entry_and_unknown_ones_are_refused() {
     let error = rejected(|v| {
         if let Some(services) = v["services"].as_object_mut() {
@@ -237,7 +278,7 @@ fn feature_thresholds_must_be_complete_known_and_published() {
 #[test]
 fn an_unknown_field_or_schema_is_refused() {
     assert!(!rejected(|v| v["extra"] = json!(1)).is_empty());
-    assert!(rejected(|v| v["schema_version"] = json!(2)).contains("schema"));
+    assert!(rejected(|v| v["schema_version"] = json!(3)).contains("schema"));
 }
 
 #[test]
@@ -257,8 +298,8 @@ fn the_description_lists_every_service_and_renders_markdown() {
     assert!(description.write_markdown(&mut text).is_ok());
     let text = String::from_utf8_lossy(&text);
     assert!(text.contains("## API versions"));
-    assert!(
-        text.contains("| table | `2023-11-03` | the requested version, up to the baseline | - |")
-    );
+    assert!(text.contains(
+        "| table | `2023-11-03` | `2023-11-03` | the requested version, up to the baseline | - |"
+    ));
     assert!(text.contains("`nfs_hard_links` from `2025-05-05`"));
 }

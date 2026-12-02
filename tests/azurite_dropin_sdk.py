@@ -24,7 +24,7 @@ def run(binary):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_", "OTEL_"))}
     args = [binary, "azurite", "--blobHost", "127.0.0.1", "--blobPort", "10000",
             "--queueHost", "127.0.0.1", "--queuePort", "10001", "--tableHost", "127.0.0.1", "--tablePort", "10002",
-            "--inMemoryPersistence", "--loose", "--skipApiVersionCheck", "--silent"]
+            "--inMemoryPersistence", "--loose", "--silent"]
     connection = "UseDevelopmentStorage=true"
     options = {"retry_total": 0, "use_env_settings": False}
     with tempfile.TemporaryDirectory(prefix="azuifer-azurite-sdk-") as directory, ExitStack() as stack:

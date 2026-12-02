@@ -61,7 +61,7 @@ class Server:
         with os.fdopen(handle, "w") as accounts:
             accounts.write(f'[[accounts]]\nname = "{OTHER}"\nkeys = ["{OTHER_KEY}"]\n')
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--services", "file",
-                   "--skip-api-version-check", "--shutdown-on-stdin-eof", "--config", self.config]
+                   "--shutdown-on-stdin-eof", "--config", self.config]
         command += ["--location", location] if location else ["--in-memory"]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, env=env, text=True)

@@ -30,7 +30,7 @@ jobs:
         with:
           version: ${{ inputs.version }}
           start: 'true'
-          args: --in-memory --skip-api-version-check
+          args: --in-memory
       - name: Check the installed release
         shell: bash
         env:

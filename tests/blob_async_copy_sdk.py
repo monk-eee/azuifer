@@ -6,7 +6,7 @@ Start Azuifer with the test clock and a 60 second hold, and a container that was
 seeded with `immutable_storage_with_versioning = true` (Azure sets that flag outside
 the data plane, so the SDK can only read it):
 
-    azuifer serve --in-memory --skip-api-version-check --test-clock \
+    azuifer serve --in-memory --test-clock \
         --async-copy-delay-seconds 60 --config azuifer.toml
 
     pip install azure-storage-blob requests

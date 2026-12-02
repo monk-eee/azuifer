@@ -77,6 +77,7 @@ struct RawDocument {
 #[serde(deny_unknown_fields)]
 struct RawService {
     baseline: String,
+    strict_max: String,
     reports: Reports,
     #[serde(default)]
     features: BTreeMap<String, String>,
@@ -84,6 +85,7 @@ struct RawService {
 
 struct ServicePolicy {
     baseline: ApiVersion,
+    strict_max: ApiVersion,
     reports: Reports,
     features: BTreeMap<Feature, String>,
 }
@@ -104,7 +106,7 @@ impl Document {
     fn parse(text: &str) -> Result<Self> {
         let raw: RawDocument = serde_json::from_str(text).context("invalid version manifest")?;
         ensure!(
-            raw.schema_version == 1,
+            raw.schema_version == 2,
             "unsupported version manifest schema"
         );
         ensure!(
@@ -140,11 +142,23 @@ impl Document {
             );
             let baseline = ApiVersion::parse(&entry.baseline)
                 .map_err(|_| anyhow::anyhow!("{name}: invalid baseline"))?;
+            ensure!(
+                published.contains(entry.strict_max.as_str()),
+                "{name}: strict_max {} is not a published version",
+                entry.strict_max
+            );
+            let strict_max = ApiVersion::parse(&entry.strict_max)
+                .map_err(|_| anyhow::anyhow!("{name}: invalid strict_max"))?;
+            ensure!(
+                strict_max >= baseline,
+                "{name}: strict_max precedes the baseline"
+            );
             let features = features(service, &entry.features, &published)?;
             services.insert(
                 service,
                 ServicePolicy {
                     baseline,
+                    strict_max,
                     reports: entry.reports,
                     features,
                 },
@@ -257,18 +271,16 @@ impl Versions {
 
     /// Admits a request's version, returning the version to report, or `None` to refuse it.
     ///
-    /// A version at or below the baseline must be published. A newer one is served,
-    /// with baseline behavior, only when the version check is skipped, whether or not
-    /// it is published: Azure may have shipped it since. A version before the first
-    /// published one is never served.
+    /// Strict admission is separate from the behavior baseline: published versions through
+    /// this service's ceiling are admitted, but do not change its response stamp. Only a
+    /// well-formed version above the ceiling can take the explicit preview fallback.
     pub(crate) fn admit<'a>(
         &'a self,
         service: Service,
         requested: &'a ApiVersion,
     ) -> Option<&'a str> {
         let policy = &self.document.services[&service];
-        let newer = *requested > policy.baseline;
-        if newer {
+        if *requested > policy.strict_max {
             if !self.skip_newer {
                 return None;
             }
@@ -277,7 +289,7 @@ impl Versions {
             return None;
         }
         Some(match policy.reports {
-            Reports::Requested if !newer => requested.as_str(),
+            Reports::Requested if *requested <= policy.baseline => requested.as_str(),
             _ => policy.baseline.as_str(),
         })
     }
@@ -313,6 +325,7 @@ pub(crate) struct Description {
 #[derive(Serialize)]
 struct ServiceDescription {
     baseline: &'static str,
+    strict_max: &'static str,
     reports: Reports,
     features: BTreeMap<&'static str, &'static str>,
 }
@@ -323,9 +336,9 @@ pub(crate) fn describe() -> Result<Description> {
         source: &document.source,
         published: &document.published,
         rules: [
-            "A version at or below the baseline is served with the baseline's behavior only when it is published.",
-            "A version above the baseline is refused, unless --skip-api-version-check serves any well-formed one with the baseline's behavior.",
-            "A version before the first published one, or one that is not a calendar date, is refused either way.",
+            "Strict mode admits only published versions through each service's strict maximum. Admission does not change the conformance baseline or imply support for newer operations.",
+            "A version above the service's strict maximum is refused unless --skip-api-version-check is set. Documented feature gates use the requested version.",
+            "Malformed dates and unlisted dates at or below the service's strict maximum are refused in both modes.",
         ],
         services: document
             .services
@@ -335,6 +348,7 @@ pub(crate) fn describe() -> Result<Description> {
                     service.name(),
                     ServiceDescription {
                         baseline: policy.baseline.as_str(),
+                        strict_max: policy.strict_max.as_str(),
                         reports: policy.reports,
                         features: policy
                             .features
@@ -364,7 +378,7 @@ impl Description {
         }
         writeln!(
             output,
-            "\n| Service | Baseline | `x-ms-version` reported | Version-gated features |\n| --- | --- | --- | --- |"
+            "\n| Service | Baseline | Strict maximum | `x-ms-version` reported | Version-gated features |\n| --- | --- | --- | --- | --- |"
         )?;
         for (service, policy) in &self.services {
             let reports = match policy.reports {
@@ -379,8 +393,9 @@ impl Description {
                 .join(", ");
             writeln!(
                 output,
-                "| {service} | `{}` | {reports} | {} |",
+                "| {service} | `{}` | `{}` | {reports} | {} |",
                 policy.baseline,
+                policy.strict_max,
                 if features.is_empty() { "-" } else { &features },
             )?;
         }

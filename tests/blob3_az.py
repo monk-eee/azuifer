@@ -1,9 +1,8 @@
 """Run `az storage blob` workflows for the third Blob wave against a running Azuifer.
 
-Start Azuifer with the SDK-compatible API versions (Azure CLI requests a newer
-version than the Blob baseline):
+Start Azuifer with its default API-version policy:
 
-    azuifer serve --in-memory --skip-api-version-check
+    azuifer serve --in-memory
 
     python tests/blob3_az.py --blob-url http://127.0.0.1:10000
 

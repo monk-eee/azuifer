@@ -49,7 +49,7 @@ def verify_client(emulator_id, version, client_image):
             "create", "--network", "none", "--read-only",
             "--tmpfs", "/data:rw,mode=0770,uid=65532,gid=65532,size=1g",
             "--env", "AZUIFER_ACCOUNT_KEY", emulator_id,
-            "serve", "--location", "/data", "--skip-api-version-check",
+            "serve", "--location", "/data",
             "--services", "blob,dfs", "--hns-accounts", "devstoreaccount1",
             env=env,
         )
@@ -115,7 +115,7 @@ def main():
             "blob_api_version": manifest["api_version"],
             "dfs_api_version": manifest["services"]["dfs"]["api_version"],
             "authorization": "SharedKey",
-            "newer_version_fallback": True,
+            "newer_version_fallback": False,
             "azure_differential_verified": False,
             "results": [],
         }

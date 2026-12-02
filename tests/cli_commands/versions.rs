@@ -24,6 +24,15 @@ fn the_json_export_carries_the_version_policy() {
             "{service}"
         );
         assert_eq!(
+            versions["services"][service]["strict_max"],
+            match service {
+                "blob" | "dfs" => "2026-12-06",
+                "table" => "2023-11-03",
+                _ => "2026-10-06",
+            },
+            "{service}"
+        );
+        assert_eq!(
             versions["services"][service]["reports"],
             if service == "table" {
                 "requested"
@@ -54,11 +63,11 @@ fn the_markdown_export_carries_the_version_policy() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(text.contains("## API versions"), "{text}");
-    assert!(
-        text.contains("| table | `2023-11-03` | the requested version, up to the baseline | - |")
-    );
     assert!(text.contains(
-        "| file | `2023-11-03` | the baseline | `bearer_share_management` from `2024-11-04`"
+        "| table | `2023-11-03` | `2023-11-03` | the requested version, up to the baseline | - |"
+    ));
+    assert!(text.contains(
+        "| file | `2023-11-03` | `2026-10-06` | the baseline | `bearer_share_management` from `2024-11-04`"
     ));
     assert!(text.contains("--skip-api-version-check"));
 }

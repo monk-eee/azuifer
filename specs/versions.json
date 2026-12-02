@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "source": "https://learn.microsoft.com/en-us/rest/api/storageservices/previous-azure-storage-service-versions",
   "published": [
     "2009-09-19",
@@ -53,12 +53,13 @@
     "2027-03-07"
   ],
   "services": {
-    "blob": { "baseline": "2023-11-03", "reports": "baseline" },
-    "dfs": { "baseline": "2023-11-03", "reports": "baseline" },
-    "queue": { "baseline": "2023-11-03", "reports": "baseline" },
-    "table": { "baseline": "2023-11-03", "reports": "requested" },
+    "blob": { "baseline": "2023-11-03", "strict_max": "2026-12-06", "reports": "baseline" },
+    "dfs": { "baseline": "2023-11-03", "strict_max": "2026-12-06", "reports": "baseline" },
+    "queue": { "baseline": "2023-11-03", "strict_max": "2026-10-06", "reports": "baseline" },
+    "table": { "baseline": "2023-11-03", "strict_max": "2023-11-03", "reports": "requested" },
     "file": {
       "baseline": "2023-11-03",
+      "strict_max": "2026-10-06",
       "reports": "baseline",
       "features": {
         "request_intent": "2022-11-02",

@@ -1,8 +1,8 @@
 """Drives the official azure-storage-queue SDK against a running Azuifer Queue endpoint.
 
-Usage (start Azuifer with --skip-api-version-check because current SDKs request newer API versions):
+Usage:
 
-    azuifer serve --services queue --queue-port 10001 --in-memory --skip-api-version-check
+    azuifer serve --services queue --queue-port 10001 --in-memory
     pip install azure-storage-queue
     python tests/queue_sdk.py --queue-url http://127.0.0.1:10001
 

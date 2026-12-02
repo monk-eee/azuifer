@@ -91,7 +91,7 @@ jobs:
           echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost testaccount.queue.localhost testaccount.table.localhost testaccount.file.localhost devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           binary=./target/debug/azuifer
           serve() {
-            "$binary" serve --in-memory --skip-api-version-check "$@" > azuifer.log 2>&1 &
+            "$binary" serve --in-memory "$@" > azuifer.log 2>&1 &
             server=$!
             for _ in $(seq 1 60); do
               curl -fs http://127.0.0.1:10005/readyz > /dev/null && return
@@ -141,7 +141,7 @@ jobs:
         run: |
           echo "127.0.0.1 devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           ./target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
-            --skip-api-version-check --services blob,queue,table,file,dfs \
+            --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection > azuifer.log 2>&1 &
           for _ in $(seq 1 60); do
             curl -fs http://127.0.0.1:10005/readyz && break
@@ -164,7 +164,7 @@ jobs:
         run: |
           echo "127.0.0.1 devstoreaccount1.dfs.localhost devstoreaccount1.blob.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
-            --skip-api-version-check --services blob,queue,table,file,dfs \
+            --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection --dfs-port 20003 > azuifer.log 2>&1 &
           for _ in $(seq 1 60); do
             curl -fs http://127.0.0.1:10005/readyz && break
@@ -188,7 +188,7 @@ jobs:
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
           echo "127.0.0.1 devstoreaccount1.file.localhost devstoreaccount1.dfs.localhost devstoreaccount1.blob.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
-            --skip-api-version-check --services blob,queue,table,file,dfs \
+            --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection --file-port 80 > azuifer.log 2>&1 &
           for _ in $(seq 1 60); do
             curl -fs http://127.0.0.1:10005/readyz && break
@@ -210,7 +210,7 @@ jobs:
         run: |
           echo "127.0.0.1 devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
-            --skip-api-version-check --services blob,queue,table,file,dfs \
+            --services blob,queue,table,file,dfs \
             --hns-accounts devstoreaccount1 --versioning-accounts devstoreaccount1 --fault-injection > azuifer.log 2>&1 &
           for _ in $(seq 1 60); do
             curl -fs http://127.0.0.1:10005/readyz && break

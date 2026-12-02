@@ -11,7 +11,7 @@ services:
     build:
       context: ..
     image: azuifer:compose
-    command: ["serve", "--bind", "0.0.0.0", "--location", "/data", "--skip-api-version-check"]
+    command: ["serve", "--bind", "0.0.0.0", "--location", "/data"]
     environment:
       AZUIFER_ACCOUNT_KEY: ${AZUIFER_ACCOUNT_KEY:?set AZUIFER_ACCOUNT_KEY to a Base64 key of 32 to 64 bytes}
     ports:

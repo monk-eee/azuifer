@@ -3,7 +3,7 @@ Azure Storage Blob Python SDK against a running Azuifer Blob listener.
 
 Start Azuifer, with versioning for the development account to run the versions checks:
 
-    azuifer serve --in-memory --skip-api-version-check --versioning-accounts devstoreaccount1
+    azuifer serve --in-memory --versioning-accounts devstoreaccount1
 
     pip install azure-storage-blob
     python tests/blob_snapshots_sdk.py --blob-url http://127.0.0.1:10000

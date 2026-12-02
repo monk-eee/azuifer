@@ -21,7 +21,7 @@ const sfx = crypto.randomBytes(4).toString("hex");
 function startServer() {
   const exe = process.platform === "win32" ? "azuifer.exe" : "azuifer";
   const binary = process.env.AZUIFER_BINARY || path.join(__dirname, "..", "..", "target", "debug", exe);
-  const child = spawn(binary, ["serve", "--port", "0", "--admin-port", "0", "--in-memory", "--skip-api-version-check",
+  const child = spawn(binary, ["serve", "--port", "0", "--admin-port", "0", "--in-memory",
     "--tls-generate", "--oauth", "basic", "--shutdown-on-stdin-eof"], { stdio: ["pipe", "pipe", "ignore"] });
   return new Promise((resolve, reject) => {
     const urls = {};
