@@ -17,7 +17,6 @@ use crate::{
 };
 use azuifer_core::domain::{BlobKey, Entity, Error, Result};
 use rusqlite::params;
-use uuid::Uuid;
 
 /// The outcome of an Append Block.
 pub(crate) struct Appended {
@@ -35,6 +34,7 @@ impl Store {
         write: AppendWrite,
         upload: Uploaded,
     ) -> Result<Appended> {
+        let (upload, pending) = self.prepare_upload(upload).await?;
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
             let container_enc = container_encryption(&tx, &key.container)?;
@@ -63,7 +63,7 @@ impl Store {
                 snapshots::Change::Properties,
                 now,
             )?;
-            let id = Uuid::new_v4();
+            let id = upload.data.id();
             let [account, container, name] = blob_params(&key);
             stage_extent(&tx, mode, id, &upload.data, size)?;
             tx.execute(
@@ -86,6 +86,9 @@ impl Store {
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             upload.data.persist(mode, id)?;
             tx.commit().map_err(db_error)?;
+            if let Some(pending) = pending {
+                pending.commit();
+            }
             Ok(Appended {
                 entity,
                 offset,

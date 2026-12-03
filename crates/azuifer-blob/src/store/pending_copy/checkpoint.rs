@@ -54,6 +54,7 @@ impl Store {
                 match &staged.data {
                     UploadedData::Memory(bytes) => (item, Some(bytes.as_slice()), None),
                     UploadedData::Disk(file) => (item, None, Some(file.path())),
+                    UploadedData::Prepared { path, .. } => (item, None, Some(path.as_ref())),
                 }
             })
             .collect();
@@ -122,6 +123,8 @@ impl Store {
             Mode::Memory { .. } => None,
         };
         restore_db(&mut db, dir)?;
+        crate::store::memory_quota::initialize(&db, &self.0.mode)
+            .map_err(|error| anyhow::anyhow!("could not restore memory quota: {error:?}"))?;
         // The copied versioning table mirrors startup options, not client-written state.
         snapshots::set_versioned_accounts(&mut db, versioned.iter().map(AccountName::as_str))?;
         if let Mode::Disk { pinned, .. } = &self.0.mode {

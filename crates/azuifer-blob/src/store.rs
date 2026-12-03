@@ -11,10 +11,12 @@ mod dfs_tree;
 mod expiry;
 mod immutability;
 mod listing;
+mod memory_quota;
 mod namespace;
 mod page_history;
 mod pages;
 mod pending_copy;
+mod prepared_upload;
 mod probe;
 mod readers;
 mod recovery;
@@ -39,6 +41,7 @@ use azuifer_core::sqlite::{
 };
 use azuifer_core::stamp::Ticks;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use memory_quota::check as check_memory_quota;
 use readers::reclaim;
 use rows::{blob_row, lease_row};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
@@ -130,6 +133,7 @@ pub struct Uploaded {
 
 enum UploadedData {
     Disk(NamedTempFile),
+    Prepared { id: Uuid, path: Arc<Path> },
     Memory(Vec<u8>),
 }
 
@@ -215,6 +219,8 @@ impl Store {
             .context("could not purge expired deleted content")?;
         pending_copy::fail_interrupted(&db, clock.now_millis())
             .map_err(|error| anyhow::anyhow!("could not close interrupted copies: {error:?}"))?;
+        memory_quota::initialize(&db, &mode)
+            .map_err(|error| anyhow::anyhow!("could not initialize memory quota: {error:?}"))?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             mode,
@@ -318,17 +324,25 @@ impl Upload {
 }
 
 impl UploadedData {
-    fn bytes(&self) -> Option<&[u8]> {
+    fn id(&self) -> Uuid {
         match self {
-            Self::Memory(bytes) => Some(bytes),
-            Self::Disk(_) => None,
+            Self::Prepared { id, .. } => *id,
+            _ => Uuid::new_v4(),
         }
     }
 
-    fn writer(&mut self) -> &mut dyn Write {
+    fn bytes(&self) -> Option<&[u8]> {
         match self {
-            Self::Memory(bytes) => bytes,
-            Self::Disk(file) => file.as_file_mut(),
+            Self::Memory(bytes) => Some(bytes),
+            Self::Disk(_) | Self::Prepared { .. } => None,
+        }
+    }
+
+    fn writer(&mut self) -> Result<&mut dyn Write> {
+        match self {
+            Self::Memory(bytes) => Ok(bytes),
+            Self::Disk(file) => Ok(file.as_file_mut()),
+            Self::Prepared { .. } => Err(internal("prepared content is immutable")),
         }
     }
 
@@ -343,6 +357,11 @@ impl UploadedData {
                 File::open(extents)
                     .and_then(|directory| directory.sync_all())
                     .map_err(io_error)?;
+                Ok(())
+            }
+            (Self::Prepared { id: prepared, path }, Mode::Disk { extents, .. })
+                if prepared == id && path.as_ref() == extent(extents, id).as_path() =>
+            {
                 Ok(())
             }
             (Self::Memory(_), Mode::Memory { .. }) => Ok(()),
@@ -424,25 +443,6 @@ fn remove_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid
     Ok(dropped)
 }
 
-fn check_memory_quota(db: &Connection, mode: &Mode, removed: u64, added: u64) -> Result<()> {
-    if let Mode::Memory { limit } = mode {
-        let stored = db.query_row(
-            "SELECT (SELECT COALESCE(SUM(length),0) FROM blobs WHERE blob_type=0) + (SELECT COALESCE(SUM(length),0) FROM staged_blocks) + (SELECT COALESCE(SUM(length),0) FROM blob_extents)
-                    + (SELECT COALESCE(SUM(length),0) FROM blob_history WHERE bytes IS NOT NULL)
-                    + (SELECT COALESCE(SUM(length),0) FROM dfs_deleted_paths WHERE bytes IS NOT NULL)
-                    + (SELECT COALESCE(SUM(length(bytes)),0) FROM dfs_staged_bytes)",
-            [], |row| row_uint(row, 0),
-        ).map_err(db_error)?;
-        let remaining = stored
-            .checked_sub(removed)
-            .ok_or_else(|| internal("invalid memory quota accounting"))?;
-        if remaining + added > *limit {
-            return Err(Error::QuotaExceeded);
-        }
-    }
-    Ok(())
-}
-
 const BLOB_COLUMNS: &str = "id, modified, COALESCE(etag, id), created, length, content_type, \
     content_encoding, content_language, content_disposition, cache_control, md5, metadata, \
     access_tier, access_tier_changed, lease_id, lease_state, lease_duration, lease_expiry, \
@@ -467,6 +467,7 @@ struct Content {
 
 /// Inputs to [`save_row`] that describe the blob metadata and content to publish.
 struct RowWrite<'a> {
+    id: Uuid,
     options: &'a crate::domain::BlobWrite,
     encryption: &'a crate::blob::encryption::BlobEncryption,
     length: ContentLength,
@@ -493,6 +494,7 @@ fn save_blob(
         db,
         key,
         RowWrite {
+            id: data.id(),
             options,
             encryption,
             length,
@@ -509,13 +511,14 @@ fn save_blob(
 /// callers set their type afterwards. Content persistence is the caller's job.
 fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Result<Entity> {
     let RowWrite {
+        id,
         options,
         encryption,
         length,
         bytes,
         computed_md5,
     } = write;
-    let entity = new_entity(now)?;
+    let entity = entity_with_id(now, id)?;
     let metadata = serde_json::to_string(&options.metadata)
         .map_err(|_| internal("could not encode metadata"))?;
     let [account, container, name] = blob_params(key);
@@ -672,7 +675,10 @@ fn metadata_column(
 }
 
 fn new_entity(now: i64) -> Result<Entity> {
-    let id = Uuid::new_v4();
+    entity_with_id(now, Uuid::new_v4())
+}
+
+fn entity_with_id(now: i64, id: Uuid) -> Result<Entity> {
     Ok(Entity {
         id,
         tag: id,
