@@ -162,9 +162,28 @@ The ADR remains **Proposed**; maintainers record acceptance after review.
 - `src/platform.rs` wires the configuration, shared clock, stop signal, fault controller and namespace store as a `fundle` bundle, so a missing or mis-ordered dependency is a compile error. `serve_until` builds it where it used to build those pieces inline. `fundle`'s fallible setters require a `std::error::Error`, so the bundle uses a small `#[ohno::error]` type internally.
 - Not adopted: `ohno`'s `test-util` feature (nothing uses it yet). `routerama`, `http_headers`, `http_extensions` and `http_telemetry` remain for Phase 4b.
 
+**Phase 4b implementation status ([#232](https://github.com/monk-eee/azuifer/pull/232); independent of Phases 2 and 4a).**
+
+- `azuifer-queue` and `azuifer-table` each have a `transport` module where `routerama` splits the raw request path. Captures stay `&str`, so nothing is percent-decoded, case-folded or collapsed before validation or Shared Key canonicalization. The resolver accepts a path with no leading slash and rejects empty segments, so the seam refuses the first itself and strips one trailing `/` before resolving.
+- Table's header reads use `http_extensions::HeaderMapExt::get_str_value`.
+- Two malformed paths now answer differently (`/acct//`: Queue `InvalidUri`, Table `InvalidInput`); neither was ever a valid request.
+
+**Phase 4e finding: `http_headers` and `http_telemetry` are not adopted.**
+
+- `http_headers` has no call site where its parsing agrees with Azuifer's. `IfMatch` accepts ETag lists and weak tags where Azuifer validates one ETag against Azure error codes. The typed CORS headers expect strict tokens, while `cors.rs` matches stored rule strings with Azure wildcards such as `x-ms-meta-*`. `LastModified::new` formats dates with `httpdate::fmt_http_date`, which Azuifer already calls, so output is identical and the feature adds `compact_str`, `fluent-uri`, `idna`, `sha1`, `smallvec` and `zeroize`. Parsing the `Date` header with it would change `AuthenticationFailed` behavior.
+- `http_telemetry` is a `layered::Service` middleware over `http_extensions` request types that emits `observed` events. Azuifer's edge is axum, so it needs the Phase 2 `observed` track and a transport that leaves axum. It stays excluded until then.
+
 ### Phase 5 — Zero-copy pooled buffers and hot-path optimization
 
 - Adopt `bytesbuf` (`bytes-compat`, `seismograph`) and `bytesbuf_io` (`futures-stream`) for Blob and FileREST payload streaming and extent I/O.
+**Phase 5a evaluation (`bytesbuf`, `bytesbuf_io`): measured, not adopted.**
+
+- The only streaming boundary in `azuifer-core` is `ReadBody` in `extent_readers.rs`, which reads 64 KiB chunks from an extent file and yields `axum::body::Bytes`. Today each chunk is a zero-initialized `Vec` handed to `Bytes::from`, with no copy.
+- A throwaway benchmark (not committed) read a 256 MiB file in 64 KiB chunks on a warm cache, comparing that path with `GlobalPool::reserve` + `put_slice` + `consume_all().to_bytes()` (`bytes-compat`). Over two warm rounds it took about 250-263 ms against 213-230 ms, roughly 14% faster even with the extra copy into pool memory. It measures disk-to-`Bytes` only: no HTTP, TLS or client, and one machine.
+- That gain is real but small, and it is not an end-to-end result. The ADR's gate requires `scripts/benchmark.py` to show no regression in throughput, latency and peak RSS, and that has not been run. The change would also add the `bytesbuf` family to the lockfile and a process-wide pool to `ReadBody`, for a path the network dominates.
+- `bytesbuf_io` and the `seismograph` feature have no use here: nothing implements `bytesbuf_io::Read` or `Write`, and the streams are `futures::Stream<Item = io::Result<Bytes>>`, which axum consumes as is.
+- Decision: leave `ReadBody` unchanged for now. Revisit when `scripts/benchmark.py` can run the Blob and FileREST download paths end to end; adopt `bytesbuf` with `bytes-compat` only if it holds up there.
+
 - Evaluate `internity` (for repeated account/container/header strings) and `cachet` (for read-heavy metadata/JWKS/permission caches) strictly as benchmark-gated optimizations: adopt only when `scripts/benchmark.py` shows a reproducible throughput, latency, or peak-RSS gain without regressions.
 
 ### Explicit exclusions (out of scope)
