@@ -4,6 +4,7 @@
 
 use super::{
     Show,
+    delegated::{VERSION as DELEGATION, blob_sas as delegation_blob_sas},
     probe::{BASELINE, Call, Probe},
     queue_keys::escape,
 };
@@ -25,6 +26,8 @@ pub(super) enum Auth {
     Lite,
     Account,
     Service,
+    Delegation,
+    Anonymous,
 }
 
 impl Auth {
@@ -34,12 +37,22 @@ impl Auth {
             Self::Lite => "Shared Key Lite",
             Self::Account => "Account SAS",
             Self::Service => "Service SAS",
+            Self::Delegation => "User Delegation SAS",
+            Self::Anonymous => "Anonymous",
         }
     }
 }
 
 pub(super) const KEYED: [Auth; 3] = [Auth::Key, Auth::Lite, Auth::Account];
 pub(super) const ALL: [Auth; 4] = [Auth::Key, Auth::Lite, Auth::Account, Auth::Service];
+/// Every credential a blob operation can take: the four of `ALL` and a user delegation SAS.
+pub(super) const EVERY: [Auth; 5] = [
+    Auth::Key,
+    Auth::Lite,
+    Auth::Account,
+    Auth::Service,
+    Auth::Delegation,
+];
 
 impl Probe<'_> {
     /// An Account SAS for `services` with every permission and resource type, so the credential
@@ -82,6 +95,18 @@ impl Probe<'_> {
             Auth::Lite => call.shared_key_lite(),
             Auth::Account => call.with_sas(&self.account_sas("b")?),
             Auth::Service => call.with_sas(&self.service_sas(resource, permission)?),
+            Auth::Delegation => {
+                let key = self.delegation().context("no delegation key")?;
+                let account = super::probe::signing_account(self.endpoint());
+                let sr = if resource.contains('/') { "b" } else { "c" };
+                call.version(DELEGATION).with_sas(&delegation_blob_sas(
+                    key,
+                    &format!("/blob/{account}/{resource}"),
+                    sr,
+                    permission,
+                )?)
+            }
+            Auth::Anonymous => call.anonymous(),
         })
     }
 

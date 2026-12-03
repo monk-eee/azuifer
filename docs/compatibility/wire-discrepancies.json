@@ -4118,6 +4118,56 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-139",
+      "service": "blob",
+      "operation": "Get Block List (anonymous, uncommitted blocks)",
+      "category": "undocumented_live",
+      "summary": "An anonymous Get Block List for uncommitted or all blocks of a blob in a container with public read access is 401 NoAuthenticationInformation.",
+      "expected_by_docs_or_sdk": "Azuifer served the block list anonymously whenever the container was public, whatever blocklisttype asked for.",
+      "observed_behavior": "On a container opened to public read access, an anonymous Get Block List with blocklisttype=all answered 401 NoAuthenticationInformation, while blocklisttype=committed answered 200. Azuifer now asks an anonymous caller for credentials for any list that includes uncommitted blocks. Only blocklisttype=all was recorded; blocklisttype=uncommitted follows the same rule on Learn.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-block-list",
+          "detail": "Says only the committed list is available for a public blob, without naming the status or error code."
+        },
+        {
+          "kind": "live",
+          "reference": "a8bb456268967add1fd45dbcebc98673162098d2:tests/contracts/cassettes/blob-grid-delegation.json#Get%20Block%20List%20of%20all%20blocks%20with%20Anonymous",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=401; NoAuthenticationInformation."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-140",
+      "service": "blob",
+      "operation": "Preflight Blob Request",
+      "category": "undocumented_live",
+      "summary": "A preflight that no CORS rule allows reads \"CORS not enabled or no matching rule found for this request.\" with a correlated message and a MessageDetails element.",
+      "expected_by_docs_or_sdk": "Azuifer answered 403 CorsPreflightFailure with the message \"CORS is not enabled or no matching rule was found for this request.\" and no request details.",
+      "observed_behavior": "With no CORS rule on the account, an OPTIONS request carrying a bearer token, an origin and a method answered 403 CorsPreflightFailure; the message carried the request ID and time, and the error body held MessageDetails. Azuifer now matches the Queue and Table answers.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/cors-support-for-the-storage-services",
+          "detail": "Describes the preflight request without giving the failure message."
+        },
+        {
+          "kind": "live",
+          "reference": "a8bb456268967add1fd45dbcebc98673162098d2:tests/contracts/cassettes/blob-grid-delegation.json#Preflight%20Blob%20Request%20with%20a%20bearer%20token",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403; CorsPreflightFailure with MessageDetails."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

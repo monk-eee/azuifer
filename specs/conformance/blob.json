@@ -213,7 +213,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "Committed, uncommitted, or all blocks of the current blob, or the committed blocks of a snapshot or version (snapshot and versionid parameters). Supports conditions and an optional lease id. Page and append blobs answer InvalidBlobType."
+      "notes": "Committed, uncommitted, or all blocks of the current blob, or the committed blocks of a snapshot or version (snapshot and versionid parameters). Supports conditions and an optional lease id. Page and append blobs answer InvalidBlobType. An anonymous caller may read only the committed list of a public blob: asking for uncommitted or all blocks answers 401 NoAuthenticationInformation (B-66)."
     },
     {
       "name": "Get Container ACL",
@@ -339,7 +339,7 @@
         "Anonymous",
         "Bearer"
       ],
-      "notes": "OPTIONS answered at the HTTP edge from the account's stored CORS rules; Access-Control-* headers are added to matching requests. A preflight that no rule allows answers 403 CorsPreflightFailure, an error code not yet verified against Azure. One without Origin or Access-Control-Request-Method answers 400 InvalidHeaderValue (the status is from Learn, the code from the recorded Queue and Table answers; ADR-0048). Rules are evaluated as Learn describes, and Data Lake preflights read the same rules (a local choice, unverified)."
+      "notes": "OPTIONS answered at the HTTP edge from the account's stored CORS rules; Access-Control-* headers are added to matching requests. A preflight that no rule allows answers 403 CorsPreflightFailure, as Azure does with a bearer token and no CORS rule (B-66), with a correlated message and a `MessageDetails` element. One without Origin or Access-Control-Request-Method answers 400 InvalidHeaderValue (the status is from Learn, the code from the recorded Queue and Table answers; ADR-0048). Rules are evaluated as Learn describes, and Data Lake preflights read the same rules (a local choice, unverified)."
     },
     {
       "name": "Put Blob",
@@ -673,10 +673,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 65,
-    "target_exchanges": 632,
-    "recorded_exchanges": 488,
-    "matched_exchanges": 488,
+    "cassettes": 70,
+    "target_exchanges": 633,
+    "recorded_exchanges": 597,
+    "matched_exchanges": 597,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
@@ -687,7 +687,8 @@
         "SharedKey": "B-64",
         "SharedKeyLite": "B-64",
         "AccountSAS": "B-64",
-        "ServiceSAS": "B-64"
+        "ServiceSAS": "B-64",
+        "Anonymous": "B-66"
       },
       "Get Blob": {
         "UserDelegationSAS": "B-03",
@@ -712,50 +713,81 @@
         "SharedKey": "B-65",
         "SharedKeyLite": "B-65",
         "AccountSAS": "B-65",
-        "ServiceSAS": "B-65"
+        "ServiceSAS": "B-65",
+        "UserDelegationSAS": "B-66"
       },
       "Put Block": {
-        "Bearer": "B-07"
+        "Bearer": "B-07",
+        "SharedKey": "B-68",
+        "SharedKeyLite": "B-68",
+        "AccountSAS": "B-68",
+        "ServiceSAS": "B-68",
+        "UserDelegationSAS": "B-68"
       },
       "Put Block List": {
-        "Bearer": "B-07"
+        "Bearer": "B-07",
+        "SharedKey": "B-68",
+        "SharedKeyLite": "B-68",
+        "AccountSAS": "B-68",
+        "ServiceSAS": "B-68",
+        "UserDelegationSAS": "B-68"
       },
       "Lease Blob": {
-        "Bearer": "B-08"
+        "Bearer": "B-08",
+        "SharedKey": "B-70",
+        "SharedKeyLite": "B-70",
+        "AccountSAS": "B-70",
+        "ServiceSAS": "B-70",
+        "UserDelegationSAS": "B-70"
       },
       "Snapshot Blob": {
         "Bearer": "B-09",
         "SharedKey": "B-65",
         "SharedKeyLite": "B-65",
         "AccountSAS": "B-65",
-        "ServiceSAS": "B-65"
+        "ServiceSAS": "B-65",
+        "UserDelegationSAS": "B-66"
       },
       "Append Block": {
-        "Bearer": "B-10"
+        "Bearer": "B-10",
+        "SharedKey": "B-68",
+        "SharedKeyLite": "B-68",
+        "AccountSAS": "B-68",
+        "ServiceSAS": "B-68",
+        "UserDelegationSAS": "B-68"
       },
       "Put Page": {
-        "Bearer": "B-11"
+        "Bearer": "B-11",
+        "SharedKey": "B-67",
+        "SharedKeyLite": "B-67",
+        "AccountSAS": "B-67",
+        "ServiceSAS": "B-67",
+        "UserDelegationSAS": "B-67"
       },
       "Set Blob Metadata": {
         "Bearer": "B-13",
         "SharedKey": "B-65",
         "SharedKeyLite": "B-65",
         "AccountSAS": "B-65",
-        "ServiceSAS": "B-65"
+        "ServiceSAS": "B-65",
+        "UserDelegationSAS": "B-66"
       },
       "Get Blob Metadata": {
         "Bearer": "B-13",
         "SharedKey": "B-64",
         "SharedKeyLite": "B-64",
         "AccountSAS": "B-64",
-        "ServiceSAS": "B-64"
+        "ServiceSAS": "B-64",
+        "UserDelegationSAS": "B-66",
+        "Anonymous": "B-66"
       },
       "Set Blob Properties": {
         "Bearer": "B-13",
         "SharedKey": "B-65",
         "SharedKeyLite": "B-65",
         "AccountSAS": "B-65",
-        "ServiceSAS": "B-65"
+        "ServiceSAS": "B-65",
+        "UserDelegationSAS": "B-66"
       },
       "Create Container": {
         "Bearer": "B-15",
@@ -773,13 +805,15 @@
         "Bearer": "B-15",
         "SharedKey": "B-62",
         "SharedKeyLite": "B-62",
-        "AccountSAS": "B-62"
+        "AccountSAS": "B-62",
+        "Anonymous": "B-66"
       },
       "Get Container Properties": {
         "Bearer": "B-15",
         "SharedKey": "B-62",
         "SharedKeyLite": "B-62",
-        "AccountSAS": "B-62"
+        "AccountSAS": "B-62",
+        "Anonymous": "B-66"
       },
       "List Containers": {
         "Bearer": "B-15",
@@ -798,26 +832,49 @@
         "SharedKey": "B-64",
         "SharedKeyLite": "B-64",
         "AccountSAS": "B-64",
-        "ServiceSAS": "B-64"
+        "ServiceSAS": "B-64",
+        "UserDelegationSAS": "B-66",
+        "Anonymous": "B-66"
       },
       "Get Page Ranges": {
-        "Bearer": "B-17"
+        "Bearer": "B-17",
+        "SharedKey": "B-67",
+        "SharedKeyLite": "B-67",
+        "AccountSAS": "B-67",
+        "ServiceSAS": "B-67",
+        "UserDelegationSAS": "B-67"
       },
       "Resize Page Blob": {
-        "Bearer": "B-17"
+        "Bearer": "B-17",
+        "SharedKey": "B-67",
+        "SharedKeyLite": "B-67",
+        "AccountSAS": "B-67",
+        "ServiceSAS": "B-67",
+        "UserDelegationSAS": "B-67"
       },
       "Update Sequence Number": {
-        "Bearer": "B-17"
+        "Bearer": "B-17",
+        "SharedKey": "B-67",
+        "SharedKeyLite": "B-67",
+        "AccountSAS": "B-67",
+        "ServiceSAS": "B-67",
+        "UserDelegationSAS": "B-67"
       },
       "Seal Append Blob": {
-        "Bearer": "B-18"
+        "Bearer": "B-18",
+        "SharedKey": "B-68",
+        "SharedKeyLite": "B-68",
+        "AccountSAS": "B-68",
+        "ServiceSAS": "B-68",
+        "UserDelegationSAS": "B-68"
       },
       "Delete Blob": {
         "Bearer": "B-19",
         "SharedKey": "B-65",
         "SharedKeyLite": "B-65",
         "AccountSAS": "B-65",
-        "ServiceSAS": "B-65"
+        "ServiceSAS": "B-65",
+        "UserDelegationSAS": "B-66"
       },
       "Lease Container": {
         "Bearer": "B-21",
@@ -826,25 +883,60 @@
         "AccountSAS": "B-63"
       },
       "Copy Blob": {
-        "Bearer": "B-22"
+        "Bearer": "B-22",
+        "SharedKey": "B-69",
+        "SharedKeyLite": "B-69",
+        "AccountSAS": "B-69",
+        "ServiceSAS": "B-69",
+        "UserDelegationSAS": "B-69"
       },
       "Abort Copy Blob": {
-        "Bearer": "B-22"
+        "Bearer": "B-22",
+        "SharedKey": "B-69",
+        "SharedKeyLite": "B-69",
+        "AccountSAS": "B-69",
+        "ServiceSAS": "B-69",
+        "UserDelegationSAS": "B-69"
       },
       "Put Blob From URL": {
-        "Bearer": "B-23"
+        "Bearer": "B-23",
+        "SharedKey": "B-69",
+        "SharedKeyLite": "B-69",
+        "AccountSAS": "B-69",
+        "ServiceSAS": "B-69",
+        "UserDelegationSAS": "B-69"
       },
       "Put Block From URL": {
-        "Bearer": "B-23"
+        "Bearer": "B-23",
+        "SharedKey": "B-69",
+        "SharedKeyLite": "B-69",
+        "AccountSAS": "B-69",
+        "ServiceSAS": "B-69",
+        "UserDelegationSAS": "B-69"
       },
       "Append Block From URL": {
-        "Bearer": "B-23"
+        "Bearer": "B-23",
+        "SharedKey": "B-68",
+        "SharedKeyLite": "B-68",
+        "AccountSAS": "B-68",
+        "ServiceSAS": "B-68",
+        "UserDelegationSAS": "B-68"
       },
       "Put Page From URL": {
-        "Bearer": "B-23"
+        "Bearer": "B-23",
+        "SharedKey": "B-67",
+        "SharedKeyLite": "B-67",
+        "AccountSAS": "B-67",
+        "ServiceSAS": "B-67",
+        "UserDelegationSAS": "B-67"
       },
       "Incremental Copy Blob": {
-        "Bearer": "B-24"
+        "Bearer": "B-24",
+        "SharedKey": "B-69",
+        "SharedKeyLite": "B-69",
+        "AccountSAS": "B-69",
+        "ServiceSAS": "B-69",
+        "UserDelegationSAS": "B-69"
       },
       "Undelete Blob": {
         "Bearer": "B-26"
@@ -857,20 +949,30 @@
         "SharedKey": "B-65",
         "SharedKeyLite": "B-65",
         "AccountSAS": "B-65",
-        "ServiceSAS": "B-65"
+        "ServiceSAS": "B-65",
+        "UserDelegationSAS": "B-66"
       },
       "Get Blob Tags": {
         "Bearer": "B-28",
         "SharedKey": "B-64",
         "SharedKeyLite": "B-64",
         "AccountSAS": "B-64",
-        "ServiceSAS": "B-64"
+        "ServiceSAS": "B-64",
+        "UserDelegationSAS": "B-66"
       },
       "Find Blobs by Tags": {
-        "Bearer": "B-28"
+        "Bearer": "B-28",
+        "SharedKey": "B-70",
+        "SharedKeyLite": "B-70",
+        "AccountSAS": "B-70"
       },
       "Set Blob Tier": {
-        "Bearer": "B-29"
+        "Bearer": "B-29",
+        "SharedKey": "B-70",
+        "SharedKeyLite": "B-70",
+        "AccountSAS": "B-70",
+        "ServiceSAS": "B-70",
+        "UserDelegationSAS": "B-70"
       },
       "Set Blob Immutability Policy": {
         "Bearer": "B-30"
@@ -888,7 +990,12 @@
         "Bearer": "B-32"
       },
       "Query Blob Contents": {
-        "Bearer": "B-33"
+        "Bearer": "B-33",
+        "SharedKey": "B-70",
+        "SharedKeyLite": "B-70",
+        "AccountSAS": "B-70",
+        "ServiceSAS": "B-70",
+        "UserDelegationSAS": "B-70"
       },
       "Set Blob Service Properties": {
         "Bearer": "B-34",
@@ -897,7 +1004,8 @@
         "AccountSAS": "B-61"
       },
       "Preflight Blob Request": {
-        "Anonymous": "B-34"
+        "Anonymous": "B-34",
+        "Bearer": "B-66"
       },
       "Set Container ACL": {
         "Bearer": "B-35",
@@ -931,6 +1039,6 @@
     "matched_unsupported_boundaries": {
       "Rename Container": "B-40"
     },
-    "wire_discrepancies": 41
+    "wire_discrepancies": 43
   }
 }

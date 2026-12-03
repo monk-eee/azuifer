@@ -186,6 +186,7 @@ pub(super) struct Probe<'a> {
     key: Option<Vec<u8>>,
     dfs: Option<Url>,
     second: Option<Second>,
+    delegation: Option<super::delegated::Key>,
     other: Option<String>,
     exchanges: Vec<Exchange>,
 }
@@ -205,6 +206,7 @@ impl<'a> Probe<'a> {
             key: None,
             dfs: None,
             second: None,
+            delegation: None,
             other: None,
             exchanges: Vec::new(),
         }
@@ -273,6 +275,16 @@ impl<'a> Probe<'a> {
     pub(super) fn with_key(mut self, key: Vec<u8>) -> Self {
         self.key = Some(key);
         self
+    }
+
+    /// A user delegation key, held in memory only, for the SAS a grid signs.
+    pub(super) fn with_delegation(mut self, key: super::delegated::Key) -> Self {
+        self.delegation = Some(key);
+        self
+    }
+
+    pub(super) fn delegation(&self) -> Option<&super::delegated::Key> {
+        self.delegation.as_ref()
     }
 
     pub(super) fn into_exchanges(self) -> Vec<Exchange> {

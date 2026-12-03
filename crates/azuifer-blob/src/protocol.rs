@@ -123,6 +123,8 @@ const CONTAINER_ACL: Need = need(None, None, Public::Never);
 const WRITE_CONTAINER: Need = need(None, Some(('c', "w")), Public::Never);
 const LIST_BLOBS: Need = need(Some("l"), Some(('c', "l")), Public::Container);
 const READ_BLOB: Need = need(Some("r"), Some(('o', "r")), Public::Blob);
+/// Uncommitted blocks are never public: Azure asks an anonymous caller for credentials (B-71).
+const READ_UNCOMMITTED: Need = need(Some("r"), Some(('o', "r")), Public::Credentials);
 const CREATE_BLOB: Need = need(Some("wc"), Some(('o', "wc")), Public::Never);
 const WRITE_BLOB: Need = need(Some("w"), Some(('o', "w")), Public::Never);
 const DELETE_BLOB: Need = need(Some("d"), Some(('o', "d")), Public::Never);
@@ -484,6 +486,7 @@ impl Operation {
             | Self::PutBlockFromUrl(..)
             | Self::PutBlockList(..)
             | Self::CopyBlob(..) => CREATE_BLOB,
+            Self::GetBlockList(_, kind, _) if *kind != BlockListKind::Committed => READ_UNCOMMITTED,
             Self::GetBlockList(..) | Self::ReadBlob(..) | Self::BlobMetadata(..) => READ_BLOB,
             Self::BlocksSelected(_, selector, ..) | Self::ReadSelected(_, selector, ..) => {
                 READ_BLOB.for_selector(Some(*selector))
