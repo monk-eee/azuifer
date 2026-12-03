@@ -24,7 +24,7 @@ use crate::{
 use anyhow::Context as _;
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
@@ -38,7 +38,7 @@ use azuifer_core::{
 use error::{DfsError, error_response};
 use futures_util::StreamExt as _;
 use request::{DELETE_BATCH, Operation, View};
-use std::sync::Arc;
+use std::{convert::Infallible, sync::Arc};
 use token::Continuation;
 use tokio::sync::Semaphore;
 use tracing::Instrument as _;
@@ -159,7 +159,18 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
         }
     };
     let headers = response.headers_mut();
-    headers.insert("x-ms-version", app.version.clone());
+    if !matches!(
+        headers
+            .get("x-ms-error-code")
+            .and_then(|value| value.to_str().ok()),
+        Some(
+            "AuthenticationFailed"
+                | "NoAuthenticationInformation"
+                | "AuthorizationPermissionMismatch"
+        )
+    ) {
+        headers.insert("x-ms-version", app.version.clone());
+    }
     if let Some(id) = client_request_id {
         headers.insert("x-ms-client-request-id", id);
     }
@@ -171,9 +182,15 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
         add_cors(&app, &parts, &mut response).await;
     }
     if head {
-        *response.body_mut() = Body::empty();
         if response.status().is_client_error() || response.status().is_server_error() {
             response.headers_mut().remove("content-type");
+            response.headers_mut().remove("content-length");
+            // An unknown-length empty body keeps Axum from adding Content-Length: 0.
+            *response.body_mut() = Body::from_stream(futures_util::stream::empty::<
+                std::result::Result<Bytes, Infallible>,
+            >());
+        } else {
+            *response.body_mut() = Body::empty();
         }
     }
     tracing::info!(%request_id, status = response.status().as_u16(), "dfs request");
@@ -233,10 +250,18 @@ async fn handle(
     let (operation, caller) = async {
         let authenticated = auth::authenticate(parts, &app.config, now).await?;
         if matches!(authenticated.credentials, Credentials::Anonymous) {
-            return Err(DfsError::AuthorizationFailure);
+            return Err(DfsError::NoAuthenticationInformation);
         }
-        let caller = authenticated.credentials.dfs_caller();
+        let caller = authenticated
+            .credentials
+            .dfs_caller(azuifer_core::oauth::is_write(&parts.method));
         let parsed = request::parse(parts, &authenticated, &app.config, &caller, request_id)?;
+        if let Credentials::Sas(token) = &authenticated.credentials
+            && matches!(token.kind, blob::sas::Kind::Service { .. })
+            && parsed.sas.service.is_none()
+        {
+            return Err(Error::PermissionMismatch.into());
+        }
         let connection = Connection {
             now,
             client_ip: azuifer_core::sas::peer_ip(parts),

@@ -24,7 +24,7 @@ pub(super) async fn execute(
         LifecycleOperation::SetExpiry(key, option, guard) => entity_response(
             StatusCode::OK,
             store
-                .set_expiry(key, option, guard, ctx.credentials.dfs_caller())
+                .set_expiry(key, option, guard, ctx.credentials.dfs_caller(true))
                 .await?,
         ),
         LifecycleOperation::SetImmutabilityPolicy(key, selector, request, guard) => {

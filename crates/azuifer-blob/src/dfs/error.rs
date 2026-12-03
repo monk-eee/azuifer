@@ -13,6 +13,7 @@ pub(super) const JSON: &str = "application/json;charset=utf-8";
 
 pub(super) enum DfsError {
     AuthorizationFailure,
+    NoAuthenticationInformation,
     MissingRecursive,
     MissingParameter(&'static str),
     UnsupportedHeader,
@@ -342,6 +343,11 @@ fn request_error(error: Error) -> Described {
 pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime) -> Response {
     use StatusCode as S;
     let (status, code, message) = match &error {
+        DfsError::NoAuthenticationInformation => (
+            S::UNAUTHORIZED,
+            "NoAuthenticationInformation",
+            "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        ),
         DfsError::AuthorizationFailure => (
             S::FORBIDDEN,
             "AuthorizationFailure",

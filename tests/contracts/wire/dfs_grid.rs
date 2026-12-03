@@ -473,6 +473,14 @@ fn user_bound_delegation_does_not_inherit_the_issuers_acl_bypass() -> Result<()>
                 let p = Probe::new(client, blob, owner, filesystem)
                     .with_dfs(dfs.clone())
                     .with_key(files_keys::key_for(Source::Synthetic)?);
+                p.setup(
+                    Call::blob(PATCH, "?action=setAccessControl")
+                        .dfs()
+                        .shared_key()
+                        .header("x-ms-permissions", "0755"),
+                    200,
+                    "allow traversal to the private file",
+                )?;
                 p.grid_seed("/private", true)?;
                 let document = delegation_key_document(client, blob, owner, &crate::iso(1800))?;
                 let mut identity = crate::claims(crate::ISSUER_V1, crate::STORAGE, 3600);

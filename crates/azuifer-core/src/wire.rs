@@ -196,9 +196,13 @@ pub fn xml_error(status: StatusCode, code: &'static str, message: &str) -> Respo
 }
 
 pub fn correlated_error_message(message: &str, request_id: &str, now: SystemTime) -> String {
+    let timestamp = crate::sas::format_time(now);
+    let fraction = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.subsec_nanos() / 100);
     format!(
-        "{message}\nRequestId:{request_id}\nTime:{}",
-        crate::sas::format_time(now)
+        "{message}\nRequestId:{request_id}\nTime:{}.{fraction:07}Z",
+        timestamp.trim_end_matches('Z')
     )
 }
 
@@ -424,6 +428,17 @@ mod tests {
     use super::*;
     use future_assert::FutureTestExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn error_correlation_keeps_seven_fractional_timestamp_digits() {
+        for (nanos, expected) in [(0, "0000000"), (123_456_789, "1234567")] {
+            let now = UNIX_EPOCH + Duration::new(0, nanos);
+            assert_eq!(
+                correlated_error_message("failure", "request", now),
+                format!("failure\nRequestId:request\nTime:1970-01-01T00:00:00.{expected}Z")
+            );
+        }
+    }
 
     #[test]
     fn download_permit_is_released_when_a_pending_body_is_cancelled() {

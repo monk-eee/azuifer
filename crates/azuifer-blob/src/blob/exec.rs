@@ -206,14 +206,14 @@ pub(crate) async fn execute(
                     request.page.prefix,
                     request.after,
                     request.page.limit,
-                    ctx.credentials.dfs_caller(),
+                    ctx.credentials.dfs_caller(false),
                 )
                 .await?;
             crate::blob::hns::listing(xml, page)
         }
         Operation::UndeletePath(key, id) => crate::blob::hns::undeleted(
             store
-                .undelete_path(key, id, ctx.credentials.dfs_caller())
+                .undelete_path(key, id, ctx.credentials.dfs_caller(true))
                 .await?,
         ),
         Operation::PutBlob(key, body_options, mut options) => {
