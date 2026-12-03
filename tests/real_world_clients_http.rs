@@ -16,11 +16,11 @@ const EXPLORER: &str = "Azure-Storage-Explorer/1.34.0 azsdk-js-storage-blob/12.1
 const EXPIRY: &str = "2099-01-01T00:00:00Z";
 
 fn flat() -> Node {
-    Node::start("blob", None, &[], 20)
+    Node::binary("blob", None, &[], 20)
 }
 
 fn lake() -> Node {
-    Node::start("blob,dfs", None, &["--hns-accounts", ACCOUNT], 20)
+    Node::binary("blob,dfs", None, &["--hns-accounts", ACCOUNT], 20)
 }
 
 fn blob(

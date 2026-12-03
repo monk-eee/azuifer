@@ -38,14 +38,7 @@ impl Server {
 
     /// Stops the process by closing stdin and waits for a clean exit.
     fn stop(mut self) {
-        assert!(
-            self.0
-                .process
-                .shutdown()
-                .expect("server exit")
-                .expect("timely shutdown")
-                .success()
-        );
+        assert!(self.0.process.shutdown(), "the server stops cleanly");
     }
 
     fn url(&self) -> &str {

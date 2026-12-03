@@ -23,6 +23,21 @@ use std::{net::SocketAddr, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
 use tokio_util::sync::CancellationToken;
 pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Result<()> {
+    serve_until(
+        config,
+        wait_for_shutdown(shutdown_on_stdin_eof),
+        |name, value| println!("{name}={value}"),
+    )
+    .await
+}
+
+/// Runs the configured services until `shutdown` completes, reporting each listener and the
+/// generated certificate through `announce` as `(name, value)`.
+pub(crate) async fn serve_until(
+    config: Config,
+    shutdown: impl std::future::Future<Output = std::io::Result<()>>,
+    announce: impl Fn(&str, &str),
+) -> anyhow::Result<()> {
     let config = Arc::new(config);
     // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
     let checkpoints = crate::checkpoints::Setup::open(&config).await?;
@@ -60,7 +75,7 @@ pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Resul
     };
     if let Some(certificate) = tls.as_ref().and_then(|tls| tls.generated.as_ref()) {
         tracing::info!(certificate = %certificate.display(), "using the generated development certificate");
-        println!("tls_cert={}", certificate.display());
+        announce("tls_cert", &certificate.display().to_string());
     }
     let admin = TcpListener::bind(config.admin)
         .await
@@ -189,7 +204,10 @@ pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Resul
         ));
         let router = telemetry::instrument(router, &telemetry, service);
         tracing::info!(service = service.name(), %address, "listening");
-        println!("{}_url={}://{address}", service.name(), config.scheme());
+        announce(
+            &format!("{}_url", service.name()),
+            &format!("{}://{address}", config.scheme()),
+        );
         bound.push(ServiceStatus {
             name: service.name().to_owned(),
             url: format!("{}://{address}", config.scheme()),
@@ -241,7 +259,7 @@ pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Resul
         }
     }
     tracing::info!(admin = %admin_address, "listening");
-    println!("admin_url=http://{admin_address}");
+    announce("admin_url", &format!("http://{admin_address}"));
     services.push((admin, admin_router, None));
     tokio::spawn({
         let config = config.clone();
@@ -275,7 +293,7 @@ pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Resul
         },
     ));
     let signal = async {
-        wait_for_shutdown(shutdown_on_stdin_eof).await?;
+        shutdown.await?;
         stop.cancel();
         Ok(())
     };

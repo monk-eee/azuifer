@@ -576,12 +576,8 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
         .put(BLOB, &[], b"too big")
         .expect_error(413, "RequestBodyTooLarge");
     assert!(
-        server
-            .process
-            .shutdown()
-            .unwrap()
-            .expect("stdin EOF should stop the server")
-            .success()
+        server.process.shutdown(),
+        "stdin EOF should stop the server"
     );
     let restarted = Emulator::start(Some(&location), &[]);
     let saved = restarted.request(Method::GET, BLOB, &[], b"").expect(200);

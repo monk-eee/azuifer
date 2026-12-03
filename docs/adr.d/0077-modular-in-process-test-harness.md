@@ -1,6 +1,6 @@
 # ADR-0077: Build a modular in-process test harness
 
-- **Status:** Proposed
+- **Status:** Accepted
 <!-- Proposed until the implementing change merges, then Accepted. See the status rules in README.md. -->
 
 ## Context
@@ -40,6 +40,12 @@ Three pull requests after ADR-0076 lands:
 - **PR 6:** `azuifer::TestServer` and the typed clients and assertion builders.
 - **PR 7:** consolidate the 29 binaries into the three targets and move protocol tests to `TestServer`, preserving every test case and assertion.
 - **PR 8:** convert repetitive validation and error families in Blob, DFS and FileREST into table-driven matrices, aiming for net-negative line count with no coverage drop.
+
+### Implementation status
+
+Delivered: the typed clients (`tests/common/clients/`: Blob, DFS, Files, Queue and Table, with shared assertions) and `azuifer::TestServer`, which runs the real services on ephemeral loopback ports in the test process and stops gracefully. `Node::start` runs a server with no storage location in process and starts the real binary whenever a test needs a location (restart, crash recovery) or sets `AZUIFER_TEST_BINARY`. `blob_http`, `dfs_http`, `files_http`, `queue_http` and `table_http` use it for their in-memory tests; `real_world_clients_http`, the CLI, TLS, upgrade, durability and SDK suites still drive the binary.
+
+Not yet delivered: the consolidation of the 29 test binaries into three targets (PR 7) and the table-driven matrices (PR 8). The in-process run of the five suites measured 21.0 s against 21.8 s as the binary on one Windows developer machine, so the change removes subprocess boilerplate and gives tests a typed handle on the server; it is not a large speed-up there.
 
 ### Invariants
 

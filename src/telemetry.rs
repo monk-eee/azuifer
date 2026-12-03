@@ -255,12 +255,12 @@ impl Telemetry {
                 .with_tracked_inactivity(false)
                 .with_tracer(providers.tracer.tracer("azuifer"))
         });
-        tracing_subscriber::registry()
+        // A process that embeds the library (ADR-0077) may already own the global subscriber.
+        let _ = tracing_subscriber::registry()
             .with(log_layer(settings)?)
             .with(otel_layer)
             .with(settings.level_filter())
-            .try_init()
-            .context("could not initialize diagnostics")?;
+            .try_init();
         Ok(Self {
             observer: Arc::new(Observer {
                 metrics,
