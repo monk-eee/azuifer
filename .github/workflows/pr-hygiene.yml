@@ -1,0 +1,26 @@
+name: PR hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-hygiene-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checklist:
+    name: PR checklist
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test PR hygiene helper
+        run: python3 -m unittest discover -s scripts -p "test_audit_pr_hygiene.py"
+      - name: Check PR body from event JSON
+        run: python3 scripts/audit-pr-hygiene.py
