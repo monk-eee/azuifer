@@ -5,7 +5,7 @@
 """Smoke-test packaging/compose.yaml, or with --azurite packaging/compose.azurite.yaml.
 
 Brings the real Compose file up with the image already built as azuifer:ci (no second
-build), checks the container is non-root with a read-only root and a passing healthcheck,
+build), run through the file's `AZUIFER_IMAGE` override as azuifer:compose, checks the container is non-root with a read-only root and a passing healthcheck,
 runs `status` inside it, writes a Blob, a Queue message and a Table entity, stops the
 service, runs `doctor` against the same configuration and volume, starts it again, and reads
 all three back from the named /data volume. Everything the
@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 PACKAGING = Path(__file__).resolve().parents[1] / "packaging"
-COMPOSE_IMAGE = "azuifer:compose"  # the `image:` the Compose file names
+COMPOSE_IMAGE = "azuifer:compose"  # what AZUIFER_IMAGE points the Compose file at
 ACCOUNT = "devstoreaccount1"
 BLOB, QUEUE, TABLE, ADMIN = 10000, 10001, 10002, 10005
 PORTS = (BLOB, QUEUE, TABLE, 10003, 10004, ADMIN)
@@ -155,7 +155,7 @@ class Compose:
                    env=self.env, timeout=timeout)
 
     def up(self):
-        self("up", "--no-build", "--wait", "--wait-timeout", "120", timeout=240)
+        self("up", "--pull", "never", "--wait", "--wait-timeout", "120", timeout=240)
 
     def container(self):
         found = self("ps", "-q", "azuifer")
@@ -228,11 +228,11 @@ def main():
     project = f"azuifer-smoke-{secrets.token_hex(4)}"
     if args.azurite:
         # The public key is not a secret, so it is not redacted from messages.
-        key, env, ports = PUBLIC_DEV_KEY, dict(os.environ), AZURITE_PORTS
+        key, env, ports = PUBLIC_DEV_KEY, dict(os.environ, AZUIFER_IMAGE=COMPOSE_IMAGE), AZURITE_PORTS
         file, doctor_flags = PACKAGING / "compose.azurite.yaml", ["--allow-dev-key-on-bind"]
     else:
         key = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
-        env, ports = dict(os.environ, AZUIFER_ACCOUNT_KEY=key), PORTS
+        env, ports = dict(os.environ, AZUIFER_ACCOUNT_KEY=key, AZUIFER_IMAGE=COMPOSE_IMAGE), PORTS
         file, doctor_flags = PACKAGING / "compose.yaml", []
     compose = Compose(project, env, file)
     failure = None

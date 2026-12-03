@@ -28,6 +28,8 @@ struct AzuriteServer {
     blob: String,
     queue: String,
     table: String,
+    dfs: String,
+    files: String,
     admin: String,
     services: Vec<String>,
     stderr: Arc<Mutex<String>>,
@@ -69,6 +71,8 @@ impl AzuriteServer {
         let blob = listeners.get("blob").unwrap_or_default().to_owned();
         let queue = listeners.get("queue").unwrap_or_default().to_owned();
         let table = listeners.get("table").unwrap_or_default().to_owned();
+        let dfs = listeners.get("dfs").unwrap_or_default().to_owned();
+        let files = listeners.get("file").unwrap_or_default().to_owned();
         let admin = listeners.url("admin").to_owned();
         let services = listeners
             .urls
@@ -86,6 +90,8 @@ impl AzuriteServer {
             blob,
             queue,
             table,
+            dfs,
+            files,
             admin,
             services,
             stderr: stderr_buf,
@@ -290,6 +296,101 @@ fn azurite_subcommand_serves_blob_queue_and_table_with_dev_key() {
         .send()
         .unwrap();
     assert_eq!(post_t.status(), 201);
+}
+
+#[test]
+fn with_dfs_and_with_files_start_data_lake_and_files_next_to_blob_queue_and_table() {
+    let ephemeral = [
+        "--blobPort",
+        "0",
+        "--queuePort",
+        "0",
+        "--tablePort",
+        "0",
+        "--inMemoryPersistence",
+    ];
+    let bare = AzuriteServer::start(&ephemeral, &[]);
+    assert_eq!(
+        bare.services,
+        vec!["blob", "queue", "table"],
+        "extras are opt-in"
+    );
+    drop(bare);
+
+    let mut args = ephemeral.to_vec();
+    args.extend(["--with-dfs", "--with-files"]);
+    // Data Lake filesystems need a hierarchical namespace, which `--with-dfs` does not turn on
+    // by itself: that would change how Blob names behave for Azurite users.
+    let server = AzuriteServer::start(&args, &[("AZUIFER_HNS_ACCOUNTS", DEV_ACCOUNT)]);
+    assert_eq!(
+        server.services,
+        vec!["blob", "queue", "table", "dfs", "file"]
+    );
+    let client = Client::builder().no_proxy().build().unwrap();
+    let dev = (DEV_ACCOUNT, PUBLIC_DEV_KEY);
+    let created = |base: &str, path: &str| {
+        let response = send_signed(&client, base, Method::PUT, dev, path, &[], b"");
+        let status = response.status().as_u16();
+        assert_eq!(
+            status,
+            201,
+            "PUT {path}: {}",
+            response.text().unwrap_or_default()
+        );
+    };
+
+    // The public development key opens every service, so `UseDevelopmentStorage=true` clients
+    // can reach Data Lake and Files too.
+    created(&server.blob, "/devstoreaccount1/box?restype=container");
+    created(&server.queue, "/devstoreaccount1/jobs");
+    created(&server.dfs, "/devstoreaccount1/lake?resource=filesystem");
+    created(&server.files, "/devstoreaccount1/share?restype=share");
+    let (date, auth) = sign_table(
+        DEV_ACCOUNT,
+        PUBLIC_DEV_KEY,
+        "/devstoreaccount1/Tables",
+        "application/json",
+    );
+    let table = client
+        .post(format!("{}/devstoreaccount1/Tables", server.table))
+        .header("x-ms-date", &date)
+        .header("x-ms-version", "2023-11-03")
+        .header("accept", "application/json;odata=minimalmetadata")
+        .header("content-type", "application/json")
+        .header("authorization", auth)
+        .body(r#"{"TableName":"items"}"#)
+        .send()
+        .unwrap();
+    assert_eq!(table.status(), 201);
+
+    // The same Blob container is visible through the Data Lake listener: one namespace.
+    let listing = send_signed(
+        &client,
+        &server.dfs,
+        Method::GET,
+        dev,
+        "/devstoreaccount1?resource=account",
+        &[],
+        b"",
+    );
+    assert_eq!(listing.status(), 200);
+    assert!(listing.text().unwrap().contains("\"box\""));
+}
+
+#[test]
+fn the_extension_flags_are_refused_by_single_service_commands_before_anything_starts() {
+    for (subcommand, args) in [
+        ("azurite-blob", vec!["--with-dfs"]),
+        ("azurite-queue", vec!["--with-files"]),
+        ("azurite-table", vec!["--with-dfs"]),
+        ("azurite", vec!["--dfsPort", "1"]),
+    ] {
+        let mut full = vec![subcommand];
+        full.extend(&args);
+        let output = run(&full);
+        assert!(!output.status.success(), "{full:?}");
+        assert!(stderr(&output).contains(args[0]), "{}", stderr(&output));
+    }
 }
 
 #[test]

@@ -20,6 +20,21 @@ All five services run from one binary: Blob on port `10000`, Queue `10001`, Tabl
 
 [Packages & CI](#packages-and-ci) | [Docker quickstart](#run-locally) | [Connect an SDK](#connect-an-sdk) | [Supported operations](#what-works) | [Compatibility evidence](#verify-compatibility)
 
+## Replace Azurite
+
+In an existing Azurite Compose file, change the image and keep Azurite's own flags; Azuifer accepts them (the `azurite` word is needed because the image's entrypoint is `/azuifer`):
+
+```yaml
+services:
+  azurite:
+    image: ghcr.io/monk-eee/azuifer:0.3.1 # was mcr.microsoft.com/azure-storage/azurite
+    command: ["azurite", "-l", "/data", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0", "--loose"]
+```
+
+Or use the checked-in recipe, which needs no clone and no build: `docker compose -f packaging/compose.azurite.yaml up --wait`. Clients keep `UseDevelopmentStorage=true`. Set `AZUIFER_IMAGE` to run another image. Bare `azuifer azurite` still starts only Blob (`10000`), Queue (`10001`) and Table (`10002`).
+
+Data Lake and Files are opt-in extras that Azurite does not have, available after `v0.3.1`: add `--with-dfs` (port `10003`) and `--with-files` (port `10004`) to the same command, and publish those two ports. They take their host from `--blobHost` unless `--dfsHost` or `--filesHost` says otherwise, and `--dfsPort` and `--filesPort` move them. The same `devstoreaccount1` key opens them, but `UseDevelopmentStorage=true` only names Blob, Queue and Table, so give Data Lake and Files clients explicit endpoints (`http://127.0.0.1:10003/devstoreaccount1`, `http://127.0.0.1:10004/devstoreaccount1`). Data Lake filesystem operations also need `AZUIFER_HNS_ACCOUNTS=devstoreaccount1`; `--with-dfs` does not turn on a hierarchical namespace by itself, because that changes how Blob names behave. See [Migrate from Azurite](docs/migrating-from-azurite.md).
+
 ## Packages and CI
 
 Versioned packages are published from tagged releases (currently [`v0.3.1`](https://github.com/monk-eee/azuifer/releases/tag/v0.3.1)). No `latest` container tag is published; pin a version tag.
@@ -144,7 +159,7 @@ Azuifer implements **157 of 159 recognized operations**. Blob Rename Container a
 | Data Lake (DFS) | HNS filesystems with append and flush, reads with ranged MD5, Create Path and Set Path Expiry (`PUT ?comp=expiry`) with DFS `HEAD` and `List Paths` expiry visibility, atomic rename, recursive delete, leases, POSIX ACL inheritance and recursive ACL changes with traversal checks. Blob and DFS share content and ETags. |
 | Authentication | Shared Key, Shared Key Lite (not on the DFS host), account and service SAS (including DFS directory SAS), user-delegation SAS, and bearer tokens (`--oauth`), over HTTP or HTTPS (`--tls-generate`, PEM, or PFX), at path-style or host-style endpoints. DFS applies data roles or POSIX ACLs |
 | Storage | In-memory or SQLite metadata with persistent payloads, per service |
-| Operations | `serve`, drop-in `azurite` (`azurite-blob`, `azurite-queue`, `azurite-table`), `status`, `doctor`, `reset`, and `conformance export` commands; declarative startup seeding (`azuifer.toml`, [ADR-0062](docs/adr.d/0062-declarative-startup-resource-seeding.md)), data fixtures, checkpoints and `seed export` ([developer workflow](docs/fixture-seeding.md#from-a-new-project-to-a-shared-fixture-bundle)); opt-in `--fault-injection` and `--test-clock`; Prometheus `/metrics`, opt-in OpenTelemetry OTLP export, and Compose examples |
+| Operations | `serve`, drop-in `azurite` (`azurite-blob`, `azurite-queue`, `azurite-table`, and opt-in `--with-dfs` / `--with-files`), `status`, `doctor`, `reset`, and `conformance export` commands; declarative startup seeding (`azuifer.toml`, [ADR-0062](docs/adr.d/0062-declarative-startup-resource-seeding.md)), data fixtures, checkpoints and `seed export` ([developer workflow](docs/fixture-seeding.md#from-a-new-project-to-a-shared-fixture-bundle)); opt-in `--fault-injection` and `--test-clock`; Prometheus `/metrics`, opt-in OpenTelemetry OTLP export, and Compose examples |
 
 Each service guide lists the supported operations, limits, and known differences: [Blob](docs/compatibility/blob.md), [Queue](docs/compatibility/queue.md), [Table](docs/compatibility/table.md), [Azure Files](docs/compatibility/files.md), and [Data Lake](docs/compatibility/dfs.md). Blob and DFS see the same data and ETags on hierarchical namespace (HNS) accounts. The [product specification](docs/specs/azuifer.md) tracks the full set of operations.
 
