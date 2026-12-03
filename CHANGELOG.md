@@ -11,7 +11,7 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 
 ## [Unreleased]
 
-What's new: upcoming v0.4.0 moves Linux archives and the container build from musl to glibc under [ADR-0078](docs/adr.d/0078-full-oxidizer-platform-migration.md); this is not part of published v0.3.1.
+What's new: upcoming v0.4.0 moves Linux archives and the container build from musl to glibc under [ADR-0078](docs/adr.d/0078-full-oxidizer-platform-migration.md); this is not part of published v0.3.1. `azuifer azurite --with-dfs --with-files` also adds Data Lake (`10003`) and Files (`10004`) next to Blob, Queue and Table, and the Compose recipes in `packaging/` now pull the published image instead of building a checkout (set `AZUIFER_IMAGE` to override).
 What's fixed: further recorded Blob, DFS and FileREST authorization and response compatibility fixes are listed below.
 Upgrade notes: upcoming Linux archives require glibc 2.36 or newer and use `linux-gnu` names; Alpine/musl is no longer a supported native target. Use a glibc host or the Azure Linux container. Published v0.3.1 Linux archives remain static musl builds.
 

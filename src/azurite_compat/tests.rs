@@ -498,3 +498,113 @@ fn azurite_cli_treats_blank_optional_env_vars_as_unset() {
         .to_string();
     assert!(err.contains("AZUIFER_ADMIN_RESET"), "{err}");
 }
+
+#[test]
+fn with_dfs_and_with_files_add_the_extra_services_and_inherit_the_blob_host() {
+    let blob_only = |args: &[&str]| {
+        let (options, _) = parse(args)
+            .into_options_with_env(AzuriteMode::All, no_env)
+            .unwrap();
+        Config::load_without_env_accounts(options).unwrap()
+    };
+
+    // Bare `azuifer azurite` still runs only Blob, Queue and Table.
+    let bare = blob_only(&["--inMemoryPersistence"]);
+    assert!(!bare.services.contains(&Service::Dfs));
+    assert!(!bare.services.contains(&Service::File));
+
+    let both = blob_only(&["--blobHost", "0.0.0.0", "--with-dfs", "--with-files"]);
+    for service in [
+        Service::Blob,
+        Service::Queue,
+        Service::Table,
+        Service::Dfs,
+        Service::File,
+    ] {
+        assert!(both.services.contains(&service), "{service:?}");
+    }
+    assert_eq!(
+        both.dfs.to_string(),
+        "0.0.0.0:10003",
+        "host from --blobHost, default port"
+    );
+    assert_eq!(both.file.to_string(), "0.0.0.0:10004");
+
+    let moved = blob_only(&[
+        "--with-dfs",
+        "--dfsHost",
+        "localhost",
+        "--dfsPort",
+        "20003",
+        "--with-files",
+        "--filesPort",
+        "20004",
+    ]);
+    assert_eq!(moved.dfs.to_string(), "127.0.0.1:20003");
+    assert_eq!(moved.file.to_string(), "127.0.0.1:20004");
+
+    // `--blobPort 0` keeps the extension services ephemeral too, like the other services.
+    let ephemeral = blob_only(&["--blobPort", "0", "--with-dfs", "--with-files"]);
+    assert_eq!((ephemeral.dfs.port(), ephemeral.file.port()), (0, 0));
+}
+
+#[test]
+fn the_extension_flags_are_refused_where_they_make_no_sense() {
+    for mode in [AzuriteMode::Blob, AzuriteMode::Queue, AzuriteMode::Table] {
+        for flag in [
+            vec!["--with-dfs"],
+            vec!["--with-files"],
+            vec!["--dfsPort", "1"],
+            vec!["--filesHost", "127.0.0.1"],
+        ] {
+            let err = parse(&flag)
+                .into_options_with_env(mode, no_env)
+                .err()
+                .unwrap_or_else(|| panic!("{flag:?} accepted by {mode:?}"))
+                .to_string();
+            assert!(
+                err.contains(flag[0]) && err.contains("azuifer azurite"),
+                "{err}"
+            );
+        }
+    }
+    for (flags, wanted) in [
+        (
+            vec!["--dfsHost", "127.0.0.1"],
+            "--dfsHost requires --with-dfs",
+        ),
+        (vec!["--dfsPort", "1"], "--dfsPort requires --with-dfs"),
+        (
+            vec!["--filesHost", "127.0.0.1"],
+            "--filesHost requires --with-files",
+        ),
+        (
+            vec!["--filesPort", "1"],
+            "--filesPort requires --with-files",
+        ),
+        (
+            vec!["--with-dfs", "--dfsHost", "not-a-host"],
+            "--dfsHost must be an IP address",
+        ),
+    ] {
+        let err = parse(&flags)
+            .into_options_with_env(AzuriteMode::All, no_env)
+            .err()
+            .unwrap_or_else(|| panic!("{flags:?} accepted"))
+            .to_string();
+        assert!(err.contains(wanted), "{flags:?}: {err}");
+    }
+}
+
+#[test]
+fn with_extensions_does_not_repeat_a_service_the_environment_already_lists() {
+    assert_eq!(
+        with_extensions("blob,queue".into(), true, true),
+        "blob,queue,dfs,file"
+    );
+    assert_eq!(
+        with_extensions("blob,dfs".into(), true, true),
+        "blob,dfs,file"
+    );
+    assert_eq!(with_extensions("blob".into(), false, false), "blob");
+}

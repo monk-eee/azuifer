@@ -49,7 +49,9 @@ impl AzuriteMode {
 
     fn about(self) -> &'static str {
         match self {
-            Self::All => "Run Azuifer with Azurite-compatible CLI flags (Blob, Queue, and Table)",
+            Self::All => {
+                "Run Azuifer with Azurite-compatible CLI flags (Blob, Queue, and Table; add --with-dfs and --with-files for Data Lake and Files)"
+            }
             Self::Blob => "Run Blob only with Azurite-compatible CLI flags",
             Self::Queue => "Run Queue only with Azurite-compatible CLI flags",
             Self::Table => "Run Table only with Azurite-compatible CLI flags",
@@ -63,7 +65,7 @@ impl AzuriteMode {
     name = "azuifer azurite",
     version,
     disable_version_flag = true,
-    about = "Run Azuifer with Azurite-compatible CLI flags (Blob, Queue, and Table)"
+    about = "Run Azuifer with Azurite-compatible CLI flags (Blob, Queue, and Table; add --with-dfs and --with-files for Data Lake and Files)"
 )]
 pub(crate) struct AzuriteCli {
     /// Print version.
@@ -87,6 +89,24 @@ pub(crate) struct AzuriteCli {
     /// Table service listening port (`0` selects an ephemeral port; default: 10002).
     #[arg(long = "tablePort")]
     table_port: Option<u16>,
+    /// Also run the Data Lake (DFS) service, which Azurite does not have (default port 10003).
+    #[arg(long = "with-dfs")]
+    with_dfs: bool,
+    /// Data Lake listening IP address or `localhost` (default: the `--blobHost` value).
+    #[arg(long = "dfsHost")]
+    dfs_host: Option<String>,
+    /// Data Lake listening port (`0` selects an ephemeral port; default: 10003).
+    #[arg(long = "dfsPort")]
+    dfs_port: Option<u16>,
+    /// Also run the Azure Files service, which Azurite does not have (default port 10004).
+    #[arg(long = "with-files")]
+    with_files: bool,
+    /// Files listening IP address or `localhost` (default: the `--blobHost` value).
+    #[arg(long = "filesHost")]
+    files_host: Option<String>,
+    /// Files listening port (`0` selects an ephemeral port; default: 10004).
+    #[arg(long = "filesPort")]
+    files_port: Option<u16>,
     /// Workspace location path for persistent SQLite and extent storage.
     #[arg(short = 'l', long = "location")]
     location: Option<PathBuf>,
@@ -266,6 +286,25 @@ impl AzuriteCli {
             self.table_host.as_deref().unwrap_or("127.0.0.1"),
             "--tableHost",
         )?;
+        let blob_default = self.blob_host.as_deref().unwrap_or("127.0.0.1");
+        let dfs_ip = self
+            .with_dfs
+            .then(|| {
+                parse_azurite_host(
+                    self.dfs_host.as_deref().unwrap_or(blob_default),
+                    "--dfsHost",
+                )
+            })
+            .transpose()?;
+        let files_ip = self
+            .with_files
+            .then(|| {
+                parse_azurite_host(
+                    self.files_host.as_deref().unwrap_or(blob_default),
+                    "--filesHost",
+                )
+            })
+            .transpose()?;
         let blob_port = self.blob_port.unwrap_or(10000);
         let queue_port = self.queue_port.unwrap_or(10001);
         let table_port = self.table_port.unwrap_or(10002);
@@ -274,9 +313,17 @@ impl AzuriteCli {
             AzuriteMode::All => (
                 blob_ip,
                 blob_port == 0,
-                blob_ip.is_ipv6() && queue_ip.is_ipv6() && table_ip.is_ipv6(),
-                non_empty_env(&mut get_env, "AZUIFER_SERVICES")?
-                    .unwrap_or_else(|| "blob,queue,table".to_owned()),
+                blob_ip.is_ipv6()
+                    && queue_ip.is_ipv6()
+                    && table_ip.is_ipv6()
+                    && dfs_ip.is_none_or(|ip| ip.is_ipv6())
+                    && files_ip.is_none_or(|ip| ip.is_ipv6()),
+                with_extensions(
+                    non_empty_env(&mut get_env, "AZUIFER_SERVICES")?
+                        .unwrap_or_else(|| "blob,queue,table".to_owned()),
+                    self.with_dfs,
+                    self.with_files,
+                ),
             ),
             AzuriteMode::Blob => (
                 blob_ip,
@@ -309,6 +356,10 @@ impl AzuriteCli {
         options.port = Some(blob_port);
         options.queue_port = Some(queue_port);
         options.table_port = Some(table_port);
+        // Left unset, an extension service takes its default port (10003, 10004), or an
+        // ephemeral one when `--blobPort 0` asked for ephemeral ports.
+        options.dfs_port = self.dfs_port;
+        options.file_port = self.files_port;
         options.admin_port = match non_empty_env(&mut get_env, "AZUIFER_ADMIN_PORT")? {
             Some(raw) => Some(
                 raw.trim()
@@ -322,6 +373,8 @@ impl AzuriteCli {
             blob: Some(blob_ip),
             queue: Some(queue_ip),
             table: Some(table_ip),
+            dfs: dfs_ip,
+            file: files_ip,
             admin: Some(admin_ip),
         };
         options.in_memory = Some(self.in_memory_persistence);
@@ -366,7 +419,58 @@ impl AzuriteCli {
     }
 }
 
+/// Adds `dfs` and `file` to the service list for `--with-dfs` and `--with-files`.
+fn with_extensions(mut services: String, dfs: bool, files: bool) -> String {
+    for (wanted, name) in [(dfs, "dfs"), (files, "file")] {
+        if wanted && !services.split(',').any(|service| service.trim() == name) {
+            services.push(',');
+            services.push_str(name);
+        }
+    }
+    services
+}
+
 fn check_mode_flags(mode: AzuriteMode, cli: &AzuriteCli) -> Result<()> {
+    let extensions: &[(&str, bool)] = &[
+        ("--with-dfs", cli.with_dfs),
+        ("--dfsHost", cli.dfs_host.is_some()),
+        ("--dfsPort", cli.dfs_port.is_some()),
+        ("--with-files", cli.with_files),
+        ("--filesHost", cli.files_host.is_some()),
+        ("--filesPort", cli.files_port.is_some()),
+    ];
+    if mode != AzuriteMode::All {
+        for &(flag, present) in extensions {
+            ensure!(
+                !present,
+                "{flag} is only valid with `azuifer azurite`, which runs the extra services next to Blob, Queue, and Table"
+            );
+        }
+    }
+    for (flag, option, requires) in [
+        (
+            "--dfsHost",
+            cli.dfs_host.is_some(),
+            ("--with-dfs", cli.with_dfs),
+        ),
+        (
+            "--dfsPort",
+            cli.dfs_port.is_some(),
+            ("--with-dfs", cli.with_dfs),
+        ),
+        (
+            "--filesHost",
+            cli.files_host.is_some(),
+            ("--with-files", cli.with_files),
+        ),
+        (
+            "--filesPort",
+            cli.files_port.is_some(),
+            ("--with-files", cli.with_files),
+        ),
+    ] {
+        ensure!(!option || requires.1, "{flag} requires {}", requires.0);
+    }
     let disallowed: &[(&str, bool)] = match mode {
         AzuriteMode::All => &[],
         AzuriteMode::Blob => &[
