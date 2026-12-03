@@ -12,6 +12,7 @@ use axum::{
     response::Response,
 };
 use azuifer_core::compat::Relax;
+use http_extensions::HeaderMapExt as _;
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -216,11 +217,7 @@ fn sub_request(
         content_id,
     };
     let http = parse_http(part, account).map_err(|error| fail(None, error))?;
-    let content_id = http
-        .headers
-        .get("content-id")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let content_id = http.headers.get_str_value("content-id").map(str::to_owned);
     let method = protocol::effective_method(&http.method, &http.headers)
         .map_err(|error| fail(content_id.clone(), error))?;
     let query =

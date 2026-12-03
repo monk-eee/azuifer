@@ -13,6 +13,7 @@ mod protocol;
 mod store;
 pub use store::{Created, NewMessage, QueueReset, SCHEMA_VERSION, Store};
 mod time;
+mod transport;
 mod xml;
 
 use anyhow::Context as _;

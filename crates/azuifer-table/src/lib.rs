@@ -14,6 +14,7 @@ pub use model::TableName;
 mod protocol;
 mod service;
 mod store;
+mod transport;
 pub use store::{SCHEMA_VERSION, Store, TableReset};
 
 use anyhow::Context as _;
@@ -33,6 +34,7 @@ use azuifer_core::{
     trace as telemetry,
 };
 use error::{Kind, Result, TableError};
+use http_extensions::HeaderMapExt as _;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::SystemTime};
 use tracing::Instrument as _;
 use uuid::Uuid;
@@ -287,8 +289,7 @@ async fn handle(
     })?;
     drop(authenticate);
     let host = headers
-        .get(HOST)
-        .and_then(|value| value.to_str().ok())
+        .get_str_value(HOST)
         .map_or_else(|| app.address.to_string(), str::to_owned);
     let ctx = handlers::Context {
         app,

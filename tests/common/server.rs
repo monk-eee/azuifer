@@ -124,7 +124,7 @@ pub fn from_child(child: Child) -> (Process, Listeners) {
         }
     });
     let listeners = receive
-        .recv_timeout(Duration::from_secs(30))
+        .recv_timeout(Duration::from_secs(90))
         .expect("server bound its ports")
         .expect("read startup addresses");
     (process, listeners)

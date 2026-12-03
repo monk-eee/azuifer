@@ -9,6 +9,7 @@ use super::{
     model::{EntityKey, KeyValue, Precondition, Properties, TableName},
     service::{self, AccessPolicy},
     store::{WriteKind, WriteOp},
+    transport,
 };
 use axum::http::{HeaderMap, Method, request::Parts};
 use azuifer_core::auth::{Query, header};
@@ -189,10 +190,17 @@ pub(super) fn logical_path(parts: &Parts, allow_host_style: bool) -> (String, bo
 /// Splits a `/account/...` path into the account and the addressed resource. A
 /// `-secondary` account suffix selects the read-only secondary location.
 pub(super) fn parse_path(path: &str) -> Result<(AccountName, bool, Target)> {
-    let rest = path
-        .strip_prefix('/')
-        .ok_or_else(|| TableError::new(Kind::InvalidInput))?;
-    let (account, remainder) = rest.split_once('/').unwrap_or((rest, ""));
+    let Some((account, remainder)) = transport::split_account(path) else {
+        // An empty account segment is a bad name; every other unmatched shape is bad input.
+        if path
+            .strip_prefix('/')
+            .and_then(|rest| rest.split('/').next())
+            == Some("")
+        {
+            AccountName::parse("")?;
+        }
+        return Err(TableError::new(Kind::InvalidInput));
+    };
     let (account, secondary) = account
         .strip_suffix("-secondary")
         .map_or((account, false), |primary| (primary, true));

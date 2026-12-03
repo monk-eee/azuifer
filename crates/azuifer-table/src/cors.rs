@@ -7,20 +7,14 @@ use super::{
     error::{Kind, TableError},
     handlers, protocol,
 };
-use axum::{
-    http::{HeaderMap, request::Parts},
-    response::Response,
-};
+use axum::{http::request::Parts, response::Response};
 use azuifer_core::xml_tree;
 use azuifer_core::{
     cors as shared,
     service_props::{self, CorsRule},
 };
+use http_extensions::HeaderMapExt as _;
 use std::time::SystemTime;
-
-fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
-}
 
 /// Parses the stored `<Cors>` element; an unreadable one is treated as no rules.
 pub(super) fn parse_rules(stored: &str) -> Option<Vec<CorsRule>> {
@@ -50,7 +44,9 @@ pub(super) async fn preflight(
     now: SystemTime,
 ) -> Response {
     let headers = &parts.headers;
-    let json_level = header_text(headers, "accept").and_then(protocol::explicit_json_level);
+    let json_level = headers
+        .get_str_value("accept")
+        .and_then(protocol::explicit_json_level);
     let Ok(ask) = shared::Preflight::parse(headers) else {
         return handlers::cors_error_response(
             &TableError::with(
@@ -76,7 +72,7 @@ pub(super) async fn preflight(
 
 /// Adds `Access-Control-*` headers when a rule allows the request's origin and method.
 pub(super) async fn decorate(app: &App, parts: &Parts, response: &mut Response) {
-    let Some(origin) = header_text(&parts.headers, "origin") else {
+    let Some(origin) = parts.headers.get_str_value("origin") else {
         return;
     };
     let rules = rules(app, parts).await;
