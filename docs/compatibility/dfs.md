@@ -2,7 +2,7 @@
 
 Blob and DFS share a store on hierarchical namespace (HNS) accounts. A filesystem created on DFS is visible as a Blob container. A committed Blob is readable as a file on DFS with the same bytes and ETag, and a file flushed through DFS is a block blob to Blob with the same bytes and ETag. Directories, including empty directories, are persistent resources visible on both endpoints. A directory rename is one metadata transaction, so a concurrent listing sees the old tree or the new tree.
 
-All 20 operations in the [DFS manifest](../../specs/conformance/dfs.json) are implemented. Seven are `compatible` (List File Systems, Set File System Properties, Rename Path, Append Data, Flush Data, Set Path Properties and Lease Path), each named by the plan rows that record it, and thirteen remain known differences whose notes say what is recorded and what is not. The 15 reviewed DFS cassettes record and match all 132 recorded exchanges of [286 planned live DFS exchanges](azure-recording-plan.md#dfs-and-blobdfs) (including D-19 container-level WORM on HNS per [ADR-0060](../adr.d/0060-container-immutability-policy-and-dfs-worm-codes.md)); remaining rows need multi-identity ACL principals or key-backed credentials.
+All 20 operations in the [DFS manifest](../../specs/conformance/dfs.json) are implemented. Seven are `compatible` (List File Systems, Set File System Properties, Rename Path, Append Data, Flush Data, Set Path Properties and Lease Path), each named by the plan rows that record it, and thirteen remain known differences whose notes say what is recorded and what is not. The 25 reviewed DFS cassettes record and match 290 of [290 planned live DFS exchanges](azure-recording-plan.md#dfs-and-blobdfs), including the single-identity auth grid, the multi-identity ACL journeys D-05 and D-15, and D-19 container-level WORM on HNS ([ADR-0060](../adr.d/0060-container-immutability-policy-and-dfs-worm-codes.md)).
 
 ## Run locally
 
@@ -15,6 +15,25 @@ cargo run --locked -- serve --in-memory --services blob,dfs --hns-accounts devst
 The path-style DFS endpoint is `http://127.0.0.1:10003/devstoreaccount1`, and the default Blob port is `10000`. The host-style form `http://devstoreaccount1.dfs.localhost:10003/` (any `{account}.dfs.{domain}` host) addresses the same account without the account path segment; Shared Key signs the path exactly as sent after `/{account}`, so path-style signs `/{account}/{account}/{filesystem}` and host-style signs `/{account}/{filesystem}`. Use `--dfs-port` to change the DFS port. Use `--location ./data` instead of `--in-memory` to retain the shared data across restarts. In Docker, publish the DFS port on loopback alongside the Blob and admin ports in the [quickstart](../../README.md#run-locally).
 
 Set `AZUIFER_HNS_ACCOUNTS` or `hns_accounts` in the TOML config as an alternative to `--hns-accounts`. The value is a comma-separated list of configured account names. HNS is off by default, and DFS requests to an account without it get `409 HierarchicalNamespaceNotEnabled`. Both listeners use API version `2023-11-03`. Published older versions back to `2009-09-19` are served with that baseline behavior (an unpublished date is refused, per [ADR-0045](../adr.d/0045-data-driven-api-version-policy.md)), and `--skip-api-version-check` lets a well-formed newer version use it too without bypassing authentication. `--compatibility-mode lenient` ([ADR-0038](../adr.d/0038-named-compatibility-mode.md)) additionally ignores the short list of unknown headers and query parameters it names, on this listener as on the Blob one.
+
+### Authentication
+
+The [single-identity authorization recordings](azure-recording-plan.md#dfs-and-blobdfs)
+(D-22 through D-25) distinguish the DFS host from Blob-host HNS operations.
+DFS refuses Shared Key Lite with `403 AuthenticationFailed`; Blob-host
+`Set Path Expiry` and `Undelete Path` still accept it. Anonymous DFS calls
+answer `401 NoAuthenticationInformation`. These authentication refusals omit
+`x-ms-version`.
+
+Filesystem creation, properties and deletion require Shared Key, Account SAS or
+Bearer; Service SAS and User Delegation SAS answer
+`403 AuthorizationPermissionMismatch`. Account SAS can read ACLs but cannot
+change them, including recursively. SAS renames include the source SAS in
+`x-ms-rename-source`. An unbound user-delegation SAS retains the issuer's
+applicable data-role access as well as its own signed permission limits.
+Roleless and user-bound delegated callers remain subject to POSIX checks;
+multi-identity ACL evaluation and recursive search rights are recorded in
+D-05 and D-15.
 
 ### CORS
 
@@ -90,7 +109,7 @@ File metadata written by Blob is returned in `x-ms-properties` with base64-encod
 - Append accepts any position, including one before the committed length, but only data contiguous with the committed bytes ever publishes. Appending to a missing path, a missing parent, or an existing directory returns `404 PathNotFound` without creating paths ([ADR-0044](../adr.d/0044-blob-create-only-sas-and-dfs-append-existence.md); verified live in D-17, `WD-046`). `action=append&flush=true` answers `202` with `ETag` and `Last-Modified`, accepts `close=true` with `flush=true`, and rejects `x-ms-content-type` with `400 InvalidInput` (verified live in D-18, `WD-041`). Flushing without `x-ms-content-type` resets `Content-Type` to `application/octet-stream` (`WD-049`). Container-level time-based immutability policies on HNS are configured via the loopback admin endpoint `/_admin/containers/{account}/{container}/immutability-policy` ([ADR-0060](../adr.d/0060-container-immutability-policy-and-dfs-worm-codes.md); verified live in D-19, `WD-051`), returning `409 PathImmutableDueToPolicy` on DFS path mutations, `409 FilesystemImmutabilityPolicyLocked` on `Delete File System`, `409 BlobImmutableDueToPolicy` on `Set Path Expiry`, and `200 OK` (preserving `ETag`) on `Set Access Control`.
 - A flush copies the committed bytes and staged ranges into a new extent under the metadata lock (a file's first flush of a single append is a hard link), and a rename or recursive delete is one transaction proportional to the subtree.
 - The extents of unflushed data stay on disk after the file is deleted through Blob or its filesystem is deleted, until the next start recovers them.
-- POSIX checks on a recursive delete cover the top directory only. A recursive ACL change by a bearer caller subject to ACL checks tests ownership per entry and execute from the named directory down to each entry ([ADR-0031](../adr.d/0031-check-search-rights-in-recursive-acl-changes.md)). A foreign-owned entry is reported in `failedEntries`; an unreachable one is skipped silently, as Azure does (D-15, `WD-131` and `WD-132`). How a resumed call treats ACLs that changed between batches is Azuifer's own choice; Azure's is unrecorded. Access control, creator ownership, the `+` marker and the invalid-ACL code are verified live in D-05 (`WD-128` through `WD-130`).
+- POSIX checks on a recursive delete cover the top directory only. A recursive ACL change by a bearer caller subject to ACL checks tests ownership per entry and execute from the named directory down to each entry ([ADR-0031](../adr.d/0031-check-search-rights-in-recursive-acl-changes.md)). A foreign-owned entry is reported in `failedEntries`; an unreachable one is skipped silently, as Azure does (D-15, `WD-136` and `WD-137`). How a resumed call treats ACLs that changed between batches is Azuifer's own choice; Azure's is unrecorded. Access control, creator ownership, the `+` marker and the invalid-ACL code are verified live in D-05 (`WD-133` through `WD-135`).
 
 ## Verify it
 

@@ -2,7 +2,11 @@
 
 The [Rust harness](../../tests/contracts/mod.rs) runs the same requests against Azure and the built Azuifer binary over HTTPS. Each case pins API version `2023-11-03`. The reviewed Azure cassette is the baseline. A live check compares each service with it independently: Azure drift, Azuifer drift, or both can fail the check. Matching each other is not enough.
 
-The [recording plan](azure-recording-plan.md) tracks **1,348 of 1,602 planned exchanges matched** at `2023-11-03`: 488 Blob, 189 DFS, 111 Queue, 131 Table and 429 FileREST. There are **174 reviewed cassette files** (65 Blob, 21 DFS, 16 Queue, 22 Table, 50 FileREST); the offline replay suite includes drift-detection and schema checks. B-55 now matches immediate post-purge Blob presence, not Azure's cleanup duration, and F-22 matches Premium NFS response fields and order, not normalized provisioning numbers or timing ([ADR-0074](../adr.d/0074-close-live-azure-version-and-nfs-share-gaps.md)). The [wire ledger](wire-discrepancies.json) tracks 124 pinned entries; some are documentation or SDK findings still awaiting a live run.
+The [recording plan](azure-recording-plan.md) tracks **1,449 of 1,606 planned exchanges matched** at `2023-11-03`: 488 Blob, 290 DFS, 111 Queue, 131 Table and 429 FileREST. There are **178 reviewed cassette files** (65 Blob, 25 DFS, 16 Queue, 22 Table, 50 FileREST); the offline replay suite includes drift-detection and schema checks. B-55 now matches immediate post-purge Blob presence, not Azure's cleanup duration, and F-22 matches Premium NFS response fields and order, not normalized provisioning numbers or timing ([ADR-0074](../adr.d/0074-close-live-azure-version-and-nfs-share-gaps.md)). The [wire ledger](wire-discrepancies.json) tracks 129 pinned entries; some are documentation or SDK findings still awaiting a live run.
+
+D-22 through D-25 add 101 single-identity DFS authorization exchanges, including
+unsupported credential combinations and anonymous refusals. D-05 and D-15 add the
+17 multi-identity ACL exchanges, recorded with a second, role-less identity.
 
 Use `azuifer conformance export --format markdown` (or omit the format flag for JSON) for the audited totals and explicit operation/auth credits. A scenario can verify a rejection without establishing full operation parity. The legacy JSON `azure_differential_verified` flag remains `false` for full Blob/SharedKey verification; use `live_azure_evidence` for the actual recorded progress.
 

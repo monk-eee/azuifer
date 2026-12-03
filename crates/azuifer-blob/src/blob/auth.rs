@@ -83,10 +83,6 @@ impl Credentials {
         }
     }
 
-    /// How HNS POSIX access checks treat the caller: Shared Key and key-backed SAS
-    /// bypass ACLs (a user-delegation SAS carries the delegating user), and so do
-    /// bearer tokens with a data role; a bearer token without one is checked against
-    /// the ACLs by its object id.
     /// The object ID that owns the paths this caller creates: a bearer principal's, or the
     /// delegating user of a user-delegation SAS (live, D-05).
     pub(crate) fn creator_oid(&self) -> Option<String> {
@@ -97,9 +93,13 @@ impl Credentials {
         }
     }
 
-    pub(crate) fn dfs_caller(&self) -> crate::store::Caller {
+    /// How HNS POSIX access checks treat the caller: Shared Key and key-backed SAS
+    /// bypass ACLs, as do the applicable data roles of a bearer token or an unbound
+    /// user-delegation SAS. Other delegated callers are checked by object id.
+    pub(crate) fn dfs_caller(&self, write: bool) -> crate::store::Caller {
         match self {
             Self::Key => crate::store::Caller::Superuser,
+            Self::Sas(token) if token.bypasses_acl(write) => crate::store::Caller::Superuser,
             Self::Sas(token) => token
                 .delegated_oid()
                 .map_or(crate::store::Caller::Superuser, |oid| {

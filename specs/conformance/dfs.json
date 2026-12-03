@@ -7,7 +7,6 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "Bearer"
       ],
@@ -18,11 +17,8 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
-        "Bearer",
-        "ServiceSAS",
-        "UserDelegationSAS"
+        "Bearer"
       ],
       "notes": "Creates the same container visible to Blob, with x-ms-properties stored as container metadata. x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override are stored on the container and echoed (ADR-0067; unrecorded until D-20). D-01 records the create and a duplicate create answering 409 FilesystemAlreadyExists."
     },
@@ -31,10 +27,7 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Returns the shared ETag, Last-Modified, the HNS flag, x-ms-properties, x-ms-default-encryption-scope and x-ms-deny-encryption-scope-override (ADR-0067; unrecorded until D-20). D-01 records the read with x-ms-namespace-enabled and x-ms-properties."
@@ -44,10 +37,7 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Stores x-ms-properties as the container's metadata with ETag and date conditions. D-01 records a set followed by a read of the properties; the conditions are not recorded."
@@ -57,10 +47,7 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
       "notes": "Deletes the shared container immediately; D-01 records the delete and the 404 on a later read. Filesystem recreation delay and retention are not modeled; D-21 covers path deletion, not filesystem deletion. Refuses deletion with 409 FilesystemImmutabilityPolicyLocked when a container-level immutability policy is active (ADR-0060; verified live in D-19)."
@@ -70,7 +57,6 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -83,7 +69,6 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -96,7 +81,6 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -109,7 +93,6 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -122,7 +105,6 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -135,7 +117,6 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -148,7 +129,6 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -161,7 +141,6 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -174,34 +153,29 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Returns x-ms-owner, x-ms-group, x-ms-permissions, and x-ms-acl for files and directories; upn is accepted but ignored. No reviewed cassette covers it directly (D-05 pending)."
+      "notes": "Returns x-ms-owner, x-ms-group, x-ms-permissions, and x-ms-acl for files and directories; upn is accepted but ignored. D-25 records single-identity reads with Shared Key, account, service and user-delegation SAS. Multi-identity ACL evaluation remains pending in D-05."
     },
     {
       "name": "Set Access Control",
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
-        "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Sets owner, group, permissions, or ACL on a path while preserving the path's ETag and Last-Modified (verified live in D-19; ADR-0060). Owner, group, mode and named-entry changes and rejected ACLs are unrecorded (D-05 pending). Permitted under active container-level immutability policies. Shared Key and account SAS bypass ACL checks as Azure does; bearer tokens are checked against owner, group, and ACL with the token's oid, and carry no group membership."
+      "notes": "Sets owner, group, permissions, or ACL on a path while preserving the path's ETag and Last-Modified (D-19; ADR-0060). D-25 records mode changes with Shared Key, service and user-delegation SAS, and refusal of account SAS with 403 AuthorizationPermissionMismatch. Owner/group changes, named entries and rejected ACLs remain pending in D-05. Permitted under active container-level immutability policies. Applicable bearer and unbound delegator data roles bypass POSIX checks; otherwise the caller's oid is checked, without group membership."
     },
     {
       "name": "Set Access Control Recursive",
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
-        "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
         "Bearer"
@@ -213,7 +187,6 @@
       "state": "compatible",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -239,7 +212,6 @@
       "state": "known-difference",
       "authorization": [
         "SharedKey",
-        "SharedKeyLite",
         "AccountSAS",
         "ServiceSAS",
         "UserDelegationSAS",
@@ -262,72 +234,143 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 21,
-    "target_exchanges": 286,
-    "recorded_exchanges": 189,
-    "matched_exchanges": 189,
+    "cassettes": 25,
+    "target_exchanges": 290,
+    "recorded_exchanges": 290,
+    "matched_exchanges": 290,
     "matched_operation_auth": {
       "Create File System": {
-        "Bearer": "D-01"
+        "Bearer": "D-01",
+        "SharedKey": "D-22",
+        "AccountSAS": "D-22"
       },
       "Set File System Properties": {
-        "Bearer": "D-01"
+        "Bearer": "D-01",
+        "SharedKey": "D-22",
+        "AccountSAS": "D-22"
       },
       "Get File System Properties": {
-        "Bearer": "D-01"
+        "Bearer": "D-01",
+        "SharedKey": "D-22",
+        "AccountSAS": "D-22"
       },
       "List File Systems": {
-        "Bearer": "D-01"
+        "Bearer": "D-01",
+        "SharedKey": "D-22",
+        "AccountSAS": "D-22"
       },
       "Delete File System": {
-        "Bearer": "D-01"
+        "Bearer": "D-01",
+        "SharedKey": "D-22",
+        "AccountSAS": "D-22"
       },
       "Create Path": {
-        "Bearer": "D-02"
+        "Bearer": "D-02",
+        "SharedKey": "D-23",
+        "AccountSAS": "D-23",
+        "ServiceSAS": "D-23",
+        "UserDelegationSAS": "D-23"
       },
       "Append Data": {
-        "Bearer": "D-02"
+        "Bearer": "D-02",
+        "SharedKey": "D-23",
+        "AccountSAS": "D-23",
+        "ServiceSAS": "D-23",
+        "UserDelegationSAS": "D-23"
       },
       "Read File": {
         "Bearer": "D-02",
-        "UserDelegationSAS": "D-09"
+        "UserDelegationSAS": "D-09",
+        "SharedKey": "D-24",
+        "AccountSAS": "D-24",
+        "ServiceSAS": "D-24"
       },
       "Flush Data": {
-        "Bearer": "D-02"
+        "Bearer": "D-02",
+        "SharedKey": "D-23",
+        "AccountSAS": "D-23",
+        "ServiceSAS": "D-23",
+        "UserDelegationSAS": "D-23"
       },
       "List Paths": {
         "Bearer": "D-03",
-        "UserDelegationSAS": "D-09"
+        "UserDelegationSAS": "D-09",
+        "SharedKey": "D-24",
+        "AccountSAS": "D-24",
+        "ServiceSAS": "D-24"
       },
       "Rename Path": {
-        "Bearer": "D-03"
+        "Bearer": "D-03",
+        "SharedKey": "D-23",
+        "AccountSAS": "D-23",
+        "ServiceSAS": "D-23",
+        "UserDelegationSAS": "D-23"
       },
       "Delete Path": {
-        "Bearer": "D-04"
+        "Bearer": "D-04",
+        "SharedKey": "D-23",
+        "AccountSAS": "D-23",
+        "ServiceSAS": "D-23",
+        "UserDelegationSAS": "D-23"
       },
       "Get Access Control": {
-        "Bearer": "D-05"
+        "Bearer": "D-05",
+        "SharedKey": "D-25",
+        "AccountSAS": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25"
       },
       "Set Access Control": {
-        "Bearer": "D-05"
+        "Bearer": "D-05",
+        "SharedKey": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25"
       },
       "Set Access Control Recursive": {
-        "Bearer": "D-06"
+        "Bearer": "D-06",
+        "SharedKey": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25"
       },
       "Lease Path": {
-        "Bearer": "D-07"
+        "Bearer": "D-07",
+        "SharedKey": "D-25",
+        "AccountSAS": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25"
       },
       "Set Path Properties": {
-        "Bearer": "D-10"
+        "Bearer": "D-10",
+        "SharedKey": "D-24",
+        "AccountSAS": "D-24",
+        "ServiceSAS": "D-24",
+        "UserDelegationSAS": "D-24"
       },
       "Get Path Properties": {
-        "Bearer": "D-10"
+        "Bearer": "D-10",
+        "SharedKey": "D-24",
+        "AccountSAS": "D-24",
+        "ServiceSAS": "D-24",
+        "UserDelegationSAS": "D-24"
       },
       "Set Path Expiry": {
-        "Bearer": "D-16"
+        "Bearer": "D-16",
+        "SharedKey": "D-24",
+        "SharedKeyLite": "D-24",
+        "AccountSAS": "D-24",
+        "ServiceSAS": "D-24",
+        "UserDelegationSAS": "D-24"
+      },
+      "Undelete Path": {
+        "SharedKey": "D-25",
+        "SharedKeyLite": "D-25",
+        "AccountSAS": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25",
+        "Bearer": "D-25"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 19
+    "wire_discrepancies": 24
   }
 }

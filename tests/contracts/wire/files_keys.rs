@@ -23,6 +23,9 @@ pub(super) const LOCAL_KEY: &str =
 /// The account key for `source`: the disposable account's own key, read once and kept in memory.
 pub(super) fn key_for(source: Source) -> Result<Vec<u8>> {
     if source == Source::Azure {
+        if let Some(key) = crate::contracts::capture_credential("AZUIFER_LIVE_STORAGE_KEY")? {
+            return STANDARD.decode(key).context("invalid capture account key");
+        }
         return live::account_key();
     }
     STANDARD.decode(LOCAL_KEY).context("local key")

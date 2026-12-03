@@ -1116,7 +1116,7 @@ fn dfs_requires_hns_and_authentication() {
         .header("x-ms-version", VERSION)
         .send()
         .unwrap();
-    dfs_error(unsigned, 403, "AuthorizationFailure");
+    dfs_error(unsigned, 401, "NoAuthenticationInformation");
 }
 
 #[test]

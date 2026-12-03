@@ -3751,6 +3751,171 @@
     {
       "id": "WD-128",
       "service": "dfs",
+      "operation": "DFS-host requests with Shared Key Lite",
+      "category": "undocumented_live",
+      "summary": "The DFS host refuses Shared Key Lite, while Blob-host HNS expiry and undelete accept it.",
+      "expected_by_docs_or_sdk": "Azuifer advertised Shared Key Lite for every DFS operation and reused Blob credential verification without an endpoint restriction.",
+      "observed_behavior": "All 18 DFS-host operations refuse Lite with 403 AuthenticationFailed and no x-ms-version. GET errors contain a correlated JSON message with seven fractional timestamp digits; HEAD errors omit Content-Length and Content-Type. Set Path Expiry and Undelete Path through Blob still succeed with Lite.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key",
+          "detail": "Defines Shared Key and the separate Shared Key Lite canonicalization; it does not establish a DFS-host acceptance grid."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Read%20File%20with%20Shared%20Key%20Lite",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key_lite",
+          "detail": "status=403 AuthenticationFailed; Content-Length=268; no x-ms-version."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Get%20Path%20Properties%20with%20Shared%20Key%20Lite",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key_lite",
+          "detail": "status=403; no Content-Length on HEAD."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Set%20Path%20Expiry%20with%20Shared%20Key%20Lite",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key_lite",
+          "detail": "status=200 on the Blob endpoint."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-129",
+      "service": "dfs",
+      "operation": "Create, get properties, set properties and delete filesystem",
+      "category": "undocumented_live",
+      "summary": "Filesystem management accepts Account SAS but refuses Service SAS and User Delegation SAS.",
+      "expected_by_docs_or_sdk": "Azuifer advertised Service SAS and User Delegation SAS for these four operations.",
+      "observed_behavior": "All four operations succeed with Account SAS and refuse container-scoped Service SAS and User Delegation SAS with 403 AuthorizationPermissionMismatch, even when their signed permissions allow path reads, writes and ACL changes. The refusal omits x-ms-version.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/filesystem/get-properties",
+          "detail": "Describes filesystem properties without a per-credential acceptance grid."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-filesystems.json#Get%20File%20System%20Properties%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403 AuthorizationPermissionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-filesystems.json#Create%20File%20System%20with%20User%20Delegation%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=403 AuthorizationPermissionMismatch."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-130",
+      "service": "dfs",
+      "operation": "Set Access Control and Set Access Control Recursive",
+      "category": "undocumented_live",
+      "summary": "Account SAS can read ACLs but cannot mutate them.",
+      "expected_by_docs_or_sdk": "Azuifer allowed Account SAS with w to set path and root ACLs, including recursive mutations.",
+      "observed_behavior": "Account SAS reads access control successfully but both mutation operations answer 403 AuthorizationPermissionMismatch without x-ms-version. Service SAS and User Delegation SAS with p succeed on the same synthetic paths.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "Defines setAccessControl and setAccessControlRecursive and their POSIX headers."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403 AuthorizationPermissionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20Recursive%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403 AuthorizationPermissionMismatch."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-131",
+      "service": "dfs",
+      "operation": "Anonymous DFS requests",
+      "category": "undocumented_live",
+      "summary": "An anonymous DFS request returns 401 NoAuthenticationInformation rather than 403 AuthorizationFailure.",
+      "expected_by_docs_or_sdk": "Azuifer answered 403 AuthorizationFailure before parsing anonymous DFS operations.",
+      "observed_behavior": "Anonymous filesystem properties, Create Path, Read File and Get Access Control answer 401 NoAuthenticationInformation without x-ms-version. Non-HEAD responses carry the correlated JSON message referring to www-authenticate; HEAD bodies are empty.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/authorize-with-azure-active-directory",
+          "detail": "Describes the Bearer challenge used for unauthenticated Azure Storage requests."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Read%20File%20anonymously",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "anonymous",
+          "detail": "status=401 NoAuthenticationInformation with correlated JSON error."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-132",
+      "service": "dfs",
+      "operation": "User Delegation SAS data-role access",
+      "category": "undocumented_live",
+      "summary": "A User Delegation SAS retains applicable issuer data-role permissions when POSIX mode alone would deny access.",
+      "expected_by_docs_or_sdk": "The documented permission intersection includes issuer RBAC access. Azuifer retained only the issuer OID and key window, reducing every delegated caller to POSIX ACL evaluation.",
+      "observed_behavior": "A SAS issued by the approved Storage Blob Data Owner performs append, flush, rename, ACL mutation, expiry and undelete on Shared Key-seeded paths at mode 0640. The signed SAS permission limits still apply. Multi-identity ACL evaluation and live RBAC assignment changes are not established by this grid.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-user-delegation-sas",
+          "detail": "Authorize a user delegation SAS: access combines issuer RBAC or POSIX rights, intersected with signed SAS permissions."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-writes.json#Append%20Data%20with%20User%20Delegation%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=202 on a mode-0640 file seeded with Shared Key."
+        },
+        {
+          "kind": "live",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20with%20User%20Delegation%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "user_delegation_sas",
+          "detail": "status=200 setting permissions on the same file."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-133",
+      "service": "dfs",
       "operation": "Create Path (Bearer creator ownership)",
       "category": "undocumented_live",
       "summary": "A path created by a Bearer principal is owned by that principal and its group is that principal, not $superuser.",
@@ -3782,7 +3947,7 @@
       "status": "observed"
     },
     {
-      "id": "WD-129",
+      "id": "WD-134",
       "service": "dfs",
       "operation": "Get Access Control (extended permission marker)",
       "category": "undocumented_live",
@@ -3815,7 +3980,7 @@
       "status": "observed"
     },
     {
-      "id": "WD-130",
+      "id": "WD-135",
       "service": "dfs",
       "operation": "Set Access Control (invalid ACL)",
       "category": "undocumented_live",
@@ -3848,7 +4013,7 @@
       "status": "observed"
     },
     {
-      "id": "WD-131",
+      "id": "WD-136",
       "service": "dfs",
       "operation": "Set Access Control Recursive (unsearchable directories)",
       "category": "undocumented_live",
@@ -3889,7 +4054,7 @@
       "status": "observed"
     },
     {
-      "id": "WD-132",
+      "id": "WD-137",
       "service": "dfs",
       "operation": "Set Access Control Recursive (forceFlag=false)",
       "category": "undocumented_live",
@@ -3922,7 +4087,7 @@
       "status": "observed"
     },
     {
-      "id": "WD-133",
+      "id": "WD-138",
       "service": "table",
       "operation": "Update Entity (Bearer reader)",
       "category": "undocumented_live",

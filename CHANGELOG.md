@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Table answers a Bearer reader's write with `403 AuthorizationPermissionMismatch`; it answered `AuthorizationFailure`.
 - FileREST List Handles and Force Close Handles accept a directory path without `restype=directory`, as Azure does; Azuifer answered `409 ResourceTypeMismatch`.
 - FileREST Get Share ACL and Set Share ACL refuse an Account SAS with `403 AuthorizationFailure`, as Azure does, and the manifest no longer advertises that pair.
+- **DFS authorization matches 101 new live Azure exchanges**: reject Shared Key Lite on the DFS host (while retaining it for Blob-host expiry and undelete), return the anonymous `401 NoAuthenticationInformation`, restrict filesystem-management and ACL mutation SAS credentials, and retain applicable issuer data roles for unbound user-delegation SAS without bypassing signed permission limits or user-bound ACL checks. Shared error correlation timestamps now retain Azure's seven fractional digits, and DFS HEAD errors omit Content-Length. Four cassettes cover the remaining single-identity DFS auth grid; multi-identity ACL recordings remain pending.
 
 ## [0.3.1] - 2026-12-03
 

@@ -3,7 +3,7 @@
 
 use super::{
     Access, AppendRequest, CONDITIONS, CONTENT, Input, LEASE, LEASE_ACTION, MAX_APPEND_BYTES,
-    Operation, POSIX, PROPERTIES, Parsed, SOURCE, View, sas,
+    Operation, POSIX, PROPERTIES, Parsed, SOURCE, View, acl_sas, sas,
 };
 use crate::{
     blob::encryption::{BLOB_WRITE_HEADERS, CPK_HEADERS, CustomerKey, EncryptionRequest},
@@ -189,8 +189,8 @@ impl Input<'_> {
                     "p"
                 };
                 let need = match permission {
-                    "o" => sas(Some("o"), ('o', "w")),
-                    _ => sas(Some("p"), ('o', "w")),
+                    "o" => acl_sas("o"),
+                    _ => acl_sas("p"),
                 };
                 Ok(parsed(
                     Operation::SetAccess(container.clone(), path.clone(), update, guard),
@@ -201,7 +201,7 @@ impl Input<'_> {
             (&Method::PATCH, None, Some("setAccessControlRecursive")) => {
                 self.bodiless()?;
                 let mut parsed = self.recursive_acl(container.clone(), path.clone())?;
-                parsed.sas = sas(Some("p"), ('o', "w"));
+                parsed.sas = acl_sas("p");
                 Ok(parsed)
             }
             (&Method::HEAD, None, action) => {

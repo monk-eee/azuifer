@@ -58,6 +58,7 @@ impl SignedService {
 pub struct Issued {
     account: String,
     service: SignedService,
+    pub principal: Principal,
     pub oid: String,
     pub tid: String,
     pub delegated_user_tid: Option<String>,
@@ -122,6 +123,7 @@ impl Keys {
         let issued = Issued {
             account: account.as_str().to_owned(),
             service,
+            principal: principal.clone(),
             oid: principal.oid.clone().unwrap_or_else(|| ZERO_GUID.into()),
             tid: principal.tid.clone().unwrap_or_else(|| ZERO_GUID.into()),
             delegated_user_tid,
@@ -141,14 +143,10 @@ impl Keys {
         Ok(issued)
     }
 
-    /// The Blob/DFS signing key a SAS names with `skoid`, `sktid`, `skt`, `ske`, and
-    /// optional `skdutid`, together with its lifetime.
-    pub fn find(
-        &self,
-        account: &AccountName,
-        sas: &Sas,
-    ) -> Result<(Vec<u8>, (SystemTime, SystemTime))> {
-        self.find_for(account, SignedService::Blob, sas)
+    /// The Blob/DFS signing key and issuer a SAS names with `skoid`, `sktid`, `skt`,
+    /// `ske`, and optional `skdutid`.
+    pub fn find(&self, account: &AccountName, sas: &Sas) -> Result<Issued> {
+        self.find_issued(account, SignedService::Blob, sas)
     }
 
     /// Finds an issued user delegation key scoped strictly to `(account, service)`.
@@ -158,6 +156,16 @@ impl Keys {
         service: SignedService,
         sas: &Sas,
     ) -> Result<(Vec<u8>, (SystemTime, SystemTime))> {
+        let key = self.find_issued(account, service, sas)?;
+        Ok((key.value.to_vec(), (key.start, key.expiry)))
+    }
+
+    fn find_issued(
+        &self,
+        account: &AccountName,
+        service: SignedService,
+        sas: &Sas,
+    ) -> Result<Issued> {
         let time = |name| sas::parse_time(sas.field(name));
         let window = (time("skt")?, time("ske")?);
         let skdutid = sas.field("skdutid");
@@ -177,7 +185,7 @@ impl Keys {
                         .eq_ignore_ascii_case(skdutid)
                     && (key.start, key.expiry) == window
             })
-            .map(|key| (key.value.to_vec(), window))
+            .cloned()
             .ok_or(Error::AuthenticationFailed)
     }
 }

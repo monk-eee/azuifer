@@ -18,7 +18,7 @@ Reading rights after each change would let a request lock itself out part way th
 
 ## Update: verified against Azure
 
-Rows D-05 and D-15 recorded this against live Azure (`WD-131`, `WD-132`) and contradict part of the decision above:
+Rows D-05 and D-15 recorded this against live Azure (`WD-136`, `WD-137`) and contradict part of the decision above:
 
 - An entry below a directory the caller cannot search is **skipped silently**, not reported as a failed entry. It is in neither the counts nor `failedEntries`.
 - A failed entry is one the caller does not own, and `forceFlag=false` stops there with no continuation.

@@ -1,5 +1,5 @@
-//! DFS request authentication: the shared Blob credential checks (Shared Key, Shared Key
-//! Lite, account, service and user-delegation SAS, bearer tokens) with DFS addressing
+//! DFS request authentication: the shared Blob credential checks (Shared Key,
+//! account, service and user-delegation SAS, bearer tokens) with DFS addressing
 //! and the shared clock (ADR-0011, ADR-0012).
 
 use super::error::DfsError;
@@ -53,6 +53,12 @@ pub(super) async fn authenticate(
         .is_none()
     {
         return Err(Error::InvalidVersion.into());
+    }
+    if header(headers, "authorization")?
+        .and_then(|value| value.split_once(' '))
+        .is_some_and(|(scheme, _)| scheme == "SharedKeyLite")
+    {
+        return Err(DfsError::SharedKeyLite);
     }
     let mut query = protocol::parse_query(parts.uri.query())?;
     // DFS accepts `{account}.dfs.{domain}`; the signature covers the path as sent.

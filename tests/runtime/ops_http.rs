@@ -74,7 +74,7 @@ impl Server {
 }
 
 fn client() -> Client {
-    server::client(10)
+    server::client(30)
 }
 
 fn status_json(client: &Client, server: &Server) -> serde_json::Value {

@@ -1814,7 +1814,7 @@ fn filesystem_properties_round_trip_through_dfs_and_blob() {
 }
 
 #[test]
-fn shared_key_lite_and_sas_authenticate_dfs_requests() {
+fn shared_key_lite_is_rejected_and_sas_authenticates_dfs_requests() {
     let server = Emulator::start(&[]);
     server.filesystem();
     server.file("dir/f.txt", b"payload");
@@ -1822,16 +1822,18 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
     let expiry = in_seconds(&server, 600);
     let list = format!("{LAKE}?resource=filesystem&recursive=true");
 
-    server
-        .send(
+    dfs_error(
+        server.send(
             &server.dfs,
             "GET",
             &format!("/{ACCOUNT}?resource=account"),
             &[],
             b"",
             &Auth::Lite,
-        )
-        .expect(200);
+        ),
+        403,
+        "AuthenticationFailed",
+    );
     dfs_error(
         server.dfs_as(
             &Auth::Anonymous,
@@ -1839,8 +1841,8 @@ fn shared_key_lite_and_sas_authenticate_dfs_requests() {
             &format!("/{ACCOUNT}?resource=account"),
             &[],
         ),
-        403,
-        "AuthorizationFailure",
+        401,
+        "NoAuthenticationInformation",
     );
 
     let sas_read = |sas: &str, path: &str| {

@@ -74,8 +74,11 @@ fn every_enabled_service_listens_on_its_own_port() {
         .header("x-ms-version", "2023-11-03")
         .send()
         .unwrap();
-    assert_eq!(dfs.status(), 403);
-    assert_eq!(dfs.headers()["x-ms-error-code"], "AuthorizationFailure");
+    assert_eq!(dfs.status(), 401);
+    assert_eq!(
+        dfs.headers()["x-ms-error-code"],
+        "NoAuthenticationInformation"
+    );
     let blob = client
         .get(format!("{}/devstoreaccount1", server.urls["blob"]))
         .send()
