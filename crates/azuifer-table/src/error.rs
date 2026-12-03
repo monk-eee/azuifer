@@ -13,6 +13,7 @@ pub(super) enum Kind {
     /// A bearer token that is disabled, malformed, expired, or otherwise not accepted.
     InvalidBearer,
     AuthorizationFailure,
+    AuthorizationPermissionMismatch,
     AuthorizationServiceMismatch,
     AuthorizationProtocolMismatch,
     AuthorizationSourceIPMismatch,
@@ -52,6 +53,7 @@ impl Kind {
         match self {
             Self::AuthenticationFailed
             | Self::AuthorizationFailure
+            | Self::AuthorizationPermissionMismatch
             | Self::AuthorizationServiceMismatch
             | Self::AuthorizationProtocolMismatch
             | Self::AuthorizationSourceIPMismatch
@@ -76,6 +78,7 @@ impl Kind {
             Self::AuthenticationFailed => "AuthenticationFailed",
             Self::InvalidBearer => "InvalidAuthenticationInfo",
             Self::AuthorizationFailure => "AuthorizationFailure",
+            Self::AuthorizationPermissionMismatch => "AuthorizationPermissionMismatch",
             Self::AuthorizationServiceMismatch => "AuthorizationServiceMismatch",
             Self::AuthorizationProtocolMismatch => "AuthorizationProtocolMismatch",
             Self::AuthorizationSourceIPMismatch => "AuthorizationSourceIPMismatch",
@@ -122,6 +125,9 @@ impl Kind {
             }
             Self::AuthorizationFailure => {
                 "This request is not authorized to perform this operation."
+            }
+            Self::AuthorizationPermissionMismatch => {
+                "This request is not authorized to perform this operation using this permission."
             }
             Self::AuthorizationServiceMismatch => {
                 "This request is not authorized to perform this operation using this service."

@@ -648,7 +648,7 @@ impl World {
         Ok(())
     }
 
-    /// Mirrors recursive ACL changes in bounded `max_records` batches with ADR-0031 reach checks.
+    /// Mirrors recursive ACL changes in bounded `max_records` batches (ADR-0031 as amended by D-15).
     fn change_access_recursive(
         &mut self,
         root: Option<&str>,
@@ -681,71 +681,98 @@ impl World {
             oid: caller.oid(),
             groups: &[],
         };
+        let searches = |attrs: &azuifer_core::posix::Attributes| {
+            matches!(caller, Caller::Superuser) || attrs.permits(&subject, Perms::EXECUTE)
+        };
+        // The directory a request names must be searchable or the whole request is refused,
+        // and a later batch is judged again against the ACLs the earlier one left.
+        let check_top = |this: &Self| -> PathResult<()> {
+            let attrs = if top.is_empty() {
+                this.root.clone()
+            } else {
+                this.nodes[top].attrs().clone()
+            };
+            if top_kind == PathKind::Directory && !searches(&attrs) {
+                return Err(Error::PermissionMismatch.into());
+            }
+            Ok(())
+        };
+        check_top(self)?;
         let mut failures = 0usize;
-        // Process in batches of 2 just like the runner does; each batch snapshots pre-change reach.
-        for chunk in names.chunks(2) {
-            let mut searchable: BTreeMap<String, bool> = BTreeMap::new();
-            for (name, kind) in chunk {
-                let attrs = if name.is_empty() {
-                    self.root.clone()
-                } else {
-                    self.nodes[name].attrs().clone()
-                };
-                let owned = match caller {
-                    Caller::Superuser => true,
-                    Caller::Principal(oid) => attrs.owned_by(oid.as_deref()),
-                };
-                let reachable = if matches!(caller, Caller::Superuser) || name == top {
-                    true
-                } else {
-                    let mut ok = true;
-                    for dir in std::iter::once("").chain(Self::ancestors(name)) {
-                        let inside =
-                            top.is_empty() || dir == top || dir.starts_with(&format!("{top}/"));
-                        if !inside {
-                            continue;
-                        }
-                        let allowed = *searchable.entry(dir.to_owned()).or_insert_with(|| {
-                            let dir_attrs = if dir.is_empty() {
-                                &self.root
-                            } else {
-                                self.nodes[dir].attrs()
-                            };
-                            dir_attrs.permits(&subject, Perms::EXECUTE)
-                        });
-                        if !allowed {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    ok
-                };
-                if *kind == PathKind::Directory {
-                    searchable.insert(name.clone(), attrs.permits(&subject, Perms::EXECUTE));
+        // Batches of 2 like the runner: each call judges reach from the ACLs as they stand when it
+        // starts, except for directories it has handled itself, which count as before the change.
+        let mut searchable: BTreeMap<String, bool> = BTreeMap::new();
+        let mut handled = 0usize;
+        for (name, kind) in names {
+            let reach = |this: &Self, searchable: &mut BTreeMap<String, bool>| {
+                if matches!(caller, Caller::Superuser) || name == top {
+                    return true;
                 }
-                if owned && reachable {
-                    let mut updated = attrs;
-                    match mode {
-                        AclMode::Set => updated.replace_acl(entries, *kind),
-                        AclMode::Modify => updated.modify_acl(entries, *kind),
-                        AclMode::Remove => updated.remove_acl(entries),
+                for dir in std::iter::once("").chain(Self::ancestors(&name)) {
+                    let inside =
+                        top.is_empty() || dir == top || dir.starts_with(&format!("{top}/"));
+                    if !inside {
+                        continue;
                     }
-                    if name.is_empty() {
-                        self.root = updated;
-                    } else {
-                        *self.nodes.get_mut(name).unwrap().attrs_mut() = updated;
+                    let allowed = *searchable.entry(dir.to_owned()).or_insert_with(|| {
+                        let dir_attrs = if dir.is_empty() {
+                            this.root.clone()
+                        } else {
+                            this.nodes[dir].attrs().clone()
+                        };
+                        searches(&dir_attrs)
+                    });
+                    if !allowed {
+                        return false;
                     }
+                }
+                true
+            };
+            if !reach(self, &mut searchable) {
+                continue;
+            }
+            if handled == 2 {
+                check_top(self)?;
+                searchable.clear();
+                handled = 0;
+                if !reach(self, &mut searchable) {
+                    continue;
+                }
+            }
+            handled += 1;
+            let attrs = if name.is_empty() {
+                self.root.clone()
+            } else {
+                self.nodes[&name].attrs().clone()
+            };
+            let owned = match caller {
+                Caller::Superuser => true,
+                Caller::Principal(oid) => attrs.owned_by(oid.as_deref()),
+            };
+            if kind == PathKind::Directory {
+                searchable.insert(name.clone(), searches(&attrs));
+            }
+            if owned {
+                let mut updated = attrs;
+                match mode {
+                    AclMode::Set => updated.replace_acl(entries, kind),
+                    AclMode::Modify => updated.modify_acl(entries, kind),
+                    AclMode::Remove => updated.remove_acl(entries),
+                }
+                if name.is_empty() {
+                    self.root = updated;
                 } else {
-                    failures += 1;
-                    if !force {
-                        return Ok(failures);
-                    }
+                    *self.nodes.get_mut(&name).unwrap().attrs_mut() = updated;
+                }
+            } else {
+                failures += 1;
+                if !force {
+                    return Ok(failures);
                 }
             }
         }
         Ok(failures)
     }
-
     /// Exact set of distinct extent ids that must exist on disk after the last operation.
     fn expected_extents(&self) -> BTreeSet<ExtentId> {
         let mut live = BTreeSet::new();

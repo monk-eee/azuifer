@@ -348,7 +348,7 @@ impl Input<'_> {
                 headers,
                 properties: update.properties.unwrap_or_default(),
                 creation: creation(self.headers)?,
-                default_owner: self.caller.oid().map(str::to_owned),
+                default_owner: self.creator.clone(),
                 lease,
                 expiry,
                 encryption: EncryptionRequest::parse(self.headers)?,

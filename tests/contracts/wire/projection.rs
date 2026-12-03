@@ -63,6 +63,10 @@ pub(super) enum Expect<'a> {
     Keys,
     /// A JSON object of synthetic string members, kept verbatim.
     Fields,
+    /// A Get Access Control answer: the probe names its identities (see `Probe::access_body`).
+    Access,
+    /// A Set Access Control Recursive result: the counts and the failed entries.
+    Recursive,
 }
 
 impl<'a> Show<'a> {
@@ -134,6 +138,10 @@ fn project_body(reply: &Reply, show: &Show<'_>) -> Result<Body> {
         Expect::Fields => Body::Leaves {
             leaves: json_fields(&reply.bytes)?,
         },
+        Expect::Access => Body::Other,
+        Expect::Recursive => Body::Leaves {
+            leaves: recursive_leaves(&reply.bytes)?,
+        },
         Expect::Keys => Body::Leaves {
             leaves: partition_keys(&reply.bytes),
         },
@@ -151,6 +159,8 @@ fn json_fields(bytes: &[u8]) -> Result<Vec<(String, String)>> {
     json.as_object()
         .context("the body is not a JSON object")?
         .iter()
+        // The entity's Timestamp changes with every write.
+        .filter(|(name, _)| name.as_str() != "Timestamp")
         .map(|(name, value)| {
             Ok((
                 name.clone(),
@@ -158,6 +168,40 @@ fn json_fields(bytes: &[u8]) -> Result<Vec<(String, String)>> {
             ))
         })
         .collect()
+}
+
+fn recursive_leaves(bytes: &[u8]) -> Result<Vec<(String, String)>> {
+    let json: serde_json::Value = serde_json::from_slice(bytes)?;
+    let count = |name: &str| {
+        json[name]
+            .as_u64()
+            .map(|value| (name.to_owned(), value.to_string()))
+            .with_context(|| format!("no {name} in a recursive ACL result"))
+    };
+    let mut leaves = vec![
+        count("directoriesSuccessful")?,
+        count("filesSuccessful")?,
+        count("failureCount")?,
+    ];
+    let mut failed: Vec<(String, String)> = json["failedEntries"]
+        .as_array()
+        .context("no failedEntries in a recursive ACL result")?
+        .iter()
+        .map(|entry| {
+            let message = entry["errorMessage"].as_str().unwrap_or_default();
+            (
+                format!("failed/{}", entry["name"].as_str().unwrap_or_default()),
+                format!(
+                    "{}: {}",
+                    entry["type"].as_str().unwrap_or_default(),
+                    message.lines().next().unwrap_or_default()
+                ),
+            )
+        })
+        .collect();
+    failed.sort();
+    leaves.extend(failed);
+    Ok(leaves)
 }
 
 fn partition_keys(bytes: &[u8]) -> Vec<(String, String)> {

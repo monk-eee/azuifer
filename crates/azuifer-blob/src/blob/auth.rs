@@ -87,6 +87,16 @@ impl Credentials {
     /// bypass ACLs (a user-delegation SAS carries the delegating user), and so do
     /// bearer tokens with a data role; a bearer token without one is checked against
     /// the ACLs by its object id.
+    /// The object ID that owns the paths this caller creates: a bearer principal's, or the
+    /// delegating user of a user-delegation SAS (live, D-05).
+    pub(crate) fn creator_oid(&self) -> Option<String> {
+        match self {
+            Self::Bearer(principal) => principal.oid.clone(),
+            Self::Sas(token) => token.delegated_oid().map(str::to_owned),
+            Self::Key | Self::Anonymous => None,
+        }
+    }
+
     pub(crate) fn dfs_caller(&self) -> crate::store::Caller {
         match self {
             Self::Key => crate::store::Caller::Superuser,

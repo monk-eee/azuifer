@@ -5,9 +5,9 @@
 //! handled. Names order the tree the same way on every call, so repeating the request
 //! with that name continues where it stopped even if entries were added or removed.
 //!
-//! A bearer caller changes an entry it owns and can reach: it needs execute on the
-//! directory the request names and on every directory between that one and the entry
-//! (ADR-0031). An entry it cannot reach is a failure like one it does not own.
+//! A bearer caller changes an entry it owns. It needs execute on the directory the request names,
+//! or the request is refused; below it, Azure skips what lies under a directory the caller cannot
+//! search, without reporting it (ADR-0031 and its amendment).
 
 use super::{
     Store, container, db_error,
@@ -58,8 +58,10 @@ pub(crate) struct RecursiveOutcome {
     pub(crate) next: Option<String>,
 }
 
-/// Whether the caller may search each directory of the subtree, judged from the ACLs a
-/// call finds before it changes them, so a change cannot lock out its own descendants.
+/// Whether the caller may search each directory of the subtree, judged from the ACLs a call
+/// finds before it changes them, so a change cannot lock out its own descendants in the same call.
+/// Azure neither reports nor counts what lies below a directory the caller cannot search (live,
+/// D-15): the walk skips it. A later call sees the ACLs as the earlier one left them.
 struct Reach<'a> {
     caller: &'a Caller,
     top: &'a str,
@@ -74,26 +76,29 @@ impl Reach<'_> {
         }
     }
 
+    fn searches(&self, attributes: &azuifer_core::posix::Attributes) -> bool {
+        matches!(self.caller, Caller::Superuser)
+            || attributes.permits(&self.subject(), Perms::EXECUTE)
+    }
+
     /// Records the search right of a directory about to be changed.
     fn note(&mut self, name: &str, attributes: &azuifer_core::posix::Attributes) {
-        let allowed = attributes.permits(&self.subject(), Perms::EXECUTE);
+        let allowed = self.searches(attributes);
         self.searchable.insert(name.to_owned(), allowed);
     }
 
-    /// Whether every directory from the requested one down to the entry's parent can be
-    /// searched.
+    /// Whether every directory from the requested one down to the entry's parent can be searched.
     fn reaches(&mut self, db: &Connection, key: &ContainerKey, name: &str) -> PathResult<bool> {
         if matches!(self.caller, Caller::Superuser) || name == self.top {
             return Ok(true);
         }
-        let inside = |directory: &&str| {
-            self.top.is_empty()
-                || *directory == self.top
-                || directory.starts_with(&format!("{}/", self.top))
-        };
         let directories: Vec<String> = ancestors(name)
             .into_iter()
-            .filter(inside)
+            .filter(|directory| {
+                self.top.is_empty()
+                    || *directory == self.top
+                    || directory.starts_with(&format!("{}/", self.top))
+            })
             .map(str::to_owned)
             .collect();
         for directory in directories {
@@ -103,7 +108,7 @@ impl Reach<'_> {
                     let Some(found) = located(db, key, &directory)? else {
                         return Ok(false);
                     };
-                    let allowed = found.attributes.permits(&self.subject(), Perms::EXECUTE);
+                    let allowed = self.searches(&found.attributes);
                     self.searchable.insert(directory, allowed);
                     allowed
                 }
@@ -115,7 +120,6 @@ impl Reach<'_> {
         Ok(true)
     }
 }
-
 impl Store {
     pub(crate) async fn change_access_recursive(
         &self,
@@ -136,39 +140,66 @@ impl Store {
             container(&tx, &key)?;
             let root = path.as_ref().map_or("", BlobPath::as_str);
             let top = located(&tx, &key, root)?.ok_or(Error::BlobMissing)?;
-            let mut outcome = RecursiveOutcome::default();
-            let mut queue: Vec<(String, PathKind)> = Vec::new();
-            let resuming = after.is_some();
-            if !resuming {
-                queue.push((root.to_owned(), top.kind));
-            }
-            if top.kind == PathKind::Directory {
-                let want = max_records + 1 - queue.len().min(max_records);
-                let start = after.as_deref().unwrap_or(root);
-                for entry in tree_after(&tx, &key, root, start, want)? {
-                    queue.push((entry.name, entry.kind));
-                }
-            }
-            let more = queue.len() > max_records;
-            let mut last: Option<String> = None;
             let mut reach = Reach {
                 caller: &caller,
                 top: root,
                 searchable: HashMap::new(),
             };
-            for (name, kind) in queue.into_iter().take(max_records) {
+            // The directory a request names must be searchable by the caller, or Azure refuses the
+            // whole request (live, D-15).
+            if top.kind == PathKind::Directory && !reach.searches(&top.attributes) {
+                return Err(Error::PermissionMismatch.into());
+            }
+            let mut outcome = RecursiveOutcome::default();
+            let resuming = after.is_some();
+            let mut cursor = after.clone().unwrap_or_else(|| root.to_owned());
+            let mut pending: std::collections::VecDeque<(String, PathKind)> = Default::default();
+            if !resuming {
+                pending.push_back((root.to_owned(), top.kind));
+            }
+            let mut last: Option<String> = None;
+            let mut handled = 0;
+            let mut more = false;
+            // The next entry of the walk, in name order, that no unsearchable directory hides.
+            let mut next = |tx: &Connection,
+                            reach: &mut Reach<'_>,
+                            cursor: &mut String|
+             -> PathResult<Option<(String, PathKind)>> {
+                loop {
+                    if let Some((name, kind)) = pending.pop_front() {
+                        if !reach.reaches(tx, &key, &name)? {
+                            continue;
+                        }
+                        return Ok(Some((name, kind)));
+                    }
+                    if top.kind != PathKind::Directory {
+                        return Ok(None);
+                    }
+                    let chunk = tree_after(tx, &key, root, cursor, 64)?;
+                    let Some(end) = chunk.last() else {
+                        return Ok(None);
+                    };
+                    end.name.clone_into(cursor);
+                    pending.extend(chunk.into_iter().map(|entry| (entry.name, entry.kind)));
+                }
+            };
+            while let Some((name, kind)) = next(&tx, &mut reach, &mut cursor)? {
+                if handled == max_records {
+                    more = true;
+                    break;
+                }
                 let Some(found) = located(&tx, &key, &name)? else {
                     continue;
                 };
+                handled += 1;
                 let owned = match &caller {
                     Caller::Superuser => true,
                     Caller::Principal(oid) => found.attributes.owned_by(oid.as_deref()),
                 };
-                let allowed = owned && reach.reaches(&tx, &key, &name)?;
                 if kind == PathKind::Directory {
                     reach.note(&name, &found.attributes);
                 }
-                if allowed {
+                if owned {
                     let mut attributes = found.attributes;
                     match mode {
                         AclMode::Set => attributes.replace_acl(&entries, kind),
@@ -187,7 +218,7 @@ impl Store {
                         kind,
                     });
                     if !force {
-                        outcome.next = last.or(after);
+                        // Azure stops at the first failure and offers no continuation (live, D-15).
                         tx.commit().map_err(db_error)?;
                         return Ok(outcome);
                     }

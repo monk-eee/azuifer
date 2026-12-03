@@ -2,6 +2,7 @@
 //! content headers, POSIX ownership and ACL headers, lease actions of appends, and the
 //! range checksum and expiry headers that Read Path and Create Path share with Blob.
 
+use super::error::DfsError;
 use crate::{
     blob::expiry::ExpiryOption,
     store::{LeaseUse, PropertyUpdate},
@@ -126,18 +127,21 @@ pub(super) fn umask(headers: &HeaderMap) -> Result<Option<Mode>> {
         .transpose()
 }
 
-pub(super) fn acl_entries(headers: &HeaderMap, form: Form) -> Result<Option<Vec<Entry>>> {
+pub(super) fn acl_entries(
+    headers: &HeaderMap,
+    form: Form,
+) -> std::result::Result<Option<Vec<Entry>>, DfsError> {
     header(headers, "x-ms-acl")?
-        .map(|text| parse_entries(text, form))
+        .map(|text| parse_entries(text, form).map_err(|_| DfsError::InvalidAcl))
         .transpose()
 }
 
 /// Reads the owner, group, permissions, umask and ACL headers of a create or an ACL change.
-pub(super) fn creation(headers: &HeaderMap) -> Result<Creation> {
+pub(super) fn creation(headers: &HeaderMap) -> std::result::Result<Creation, DfsError> {
     let permissions = posix_mode(headers, "x-ms-permissions")?;
     let acl = acl_entries(headers, Form::Full)?;
     if permissions.is_some() && acl.is_some() {
-        return Err(Error::InvalidHeader);
+        return Err(Error::InvalidHeader.into());
     }
     Ok(Creation {
         permissions,

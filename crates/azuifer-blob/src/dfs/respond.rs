@@ -43,7 +43,12 @@ fn attribute_headers(
 ) -> Result<()> {
     set(headers, "x-ms-owner", &attributes.owner)?;
     set(headers, "x-ms-group", &attributes.group)?;
-    set(headers, "x-ms-permissions", &attributes.mode().render())?;
+    let marker = if attributes.is_extended() { "+" } else { "" };
+    set(
+        headers,
+        "x-ms-permissions",
+        &format!("{}{marker}", attributes.mode().render()),
+    )?;
     if with_acl {
         set(headers, "x-ms-acl", &attributes.acl_text())?;
     }

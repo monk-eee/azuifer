@@ -1,0 +1,347 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_recursive_acl",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Access Control Recursive without forceFlag hits a denial",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-continuation": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "directoriesSuccessful",
+            "3"
+          ],
+          [
+            "filesSuccessful",
+            "0"
+          ],
+          [
+            "failureCount",
+            "1"
+          ],
+          [
+            "failed/t1/c-foreign",
+            "DIRECTORY: This request is not authorized to perform this operation using this permission."
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Access Control of the unvisited sibling",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{other}"
+          ],
+          [
+            "group",
+            "{me}"
+          ],
+          [
+            "permissions",
+            "rwxr-x---"
+          ],
+          [
+            "acl",
+            "user::rwx"
+          ],
+          [
+            "acl",
+            "group::r-x"
+          ],
+          [
+            "acl",
+            "other::---"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Access Control Recursive with forceFlag goes on",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-continuation": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "directoriesSuccessful",
+            "3"
+          ],
+          [
+            "filesSuccessful",
+            "0"
+          ],
+          [
+            "failureCount",
+            "1"
+          ],
+          [
+            "failed/t2/c-foreign",
+            "DIRECTORY: This request is not authorized to perform this operation using this permission."
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Access Control of the blocked child",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{me}"
+          ],
+          [
+            "group",
+            "{me}"
+          ],
+          [
+            "permissions",
+            "rw-r--r--"
+          ],
+          [
+            "acl",
+            "user::rw-"
+          ],
+          [
+            "acl",
+            "group::r--"
+          ],
+          [
+            "acl",
+            "other::r--"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Access Control of the reachable sibling",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{other}"
+          ],
+          [
+            "group",
+            "{me}"
+          ],
+          [
+            "permissions",
+            "rwxr-x---+"
+          ],
+          [
+            "acl",
+            "user::rwx"
+          ],
+          [
+            "acl",
+            "user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "group::r-x"
+          ],
+          [
+            "acl",
+            "mask::r-x"
+          ],
+          [
+            "acl",
+            "other::---"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Access Control Recursive that removes the caller execute right",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-continuation": "missing",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "directoriesSuccessful",
+            "1"
+          ],
+          [
+            "filesSuccessful",
+            "1"
+          ],
+          [
+            "failureCount",
+            "0"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Access Control of the child it changed",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{other}"
+          ],
+          [
+            "group",
+            "{me}"
+          ],
+          [
+            "permissions",
+            "rw-r-----"
+          ],
+          [
+            "acl",
+            "user::rw-"
+          ],
+          [
+            "acl",
+            "group::r--"
+          ],
+          [
+            "acl",
+            "other::---"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Access Control Recursive on a directory it cannot search",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-continuation": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Access Control of the child after the repeat",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{other}"
+          ],
+          [
+            "group",
+            "{me}"
+          ],
+          [
+            "permissions",
+            "rw-r-----"
+          ],
+          [
+            "acl",
+            "user::rw-"
+          ],
+          [
+            "acl",
+            "group::r--"
+          ],
+          [
+            "acl",
+            "other::---"
+          ]
+        ]
+      }
+    }
+  ]
+}

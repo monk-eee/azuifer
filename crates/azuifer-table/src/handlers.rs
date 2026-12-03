@@ -61,8 +61,12 @@ pub(super) fn error_response(
     now: SystemTime,
 ) -> Response {
     let mut response = odata_error_response(error, index, request_id, now, Metadata::Minimal);
-    // Azure sends no x-ms-error-code with an authorization failure on a key-range SAS (T-18).
-    if error.kind() != Kind::AuthorizationFailure {
+    // Azure sends no x-ms-error-code with an authorization failure on a key-range SAS (T-18) or
+    // when a reader role writes (T-07).
+    if !matches!(
+        error.kind(),
+        Kind::AuthorizationFailure | Kind::AuthorizationPermissionMismatch
+    ) {
         response
             .headers_mut()
             .insert("x-ms-error-code", HeaderValue::from_static(error.code()));

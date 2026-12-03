@@ -35,6 +35,7 @@ mod files_names_cors;
 mod files_nfs;
 mod files_sas_copy;
 mod files_smb;
+mod final_journeys;
 mod journeys;
 mod key_sas_blob;
 mod probe;
@@ -160,6 +161,9 @@ pub(super) enum Case {
     FilesEncodedNames,
     FilesServiceCors,
     FilesTrailingDotHeaders,
+    DfsAccessControl,
+    DfsRecursiveAcl,
+    TableBearerRoles,
     FilesGridService,
     FilesGridShareRead,
     FilesGridShareWrite,
@@ -187,6 +191,7 @@ impl Case {
             | Self::TableGridModify
             | Self::TableGridRead
             | Self::TableDelegation
+            | Self::TableBearerRoles
             | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas
             | Self::BlobPendingCopyAbort
@@ -194,7 +199,9 @@ impl Case {
             Self::DfsPathSoftDelete
             | Self::DfsPathDelete
             | Self::DfsPathExpiry
-            | Self::DfsPathEncryption => Service::Blob,
+            | Self::DfsPathEncryption
+            | Self::DfsAccessControl
+            | Self::DfsRecursiveAcl => Service::Blob,
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
@@ -269,6 +276,9 @@ impl Case {
             Self::DfsPathDelete => "dfs-path-delete",
             Self::DfsPathExpiry => "dfs-path-expiry",
             Self::DfsPathEncryption => "dfs-path-encryption",
+            Self::DfsAccessControl => "dfs-access-control",
+            Self::DfsRecursiveAcl => "dfs-recursive-acl",
+            Self::TableBearerRoles => "table-bearer-roles",
             Self::FilesNfsLinks => "files-nfs-links",
             Self::FilesNfsSymlinkDefaults => "files-nfs-symlink-defaults",
             Self::FilesNfsMissingParent => "files-nfs-missing-parent",
@@ -527,10 +537,13 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::TableGridUpsert => probe.table_grid_upsert()?,
         Case::TableGridModify => probe.table_grid_modify()?,
         Case::TableGridRead => probe.table_grid_read()?,
+        Case::TableBearerRoles => probe.table_bearer_roles()?,
         Case::DfsPathSoftDelete
         | Case::DfsPathDelete
         | Case::DfsPathExpiry
-        | Case::DfsPathEncryption => {
+        | Case::DfsPathEncryption
+        | Case::DfsAccessControl
+        | Case::DfsRecursiveAcl => {
             anyhow::bail!("HNS cases run through observe_hns")
         }
         Case::FilesNfsLinks => probe.nfs_links()?,
@@ -627,6 +640,9 @@ pub(super) fn observe(
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
+        if let Some(token) = final_journeys::other_token(case, source)? {
+            probe = probe.with_other(token);
+        }
         if let Some(second) = blob_pending::second(case, endpoint, source)? {
             probe = probe.with_second(second);
         }
@@ -671,6 +687,9 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
         .collect();
     if case == Case::BlobPendingCopyVersioning || case == Case::BlobPendingCopyAbort {
         return blob_pending::local(case, &env, observe);
+    }
+    if case == Case::TableBearerRoles {
+        return final_journeys::local_table_roles(case);
     }
     if case == Case::FilesGridService {
         // Restore Share needs the share retention that Azure keeps on the account.
@@ -768,6 +787,7 @@ macro_rules! wire_case_tests {
             FilesServiceCors: replay_files_service_cors, check_live_files_service_cors;
             FilesTrailingDotHeaders: replay_files_trailing_dot_headers, check_live_files_trailing_dot_headers;
             BlobTags: replay_blob_tags, check_live_blob_tags;
+            TableBearerRoles: replay_table_bearer_roles, check_live_table_bearer_roles;
             FilesGridService: replay_files_grid_service, check_live_files_grid_service;
             FilesGridShareRead: replay_files_grid_share_read, check_live_files_grid_share_read;
             FilesGridShareWrite: replay_files_grid_share_write, check_live_files_grid_share_write;
@@ -780,6 +800,8 @@ macro_rules! wire_case_tests {
             FilesGridNfsLinks: replay_files_grid_nfs_links, check_live_files_grid_nfs_links;
         }
         $register! { $hns, "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account";
+            DfsAccessControl: replay_dfs_access_control, check_live_dfs_access_control;
+            DfsRecursiveAcl: replay_dfs_recursive_acl, check_live_dfs_recursive_acl;
             DfsPathEncryption: replay_dfs_path_encryption, check_live_dfs_path_encryption;
             DfsPathExpiry: replay_dfs_path_expiry, check_live_dfs_path_expiry;
             DfsPathDelete: replay_dfs_path_delete, check_live_dfs_path_delete;
