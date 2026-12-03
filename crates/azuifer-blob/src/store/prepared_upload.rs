@@ -215,6 +215,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dfs_flush_preserves_adopted_and_assembled_bytes_without_private_extent_leaks() {
+        for prefix in [b"".as_slice(), b"head".as_slice()] {
+            let directory = tempfile::tempdir().unwrap();
+            let hns = [key().container.account.clone()].into_iter().collect();
+            let store = Store::open(Some(directory.path()), 0, Clock::new(), hns).unwrap();
+            store
+                .create_container(
+                    key().container,
+                    ContainerCreate {
+                        metadata: Metadata::new(),
+                        public_access: PublicAccess::Private,
+                        encryption: Default::default(),
+                    },
+                )
+                .await
+                .unwrap();
+            store
+                .put_blob(key(), options(), upload(&store, prefix).await)
+                .await
+                .unwrap();
+            let mut expected = prefix.to_vec();
+            if !prefix.is_empty() {
+                store
+                    .append_path(super::super::Append {
+                        key: key(),
+                        position: expected.len() as u64,
+                        upload: upload(&store, b"stage").await,
+                        guard: Guard::default(),
+                        lease: super::super::LeaseUse::Hold,
+                        limit: 1024,
+                        flush: false,
+                        encryption: Default::default(),
+                    })
+                    .await
+                    .unwrap();
+                expected.extend_from_slice(b"stage");
+            }
+            store
+                .append_path(super::super::Append {
+                    key: key(),
+                    position: expected.len() as u64,
+                    upload: upload(&store, b"tail").await,
+                    guard: Guard::default(),
+                    lease: super::super::LeaseUse::Hold,
+                    limit: 1024,
+                    flush: true,
+                    encryption: Default::default(),
+                })
+                .await
+                .unwrap();
+            expected.extend_from_slice(b"tail");
+            assert_eq!(read(&store).await.1, expected);
+            assert_eq!(extent_count(directory.path()), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn rejected_rolled_back_and_skipped_uploads_preserve_only_the_committed_extent() {
         let directory = tempfile::tempdir().unwrap();
         let store =

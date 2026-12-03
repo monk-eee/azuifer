@@ -35,6 +35,9 @@ pub(super) fn initialize(db: &Connection, mode: &Mode) -> Result<()> {
     }
     db.pragma_update(None, "temp_store", "MEMORY")
         .map_err(db_error)?;
+    // REPLACE runs its implicit DELETE triggers only when recursive triggers are enabled.
+    db.pragma_update(None, "recursive_triggers", true)
+        .map_err(db_error)?;
     db.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS namespace_memory_bytes (
             singleton INTEGER PRIMARY KEY CHECK(singleton=0),
@@ -150,6 +153,18 @@ mod tests {
         assert_eq!(oracle(&db), 53);
         db.execute("DELETE FROM parent", []).unwrap();
         assert_eq!(oracle(&db), 0);
+    }
+
+    #[test]
+    fn replacing_a_row_subtracts_the_replaced_content_before_adding_the_new_bytes() {
+        let (db, _) = fixture();
+        db.execute(
+            "INSERT OR REPLACE INTO blobs(rowid,parent,length,bytes,blob_type)
+             VALUES (1,1,8,zeroblob(8),0)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(oracle(&db), 61);
     }
 
     #[test]

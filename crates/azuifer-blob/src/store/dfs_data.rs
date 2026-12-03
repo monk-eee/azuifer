@@ -311,6 +311,13 @@ impl Store {
     /// staged before the committed length never publishes: a flush only commits what
     /// follows the committed bytes.
     pub(crate) async fn append_path(&self, request: Append) -> PathResult<AppendOutcome> {
+        let flush = request.flush;
+        let (upload, pending) = if request.upload.length.0 > 0 {
+            self.prepare_upload(request.upload).await?
+        } else {
+            (request.upload, None)
+        };
+        let request = Append { upload, ..request };
         self.run_path(move |db, mode, now| {
             let mut persisted = None;
             let outcome = append(db, mode, now, request, &mut persisted);
@@ -319,6 +326,13 @@ impl Store {
                 && let Some(id) = persisted
             {
                 reclaim(mode, id);
+            }
+            // Only unflushed chunks remain referenced by their incoming UUID.
+            if outcome.is_ok()
+                && !flush
+                && let Some(pending) = pending
+            {
+                pending.commit();
             }
             outcome
         })
@@ -368,7 +382,7 @@ fn append(
         .ok_or(Error::TooLarge)?;
     let content = row.info.entity.id;
     let mut candidates = drop_stale(&tx, &key, content)?;
-    let id = Uuid::new_v4();
+    let id = upload.data.id();
     if length > 0 {
         check_memory_quota(&tx, mode, 0, length)?;
         let rows = staged(&tx, &key, content, position, end)?;
