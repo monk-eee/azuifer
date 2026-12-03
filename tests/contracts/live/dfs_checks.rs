@@ -15,7 +15,10 @@ pub(super) fn with_azure_hns<T>(
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| anyhow!("could not initialize the Azure HTTPS client"))?;
-    let bearer = target.bearer()?;
+    let bearer = match crate::contracts::capture_credential("AZUIFER_LIVE_STORAGE_BEARER")? {
+        Some(bearer) => bearer,
+        None => target.bearer()?,
+    };
     observe(&target, &client, &target.account, &blob, &dfs, &bearer)
 }
 
