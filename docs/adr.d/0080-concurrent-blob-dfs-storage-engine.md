@@ -38,8 +38,8 @@ regressions; functional checks alone do not establish a performance pass.
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
 | A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented and merged |
-| B | Step 3: virtual block commit | Not opened | Track A, including its extent ownership and accounting invariants | Implemented locally; validation pending |
-| C | Step 4: concurrent metadata reads | Not opened | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented locally; validation pending |
+| B | Step 3: virtual block commit | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A, including its extent ownership and accounting invariants | Implemented; see PR for merge state |
+| C | Step 4: concurrent metadata reads | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented; see PR for merge state |
 
 Tracks B and C may proceed in parallel after A merges. Each must preserve A's
 publication, reader protection, reset, restore and quota invariants. Update this
