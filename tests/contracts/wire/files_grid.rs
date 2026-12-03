@@ -113,7 +113,7 @@ pub(super) fn preserved(call: Call) -> Call {
 }
 
 impl Probe<'_> {
-    fn sign(&self, to_sign: &str) -> Result<String> {
+    pub(super) fn sign(&self, to_sign: &str) -> Result<String> {
         let key = self.account_key().context("no account key to sign a SAS")?;
         let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("key"))?;
         mac.update(to_sign.as_bytes());

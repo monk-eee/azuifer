@@ -98,11 +98,9 @@
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Deletes immediately and requires the lease id while a lease is active. Refuses deletion with 409 BlobImmutableDueToLegalHold or BlobImmutableDueToPolicy while the container holds any protected current blob, live version, or live snapshot. With a DeleteRetentionPolicy on the account (one setting governs blob and container soft delete here; Azure keeps a separate container setting in the management plane) the container is kept under a hidden name for the retention days on the injected clock and can be restored. Azure's asynchronous deletion window (ContainerBeingDeleted) is not modeled."
+      "notes": "Deletes immediately and requires the lease id while a lease is active. Refuses deletion with 409 BlobImmutableDueToLegalHold or BlobImmutableDueToPolicy while the container holds any protected current blob, live version, or live snapshot. With a DeleteRetentionPolicy on the account (one setting governs blob and container soft delete here; Azure keeps a separate container setting in the management plane) the container is kept under a hidden name for the retention days on the injected clock and can be restored. Azure's asynchronous deletion window (ContainerBeingDeleted) is not modeled. Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded."
     },
     {
       "name": "Find Blobs by Tags",
@@ -122,11 +120,9 @@
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "GET and HEAD at service, container, and blob scope return fixed values for SKU (Standard_LRS) and kind (StorageV2). The HNS flag reflects local account configuration. B-41 checks the flat StorageV2 Bearer profile, not other SKUs or account kinds."
+      "notes": "GET and HEAD at service, container, and blob scope return fixed values for SKU (Standard_LRS) and kind (StorageV2). The HNS flag reflects local account configuration. B-41 checks the flat StorageV2 Bearer profile, not other SKUs or account kinds. Azure refuses a container service SAS on the account URL with 403 AuthenticationFailed (B-61); a user delegation SAS was not recorded."
     },
     {
       "name": "Get Blob",
@@ -225,12 +221,9 @@
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
-        "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Returns stored access policies and x-ms-blob-public-access. Never available anonymously."
+      "notes": "Returns stored access policies and x-ms-blob-public-access. Never available anonymously. Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded. Azure refuses an Account SAS with 403 AuthorizationPermissionMismatch (B-62, B-63)."
     },
     {
       "name": "Get Container Metadata",
@@ -239,12 +232,10 @@
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Anonymous",
         "Bearer"
       ],
-      "notes": "GET and HEAD with comp=metadata return metadata without lease properties; anonymous access requires container-level public access. Metadata names are returned in lowercase because the HTTP layer folds header case."
+      "notes": "GET and HEAD with comp=metadata return metadata without lease properties; anonymous access requires container-level public access. Metadata names are returned in lowercase because the HTTP layer folds header case. Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded."
     },
     {
       "name": "Get Container Properties",
@@ -253,12 +244,10 @@
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Anonymous",
         "Bearer"
       ],
-      "notes": "Returns ETag, Last-Modified, metadata, lease headers, public access, and stored x-ms-default-encryption-scope / x-ms-deny-encryption-scope-override headers (ADR-0064; pending live recording in B-59). Anonymous access requires container-level public access. Immutability headers carry fixed values. A container seeded with immutable_storage_with_versioning = true also returns x-ms-immutable-storage-with-versioning-enabled: true; every other container reports false, as Azure does (B-60) (ADR-0068)."
+      "notes": "Returns ETag, Last-Modified, metadata, lease headers, public access, and stored x-ms-default-encryption-scope / x-ms-deny-encryption-scope-override headers (ADR-0064; pending live recording in B-59). Anonymous access requires container-level public access. Immutability headers carry fixed values. A container seeded with immutable_storage_with_versioning = true also returns x-ms-immutable-storage-with-versioning-enabled: true; every other container reports false, as Azure does (B-60) (ADR-0068). Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded."
     },
     {
       "name": "Get Page Ranges",
@@ -314,11 +303,9 @@
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Acquire, renew, change, release, and break with durations 15 to 60 seconds or infinite and break periods 0 to 60 (ADR-0017). Expiry is evaluated lazily against the injected clock. Only the date conditions apply."
+      "notes": "Acquire, renew, change, release, and break with durations 15 to 60 seconds or infinite and break periods 0 to 60 (ADR-0017). Expiry is evaluated lazily against the injected clock. Only the date conditions apply. Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded."
     },
     {
       "name": "List Blobs",
@@ -611,12 +598,9 @@
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
-        "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Stores up to five signed identifiers and the public access level (ADR-0019). Omitting x-ms-blob-public-access makes the container private. Policy times and permission letters are validated."
+      "notes": "Stores up to five signed identifiers and the public access level (ADR-0019). Omitting x-ms-blob-public-access makes the container private. Policy times and permission letters are validated. Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded. Azure refuses an Account SAS with 403 AuthorizationPermissionMismatch (B-62, B-63)."
     },
     {
       "name": "Set Container Metadata",
@@ -625,11 +609,9 @@
         "SharedKey",
         "SharedKeyLite",
         "AccountSAS",
-        "ServiceSAS",
-        "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Replaces all metadata and changes the ETag. Supports x-ms-lease-id (optional, must match an active lease) and If-Modified-Since or If-Unmodified-Since."
+      "notes": "Replaces all metadata and changes the ETag. Supports x-ms-lease-id (optional, must match an active lease) and If-Modified-Since or If-Unmodified-Since. Azure refuses a service SAS for this container operation with 403 AuthorizationFailure (B-62, B-63); a user delegation SAS follows the service SAS rules but was not recorded."
     },
     {
       "name": "Snapshot Blob",
@@ -691,30 +673,46 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 60,
-    "target_exchanges": 640,
-    "recorded_exchanges": 396,
-    "matched_exchanges": 396,
+    "cassettes": 65,
+    "target_exchanges": 632,
+    "recorded_exchanges": 488,
+    "matched_exchanges": 488,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
       },
       "Get Blob Properties": {
         "UserDelegationSAS": "B-03",
-        "Bearer": "B-13"
+        "Bearer": "B-13",
+        "SharedKey": "B-64",
+        "SharedKeyLite": "B-64",
+        "AccountSAS": "B-64",
+        "ServiceSAS": "B-64"
       },
       "Get Blob": {
         "UserDelegationSAS": "B-03",
         "Bearer": "B-06",
-        "Anonymous": "B-35"
+        "Anonymous": "B-35",
+        "SharedKey": "B-64",
+        "SharedKeyLite": "B-64",
+        "AccountSAS": "B-64",
+        "ServiceSAS": "B-64"
       },
       "List Blobs": {
         "UserDelegationSAS": "B-04",
         "Anonymous": "B-35",
+        "SharedKey": "B-62",
+        "SharedKeyLite": "B-62",
+        "AccountSAS": "B-62",
+        "ServiceSAS": "B-62",
         "Bearer": "D-08"
       },
       "Put Blob": {
-        "Bearer": "B-06"
+        "Bearer": "B-06",
+        "SharedKey": "B-65",
+        "SharedKeyLite": "B-65",
+        "AccountSAS": "B-65",
+        "ServiceSAS": "B-65"
       },
       "Put Block": {
         "Bearer": "B-07"
@@ -726,7 +724,11 @@
         "Bearer": "B-08"
       },
       "Snapshot Blob": {
-        "Bearer": "B-09"
+        "Bearer": "B-09",
+        "SharedKey": "B-65",
+        "SharedKeyLite": "B-65",
+        "AccountSAS": "B-65",
+        "ServiceSAS": "B-65"
       },
       "Append Block": {
         "Bearer": "B-10"
@@ -735,34 +737,68 @@
         "Bearer": "B-11"
       },
       "Set Blob Metadata": {
-        "Bearer": "B-13"
+        "Bearer": "B-13",
+        "SharedKey": "B-65",
+        "SharedKeyLite": "B-65",
+        "AccountSAS": "B-65",
+        "ServiceSAS": "B-65"
       },
       "Get Blob Metadata": {
-        "Bearer": "B-13"
+        "Bearer": "B-13",
+        "SharedKey": "B-64",
+        "SharedKeyLite": "B-64",
+        "AccountSAS": "B-64",
+        "ServiceSAS": "B-64"
       },
       "Set Blob Properties": {
-        "Bearer": "B-13"
+        "Bearer": "B-13",
+        "SharedKey": "B-65",
+        "SharedKeyLite": "B-65",
+        "AccountSAS": "B-65",
+        "ServiceSAS": "B-65"
       },
       "Create Container": {
-        "Bearer": "B-15"
+        "Bearer": "B-15",
+        "SharedKey": "B-63",
+        "SharedKeyLite": "B-63",
+        "AccountSAS": "B-63"
       },
       "Set Container Metadata": {
-        "Bearer": "B-15"
+        "Bearer": "B-15",
+        "SharedKey": "B-63",
+        "SharedKeyLite": "B-63",
+        "AccountSAS": "B-63"
       },
       "Get Container Metadata": {
-        "Bearer": "B-15"
+        "Bearer": "B-15",
+        "SharedKey": "B-62",
+        "SharedKeyLite": "B-62",
+        "AccountSAS": "B-62"
       },
       "Get Container Properties": {
-        "Bearer": "B-15"
+        "Bearer": "B-15",
+        "SharedKey": "B-62",
+        "SharedKeyLite": "B-62",
+        "AccountSAS": "B-62"
       },
       "List Containers": {
-        "Bearer": "B-15"
+        "Bearer": "B-15",
+        "SharedKey": "B-61",
+        "SharedKeyLite": "B-61",
+        "AccountSAS": "B-61"
       },
       "Delete Container": {
-        "Bearer": "B-15"
+        "Bearer": "B-15",
+        "SharedKey": "B-63",
+        "SharedKeyLite": "B-63",
+        "AccountSAS": "B-63"
       },
       "Get Block List": {
-        "Bearer": "B-16"
+        "Bearer": "B-16",
+        "SharedKey": "B-64",
+        "SharedKeyLite": "B-64",
+        "AccountSAS": "B-64",
+        "ServiceSAS": "B-64"
       },
       "Get Page Ranges": {
         "Bearer": "B-17"
@@ -777,10 +813,17 @@
         "Bearer": "B-18"
       },
       "Delete Blob": {
-        "Bearer": "B-19"
+        "Bearer": "B-19",
+        "SharedKey": "B-65",
+        "SharedKeyLite": "B-65",
+        "AccountSAS": "B-65",
+        "ServiceSAS": "B-65"
       },
       "Lease Container": {
-        "Bearer": "B-21"
+        "Bearer": "B-21",
+        "SharedKey": "B-63",
+        "SharedKeyLite": "B-63",
+        "AccountSAS": "B-63"
       },
       "Copy Blob": {
         "Bearer": "B-22"
@@ -810,10 +853,18 @@
         "Bearer": "B-27"
       },
       "Set Blob Tags": {
-        "Bearer": "B-28"
+        "Bearer": "B-28",
+        "SharedKey": "B-65",
+        "SharedKeyLite": "B-65",
+        "AccountSAS": "B-65",
+        "ServiceSAS": "B-65"
       },
       "Get Blob Tags": {
-        "Bearer": "B-28"
+        "Bearer": "B-28",
+        "SharedKey": "B-64",
+        "SharedKeyLite": "B-64",
+        "AccountSAS": "B-64",
+        "ServiceSAS": "B-64"
       },
       "Find Blobs by Tags": {
         "Bearer": "B-28"
@@ -840,16 +891,23 @@
         "Bearer": "B-33"
       },
       "Set Blob Service Properties": {
-        "Bearer": "B-34"
+        "Bearer": "B-34",
+        "SharedKey": "B-61",
+        "SharedKeyLite": "B-61",
+        "AccountSAS": "B-61"
       },
       "Preflight Blob Request": {
         "Anonymous": "B-34"
       },
       "Set Container ACL": {
-        "Bearer": "B-35"
+        "Bearer": "B-35",
+        "SharedKey": "B-63",
+        "SharedKeyLite": "B-63"
       },
       "Get Container ACL": {
-        "Bearer": "B-35"
+        "Bearer": "B-35",
+        "SharedKey": "B-62",
+        "SharedKeyLite": "B-62"
       },
       "Static website request": {
         "Anonymous": "B-37"
@@ -858,15 +916,21 @@
         "Bearer": "B-38"
       },
       "Get Account Information": {
-        "Bearer": "B-41"
+        "Bearer": "B-41",
+        "SharedKey": "B-61",
+        "SharedKeyLite": "B-61",
+        "AccountSAS": "B-61"
       },
       "Get Blob Service Properties": {
-        "Bearer": "B-41"
+        "Bearer": "B-41",
+        "SharedKey": "B-61",
+        "SharedKeyLite": "B-61",
+        "AccountSAS": "B-61"
       }
     },
     "matched_unsupported_boundaries": {
       "Rename Container": "B-40"
     },
-    "wire_discrepancies": 36
+    "wire_discrepancies": 41
   }
 }

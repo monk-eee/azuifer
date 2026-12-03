@@ -3582,6 +3582,171 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-123",
+      "service": "blob",
+      "operation": "Get Container Properties, Get Container Metadata, Get Container ACL, Set Container Metadata, Set Container ACL, Lease Container and Delete Container (container service SAS)",
+      "category": "undocumented_live",
+      "summary": "A service SAS signed for a container (sr=c) is refused for the container operations other than List Blobs: 403 AuthorizationFailure.",
+      "expected_by_docs_or_sdk": "The Blob manifest advertised ServiceSAS for these seven container operations, and Azuifer accepted a container SAS whose permissions (r, w, d) matched the operation.",
+      "observed_behavior": "A container service SAS carrying every permission the operation could need was refused 403 AuthorizationFailure (\"This request is not authorized to perform this operation.\") for all seven, while the same kind of SAS with l listed blobs (200). Azuifer now refuses them the same way and the manifest no longer advertises ServiceSAS (or UserDelegationSAS, which follows the service SAS rules but was not recorded) for them. Create Container with a container SAS was not recorded; Azuifer refuses it the same way.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/create-service-sas",
+          "detail": "Lists the blob and container permissions without saying which container operations a container SAS authorizes."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-read.json#Get%20Container%20Properties%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthorizationFailure."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-read.json#Get%20Container%20Metadata%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthorizationFailure."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-write.json#Set%20Container%20Metadata%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthorizationFailure."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-write.json#Lease%20Container%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthorizationFailure."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-write.json#Delete%20Container%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthorizationFailure."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-124",
+      "service": "blob",
+      "operation": "Get Container ACL and Set Container ACL (Account SAS)",
+      "category": "undocumented_live",
+      "summary": "An Account SAS that permits every operation on every resource type (sp=rwdxylacuptf, srt=sco, ss=b) is refused 403 AuthorizationPermissionMismatch for Get Container ACL and Set Container ACL.",
+      "expected_by_docs_or_sdk": "The Blob manifest advertised AccountSAS for both container ACL operations, and Azuifer accepted an Account SAS with the container resource type and read or write permission.",
+      "observed_behavior": "Both operations answered 403 AuthorizationPermissionMismatch to the broadest Account SAS, as Get Queue ACL and Set Queue ACL do. Azuifer now refuses an Account SAS for the container ACL and the manifest no longer advertises it.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-container-acl",
+          "detail": "Names Shared Key and a stored access policy only, and does not rule an Account SAS out."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-read.json#Get%20Container%20ACL%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403; AuthorizationPermissionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-container-write.json#Set%20Container%20ACL%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403; AuthorizationPermissionMismatch."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-125",
+      "service": "blob",
+      "operation": "Get Account Information (container service SAS)",
+      "category": "undocumented_live",
+      "summary": "A service SAS signed for a container, sent to the account URL, is refused 403 AuthenticationFailed with an AuthenticationErrorDetail.",
+      "expected_by_docs_or_sdk": "Azuifer answered 403 AuthorizationResourceTypeMismatch, and the Blob manifest advertised ServiceSAS for Get Account Information.",
+      "observed_behavior": "The signature covers /blob/{account}/{container}, so it cannot match the account URL: Azure answered 403 AuthenticationFailed with correlated request details and an AuthenticationErrorDetail element, and the message reads \"value of Authorization header\", without \"the\". Azuifer now answers the same for a service SAS on any account-level URL, though only Get Account Information was recorded, and its Blob AuthenticationFailed message drops \"the\".",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-account-information",
+          "detail": "Lists SAS among the credentials without covering a container SAS on the account URL."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-service.json#Get%20Account%20Information%20with%20Service%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "service_sas",
+          "detail": "status=403; AuthenticationFailed with AuthenticationErrorDetail."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-126",
+      "service": "blob",
+      "operation": "Get Blob Service Properties",
+      "category": "undocumented_live",
+      "summary": "Logging lists Read, Write and Delete in that order, and DeleteRetentionPolicy always reports AllowPermanentDelete.",
+      "expected_by_docs_or_sdk": "Azuifer wrote Logging as Delete, Read, Write, the order the Learn sample shows, and wrote AllowPermanentDelete only when the account had set it.",
+      "observed_behavior": "After Set Blob Service Properties with logging, metrics and CORS off and no DeleteRetentionPolicy, Azure listed Logging as Version, Read, Write, Delete and DeleteRetentionPolicy as Enabled then AllowPermanentDelete. The Queue and Table cassettes show the same Logging order. Azuifer now matches both.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-blob-service-properties",
+          "detail": "The sample lists Delete before Read and Write and omits AllowPermanentDelete from a disabled policy."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-service.json#Get%20Blob%20Service%20Properties%20with%20Shared%20Key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200; Logging in Read, Write, Delete order and AllowPermanentDelete present."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-127",
+      "service": "blob",
+      "operation": "Snapshot Blob",
+      "category": "undocumented_live",
+      "summary": "Snapshot Blob reports x-ms-request-server-encrypted: false.",
+      "expected_by_docs_or_sdk": "Azuifer reported true, as for every write response, and the Learn page describes the header as true when the request content is encrypted.",
+      "observed_behavior": "Snapshot Blob with Shared Key, Shared Key Lite, an Account SAS and a service SAS returned 201 with x-ms-request-server-encrypted: false, while Put Blob and Set Blob Metadata returned true. Azuifer now reports false for a plain Snapshot Blob; a snapshot request carrying a customer-provided key was not recorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/snapshot-blob",
+          "detail": "Describes x-ms-request-server-encrypted in terms of request content, and a snapshot request has none."
+        },
+        {
+          "kind": "live",
+          "reference": "95dfb7d4fe08845cfb4a09d669b07150c72b0b36:tests/contracts/cassettes/blob-grid-blob-write.json#Snapshot%20Blob%20with%20Shared%20Key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=201; x-ms-request-server-encrypted false."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

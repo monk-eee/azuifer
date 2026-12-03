@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Ten live-Azure cassettes (169 exchanges, rows F-46 to F-55) record every File operation once with each credential the manifest advertises: Shared Key, Shared Key Lite, Account SAS, share-scoped service SAS, user delegation SAS and Bearer, plus the NFS link calls. Azuifer matches every answer, which takes recorded FileREST evidence to 429 of 434 planned exchanges.
 
+### Changed
+
+- **Blob authorization answers match a live Azure recording of the key-backed grid** (rows B-61 to B-65, 92 exchanges): a container service SAS is refused for Get and Set Container Properties, Metadata and ACL, Lease Container and Delete Container with 403 `AuthorizationFailure`; an Account SAS is refused for the container ACL with `AuthorizationPermissionMismatch`; a container service SAS on the account URL is `AuthenticationFailed` with an `AuthenticationErrorDetail`; Get Blob Service Properties lists Logging as Read, Write, Delete and always reports `AllowPermanentDelete`; and Snapshot Blob reports `x-ms-request-server-encrypted: false`. The manifests no longer advertise those service SAS and Account SAS pairs.
+
 ### Fixed
 
 - FileREST List Handles and Force Close Handles accept a directory path without `restype=directory`, as Azure does; Azuifer answered `409 ResourceTypeMismatch`.

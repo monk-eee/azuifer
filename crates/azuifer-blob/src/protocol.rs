@@ -115,10 +115,12 @@ const SERVICE_WRITE: Need = need(None, Some(('s', "w")), Public::Never);
 /// Only a bearer token may ask for a user delegation key; the operation names no SAS permission.
 const USER_DELEGATION_KEY: Need = need(None, None, Public::Never);
 const CREATE_CONTAINER: Need = need(None, Some(('c', "wc")), Public::Never);
-const DELETE_CONTAINER: Need = need(Some("d"), Some(('c', "d")), Public::Never);
-const READ_CONTAINER: Need = need(Some("r"), Some(('c', "r")), Public::Container);
-const READ_CONTAINER_PRIVATE: Need = need(Some("r"), Some(('c', "r")), Public::Never);
-const WRITE_CONTAINER: Need = need(Some("w"), Some(('c', "w")), Public::Never);
+const DELETE_CONTAINER: Need = need(None, Some(('c', "d")), Public::Never);
+// Azure refuses a container service SAS for these (B-61..B-63): only List Blobs and blob
+// operations take one. It also refuses an Account SAS for the container ACL.
+const READ_CONTAINER: Need = need(None, Some(('c', "r")), Public::Container);
+const CONTAINER_ACL: Need = need(None, None, Public::Never);
+const WRITE_CONTAINER: Need = need(None, Some(('c', "w")), Public::Never);
 const LIST_BLOBS: Need = need(Some("l"), Some(('c', "l")), Public::Container);
 const READ_BLOB: Need = need(Some("r"), Some(('o', "r")), Public::Blob);
 const CREATE_BLOB: Need = need(Some("wc"), Some(('o', "wc")), Public::Never);
@@ -470,10 +472,8 @@ impl Operation {
             Self::AccountInfo => ANY_SAS,
             Self::CreateContainer(..) => CREATE_CONTAINER,
             Self::ContainerProperties(..) => READ_CONTAINER,
-            Self::GetContainerAcl(..) => READ_CONTAINER_PRIVATE,
-            Self::SetContainerMetadata(..)
-            | Self::SetContainerAcl(..)
-            | Self::LeaseContainer(..) => WRITE_CONTAINER,
+            Self::GetContainerAcl(..) | Self::SetContainerAcl(..) => CONTAINER_ACL,
+            Self::SetContainerMetadata(..) | Self::LeaseContainer(..) => WRITE_CONTAINER,
             Self::DeleteContainer(..) => DELETE_CONTAINER,
             Self::ListBlobs(..) => LIST_BLOBS,
             Self::ListDeletedPaths(..) => need(Some("l"), Some(('c', "l")), Public::Never),
