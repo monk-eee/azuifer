@@ -16,15 +16,24 @@ Search rights are read from the ACLs as the call finds them, before it changes t
 
 Reading rights after each change would let a request lock itself out part way through a batch, and make the result depend on batch size. Treating an unsearchable directory as a 4XX that aborts regardless of `forceFlag` would contradict Learn's description of `forceFlag`. The cost is the choices below, which Learn does not settle.
 
+## Update: verified against Azure
+
+Rows D-05 and D-15 recorded this against live Azure (`WD-136`, `WD-137`) and contradict part of the decision above:
+
+- An entry below a directory the caller cannot search is **skipped silently**, not reported as a failed entry. It is in neither the counts nor `failedEntries`.
+- A failed entry is one the caller does not own, and `forceFlag=false` stops there with no continuation.
+- A requested directory the caller cannot search fails the whole call with `403 AuthorizationPermissionMismatch`, so a directory it names needs execute for its own children. Removing the caller's execute right in one call still changes its children in that call.
+
+Azuifer follows these. How a resumed call treats ACLs that changed between batches is its own choice; Azure's is unrecorded.
+
 ## Not verified against Azure
 
-- That an unreachable entry is a `failedEntries` item rather than being skipped silently or failing the request, and the `errorMessage` text.
-- That the rights are judged before the change within one call.
-- Whether the directory the request names needs execute for its own children (Azuifer says yes).
+- The root directory's owner and group on a filesystem a Bearer caller created.
+- Continuation behavior across batches when ACLs change between them.
 
 ## Verification criteria
 
-- A bearer owner of a tree with one directory at mode `0600`: the directory itself changes, everything below it fails, siblings succeed; without `forceFlag` the call stops at the first unreachable entry.
+- A bearer owner of a tree with one directory at mode `0600`: the directory itself changes, everything below it is skipped, siblings succeed; a foreign-owned entry is a failed entry and, without `forceFlag`, stops the call.
 - A `set` that removes the caller's execute right still changes the whole subtree in that call, and the next call cannot reach it.
 - Shared Key passes sealed directories, including paths created through Blob (`tests/protocol/dfs_cross_http.rs`, `tests/dfs_sdk.py`).
-- A recording against real Azure DFS is needed before any of this is `exact`.
+- The `dfs-recursive-acl` cassette replays the Azure recording offline.

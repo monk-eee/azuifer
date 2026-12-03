@@ -83,6 +83,16 @@ impl Credentials {
         }
     }
 
+    /// The object ID that owns the paths this caller creates: a bearer principal's, or the
+    /// delegating user of a user-delegation SAS (live, D-05).
+    pub(crate) fn creator_oid(&self) -> Option<String> {
+        match self {
+            Self::Bearer(principal) => principal.oid.clone(),
+            Self::Sas(token) => token.delegated_oid().map(str::to_owned),
+            Self::Key | Self::Anonymous => None,
+        }
+    }
+
     /// How HNS POSIX access checks treat the caller: Shared Key and key-backed SAS
     /// bypass ACLs, as do the applicable data roles of a bearer token or an unbound
     /// user-delegation SAS. Other delegated callers are checked by object id.

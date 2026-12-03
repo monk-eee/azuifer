@@ -45,7 +45,7 @@ const KEYED: [Auth; 3] = [Auth::Key, Auth::Lite, Auth::Account];
 const ALL: [Auth; 4] = [Auth::Key, Auth::Lite, Auth::Account, Auth::Service];
 
 /// An OData JSON request for the table of the journey.
-fn json(call: Call) -> Call {
+pub(super) fn json(call: Call) -> Call {
     call.header("accept", FORMAT)
         .header("dataserviceversion", "3.0")
         .header("content-type", "application/json")
@@ -56,11 +56,11 @@ fn xml(call: Call) -> Call {
         .header("content-type", "application/xml")
 }
 
-fn entity(row: &str, value: &str) -> Vec<u8> {
+pub(super) fn entity(row: &str, value: &str) -> Vec<u8> {
     format!("{{\"PartitionKey\":\"p\",\"RowKey\":\"{row}\",\"Value\":\"{value}\"}}").into_bytes()
 }
 
-fn row_path(row: &str) -> String {
+pub(super) fn row_path(row: &str) -> String {
     format!("(PartitionKey='p',RowKey='{row}')")
 }
 

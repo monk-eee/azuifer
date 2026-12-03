@@ -623,6 +623,15 @@ impl Attributes {
     }
 
     /// The `x-ms-acl` value: access entries, then `default:` entries.
+    /// True when the ACL holds more than the three base entries, which `x-ms-permissions` marks
+    /// with a trailing `+` (live, D-05).
+    pub fn is_extended(&self) -> bool {
+        self.access.mask.is_some()
+            || !self.access.users.is_empty()
+            || !self.access.groups.is_empty()
+            || self.default.is_some()
+    }
+
     pub fn acl_text(&self) -> String {
         let mut parts = self.access.render(Scope::Access);
         if let Some(default) = &self.default {

@@ -3912,6 +3912,212 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-133",
+      "service": "dfs",
+      "operation": "Create Path (Bearer creator ownership)",
+      "category": "undocumented_live",
+      "summary": "A path created by a Bearer principal is owned by that principal and its group is that principal, not $superuser.",
+      "expected_by_docs_or_sdk": "The Create Path page describes the default owner and group without saying how a Bearer caller is named.",
+      "observed_behavior": "At 2023-11-03 Get Access Control on a directory made with a Bearer token returned the caller's object id as both x-ms-owner and x-ms-group, and a child under it took its parent's group. Azuifer answered $superuser. It now names the creator, and a path below a $superuser-group parent takes the creator as group.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/create",
+          "detail": "Describes the default owner and group without naming a Bearer principal."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-access-control.json#Get%20Access%20Control%20of%20a%20new%20directory",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 with owner and group both the caller's object id."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-access-control.json#Get%20Access%20Control%20of%20the%20new%20child",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; the child keeps the group and names the creator as owner."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-134",
+      "service": "dfs",
+      "operation": "Get Access Control (extended permission marker)",
+      "category": "undocumented_live",
+      "summary": "x-ms-permissions carries a trailing + whenever the ACL is extended, including when only default entries exist.",
+      "expected_by_docs_or_sdk": "The Get Properties page shows x-ms-permissions as a symbolic mode and names no marker.",
+      "observed_behavior": "At 2023-11-03 Azure appended + to x-ms-permissions after a named entry or a default ACL was set. Azuifer omitted it. Azuifer now adds + for named entries, a mask, or a default ACL.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/get-properties",
+          "detail": "Shows x-ms-permissions without a marker."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-access-control.json#Get%20Access%20Control%20after%20the%20change",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 with x-ms-permissions ending in +."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-access-control.json#Get%20Access%20Control%20of%20the%20new%20child",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200; the + is present on a child that inherited a default ACL."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-135",
+      "service": "dfs",
+      "operation": "Set Access Control (invalid ACL)",
+      "category": "undocumented_live",
+      "summary": "A malformed x-ms-acl is refused with 400 InvaldAccessControlList, Azure's own spelling.",
+      "expected_by_docs_or_sdk": "The Update page lists no code for a malformed ACL.",
+      "observed_behavior": "At 2023-11-03 Azure answered 400 InvaldAccessControlList (the missing l is Azure's) with the message 'The access control list value is invalid.' and left the ACL unchanged. user:nobody:r-- gave InvalidNamedUserOrNamedGroup, permissions 0999 gave InvalidPermission, and sending both permissions and an ACL gave UnsupportedHeader (each observed once, outside the recorded cassettes). Azuifer now returns the misspelled code.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "Lists no error code for a malformed ACL."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-access-control.json#Set%20Access%20Control%20with%20an%20invalid%20ACL",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=400 with the InvaldAccessControlList code."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-access-control.json#Get%20Access%20Control%20after%20the%20rejection",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 and the ACL is unchanged."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-136",
+      "service": "dfs",
+      "operation": "Set Access Control Recursive (unsearchable directories)",
+      "category": "undocumented_live",
+      "summary": "Everything below a directory the caller cannot search is skipped silently, and an unsearchable requested directory fails the whole call with 403.",
+      "expected_by_docs_or_sdk": "The Update page says a recursive change reports failures in failedEntries and says nothing of skipped subtrees.",
+      "observed_behavior": "At 2023-11-03 an entry below a directory the caller could not search appeared in neither the counts nor failedEntries, and its ACL was untouched. Repeating the call on a requested directory that was no longer searchable answered 403 AuthorizationPermissionMismatch. Removing the caller's execute right on the requested directory still changed its children in the same call. Azuifer failed the entry; it now skips it.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "Describes failedEntries and names no skipped subtrees."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-recursive-acl.json#Set%20Access%20Control%20Recursive%20with%20forceFlag%20goes%20on",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 with the blocked subtree absent from counts and failedEntries."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-recursive-acl.json#Set%20Access%20Control%20Recursive%20that%20removes%20the%20caller%20execute%20right",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 and the children are still changed in that call."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-recursive-acl.json#Set%20Access%20Control%20Recursive%20on%20a%20directory%20it%20cannot%20search",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403 for the whole request."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-137",
+      "service": "dfs",
+      "operation": "Set Access Control Recursive (forceFlag=false)",
+      "category": "undocumented_live",
+      "summary": "Without forceFlag the first failure stops the call and no continuation is returned; the failed entry is one the caller does not own.",
+      "expected_by_docs_or_sdk": "The Update page says forceFlag=false stops at the first error and returns a continuation to resume.",
+      "observed_behavior": "At 2023-11-03 a foreign-owned entry came back in failedEntries (errorMessage is the PermissionMismatch text, type FILE or DIRECTORY), the entries after it were not visited, and x-ms-continuation was absent. With forceFlag=true a continuation was returned. Azuifer returned a continuation after a stop; it now omits it. How a resumed call treats later changes is Azuifer's own choice (not recorded).",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/update",
+          "detail": "Says forceFlag=false stops at the first error and a continuation resumes."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-recursive-acl.json#Set%20Access%20Control%20Recursive%20without%20forceFlag%20hits%20a%20denial",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 with one failed entry and no x-ms-continuation."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/dfs-recursive-acl.json#Get%20Access%20Control%20of%20the%20unvisited%20sibling",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=200 and the sibling's ACL is unchanged."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-138",
+      "service": "table",
+      "operation": "Update Entity (Bearer reader)",
+      "category": "undocumented_live",
+      "summary": "A Bearer principal that can read but not write is refused with 403 AuthorizationPermissionMismatch and no x-ms-error-code header.",
+      "expected_by_docs_or_sdk": "The Table error pages name AuthorizationFailure and AuthorizationPermissionMismatch without saying which a read-only role gets.",
+      "observed_behavior": "At 2023-11-03 a Storage Table Data Reader updating an entity got 403 AuthorizationPermissionMismatch ('This request is not authorized to perform this operation using this permission.') with no x-ms-error-code header; reads worked and a Storage Table Data Contributor could write. Azuifer answered AuthorizationFailure.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/authorize-with-azure-active-directory",
+          "detail": "Names the Table data roles without the exact refusal code."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/table-bearer-roles.json#Update%20Entity%20with%20a%20reader%20bearer%20token",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=403 with AuthorizationPermissionMismatch."
+        },
+        {
+          "kind": "live",
+          "reference": "2c922fabb8c0df3279452d9c4a98240092f2f762:tests/contracts/cassettes/table-bearer-roles.json#Update%20Entity%20with%20a%20contributor%20bearer%20token",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "bearer",
+          "detail": "status=204 for the contributor."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

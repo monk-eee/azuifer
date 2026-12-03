@@ -295,11 +295,16 @@ pub(super) fn observe_hns(
     }
     let outcome = (|| {
         let mut probe = Probe::new(client, blob, bearer, &fs).with_dfs(dfs.clone());
+        if let Some(token) = super::final_journeys::other_token(case, source)? {
+            probe = probe.with_other(token);
+        }
         match case {
             Case::DfsPathSoftDelete => probe.path_soft_delete()?,
             Case::DfsPathDelete => probe.path_delete()?,
             Case::DfsPathExpiry => probe.path_expiry()?,
             Case::DfsPathEncryption => probe.path_encryption()?,
+            Case::DfsAccessControl => probe.hns_access_control()?,
+            Case::DfsRecursiveAcl => probe.hns_recursive_acl()?,
             _ => anyhow::bail!("{case:?} is not an HNS case"),
         }
         Ok(Cassette::from_probe(source, case, probe))

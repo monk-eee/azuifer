@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_bearer_roles",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Query Entities with a reader bearer token",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "p"
+          ],
+          [
+            "RowKey",
+            "r1"
+          ],
+          [
+            "Value",
+            "seed"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Update Entity with a reader bearer token",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Query Entities again as the reader",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "p"
+          ],
+          [
+            "RowKey",
+            "r1"
+          ],
+          [
+            "Value",
+            "seed"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Update Entity with a contributor bearer token",
+      "version": "2023-11-03",
+      "status": 204,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

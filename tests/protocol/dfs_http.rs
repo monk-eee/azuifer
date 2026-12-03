@@ -890,7 +890,7 @@ fn update_path_sets_properties_and_access_control() {
         header(&shown, "x-ms-acl"),
         format!("user::rw-,user:{OID}:r--,group::r--,mask::r--,other::---")
     );
-    assert_eq!(header(&shown, "x-ms-permissions"), "rw-r-----");
+    assert_eq!(header(&shown, "x-ms-permissions"), "rw-r-----+");
 
     server.dfs(
         "PATCH",
@@ -905,7 +905,8 @@ fn update_path_sets_properties_and_access_control() {
     let chmod = server.dfs("HEAD", &doc, &[], b"");
     assert_eq!(header(&chmod, "x-ms-owner"), "new-owner");
     assert_eq!(header(&chmod, "x-ms-group"), "new-group");
-    assert_eq!(header(&chmod, "x-ms-permissions"), "rw-------");
+    // The named entry set above survives a chmod, so the `+` stays (live, D-05).
+    assert_eq!(header(&chmod, "x-ms-permissions"), "rw-------+");
 
     dfs_error(
         server.dfs(
@@ -996,7 +997,7 @@ fn directories_inherit_default_acls_and_files_do_not_keep_them() {
         header(&file, "x-ms-acl"),
         format!("user::rw-,user:{OID}:rwx,group::r-x,mask::rw-,other::r--")
     );
-    assert_eq!(header(&file, "x-ms-permissions"), "rw-rw-r--");
+    assert_eq!(header(&file, "x-ms-permissions"), "rw-rw-r--+");
     let sub = server.dfs(
         "HEAD",
         &format!("{LAKE}/shared/sub?action=getAccessControl"),
@@ -2030,7 +2031,7 @@ fn grant(server: &Emulator, path: &str, acl: &str) {
 }
 
 #[test]
-fn recursive_acl_changes_reach_only_the_directories_a_bearer_caller_can_search() {
+fn recursive_acl_changes_skip_what_a_bearer_caller_cannot_search_and_fail_what_it_does_not_own() {
     let server = Emulator::start(&["--oauth", "basic"]);
     server.filesystem();
     grant(&server, "", "user::rwx,group::r-x,other::rwx");
@@ -2052,7 +2053,9 @@ fn recursive_acl_changes_reach_only_the_directories_a_bearer_caller_can_search()
         let created = call("PUT", &format!("{LAKE}/{path}?resource={kind}"), &[]);
         assert_eq!(created.status(), 201, "create {path}");
     }
-    // The caller owns all of it; removing execute from `u/sealed` hides what is below it.
+    // Created with Shared Key, so owned by `$superuser`, which the bearer caller is not.
+    server.file("u/aa.txt", b"x");
+    // The caller owns the rest; removing execute from `u/sealed` hides what is below it.
     call(
         "PATCH",
         &format!("{LAKE}/u/sealed?action=setAccessControl"),
@@ -2076,32 +2079,45 @@ fn recursive_acl_changes_reach_only_the_directories_a_bearer_caller_can_search()
     };
     let named = "user:44444444-4444-4444-4444-444444444444:r--";
 
+    // Without forceFlag the call stops at the first failure and offers no continuation.
+    let stopped = server.dfs_as(
+        &user,
+        "PATCH",
+        &format!("{LAKE}/u?action=setAccessControlRecursive&mode=modify"),
+        &[("x-ms-acl", named)],
+    );
+    assert!(!stopped.headers().contains_key("x-ms-continuation"));
+    let stopped = json_body(stopped);
+    assert_eq!(failed(&stopped), ["u/aa.txt"]);
+    assert_eq!(stopped["directoriesSuccessful"], 1, "u only");
+    assert!(!acl_of(&server, "u/open").contains("44444444-4444-4444-4444-444444444444"));
+
+    // Below a directory the caller cannot search, Azure skips everything without reporting it
+    // (live, D-15); only the path it does not own is a failure.
     let forced = recursive("u", "modify", named, "&forceFlag=true");
     assert_eq!(forced["directoriesSuccessful"], 3, "u, u/open, u/sealed");
     assert_eq!(forced["filesSuccessful"], 1, "u/open/a.txt");
-    assert_eq!(forced["failureCount"], 3);
-    assert_eq!(
-        failed(&forced),
-        ["u/sealed/c.txt", "u/sealed/inner", "u/sealed/inner/b.txt"],
-        "everything below the directory the caller cannot search"
-    );
+    assert_eq!(forced["failureCount"], 1);
+    assert_eq!(failed(&forced), ["u/aa.txt"]);
     assert!(acl_of(&server, "u/sealed").contains("44444444-4444-4444-4444-444444444444"));
     assert!(!acl_of(&server, "u/sealed/inner").contains("44444444-4444-4444-4444-444444444444"));
-
-    // Without forceFlag the call stops at the first path it cannot reach.
-    let stopped = recursive("u", "modify", named, "");
-    assert_eq!(failed(&stopped), ["u/sealed/c.txt"]);
-    assert_eq!(stopped["directoriesSuccessful"], 3);
-    assert_eq!(stopped["filesSuccessful"], 1);
+    assert!(!acl_of(&server, "u/sealed/c.txt").contains("44444444-4444-4444-4444-444444444444"));
 
     // Removing a search right in this very call does not hide the entries below it.
     let locked = recursive("v", "set", "user::rw-,group::---,other::---", "");
     assert_eq!(locked["failureCount"], 0, "{locked}");
     assert_eq!(locked["directoriesSuccessful"], 1);
     assert_eq!(locked["filesSuccessful"], 1);
-    // A later call does see the lost right, and so cannot reach the file.
-    let later = recursive("v", "modify", named, "&forceFlag=true");
-    assert_eq!(failed(&later), ["v/w.txt"]);
+    // A later call names a directory the caller can no longer search, so Azure refuses it whole.
+    dfs_error(
+        call(
+            "PATCH",
+            &format!("{LAKE}/v?action=setAccessControlRecursive&mode=modify&forceFlag=true"),
+            &[("x-ms-acl", named)],
+        ),
+        403,
+        "AuthorizationPermissionMismatch",
+    );
 
     // Shared Key has no ACL check, so it reaches everything.
     let all = json_body(server.dfs(
@@ -2112,7 +2128,40 @@ fn recursive_acl_changes_reach_only_the_directories_a_bearer_caller_can_search()
     ));
     assert_eq!(all["failureCount"], 0);
     assert_eq!(all["directoriesSuccessful"], 4);
-    assert_eq!(all["filesSuccessful"], 3);
+    assert_eq!(all["filesSuccessful"], 4);
+}
+
+#[test]
+fn a_bearer_creator_owns_and_leads_the_group_of_what_it_creates() {
+    let server = Emulator::start(&["--oauth", "basic"]);
+    server.filesystem();
+    grant(&server, "", "user::rwx,group::r-x,other::rwx");
+    let user = server.token(OID);
+    let call = |method: &str, path: &str, headers: &[(&str, &str)]| {
+        server.dfs_as(&user, method, path, headers)
+    };
+    call("PUT", &format!("{LAKE}/mine?resource=directory"), &[]).expect(201);
+    call("PUT", &format!("{LAKE}/mine/sub?resource=directory"), &[]).expect(201);
+    // Azure names the creator as owner and group; a path below takes its parent's group (D-05).
+    for path in ["mine", "mine/sub"] {
+        let shown = call(
+            "HEAD",
+            &format!("{LAKE}/{path}?action=getAccessControl"),
+            &[],
+        );
+        assert_eq!(header(&shown, "x-ms-owner"), OID, "{path}");
+        assert_eq!(header(&shown, "x-ms-group"), OID, "{path}");
+    }
+    // A malformed ACL has Azure's own, misspelled code.
+    dfs_error(
+        call(
+            "PATCH",
+            &format!("{LAKE}/mine?action=setAccessControl"),
+            &[("x-ms-acl", "bogus")],
+        ),
+        400,
+        "InvaldAccessControlList",
+    );
 }
 
 #[test]

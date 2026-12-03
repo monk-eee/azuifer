@@ -165,6 +165,7 @@ struct Input<'a> {
     headers: &'a HeaderMap,
     config: &'a Config,
     caller: &'a Caller,
+    creator: Option<String>,
     relax: Relax<'a>,
 }
 
@@ -195,6 +196,7 @@ pub(super) fn parse(
         headers: &headers,
         config,
         caller,
+        creator: auth.credentials.creator_oid(),
         relax: Relax::new(&config.compat, "dfs", request_id),
     };
     match &auth.target {
@@ -377,12 +379,12 @@ impl Input<'_> {
         }
     }
 
-    fn access_update(&self) -> Result<(AccessUpdate, Guard)> {
+    fn access_update(&self) -> std::result::Result<(AccessUpdate, Guard), DfsError> {
         self.check(&["action", "upn"], &[CONDITIONS, LEASE, POSIX])?;
         let permissions = posix_mode(self.headers, "x-ms-permissions")?;
         let acl = acl_entries(self.headers, Form::Full)?;
         if permissions.is_some() && acl.is_some() {
-            return Err(Error::InvalidHeader);
+            return Err(Error::InvalidHeader.into());
         }
         Ok((
             AccessUpdate {

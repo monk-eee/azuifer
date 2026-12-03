@@ -17,7 +17,7 @@ use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContentLength, Error},
     lease::LeaseAction,
-    posix::{Attributes, Creation, PathKind},
+    posix::{Attributes, Creation, PathKind, SUPERUSER},
 };
 use rusqlite::{Connection, params};
 use uuid::Uuid;
@@ -35,10 +35,6 @@ pub(super) fn ensure_parents(
     let path = key.path.as_str();
     let root = located(db, &key.container, "")?.ok_or(Error::ContainerMissing)?;
     let mut parent = root.attributes;
-    let creation = Creation {
-        owner: owner.map(str::to_owned),
-        ..Creation::default()
-    };
     for (separator, _) in path.match_indices('/') {
         let name = &path[..separator];
         if namespace::file_exists(db, &key.container, name)? {
@@ -47,6 +43,7 @@ pub(super) fn ensure_parents(
         match located(db, &key.container, name)? {
             Some(directory) => parent = directory.attributes,
             None => {
+                let creation = new_path_rights(&Creation::default(), owner, &parent);
                 let attributes = Attributes::inherit(&parent, PathKind::Directory, &creation)?;
                 namespace::write_directory(db, &key.container, name, now)?;
                 save_attributes(db, &key.container, name, PathKind::Directory, &attributes)?;
@@ -99,7 +96,7 @@ pub(super) fn create_directory(
         None => Attributes::inherit(
             &parent,
             PathKind::Directory,
-            &new_path_rights(&creation, default_owner),
+            &new_path_rights(&creation, default_owner.as_deref(), &parent),
         )?,
     };
     let entity = namespace::write_directory(tx, &key.container, name, now)?;
@@ -125,9 +122,22 @@ pub(super) fn create_directory(
 }
 
 /// The rights of a new path: what the request names, owned by the caller unless it says otherwise.
-fn new_path_rights(creation: &Creation, default_owner: Option<String>) -> Creation {
+/// Below a parent whose group nobody has set, the creator is also the group, as on Azure (live,
+/// D-05); elsewhere the group comes from the parent.
+fn new_path_rights(
+    creation: &Creation,
+    default_owner: Option<&str>,
+    parent: &Attributes,
+) -> Creation {
+    let creator_group = (parent.group == SUPERUSER)
+        .then(|| default_owner.map(str::to_owned))
+        .flatten();
     Creation {
-        owner: creation.owner.clone().or(default_owner),
+        owner: creation
+            .owner
+            .clone()
+            .or_else(|| default_owner.map(str::to_owned)),
+        group: creation.group.clone().or(creator_group),
         ..creation.clone()
     }
 }
@@ -201,7 +211,7 @@ pub(in crate::store) fn create_file(
         None => Attributes::inherit(
             &parent,
             PathKind::File,
-            &new_path_rights(&creation, default_owner),
+            &new_path_rights(&creation, default_owner.as_deref(), &parent),
         )?,
     };
     let options = BlobWrite {

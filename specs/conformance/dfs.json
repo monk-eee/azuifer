@@ -234,10 +234,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 23,
+    "cassettes": 25,
     "target_exchanges": 290,
-    "recorded_exchanges": 273,
-    "matched_exchanges": 273,
+    "recorded_exchanges": 290,
+    "matched_exchanges": 290,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01",
@@ -313,6 +313,19 @@
         "ServiceSAS": "D-23",
         "UserDelegationSAS": "D-23"
       },
+      "Get Access Control": {
+        "Bearer": "D-05",
+        "SharedKey": "D-25",
+        "AccountSAS": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25"
+      },
+      "Set Access Control": {
+        "Bearer": "D-05",
+        "SharedKey": "D-25",
+        "ServiceSAS": "D-25",
+        "UserDelegationSAS": "D-25"
+      },
       "Set Access Control Recursive": {
         "Bearer": "D-06",
         "SharedKey": "D-25",
@@ -348,17 +361,6 @@
         "ServiceSAS": "D-24",
         "UserDelegationSAS": "D-24"
       },
-      "Get Access Control": {
-        "SharedKey": "D-25",
-        "AccountSAS": "D-25",
-        "ServiceSAS": "D-25",
-        "UserDelegationSAS": "D-25"
-      },
-      "Set Access Control": {
-        "SharedKey": "D-25",
-        "ServiceSAS": "D-25",
-        "UserDelegationSAS": "D-25"
-      },
       "Undelete Path": {
         "SharedKey": "D-25",
         "SharedKeyLite": "D-25",
@@ -369,6 +371,6 @@
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 19
+    "wire_discrepancies": 24
   }
 }
