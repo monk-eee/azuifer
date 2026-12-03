@@ -15,6 +15,7 @@ use axum::{
     http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
+use azuifer_core::exec::Semaphore;
 use azuifer_core::{
     address,
     clock::{self, Clock},
@@ -25,7 +26,6 @@ use azuifer_core::{
 };
 use futures_util::StreamExt as _;
 use std::{net::SocketAddr, sync::Arc};
-use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 use uuid::Uuid;
 pub struct App {
@@ -72,36 +72,38 @@ pub async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response
     } else if parts.method == Method::OPTIONS {
         preflight(&app, &parts).await
     } else {
-        let response = match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
-            .await
-        {
-            Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
-                Ok(mut response) => {
-                    if parts.method == Method::GET
-                        && response.headers().contains_key("x-ms-blob-type")
-                    {
-                        let body = std::mem::replace(response.body_mut(), Body::empty());
-                        *response.body_mut() =
-                            Body::from_stream(body.into_data_stream().map(move |item| {
-                                let _permit = &permit;
-                                item
-                            }));
+        let response =
+            match azuifer_core::exec::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
+                .await
+            {
+                Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
+                    Ok(mut response) => {
+                        if parts.method == Method::GET
+                            && response.headers().contains_key("x-ms-blob-type")
+                        {
+                            let body = std::mem::replace(response.body_mut(), Body::empty());
+                            *response.body_mut() =
+                                Body::from_stream(body.into_data_stream().map(move |item| {
+                                    let _permit = &permit;
+                                    item
+                                }));
+                        }
+                        response
                     }
-                    response
-                }
-                Err(
-                    error
-                    @ Error::Ext(crate::blob::lifecycle::LifecycleError::ImmutableDueToPolicy),
-                ) => respond::correlated_error_response(error, &request_id, app.clock.now()),
-                Err(error) => respond::request_error_response(
-                    error,
-                    &parts.headers,
-                    &request_id,
-                    app.clock.now(),
-                ),
-            },
-            _ => error_response(Error::Busy),
-        };
+                    Err(
+                        error @ Error::Ext(
+                            crate::blob::lifecycle::LifecycleError::ImmutableDueToPolicy,
+                        ),
+                    ) => respond::correlated_error_response(error, &request_id, app.clock.now()),
+                    Err(error) => respond::request_error_response(
+                        error,
+                        &parts.headers,
+                        &request_id,
+                        app.clock.now(),
+                    ),
+                },
+                _ => error_response(Error::Busy),
+            };
         decorate = true;
         response
     };

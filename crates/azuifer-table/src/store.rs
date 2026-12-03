@@ -172,7 +172,7 @@ impl Store {
         F: FnOnce(&mut Db) -> Result<T> + Send + 'static,
     {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        azuifer_core::exec::spawn_blocking(move || {
             let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &inner.db)
                 .map_err(|_| internal("poisoned Table metadata lock"))?;
             action(&mut db)

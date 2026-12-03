@@ -248,7 +248,7 @@ impl Store {
         F: FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
     {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        azuifer_core::exec::spawn_blocking(move || {
             let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &inner.db)
                 .map_err(|_| internal("poisoned metadata lock"))?;
             action(&mut db, &inner.env)

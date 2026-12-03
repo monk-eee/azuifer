@@ -30,6 +30,7 @@ use axum::{
     response::Response,
 };
 use azuifer_core::domain::{Error, Metadata, PublicAccess, Result};
+use azuifer_core::exec::Semaphore;
 use azuifer_core::{
     clock::Clock,
     cors, trace as telemetry,
@@ -40,7 +41,6 @@ use futures_util::StreamExt as _;
 use request::{DELETE_BATCH, Operation, View};
 use std::{convert::Infallible, sync::Arc};
 use token::Continuation;
-use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -146,7 +146,7 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     let mut response = if preflight {
         cors_preflight(&app, &parts, &request_id, now).await
     } else {
-        match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
+        match azuifer_core::exec::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
             Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
                 Ok(mut response) => {
                     if parts.method == Method::GET {
@@ -300,7 +300,7 @@ async fn receive(app: &App, body: Body, upload: &mut crate::store::Upload) -> Re
         }
         Ok(())
     };
-    tokio::time::timeout(app.config.upload_timeout, receive)
+    azuifer_core::exec::timeout(app.config.upload_timeout, receive)
         .await
         .map_err(|_| Error::Timeout)?
 }

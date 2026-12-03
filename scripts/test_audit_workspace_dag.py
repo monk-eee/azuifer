@@ -129,6 +129,14 @@ class WorkspaceDagAuditTests(unittest.TestCase):
             errors,
         )
 
+    def test_service_crate_with_a_normal_tokio_dependency_fails_but_dev_is_allowed(self) -> None:
+        queue = next(p for p in self.metadata["packages"] if p["name"] == "azuifer-queue")
+        queue["dependencies"].append({"name": "tokio", "kind": "dev"})
+        self.assertEqual(AUDIT.audit(self.root, self.metadata), [])
+        queue["dependencies"].append({"name": "tokio", "kind": None})
+        errors = AUDIT.audit(self.root, self.metadata)
+        self.assertTrue(any("'azuifer-queue' must not have a normal dependency on 'tokio'" in e for e in errors), errors)
+
     def test_missing_workspace_lint_inheritance_fails(self) -> None:
         write(
             self.root / "crates" / "azuifer-files" / "Cargo.toml",

@@ -221,7 +221,7 @@ impl ReadBody {
                         if state.slice.length == 0 {
                             return Ok(None);
                         }
-                        tokio::task::spawn_blocking(move || state.read_chunk())
+                        crate::exec::spawn_blocking(move || state.read_chunk())
                             .await
                             .map_err(io::Error::other)?
                             .map(Some)

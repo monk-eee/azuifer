@@ -61,7 +61,7 @@ For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker C
 | Workflow | Trigger | What it builds and verifies |
 | --- | --- | --- |
 | [Rust CI](.github/workflows/rust.yml) | PRs, pushes to `main`, release gate | Docs/conformance/wire-ledger audits, `cargo fmt`, `cargo clippy -D warnings`, full workspace tests, benchmark smoke, release-packager & setup-action tests on Linux/macOS/Windows; LLVM coverage; `cargo-deny`; Azure Linux container + Compose + Azurite drop-in smoke + 4 Azure CLI releases; Python, .NET, JavaScript, Java, and Go Azure SDK suites |
-| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs the full Rust CI gate, builds and smoke-tests 6 native archives (Linux musl tested on Debian, Ubuntu, Alpine, and UBI), emits Cargo SPDX SBOM, `SHA256SUMS`, and `azuifer.rb`, publishes the GitHub Release + attestations, and builds/publishes the native `linux/amd64` + `linux/arm64` Azure Linux image to GHCR (`workflow_dispatch` previews without publishing) |
+| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs the full Rust CI gate, builds and smoke-tests 6 native archives (Linux glibc tested on Debian, Ubuntu, and Azure Linux), emits Cargo SPDX SBOM, `SHA256SUMS`, and `azuifer.rb`, publishes the GitHub Release + attestations, and builds/publishes the native `linux/amd64` + `linux/arm64` Azure Linux image to GHCR (`workflow_dispatch` previews without publishing) |
 
 ## Run locally
 

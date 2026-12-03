@@ -12,6 +12,7 @@ Checks, all offline and deterministic:
 * ``azuifer-core`` depends on no workspace crate, and each service crate depends
   only on ``azuifer-core`` among workspace crates (no cross-service edges across
   normal, dev, or build dependencies);
+* no service crate has a normal (non-dev) dependency on ``tokio`` (ADR-0078 Phase 1);
 * root ``Cargo.toml`` sets ``[workspace.lints.rust] unsafe_code = "forbid"`` and
   every workspace crate manifest sets ``[lints] workspace = true``;
 * every ``.rs`` file under ``src/`` and ``crates/*/src/`` has fewer than 800 lines.
@@ -108,6 +109,11 @@ def check_workspace_dag(metadata: dict) -> list[str]:
                     f"azuifer-core must not depend on workspace crate '{dep_name}' ({kind} dependency)"
                 )
         elif name in SERVICE_CRATES:
+            # ADR-0078 Phase 1: services run on the runtime seam in azuifer-core, not on Tokio.
+            if any(dep.get("name") == "tokio" and not dep.get("kind") for dep in deps):
+                errors.append(
+                    f"service crate '{name}' must not have a normal dependency on 'tokio' (ADR-0078)"
+                )
             for dep_name, kind in sorted(set(ws_deps)):
                 if dep_name != "azuifer-core":
                     errors.append(

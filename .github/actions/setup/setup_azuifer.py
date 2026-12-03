@@ -39,7 +39,7 @@ ARCHITECTURES = {
     "arm64": "aarch64",
 }
 TARGET_TEMPLATES = {
-    "linux": "{}-unknown-linux-musl",
+    "linux": "{}-unknown-linux-gnu",
     "darwin": "{}-apple-darwin",
     "windows": "{}-pc-windows-msvc",
 }
@@ -57,6 +57,15 @@ def detect_target(system=None, machine=None):
     if template is None or architecture is None:
         raise SetupError(f"no Azuifer release for {system} on {machine}")
     return template.format(architecture)
+
+
+def available_target(target, version, digests):
+    """The Linux archive a release lists: glibc from v0.4.0, static musl for earlier releases."""
+    if target.endswith("-linux-gnu") and archive_name(version, target) not in digests:
+        fallback = target[: -len("-linux-gnu")] + "-linux-musl"
+        if archive_name(version, fallback) in digests:
+            return fallback
+    return target
 
 
 def release_tag(version):
@@ -191,14 +200,15 @@ def install(version, repository, directory, system=None, machine=None, fetch=dow
     tag, bare = release_tag(version)
     repository = check_repository(repository)
     target = detect_target(system, machine)
-    name = archive_name(bare, target)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as scratch:
         sums = Path(scratch) / CHECKSUMS_ASSET
-        archive = Path(scratch) / name
         fetch(asset_url(repository, tag, CHECKSUMS_ASSET), sums)
         digests = parse_checksums(sums.read_text(encoding="ascii"))
+        target = available_target(target, bare, digests)
+        name = archive_name(bare, target)
+        archive = Path(scratch) / name
         fetch(asset_url(repository, tag, name), archive)
         verify_checksum(archive, name, digests)
         return extract_binary(archive, binary_name(target), directory)

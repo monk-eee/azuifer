@@ -226,7 +226,7 @@ async fn read_account(
 }
 
 pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
-    let config = tokio::task::spawn_blocking(move || Config::load(options))
+    let config = azuifer_core::exec::spawn_blocking(move || Config::load(options))
         .await
         .context("configuration loading did not complete")??;
     let Some(location) = config.location.clone() else {
@@ -265,9 +265,10 @@ pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
         .context("could not write the reader configuration")?;
 
     let (reader_location, reader_config) = (location.clone(), config_path.clone());
-    let instance = tokio::task::spawn_blocking(move || start(&reader_location, &reader_config))
-        .await
-        .context("starting the reader did not complete")??;
+    let instance =
+        azuifer_core::exec::spawn_blocking(move || start(&reader_location, &reader_config))
+            .await
+            .context("starting the reader did not complete")??;
     let result = async {
         let client = wire::Client::new(
             url(&instance.urls, "blob")?,
@@ -297,7 +298,7 @@ pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
         Ok::<_, anyhow::Error>((accounts, budget.skipped))
     }
     .await;
-    let _ = tokio::task::spawn_blocking(move || stop(instance)).await;
+    let _ = azuifer_core::exec::spawn_blocking(move || stop(instance)).await;
     let (accounts, skipped) = result?;
     let counts = summarize(&accounts);
     let written = bundle::write(&args.out, args.force, accounts)?;

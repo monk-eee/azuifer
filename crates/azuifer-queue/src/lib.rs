@@ -82,7 +82,7 @@ struct App {
 }
 
 pub async fn open_store(location: Option<PathBuf>, clock: Clock) -> anyhow::Result<Store> {
-    tokio::task::spawn_blocking(move || Store::open(location.as_deref(), clock))
+    azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref(), clock))
         .await
         .context("queue storage initialization did not complete")?
 }
@@ -221,7 +221,7 @@ fn check_version(app: &App, parts: &Parts) -> Result<()> {
 }
 
 async fn read_body(app: &App, body: Body, limit: usize) -> Result<Bytes> {
-    tokio::time::timeout(app.config.upload_timeout, to_bytes(body, limit))
+    azuifer_core::exec::timeout(app.config.upload_timeout, to_bytes(body, limit))
         .await
         .map_err(|_| QueueError::Busy)?
         .map_err(|_| QueueError::BodyTooLarge(limit as u64))
