@@ -303,6 +303,29 @@ impl<'a> Probe<'a> {
         Ok(reply)
     }
 
+    /// Like `step`, but sends the request again while `again` holds for the answer, and
+    /// records only the last answer: for an operation Azure refuses until earlier work settles.
+    pub(super) fn step_until(
+        &mut self,
+        name: &str,
+        make: &dyn Fn(&Self) -> Result<Call>,
+        show: Show<'_>,
+        again: &dyn Fn(&Reply) -> bool,
+    ) -> Result<Reply> {
+        for attempt in 1.. {
+            let call = make(self)?;
+            let version = call.version;
+            let reply = self.fetch(call)?;
+            if attempt < 40 && again(&reply) {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                continue;
+            }
+            self.exchanges.push(project(name, version, &reply, &show)?);
+            return Ok(reply);
+        }
+        unreachable!("the loop returns on its last attempt")
+    }
+
     /// Sends `call` without recording it.
     pub(super) fn fetch(&self, call: Call) -> Result<Reply> {
         Reply::receive(self.build(&call)?)

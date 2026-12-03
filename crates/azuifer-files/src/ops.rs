@@ -681,8 +681,9 @@ async fn handles(ctx: &Context<'_>) -> Result<Response> {
     let (want, close) = match ctx.operation {
         Operation::ListDirectoryHandles => (Want::Directory, false),
         Operation::ForceCloseDirectoryHandles => (Want::Directory, true),
-        Operation::ListFileHandles => (Want::File, false),
-        _ => (Want::File, true),
+        // Without `restype=directory` Azure lists and closes the handles of a directory too (live, F-46).
+        Operation::ListFileHandles => (Want::Any, false),
+        _ => (Want::Any, true),
     };
     ctx.app
         .store

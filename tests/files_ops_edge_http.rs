@@ -392,6 +392,7 @@ fn handle_operations_on_files_and_directories_find_nothing_to_close() {
     assert_eq!(made.status, 201);
     for target in [
         format!("/{ACCOUNT}/sss/d?comp=listhandles&restype=directory"),
+        format!("/{ACCOUNT}/sss/d?comp=listhandles"),
         format!("/{ACCOUNT}/sss/f.txt?comp=listhandles"),
     ] {
         let listed = server.send("GET", &target, &[], b"");
@@ -400,6 +401,7 @@ fn handle_operations_on_files_and_directories_find_nothing_to_close() {
     }
     for target in [
         format!("/{ACCOUNT}/sss/d?comp=forceclosehandles&restype=directory"),
+        format!("/{ACCOUNT}/sss/d?comp=forceclosehandles"),
         format!("/{ACCOUNT}/sss/f.txt?comp=forceclosehandles"),
     ] {
         expect_error(

@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Ten live-Azure cassettes (169 exchanges, rows F-46 to F-55) record every File operation once with each credential the manifest advertises: Shared Key, Shared Key Lite, Account SAS, share-scoped service SAS, user delegation SAS and Bearer, plus the NFS link calls. Azuifer matches every answer, which takes recorded FileREST evidence to 429 of 434 planned exchanges.
+
+### Fixed
+
+- FileREST List Handles and Force Close Handles accept a directory path without `restype=directory`, as Azure does; Azuifer answered `409 ResourceTypeMismatch`.
+- FileREST Get Share ACL and Set Share ACL refuse an Account SAS with `403 AuthorizationFailure`, as Azure does, and the manifest no longer advertises that pair.
+
 ## [0.3.1] - 2026-12-03
 
 Highlights: default `strict` compatibility with browser JS SDKs (`x-ms-useragent`) and current GA Azure SDK API versions without `--skip-api-version-check`, reliable macOS `seed export` startup diagnostics, live-verified Queue/Table/Blob wire fixes bringing recorded Azure coverage to 1,066 of 1,610 planned exchanges (111 empirical wire discrepancies tracked), and the first workspace crate extractions (`azuifer-core` and `azuifer-queue`).
