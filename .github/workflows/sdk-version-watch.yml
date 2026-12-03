@@ -359,7 +359,8 @@ jobs:
 
           	"github.com/Azure/azure-sdk-for-go/sdk/data/aztables"
           	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
-          	"github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake/service"
+          	"github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake"
+          	dlservice "github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake/service"
           	azfileservice "github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/service"
           	"github.com/Azure/azure-sdk-for-go/sdk/storage/azqueue"
           )
@@ -388,8 +389,8 @@ jobs:
           			check("blob", err)
           		}
           	}
-          	if cred, err := service.NewSharedKeyCredential(account, key); err == nil {
-          		if c, err := service.NewClientWithSharedKeyCredential(os.Getenv("AZUIFER_WATCH_DFS_URL")+"/"+account, cred, nil); err == nil {
+          	if cred, err := azdatalake.NewSharedKeyCredential(account, key); err == nil {
+          		if c, err := dlservice.NewClientWithSharedKeyCredential(os.Getenv("AZUIFER_WATCH_DFS_URL")+"/"+account, cred, nil); err == nil {
           			p := c.NewListFileSystemsPager(nil)
           			if p.More() {
           				_, err = p.NextPage(ctx)
