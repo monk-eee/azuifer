@@ -4168,6 +4168,261 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-141",
+      "service": "dfs",
+      "operation": "Delete Path (recursive, leased file below)",
+      "category": "undocumented_live",
+      "summary": "A recursive delete removes a leased file below the directory without its lease ID.",
+      "expected_by_docs_or_sdk": "The Delete Path page says a leased path needs its lease ID and says nothing about a leased path below a recursive delete.",
+      "observed_behavior": "At 2023-11-03 Delete Path of the leased file alone answered 412 LeaseIdMissing ('...and no lease ID was specified in the request.'), while a recursive delete of the directory above it answered 200 and removed the leased file and every sibling. Azuifer refused the whole delete with 412 and removed nothing, and its message lacked 'in the request'. It now clears the leases below the directory in the same transaction and uses Azure's message. The lease on the requested path itself is unrecorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/datalakestoragegen2/path/delete",
+          "detail": "Describes the lease ID for the path and names no leased descendants."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/dfs-recursive-delete-lease.json#Delete%20Path%20of%20the%20leased%20file%20without%20the%20lease%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=412 with LeaseIdMissing."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/dfs-recursive-delete-lease.json#Delete%20Path%20recursive%20over%20the%20leased%20file%20without%20the%20lease%20ID",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/dfs-recursive-delete-lease.json#Get%20Properties%20of%20the%20leased%20file%20after%20the%20delete",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=404; earlier and later siblings are 404 too."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-142",
+      "service": "file",
+      "operation": "Set Share Metadata, Set Share Properties and Delete Share (breaking lease)",
+      "category": "undocumented_live",
+      "summary": "A share whose lease is breaking still refuses metadata, property and delete requests that lack the lease ID.",
+      "expected_by_docs_or_sdk": "The Lease Share page lists the breaking state and says a write needs the lease ID while the share is leased.",
+      "observed_behavior": "At 2023-11-03 with the lease broken but not yet expired (break period 20 s), Set Share Metadata, Set Share Properties and Delete Share without x-ms-lease-id each answered 412 LeaseIdMissing; Set Share Metadata with the ID answered 200; Create File inside the share answered 201 without the ID. Azuifer refused only the delete. It now refuses every share write and delete without the ID while breaking.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/lease-share",
+          "detail": "Lists the breaking state without a per-operation table."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/files-share-breaking-lease.json#Set%20Share%20Metadata%20without%20the%20lease%20ID%20while%20breaking",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=412 with LeaseIdMissing."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/files-share-breaking-lease.json#Set%20Share%20Properties%20without%20the%20lease%20ID%20while%20breaking",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=412 with LeaseIdMissing."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/files-share-breaking-lease.json#Create%20File%20without%20the%20lease%20ID%20while%20breaking",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=201: a share lease does not gate file operations."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/files-share-breaking-lease.json#Set%20Share%20Metadata%20with%20the%20lease%20ID%20while%20breaking",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-143",
+      "service": "file",
+      "operation": "Delete Share (error code with a lease)",
+      "category": "undocumented_live",
+      "summary": "Delete Share without the lease ID of a leased share answers LeaseIdMissing.",
+      "expected_by_docs_or_sdk": "The Delete Share page does not name the code.",
+      "observed_behavior": "At 2023-11-03 Delete Share without x-ms-lease-id answered 412 LeaseIdMissing, with the message 'There is currently a lease on the file share and no lease ID was specified in the request.', both while the lease was active and while it was breaking. Azuifer answered LeaseIdMissingWithFileShareOperation. It now answers LeaseIdMissing. The codes for a wrong lease ID on a share are unrecorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/delete-share",
+          "detail": "Describes the lease ID header and no error code for its absence."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/files-share-breaking-lease.json#Delete%20Share%20without%20the%20lease%20ID%20while%20it%20is%20leased",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=412 with LeaseIdMissing."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/files-share-breaking-lease.json#Delete%20Share%20without%20the%20lease%20ID%20while%20breaking",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=412 with LeaseIdMissing."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-144",
+      "service": "table",
+      "operation": "Query Entities (comparison on a missing property)",
+      "category": "undocumented_live",
+      "summary": "A comparison on a property the entity lacks is false, ne included.",
+      "expected_by_docs_or_sdk": "The Querying Tables and Entities page says nothing about a missing property; Azuifer treated ne as true.",
+      "observed_behavior": "At 2023-11-03 over entities with Prop='x', Prop='y' and no Prop, $filter=Prop ne 'x' returned only the second; not (Prop eq 'x') returned the second and third; not (Prop ne 'x') returned the first and third; Prop ne 'y' and a key match returned nothing. Azuifer returned the third entity for ne. It now treats every comparison on a missing property as false. A value of another Edm type still matches only ne, which is unrecorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/querying-tables-and-entities",
+          "detail": "Describes the filter operators without missing properties."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/table-missing-property.json#Query%20Entities%20with%20a%20filter%20of%20ne%20on%20a%20missing%20property",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 with partition b only."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/table-missing-property.json#Query%20Entities%20with%20a%20filter%20of%20not%20eq%20on%20a%20missing%20property",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 with partitions b and c."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/table-missing-property.json#Query%20Entities%20with%20a%20filter%20of%20not%20ne%20on%20a%20missing%20property",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 with partitions a and c."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/table-missing-property.json#Query%20Entities%20with%20a%20filter%20of%20ne%20and%20key%20on%20a%20missing%20property",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 and no rows."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-145",
+      "service": "blob",
+      "operation": "List Containers (repeated query name)",
+      "category": "undocumented_live",
+      "summary": "A query name that repeats is accepted and signed as name:value1,value2 with the values sorted.",
+      "expected_by_docs_or_sdk": "The Shared Key page says to join the values of a repeated name with commas, sorted; Azuifer refused any repeated name with 400.",
+      "observed_behavior": "At 2023-11-03 List Containers signed with foo:a,b for ?foo=b&foo=a answered 200, as did a repeated include. Azuifer now folds a repeated name in the Blob and DFS parser to its sorted, comma-joined values, which is the form it signs, so one value is never reordered. Observed once, outside the recorded cassette: ?comp=list&comp=list answered 400 InvalidQueryParameterValue naming comp and list,list, and ?comp=list&comp=properties answered 405 UnsupportedHttpVerb; Azuifer answers 400 for a repeated comp with its generic message and no extras, and never 405. Queue, Table and Files still refuse a repeated name; Shared Key signing for them is unrecorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key",
+          "detail": "Describes the canonicalized query string with repeated names."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/blob-repeated-query.json#List%20Containers%20with%20an%20unknown%20name%20twice",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 for a name signed as foo:a,b."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/blob-repeated-query.json#List%20Containers%20with%20include%20twice",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-146",
+      "service": "blob",
+      "operation": "List Containers (unknown query name)",
+      "category": "undocumented_live",
+      "summary": "Azure ignores a query name it does not know; Azuifer's default strict mode refuses it.",
+      "expected_by_docs_or_sdk": "ADR-0038 notes that whether Azure ignores unknown query names is unrecorded.",
+      "observed_behavior": "At 2023-11-03 List Containers with an unknown query name answered 200. Azuifer's strict compatibility mode (the default, ADR-0038 and ADR-0040) answers 501 NotImplemented on purpose, so that an unimplemented option does not succeed silently. This is a local policy and stays; the replay runs in lenient mode with the one name allowed.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key",
+          "detail": "Does not describe unknown names."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/blob-repeated-query.json#List%20Containers%20with%20an%20unknown%20name%20once",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-147",
+      "service": "blob",
+      "operation": "List Containers (include=deleted)",
+      "category": "undocumented_live",
+      "summary": "A container listing with include=deleted lists ImmutableStorageWithVersioningEnabled for every container.",
+      "expected_by_docs_or_sdk": "The List Containers page shows the element without tying it to include.",
+      "observed_behavior": "At 2023-11-03 the element was present with and without include=deleted. Azuifer's include=deleted renderer wrote it only when its value was true. It now always writes true or false. Its position among DeletedTime and RemainingRetentionDays for a deleted container is unrecorded.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-containers2",
+          "detail": "Lists the element among the container properties."
+        },
+        {
+          "kind": "live",
+          "reference": "d877048ebd3ba1028beb5e95846f6a3f33a71e61:tests/contracts/cassettes/blob-repeated-query.json#List%20Containers%20with%20include%20twice",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 with the element in the properties of a live container."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

@@ -166,12 +166,8 @@ impl Filter {
             Self::Cmp(field, op, lit) => (field, *op, lit),
         };
         let property = |name: &str| entity.properties.get(name);
-        let absent = match field {
-            Field::N => property("n").is_none(),
-            Field::S => property("s").is_none(),
-            _ => false,
-        };
-        if absent {
+        let absent = |name| property(name).is_none();
+        if matches!(field, Field::N if absent("n")) || matches!(field, Field::S if absent("s")) {
             return false;
         }
         let ordering = match (field, lit) {

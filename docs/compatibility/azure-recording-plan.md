@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 285 | 1 | 597 | 36 | 633 |
-| DFS | 20 | 90 | 0 | 290 | 0 | 290 |
-| FileREST | 46 | 221 | 0 | 434 | 0 | 434 |
+| Blob | 55 | 285 | 1 | 600 | 36 | 636 |
+| DFS | 20 | 90 | 0 | 296 | 0 | 296 |
+| FileREST | 46 | 221 | 0 | 444 | 0 | 444 |
 | Queue | 18 | 77 | 0 | 111 | 3 | 114 |
-| Table | 20 | 81 | 1 | 131 | 5 | 136 |
-| **Total** | **159** | **754** | **2** | **1,563** | **44** | **1,607** |
+| Table | 20 | 81 | 1 | 139 | 5 | 144 |
+| **Total** | **159** | **754** | **2** | **1,590** | **44** | **1,634** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,607-exchange**
+target can record, not Azuifer's advertised scope or the full **1,634-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
