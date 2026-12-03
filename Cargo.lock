@@ -233,6 +233,7 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
+ "azuifer-blob",
  "azuifer-core",
  "azuifer-files",
  "azuifer-queue",
@@ -272,6 +273,32 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "azuifer-blob"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "azuifer-core",
+ "base64 0.23.1",
+ "futures-util",
+ "hmac",
+ "httpdate",
+ "md-5",
+ "percent-encoding",
+ "quick-xml",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "uuid",
 ]
 

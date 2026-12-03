@@ -14,7 +14,7 @@ Two DFS gaps were listed as unsupported: Read Path ignored `x-ms-range-get-conte
 
 **Refused, and not verified.** Learn does not list RelativeToCreation for Create Path, so it is refused. Expiry on a directory is refused. A past Absolute time, a non-numeric relative time, NeverExpire with a time, an unknown option, and a time without an option are refused. All of these answer `400 InvalidHeaderValue` (`400 MissingRequiredHeader` when one of the two headers is absent). Learn names no error for any of them; the status and code are Azuifer's choice.
 
-**Structure.** `src/dfs/request.rs` had passed the 800-line threshold. The pure header parsers (`properties`, content, POSIX, ACL, lease) moved unchanged to `src/dfs/headers.rs`, which also holds the two new parsers.
+**Structure.** `crates/azuifer-blob/src/dfs/request.rs` had passed the 800-line threshold. The pure header parsers (`properties`, content, POSIX, ACL, lease) moved unchanged to `crates/azuifer-blob/src/dfs/headers.rs`, which also holds the two new parsers.
 
 ## Alternatives and consequences
 

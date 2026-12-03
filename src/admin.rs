@@ -1,10 +1,6 @@
 //! The admin listener: health, readiness, instance status, and optional Prometheus metrics.
 
-use crate::{
-    config::Config,
-    store::{ContainerImmutabilityPolicy, ContainerPolicyError, Store},
-    telemetry::Telemetry,
-};
+use crate::{config::Config, telemetry::Telemetry};
 use anyhow::Context as _;
 use axum::{
     Json, Router,
@@ -13,6 +9,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::get,
 };
+use azuifer_blob::store::{ContainerImmutabilityPolicy, ContainerPolicyError, Store};
 use azuifer_core::compat;
 use azuifer_core::{
     domain::{AccountName, ContainerKey, ContainerName},

@@ -3,7 +3,7 @@ use super::{
     image::{Engine, Image, Summary},
     valid_name,
 };
-use crate::{admin_reset::ResetHandles, config::Service, store::guard};
+use crate::{admin_reset::ResetHandles, config::Service, store_guard as guard};
 use anyhow::{Context as _, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -250,7 +250,23 @@ impl Catalog {
         let mut image = Image::new(dir, &h.running);
         let mut capture = || -> Result<()> {
             if let Some(s) = &h.namespace {
-                s.capture_checkpoint(&mut image)?;
+                s.with_checkpoint_source(|db, extents, held| {
+                    image.capture(Engine::Namespace, db, extents)?;
+                    for (item, bytes, path) in held {
+                        image.save_held(
+                            super::image::Held {
+                                key: item.key.clone(),
+                                id: item.id.clone(),
+                                due: item.due,
+                                md5: item.md5,
+                                length: item.length,
+                            },
+                            *bytes,
+                            *path,
+                        )?;
+                    }
+                    Ok(())
+                })?;
             }
             if let Some(s) = &h.queue {
                 s.with_db(|db| image.capture(Engine::Queue, db, None))?;
@@ -365,7 +381,23 @@ impl Catalog {
 
 fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
     if let Some(s) = &h.namespace {
-        s.restore_checkpoint(image, &h.config.versioning_accounts)?;
+        let held: Vec<azuifer_blob::HeldCopy> = image
+            .held()
+            .map(|(_, item)| azuifer_blob::HeldCopy {
+                key: item.key.clone(),
+                id: item.id.clone(),
+                due: item.due,
+                md5: item.md5,
+                length: item.length,
+            })
+            .collect();
+        s.with_checkpoint_target(
+            &h.config.versioning_accounts,
+            held,
+            |i| image.held_bytes(i),
+            |i, dst| Ok(std::io::copy(&mut image.held_file(i)?, dst)?),
+            |db, dir| image.restore(Engine::Namespace, db, dir),
+        )?;
     }
     if let Some(s) = &h.queue {
         s.with_db(|db| image.restore(Engine::Queue, db, None))?;

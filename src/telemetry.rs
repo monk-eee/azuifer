@@ -312,8 +312,6 @@ pub(crate) fn instrument(router: Router, telemetry: &Telemetry, service: Service
     ))
 }
 
-pub(crate) use azuifer_core::trace::{CopyTrace, authenticate_span, storage};
-
 fn log_layer(
     settings: &Settings,
 ) -> Result<Box<dyn tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync>> {

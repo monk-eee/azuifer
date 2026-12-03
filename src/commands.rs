@@ -389,9 +389,9 @@ fn check_storage(config: &Config, running: Option<&Status>, report: &mut Report)
 /// Looks inside each store's directory for what would stop it opening: links, a database from
 /// a newer release, or corruption.
 fn check_stores(location: &Path, report: &mut Report) {
-    for layout in crate::store::guard::layouts(location, crate::checkpoints::schema_versions()) {
+    for layout in crate::store_guard::layouts(location, crate::checkpoints::schema_versions()) {
         let name = format!("{} store", layout.store);
-        match crate::store::guard::inspect(&layout) {
+        match crate::store_guard::inspect(&layout) {
             Ok(None) => {}
             Ok(Some(note)) => report.add(Outcome::Pass, &name, note),
             Err(error) => report.add(Outcome::Fail, &name, format!("{error:#}")),
@@ -644,7 +644,7 @@ fn remove_tree(path: &Path, kept: &[PathBuf]) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(removing(error)),
     };
-    if metadata.is_dir() && !crate::store::guard::is_link(&metadata) {
+    if metadata.is_dir() && !crate::store_guard::is_link(&metadata) {
         for entry in fs::read_dir(path).map_err(removing)? {
             remove_tree(&entry.map_err(removing)?.path(), kept)?;
         }

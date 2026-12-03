@@ -1,6 +1,6 @@
 //! A private, immutable set of online SQLite backups and their external content.
 
-use crate::{config::Service, store::guard};
+use crate::{config::Service, store_guard as guard};
 use anyhow::{Context as _, Result, ensure};
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::faults::SavedRules;
@@ -61,7 +61,7 @@ impl Engine {
     fn extents(self, db: &Connection) -> Result<BTreeSet<String>> {
         let ids: BTreeSet<String> = match self {
             Self::Namespace => db
-                .prepare(crate::store::reset::EXTENT_IDS)?
+                .prepare(azuifer_blob::store::EXTENT_IDS)?
                 .query_map([], |r| r.get::<_, Uuid>(0))?
                 .map(|r| r.map(|id| id.simple().to_string()))
                 .collect::<rusqlite::Result<_>>()?,
