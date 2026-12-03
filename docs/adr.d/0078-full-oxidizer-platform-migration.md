@@ -154,6 +154,14 @@ The ADR remains **Proposed**; maintainers record acceptance after review.
 - Adopt `ohno` (`app-err`) for CLI, startup, storage, and internal error chains (replacing `anyhow::` across 99 production sites) while keeping every Azure wire error enum (`ErrorCode`, HTTP status, XML/JSON body, and required headers) untouched and strongly typed.
 - Adopt `fundle` for compile-time dependency wiring in `src/lib.rs` and `src/server.rs`.
 
+**Phase 4a implementation status (`ohno` and `fundle`; independent of Phase 2).**
+
+- `src/error.rs` makes `ohno::AppError` the error type for startup, configuration, seed, seed export, checkpoint, storage-guard and CLI command code in the binary crate, with `ohno::bail!`, an `ensure!` macro and `IntoAppError` replacing `anyhow`'s `bail!`, `ensure!` and `.context()`. Azure wire errors are untouched.
+- `anyhow` remains where this track did not reach: the public `run()` (its caller `src/main.rs`), `src/azurite_compat*`, `src/telemetry.rs`, and every workspace crate. Three small adapters in `src/error.rs` bridge those seams: `.app()` brings an `anyhow` result into `AppError` (keeping the whole `{:#}` chain in the message), `to_anyhow` goes the other way, and `within` serves store APIs that take `anyhow`-returning closures. They disappear as those crates convert.
+- `ohno` renders the cause first and then each context line with its source file and line, rather than `anyhow`'s `context: cause`. CLI error text therefore changes shape (it now includes build-time source locations); the cause and the context text are both still present.
+- `src/platform.rs` wires the configuration, shared clock, stop signal, fault controller and namespace store as a `fundle` bundle, so a missing or mis-ordered dependency is a compile error. `serve_until` builds it where it used to build those pieces inline. `fundle`'s fallible setters require a `std::error::Error`, so the bundle uses a small `#[ohno::error]` type internally.
+- Not adopted: `ohno`'s `test-util` feature (nothing uses it yet). `routerama`, `http_headers`, `http_extensions` and `http_telemetry` remain for Phase 4b.
+
 ### Phase 5 — Zero-copy pooled buffers and hot-path optimization
 
 - Adopt `bytesbuf` (`bytes-compat`, `seismograph`) and `bytesbuf_io` (`futures-stream`) for Blob and FileREST payload streaming and extent I/O.

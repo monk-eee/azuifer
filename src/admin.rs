@@ -1,7 +1,6 @@
 //! The admin listener: health, readiness, instance status, and optional Prometheus metrics.
 
 use crate::{config::Config, telemetry::Telemetry};
-use anyhow::Context as _;
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -15,6 +14,7 @@ use azuifer_core::{
     domain::{AccountName, ContainerKey, ContainerName},
     metrics::Metrics,
 };
+use ohno::IntoAppError as _;
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Instant};
 
@@ -83,13 +83,13 @@ impl Admin {
         services: Vec<ServiceStatus>,
         admin_url: String,
         telemetry: &Telemetry,
-    ) -> anyhow::Result<Self> {
+    ) -> crate::error::Result<Self> {
         let location = config
             .location
             .as_ref()
             .map(std::path::absolute)
             .transpose()
-            .context("could not resolve the data directory for admin status")?;
+            .into_app_err("could not resolve the data directory for admin status")?;
         Ok(Self {
             started: Instant::now(),
             status: Arc::new(Status {

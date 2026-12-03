@@ -1,7 +1,9 @@
 use crate::config::{CONFORMANCE, Service};
-use anyhow::{Context as _, Result, ensure};
+use crate::error::FromAnyhow as _;
+use crate::error::{Result, ensure};
 use azuifer_core::compat;
 use azuifer_core::domain::ApiVersion;
+use ohno::IntoAppError as _;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -135,7 +137,7 @@ type Catalog = BTreeMap<&'static str, Manifest>;
 fn load(service: Service, data: &str) -> Result<Manifest> {
     let name = service.name();
     let manifest: Manifest = serde_json::from_str(data)
-        .with_context(|| format!("invalid {name} conformance manifest"))?;
+        .into_app_err_with(|| format!("invalid {name} conformance manifest"))?;
     ensure!(
         manifest.service == name,
         "expected {name} conformance manifest"
@@ -145,7 +147,7 @@ fn load(service: Service, data: &str) -> Result<Manifest> {
         "invalid {name} API version"
     );
     ensure!(
-        manifest.api_version == azuifer_core::versions::baseline_of(service)?,
+        manifest.api_version == azuifer_core::versions::baseline_of(service).app()?,
         "{name}: the manifest's API version differs from the baseline in specs/versions.json"
     );
     ensure!(!manifest.operations.is_empty(), "{name} manifest is empty");
@@ -295,7 +297,7 @@ struct JsonReport<'a> {
 fn json_report<'a>(catalog: &'a Catalog, policy: &compat::Policy) -> Result<JsonReport<'a>> {
     let blob = catalog
         .get(Service::Blob.name())
-        .context("Blob manifest missing")?;
+        .into_app_err("Blob manifest missing")?;
     let (operation_summary, live_azure_evidence) = summaries(catalog);
     Ok(JsonReport {
         schema_version: 1,
@@ -331,7 +333,7 @@ fn json_report<'a>(catalog: &'a Catalog, policy: &compat::Policy) -> Result<Json
         operation_summary,
         live_azure_evidence,
         compatibility: policy.description(),
-        api_versions: azuifer_core::versions::describe()?,
+        api_versions: azuifer_core::versions::describe().app()?,
     })
 }
 
@@ -440,11 +442,13 @@ pub(crate) fn export(format: Format, policy: &compat::Policy) -> Result<()> {
                 &mut output,
                 &catalog,
                 policy,
-                &azuifer_core::versions::describe()?,
+                &azuifer_core::versions::describe().app()?,
             )?;
         }
     }
-    output.flush().context("could not write conformance report")
+    output
+        .flush()
+        .into_app_err("could not write conformance report")
 }
 
 #[cfg(test)]

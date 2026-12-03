@@ -1,12 +1,14 @@
 use super::{SeedPlan, validate_metadata};
+use crate::error::FromAnyhow as _;
+use crate::error::{Result, bail, ensure};
 use crate::store_guard as guard;
-use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
 use azuifer_core::tags::{self, Tags};
 use azuifer_files::{EntryPath, Protocol, SeedFile};
 use azuifer_queue::NewMessage;
 use azuifer_table::SeedEntity;
+use ohno::IntoAppError as _;
 use serde::Deserialize;
 use std::{collections::HashSet, fs::File, io::Read as _, path::Path, sync::Arc};
 
@@ -145,7 +147,7 @@ fn read_relative(root: &Path, name: &str, limit: usize) -> Result<Vec<u8>> {
     guard::require_file_if_present(&path)?;
     let canonical = path
         .canonicalize()
-        .with_context(|| format!("could not resolve fixture file `{name}`"))?;
+        .into_app_err_with(|| format!("could not resolve fixture file `{name}`"))?;
     let root = if root.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -155,8 +157,8 @@ fn read_relative(root: &Path, name: &str, limit: usize) -> Result<Vec<u8>> {
         canonical.starts_with(root.canonicalize()?),
         "fixture file is outside the configuration directory"
     );
-    let file =
-        File::open(canonical).with_context(|| format!("could not open fixture file `{name}`"))?;
+    let file = File::open(canonical)
+        .into_app_err_with(|| format!("could not open fixture file `{name}`"))?;
     let metadata = file.metadata()?;
     ensure!(metadata.is_file(), "fixture source is not a regular file");
     ensure!(
@@ -231,14 +233,14 @@ impl<'a> FixtureInputs<'a> {
             .into_iter()
             .map(|spec| {
                 let name = BlobPath::parse(spec.name)
-                    .map_err(|_| anyhow::anyhow!("invalid fixture blob name"))?;
+                    .map_err(|_| ohno::app_err!("invalid fixture blob name"))?;
                 ensure!(
                     names.insert(name.as_str().to_owned()),
                     "duplicate fixture blob name"
                 );
                 let metadata = validate_metadata(account, "blob", name.as_str(), spec.metadata)?;
                 tags::validate(&spec.tags)
-                    .map_err(|_| anyhow::anyhow!("invalid blob fixture tags"))?;
+                    .map_err(|_| ohno::app_err!("invalid blob fixture tags"))?;
                 Ok(BlobSeed {
                     name,
                     data: self.data(spec.file, spec.content, spec.content_type, metadata)?,
@@ -258,7 +260,7 @@ impl<'a> FixtureInputs<'a> {
         let mut files = Vec::new();
         for spec in specs {
             let path = EntryPath::parse(&spec.path, protocol == Protocol::Nfs)
-                .map_err(|_| anyhow::anyhow!("invalid share fixture path"))?;
+                .map_err(|_| ohno::app_err!("invalid share fixture path"))?;
             ensure!(
                 !path.is_root() && !spec.path.ends_with('/'),
                 "fixture path must name a file"
@@ -284,6 +286,7 @@ impl<'a> FixtureInputs<'a> {
                     spec.ttl_seconds,
                     spec.visibility_timeout_seconds,
                 )
+                .app()
             })
             .collect()
     }
@@ -305,7 +308,7 @@ impl<'a> FixtureInputs<'a> {
                     }
                 };
                 self.charge(bytes.len())?;
-                let entity = SeedEntity::parse(&bytes)?;
+                let entity = SeedEntity::parse(&bytes).app()?;
                 let (partition, row) = entity.keys();
                 ensure!(
                     keys.insert((partition.to_owned(), row.to_owned())),
@@ -341,7 +344,7 @@ impl SeedPlan {
                     );
                     if hns.contains(account) {
                         blob.name.check_hns().map_err(|_| {
-                            anyhow::anyhow!("invalid hierarchical fixture blob path")
+                            ohno::app_err!("invalid hierarchical fixture blob path")
                         })?;
                         paths.insert(blob.name.as_str().to_owned());
                     }

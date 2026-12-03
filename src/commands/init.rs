@@ -1,6 +1,7 @@
 //! `azuifer init`: write a commented starter `azuifer.toml` (ADR-0065).
 
-use anyhow::{Context as _, Result, bail};
+use crate::error::{Result, bail};
+use ohno::IntoAppError as _;
 use std::{
     fs::OpenOptions,
     io::Write as _,
@@ -105,7 +106,7 @@ pub(crate) fn init(out: &Path, force: bool, choices: Choices) -> Result<()> {
     if out == Path::new("-") {
         return std::io::stdout()
             .write_all(text.as_bytes())
-            .context("could not write to standard output");
+            .into_app_err("could not write to standard output");
     }
     let mut options = OpenOptions::new();
     options.write(true);
@@ -121,11 +122,11 @@ pub(crate) fn init(out: &Path, force: bool, choices: Choices) -> Result<()> {
             out.display()
         ),
         Err(error) => {
-            return Err(error).with_context(|| format!("could not write {}", out.display()));
+            return Err(error).into_app_err_with(|| format!("could not write {}", out.display()));
         }
     };
     file.write_all(text.as_bytes())
-        .with_context(|| format!("could not write {}", out.display()))?;
+        .into_app_err_with(|| format!("could not write {}", out.display()))?;
     println!("Wrote {}", out.display());
     Ok(())
 }

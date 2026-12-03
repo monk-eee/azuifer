@@ -2,7 +2,7 @@
 //! Tokio context through `arty_tokio`, because the HTTP, TLS and signal stack still needs Tokio's
 //! reactor. The Tokio runtime does the I/O and the worker drives the service future.
 
-use anyhow::{Context as _, Result};
+use crate::error::Result;
 use arty::{
     runtime::{
         Runtime,
@@ -11,6 +11,7 @@ use arty::{
     task::Context as TaskContext,
 };
 use arty_tokio::TokioCompatExt as _;
+use ohno::IntoAppError as _;
 use std::future::Future;
 
 /// Runs the future that `factory` builds to completion and returns its output. The future is
@@ -24,18 +25,18 @@ where
     let tokio = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("could not start the I/O runtime")?;
+        .into_app_err("could not start the I/O runtime")?;
     let runtime = Runtime::builder()
         .workers(WorkersPolicy::exactly(1))
         // An emulator must not open a diagnostics socket; Seismograph stays off.
         .monitor(MonitorPolicy::disabled())
         .tokio_compat_with(tokio.handle())
         .build()
-        .context("could not start the runtime")?;
+        .into_app_err("could not start the runtime")?;
     let result = runtime
         .scheduler()
         .block_on(factory)
-        .context("the runtime stopped before the server finished");
+        .into_app_err("the runtime stopped before the server finished");
     // The server has already stopped; a failure to join idle workers changes nothing for the caller.
     let _ = runtime.stop();
     result

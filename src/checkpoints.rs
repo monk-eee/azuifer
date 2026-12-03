@@ -61,7 +61,7 @@ pub(crate) struct Setup {
 }
 
 impl Setup {
-    pub(crate) async fn open(config: &Config) -> anyhow::Result<Option<Self>> {
+    pub(crate) async fn open(config: &Config) -> crate::error::Result<Option<Self>> {
         let enabled = config.admin_checkpoints;
         let max = config.max_checkpoints;
         let location = config.location.clone();
@@ -103,11 +103,11 @@ enum ApiError {
     Conflict(&'static str),
     Missing,
     Offline,
-    Internal(anyhow::Error),
+    Internal(ohno::AppError),
 }
 
-impl From<anyhow::Error> for ApiError {
-    fn from(error: anyhow::Error) -> Self {
+impl From<ohno::AppError> for ApiError {
+    fn from(error: ohno::AppError) -> Self {
         Self::Internal(error)
     }
 }
@@ -173,7 +173,7 @@ impl Admin {
             let mut catalog = self
                 .catalog
                 .lock()
-                .map_err(|_| anyhow::anyhow!("checkpoint catalog poisoned"))?;
+                .map_err(|_| ohno::app_err!("checkpoint catalog poisoned"))?;
             let result = op(&mut catalog, &self.handles, &mut guard);
             *guard &= catalog.synced();
             result

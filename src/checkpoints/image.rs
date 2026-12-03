@@ -1,9 +1,10 @@
 //! A private, immutable set of online SQLite backups and their external content.
 
+use crate::error::{Result, ensure};
 use crate::{config::Service, store_guard as guard};
-use anyhow::{Context as _, Result, ensure};
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::faults::SavedRules;
+use ohno::IntoAppError as _;
 use rusqlite::{
     Connection, OpenFlags,
     backup::{Backup, StepResult},
@@ -165,14 +166,14 @@ fn install(source: &Path, dest: &Path) -> Result<u64> {
                 Err(e) => return Err(e.into()),
             }
             let mut staged = tempfile::NamedTempFile::new_in(
-                dest.parent().context("missing extent directory")?,
+                dest.parent().into_app_err("missing extent directory")?,
             )?;
             ensure!(
                 io::copy(&mut fs::File::open(source)?, staged.as_file_mut())? == length,
                 "incomplete extent copy"
             );
             staged.as_file().sync_all()?;
-            staged.persist_noclobber(dest).with_context(|| {
+            staged.persist_noclobber(dest).into_app_err_with(|| {
                 format!("could not publish an extent copy after hard link failed: {link_error}")
             })?;
         }
@@ -281,7 +282,7 @@ impl Image {
         } else {
             self.databases
                 .get(&engine)
-                .context("checkpoint lacks a running database")?
+                .into_app_err("checkpoint lacks a running database")?
         };
         let integrity: String = source.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
         ensure!(
@@ -321,7 +322,8 @@ impl Image {
         };
         if let Err(e) = apply() {
             for path in added {
-                reclaim(&path, readers).with_context(|| format!("extent cleanup after {e:#}"))?;
+                reclaim(&path, readers)
+                    .into_app_err_with(|| format!("extent cleanup after {e:#}"))?;
             }
             return Err(e);
         }
@@ -347,7 +349,7 @@ impl Image {
                 fs::OpenOptions::new().write(true).open(dest)?.sync_all()?;
             }
             (None, Some(bytes), None) => self.held_bytes.push(bytes.to_vec()),
-            _ => anyhow::bail!("pending copy backend mismatch"),
+            _ => ohno::bail!("pending copy backend mismatch"),
         }
         self.meta.held.push(held);
         Ok(())
@@ -361,14 +363,14 @@ impl Image {
         self.held_bytes
             .get(i)
             .cloned()
-            .context("missing pending copy bytes")
+            .into_app_err("missing pending copy bytes")
     }
 
     pub(crate) fn held_file(&self, i: usize) -> Result<fs::File> {
         let path = self
             .dir
             .as_ref()
-            .context("missing checkpoint directory")?
+            .into_app_err("missing checkpoint directory")?
             .join(format!("held-{i}"));
         guard::require_file_if_present(&path)?;
         Ok(fs::File::open(path)?)

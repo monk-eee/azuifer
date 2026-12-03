@@ -1,3 +1,4 @@
+use crate::error::FromAnyhow as _;
 use crate::{
     account_guard,
     config::{Config, Service},
@@ -5,10 +6,10 @@ use crate::{
 use crate::{
     admin::{self, Admin, ServiceStatus},
     admin_reset::{self, ResetHandles},
+    platform::{Namespace, Platform},
     telemetry::{self, Telemetry},
 };
-use anyhow::Context as _;
-use axum::{Router, http::HeaderValue};
+use axum::Router;
 use azuifer_blob::{App, Store, blob, dfs};
 use azuifer_core::{
     clock::{self, Clock},
@@ -19,10 +20,11 @@ use azuifer_core::{
 use azuifer_files as files;
 use azuifer_queue as queue;
 use azuifer_table as table;
+use ohno::IntoAppError as _;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
 use tokio_util::sync::CancellationToken;
-pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Result<()> {
+pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> crate::error::Result<()> {
     serve_until(
         config,
         wait_for_shutdown(shutdown_on_stdin_eof),
@@ -37,14 +39,14 @@ pub(crate) async fn serve_until(
     config: Config,
     shutdown: impl std::future::Future<Output = std::io::Result<()>>,
     announce: impl Fn(&str, &str),
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     let config = Arc::new(config);
     // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
     let checkpoints = crate::checkpoints::Setup::open(&config).await?;
     if checkpoints.is_some() && !config.admin.ip().is_loopback() {
         tracing::warn!(admin = %config.admin, "admin checkpoints enabled on a non-loopback listener; publish the admin port on loopback only");
     }
-    let telemetry = Telemetry::start(&config)?;
+    let telemetry = Telemetry::start(&config).app()?;
     if config.dev_key_on_non_loopback {
         tracing::warn!(
             account = "devstoreaccount1",
@@ -67,10 +69,15 @@ pub(crate) async fn serve_until(
         .oauth
         .load_keys()
         .await
-        .context("could not load the JWKS for --oauth jwks")?;
+        .app()
+        .into_app_err("could not load the JWKS for --oauth jwks")?;
     // Held until shutdown: an in-memory run keeps its generated certificate in a temporary directory.
     let tls = match &config.tls {
-        Some(settings) => Some(tls::prepare(settings, config.location.as_deref()).await?),
+        Some(settings) => Some(
+            tls::prepare(settings, config.location.as_deref())
+                .await
+                .app()?,
+        ),
         None => None,
     };
     if let Some(certificate) = tls.as_ref().and_then(|tls| tls.generated.as_ref()) {
@@ -79,46 +86,20 @@ pub(crate) async fn serve_until(
     }
     let admin = TcpListener::bind(config.admin)
         .await
-        .context("could not bind the admin listener")?;
+        .into_app_err("could not bind the admin listener")?;
     let admin_address = admin.local_addr()?;
     if config.external_copy_sources.is_enabled() {
         tracing::info!("copies from allowlisted external hosts are enabled");
     }
-    let clock = Clock::new();
-    let namespace =
-        if config.services.contains(&Service::Blob) || config.services.contains(&Service::Dfs) {
-            let location = config.location.clone();
-            let memory_limit = config.memory_limit;
-            let store_clock = clock.clone();
-            let hns_accounts = config.hns_accounts.clone();
-            let store = azuifer_core::exec::spawn_blocking(move || {
-                Store::open(location.as_deref(), memory_limit, store_clock, hns_accounts)
-            })
-            .await
-            .context("storage initialization did not complete")??;
-            store
-                .enable_versioning(
-                    config
-                        .versioning_accounts
-                        .iter()
-                        .map(|account| account.as_str().to_owned())
-                        .collect(),
-                )
-                .await
-                .map_err(|_| anyhow::anyhow!("could not apply the versioning settings"))?;
-            crate::seed::seed_containers(&store, &config).await?;
-            Some((store, Arc::new(Semaphore::new(16))))
-        } else {
-            None
-        };
-    let stop = CancellationToken::new();
-    let faults = if config.fault_injection {
-        let version = HeaderValue::from_str(config.api_version.as_str())
-            .context("invalid API version header for fault injection")?;
-        Some(Faults::new(clock.clone(), version, stop.clone()))
-    } else {
-        None
-    };
+    let platform = Platform::start(config.clone()).await?;
+    let clock: &Clock = platform.as_ref();
+    let clock = clock.clone();
+    let stop: &CancellationToken = platform.as_ref();
+    let stop = stop.clone();
+    let faults: &Option<Faults> = platform.as_ref();
+    let faults = faults.clone();
+    let namespace: &Namespace = platform.as_ref();
+    let namespace = namespace.0.clone();
     let mut services = Vec::new();
     let mut bound = Vec::new();
     let mut queue_store = None;
@@ -137,13 +118,13 @@ pub(crate) async fn serve_until(
         };
         let listener = TcpListener::bind(requested)
             .await
-            .with_context(|| format!("could not bind the {} listener", service.name()))?;
+            .into_app_err_with(|| format!("could not bind the {} listener", service.name()))?;
         let address = listener.local_addr()?;
         let router = match service {
             Service::Blob | Service::Dfs => {
                 let (store, permits) = namespace
                     .as_ref()
-                    .context("shared namespace store was not started")?;
+                    .into_app_err("shared namespace store was not started")?;
                 if service == Service::Blob {
                     blob_router(
                         config.clone(),
@@ -159,24 +140,29 @@ pub(crate) async fn serve_until(
                         store.clone(),
                         permits.clone(),
                         clock.clone(),
-                    )?;
+                    )
+                    .app()?;
                     dfs::router(
                         config.blob_config(),
                         store.clone(),
                         permits.clone(),
                         clock.clone(),
                         blob,
-                    )?
+                    )
+                    .app()?
                 }
             }
             Service::Queue => {
-                let store = queue::open_store(config.location.clone(), clock.clone()).await?;
+                let store = queue::open_store(config.location.clone(), clock.clone())
+                    .await
+                    .app()?;
                 crate::seed::seed_queues(&store, &config).await?;
                 queue_store = Some(store.clone());
-                queue::router_with_store(config.service_runtime(), address, clock.clone(), store)?
+                queue::router_with_store(config.service_runtime(), address, clock.clone(), store)
+                    .app()?
             }
             Service::Table => {
-                let store = table::open_store(config.location.clone()).await?;
+                let store = table::open_store(config.location.clone()).await.app()?;
                 crate::seed::seed_tables(&store, &config, clock.now()).await?;
                 table_store = Some(store.clone());
                 table::router_with_store(config.service_runtime(), address, clock.clone(), store)
@@ -188,10 +174,12 @@ pub(crate) async fn serve_until(
                     config.share_retention_days,
                     clock.clone(),
                 )
-                .await?;
+                .await
+                .app()?;
                 crate::seed::seed_shares(&store, &config).await?;
                 files_store = Some(store.clone());
-                files::router_with_store(config.service_runtime(), address, clock.clone(), store)?
+                files::router_with_store(config.service_runtime(), address, clock.clone(), store)
+                    .app()?
             }
         };
         let router = match &faults {
@@ -299,7 +287,7 @@ pub(crate) async fn serve_until(
     };
     let served = tokio::try_join!(tasks, signal);
     telemetry.shutdown().await;
-    served.context("HTTP server exited unexpectedly")?;
+    served.into_app_err("HTTP server exited unexpectedly")?;
     Ok(())
 }
 
@@ -309,8 +297,8 @@ fn blob_router(
     store: Store,
     permits: Arc<Semaphore>,
     clock: Clock,
-) -> anyhow::Result<Router> {
-    let app = App::new(config.blob_config(), address, store, permits, clock)?;
+) -> crate::error::Result<Router> {
+    let app = App::new(config.blob_config(), address, store, permits, clock).app()?;
     Ok(Router::new().fallback(blob::app::dispatch).with_state(app))
 }
 

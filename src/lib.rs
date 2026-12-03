@@ -9,8 +9,10 @@ mod checkpoints;
 mod commands;
 mod config;
 mod conformance;
+mod error;
 #[cfg(test)]
 mod hostile;
+mod platform;
 mod request_log;
 mod seed;
 mod seed_export;
@@ -19,8 +21,10 @@ mod store_guard;
 mod telemetry;
 mod test_server;
 
-use anyhow::{Context as _, Result};
+use crate::error::FromAnyhow as _;
+use crate::error::Result;
 use clap::{Parser, Subcommand};
+use ohno::IntoAppError as _;
 
 pub use azuifer_core::service::Service;
 pub use config::{Config, Options};
@@ -161,7 +165,7 @@ enum ConformanceCommand {
 async fn run_serve(options: Options, shutdown_on_stdin_eof: bool) -> Result<()> {
     let config = azuifer_core::exec::spawn_blocking(move || Config::load(options))
         .await
-        .context("configuration loading did not complete")??;
+        .into_app_err("configuration loading did not complete")??;
     server::serve(config, shutdown_on_stdin_eof).await
 }
 
@@ -171,15 +175,19 @@ async fn run_azurite(
 ) -> Result<()> {
     let mut sub_args = vec![std::ffi::OsString::from(mode.command_name())];
     sub_args.extend(args);
-    let (options, shutdown_on_stdin_eof) =
-        azurite_compat::parse_cli(mode, sub_args)?.into_options_for(mode)?;
+    let (options, shutdown_on_stdin_eof) = azurite_compat::parse_cli(mode, sub_args)
+        .app()?
+        .into_options_for(mode)
+        .app()?;
     run_serve(options, shutdown_on_stdin_eof).await
 }
 
 /// Runs the `azuifer` command-line interface from the process arguments on Azuifer's runtime
 /// (ADR-0078): an `arty` worker over a Tokio I/O runtime.
-pub fn run() -> Result<()> {
-    boot::block_on(|_| run_cli())?
+pub fn run() -> anyhow::Result<()> {
+    boot::block_on(|_| run_cli())
+        .and_then(|outcome| outcome)
+        .map_err(error::to_anyhow)
 }
 
 async fn run_cli() -> Result<()> {
