@@ -21,20 +21,20 @@ Run `azuifer conformance export --format markdown` to see which of the 159 recog
 
 ## First contribution
 
-Follow the [quick start](README.md#run-locally), then run the [merge checks](AGENTS.md#ci-and-completion). Azuifer is one Rust executable. [Protocol parsing](crates/azuifer-blob/src/protocol) hands typed operations to the [server](src/server.rs); [storage](crates/azuifer-blob/src/store.rs) applies domain conditions and commits metadata and content without depending on HTTP types.
+Follow the [quick start](README.md#run-locally), then run the [merge checks](AGENTS.md#ci-and-completion). Azuifer ships as one Rust executable backed by a six-crate Cargo workspace (`crates/azuifer-core`, `crates/azuifer-blob`, `crates/azuifer-files`, `crates/azuifer-queue`, `crates/azuifer-table`, and the root `azuifer` binary/library; [ADR-0076](docs/adr.d/0076-lean-six-crate-workspace.md)). [Protocol parsing](crates/azuifer-blob/src/protocol) hands typed operations to the [server](src/server.rs); [storage](crates/azuifer-blob/src/store.rs) applies domain conditions and commits metadata and content without depending on HTTP types.
 
 - If you're new to the project, review one proposed ADR. Check that its scope is bounded, its trade-off is clear, and its verification criteria could actually fail if the invariant is broken.
-- If you want to extend an implementation, start with the [service guides](README.md#what-works), then look for the matching protocol, store, and test code. Review the [Rust baseline proposal](docs/adr.d/0002-build-an-independent-rust-binary.md) before splitting modules into crates. Keep the workflow usable on macOS, Linux, and Windows.
+- If you want to extend an implementation, start with the [service guides](README.md#what-works), then look for the matching protocol, store, and test code. Review the [Rust baseline](docs/adr.d/0002-build-an-independent-rust-binary.md) and [six-crate workspace](docs/adr.d/0076-lean-six-crate-workspace.md) decisions before splitting modules across crates. Keep the workflow usable on macOS, Linux, and Windows.
 - For a protocol contribution, identify the service, operation, API version, and authentication mode. Describe the request, response, and follow-up state a test should observe. The [conformance decision](docs/adr.d/0005-publish-operation-level-conformance.md) explains how that evidence becomes a support claim.
 
 ## Where the code lives
 
 | Area | Where to look |
 | --- | --- |
-| Startup, flags, `doctor`, `conformance export` | [main.rs](src/main.rs), [config.rs](src/config.rs), [commands.rs](src/commands.rs), [conformance.rs](src/conformance.rs), [compat.rs](crates/azuifer-core/src/compat.rs) (the named compatibility mode) |
+| Startup, flags, `doctor`, `conformance export` | [main.rs](src/main.rs), [lib.rs](src/lib.rs), [config.rs](src/config.rs), [commands.rs](src/commands.rs), [conformance.rs](src/conformance.rs), [compat.rs](crates/azuifer-core/src/compat.rs) (the named compatibility mode) |
 | HTTP edge, wire parsing, addressing | [server.rs](src/server.rs), [protocol/](crates/azuifer-blob/src/protocol), [respond/](crates/azuifer-blob/src/respond), [address.rs](crates/azuifer-core/src/address.rs), [wire.rs](crates/azuifer-core/src/wire.rs), [xml_tree.rs](crates/azuifer-core/src/xml_tree.rs) |
 | Authentication | [auth.rs](crates/azuifer-core/src/auth.rs), [sas.rs](crates/azuifer-core/src/sas.rs), [delegation.rs](crates/azuifer-core/src/delegation.rs), [oauth.rs](crates/azuifer-core/src/oauth.rs), [jwt.rs](crates/azuifer-core/src/jwt.rs), [tls.rs](crates/azuifer-core/src/tls.rs) |
-| Blob and DFS (one shared namespace) | [store/](crates/azuifer-blob/src/store), [dfs/](crates/azuifer-blob/src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](crates/azuifer-blob/src/blob/copy.rs) and [blob_lifecycle.rs](crates/azuifer-blob/src/blob/lifecycle.rs), [blob_query/](crates/azuifer-blob/src/blob/query) |
+| Blob and DFS (one shared namespace) | [store/](crates/azuifer-blob/src/store), [dfs/](crates/azuifer-blob/src/dfs), the [blob/](crates/azuifer-blob/src/blob) modules such as [copy.rs](crates/azuifer-blob/src/blob/copy.rs), [lifecycle.rs](crates/azuifer-blob/src/blob/lifecycle.rs), and [query/](crates/azuifer-blob/src/blob/query) |
 | Content and ranges | [ranges/](crates/azuifer-core/src/ranges), [extent_readers.rs](crates/azuifer-core/src/extent_readers.rs), [checksum.rs](crates/azuifer-core/src/checksum.rs) |
 | Leases and time | [lease/](crates/azuifer-core/src/lease), [clock.rs](crates/azuifer-core/src/clock.rs), [stamp.rs](crates/azuifer-core/src/stamp.rs) |
 | CORS (all five services) | [cors.rs](crates/azuifer-core/src/cors.rs) ([ADR-0048](docs/adr.d/0048-enforce-cors-across-all-five-services.md)); each service's own `cors.rs` or dispatch adds its error shapes |
