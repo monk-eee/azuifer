@@ -8,7 +8,7 @@ Blob and DFS, Files, Queue, and Table each keep their metadata in SQLite and had
 
 ## Decision and scope
 
-One module, `src/store/guard.rs`, holds the checks, and every store calls it.
+One module, `src/store_guard.rs`, holds the checks, and every store calls it.
 
 - **Schema.** A store reads `user_version` before it changes anything and fails startup when it is newer than the build supports, naming both numbers. It stamps its version only after that check passes, so a refused open leaves the database as it was. Files now stamps version 1; a database written before it did reads as 0 and is upgraded as before. A newer database is not downgraded, and returns to service when it is opened by a release that knows it.
 - **Paths.** Each store requires its directory, lock file, database, `-wal`, `-shm`, and content directory to be what they should be, and the error names the path. A link, including a Windows junction, is refused.

@@ -1,6 +1,6 @@
 # ADR-0076: Split the binary into a lean six-crate workspace
 
-- **Status:** Proposed
+- **Status:** Accepted
 <!-- Proposed until the implementing change merges, then Accepted. See the status rules in README.md. -->
 
 ## Context

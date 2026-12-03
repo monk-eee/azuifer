@@ -4,15 +4,15 @@
 
 ## Context
 
-Two gaps remained in Blob SAS and User Delegation SAS enforcement (`src/blob/sas.rs`, `crates/azuifer-core/src/delegation.rs`, `src/blob/auth.rs`, `src/protocol.rs`):
+Two gaps remained in Blob SAS and User Delegation SAS enforcement (`crates/azuifer-blob/src/blob/sas.rs`, `crates/azuifer-core/src/delegation.rs`, `crates/azuifer-blob/src/blob/auth.rs`, `crates/azuifer-blob/src/protocol.rs`):
 
 1. **Snapshot (`sr=bs`) and version (`sr=bv`) SAS scope enforcement and version-delete permission (`sp=x`):**
    - `Token::verify` parsed `"bs"` and `"bv"` into the same `Scope::Blob` variant, so once verified a snapshot or version SAS was not prevented from reaching incompatible operations if the caller sent a snapshot/version query parameter on an unsupported target, and `Get`/`Set Blob Immutability Policy` / `Set Legal Hold` / `Set Blob Tier` / `Get`/`Set Blob Tags` / `Copy Blob` source had no dedicated end-to-end tests for `sr=bs` and `sr=bv`.
    - `Delete Blob` targeting a blob version (`DELETE ?versionid=...`) required `sp=d` instead of the documented `sp=x` (Delete version) permission from Microsoft Learn's *Create a service SAS*, *Create an account SAS*, and *Blob versioning* references.
    - `Token::verify` accepted `sr=bs` / `sr=bv` on User Delegation SAS for `sv >= 2018-11-09` even though `signedSnapshotTime` only enters the User Delegation SAS string-to-sign at `sv >= 2020-02-10`, and did not reject simultaneous `snapshot` + `versionid` parameters at the SAS boundary.
 2. **User Delegation SAS bindings (`sduoid`, `skdutid`, `srh`, `srq`):**
-   - `src/blob/sas.rs` returned `501 NotImplemented` whenever `sduoid`, `skdutid`, `srh`, or `srq` appeared on a User Delegation SAS, and `Get User Delegation Key` ignored `<DelegatedUserTid>`.
-   - `src/blob/auth.rs` rejected every request carrying both `Authorization: Bearer` and a SAS `sig=`, which prevented user-bound User Delegation SAS (`sduoid`, `sv >= 2025-07-05`), where Microsoft Learn requires the end user to present a matching Microsoft Entra bearer token alongside the SAS.
+   - `crates/azuifer-blob/src/blob/sas.rs` returned `501 NotImplemented` whenever `sduoid`, `skdutid`, `srh`, or `srq` appeared on a User Delegation SAS, and `Get User Delegation Key` ignored `<DelegatedUserTid>`.
+   - `crates/azuifer-blob/src/blob/auth.rs` rejected every request carrying both `Authorization: Bearer` and a SAS `sig=`, which prevented user-bound User Delegation SAS (`sduoid`, `sv >= 2025-07-05`), where Microsoft Learn requires the end user to present a matching Microsoft Entra bearer token alongside the SAS.
 
 ## Decision and scope
 
@@ -55,7 +55,7 @@ Verify the contracts against Microsoft Learn (*Create a service SAS*, *Create a 
 
 ## Verification criteria
 
-- Unit tests in `src/blob/sas.rs` and `crates/azuifer-core/src/delegation.rs` verify `sr=bs`/`sr=bv` scope gating and version checks, `<DelegatedUserTid>` XML round-trip and key matching, `sduoid`/`skdutid` bearer-principal matching, and `srh`/`srq` canonicalization (including `%2C`-encoded keys, repeated headers, ordering, and tampering rejections).
+- Unit tests in `crates/azuifer-blob/src/blob/sas.rs` and `crates/azuifer-core/src/delegation.rs` verify `sr=bs`/`sr=bv` scope gating and version checks, `<DelegatedUserTid>` XML round-trip and key matching, `sduoid`/`skdutid` bearer-principal matching, and `srh`/`srq` canonicalization (including `%2C`-encoded keys, repeated headers, ordering, and tampering rejections).
 - Failing-first HTTP integration tests in `tests/blob_versions_http/sas_scopes.rs` exercise Service SAS and User Delegation SAS `sr=bs` and `sr=bv` across `GET`, `HEAD`, `Get Metadata`, `Get Block List`, `Get Page Ranges`, `Query Blob Contents`, `Delete Blob` (`sp=d` vs. `sp=x`), permanent delete (`sp=y`), `Set Blob Tier`, `Set/Delete Immutability Policy`, `Set Legal Hold`, `Get/Set Blob Tags`, `Copy Blob` source, base-blob/cross-selector/wrong-operation refusals, user-bound `sduoid`/`skdutid` + Bearer flows, and `srh`/`srq` header/query binding and tampering refusals.
 - Official Python SDK check in `tests/blob_snapshots_sdk.py` exercises `generate_blob_sas(..., snapshot=...)` and `generate_blob_sas(..., version_id=...)` against the built binary.
 - Live Azure verification is tracked in pending row `B-58` of `docs/compatibility/azure-recording-plan.md`.

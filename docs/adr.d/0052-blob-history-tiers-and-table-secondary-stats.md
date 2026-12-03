@@ -9,7 +9,7 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
 1. **Blob `Set Blob Tier` on snapshots and versions (`PUT /{account}/{container}/{blob}?comp=tier&snapshot=...` / `&versionid=...`):**
    - Microsoft Learn's [Set Blob Tier](https://learn.microsoft.com/en-us/rest/api/storageservices/set-blob-tier) supports optional `snapshot` and `versionid` query parameters (never both together) on block blobs, as well as `Submit Batch` `Set Blob Tier` subrequests targeting snapshots and versions.
    - `blob_history` already persists `access_tier` and `access_tier_changed` columns, and `respond.rs` / `blob_snapshot.rs` already surface explicit tiers (`x-ms-access-tier`, `x-ms-access-tier-change-time`, omitting `x-ms-access-tier-inferred` as verified by live cassette `blob-tier.json`, plus `<AccessTier>` / `<AccessTierChangeTime>` on `List Blobs` with `include=snapshots,versions`).
-   - However, `src/protocol/blob.rs` rejected `snapshot` and `versionid` on `PUT ?comp=tier`, and `Store::set_blob_tier` updated only the live `blobs` table.
+   - However, `crates/azuifer-blob/src/protocol/blob.rs` rejected `snapshot` and `versionid` on `PUT ?comp=tier`, and `Store::set_blob_tier` updated only the live `blobs` table.
 2. **Table `Get Table Service Stats` on primary vs. `-secondary`:**
    - Microsoft Learn's [Get Table Service Stats](https://learn.microsoft.com/en-us/rest/api/storageservices/get-table-service-stats) states that replication statistics are available only on the `-secondary` endpoint and return `403 InsufficientAccountPermissions` when secondary reads are unavailable.
    - Following [ADR-0051](0051-secondary-endpoints-and-queue-update-visibility.md), both Blob and Queue reject `Get Service Stats` on the primary endpoint with `403 InsufficientAccountPermissions`, whereas Table still answered `200 OK` on the primary endpoint.
@@ -17,9 +17,9 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
 
 ## Decision and scope
 
-### 1. Support `snapshot=` and `versionid=` on `Set Blob Tier` and `Submit Batch` (`src/protocol.rs`, `src/protocol/blob.rs`, `src/blob/exec.rs`, `src/store/blobs.rs`)
+### 1. Support `snapshot=` and `versionid=` on `Set Blob Tier` and `Submit Batch` (`crates/azuifer-blob/src/protocol.rs`, `crates/azuifer-blob/src/protocol/blob.rs`, `crates/azuifer-blob/src/blob/exec.rs`, `crates/azuifer-blob/src/store/blobs.rs`)
 
-- Extend `Operation::SetBlobTier` to `SetBlobTier(BlobKey, Option<Selector>, AccessTier, Guard)` and allow the exact `Azure/azure-rest-api-specs` `setTier` parameters (`snapshot`, `versionid`, `x-ms-lease-id`, `x-ms-if-tags`, `x-ms-access-tier`, and `x-ms-rehydrate-priority` `High`/`Standard`, without `If-Match`/`If-None-Match`) in `src/protocol/blob.rs`. Sending both `snapshot` and `versionid` continues to fail with `400 InvalidQueryParameterValue`.
+- Extend `Operation::SetBlobTier` to `SetBlobTier(BlobKey, Option<Selector>, AccessTier, Guard)` and allow the exact `Azure/azure-rest-api-specs` `setTier` parameters (`snapshot`, `versionid`, `x-ms-lease-id`, `x-ms-if-tags`, `x-ms-access-tier`, and `x-ms-rehydrate-priority` `High`/`Standard`, without `If-Match`/`If-None-Match`) in `crates/azuifer-blob/src/protocol/blob.rs`. Sending both `snapshot` and `versionid` continues to fail with `400 InvalidQueryParameterValue`.
 - In `Store::set_blob_tier`, resolve `Option<Selector>` inside one SQLite transaction with zero schema changes (`SCHEMA_VERSION` unchanged):
   - **Current blob** (`None` or `Selector::Version(v)` matching the live row's `version_id`): keeps existing `check_tier` rules (block tiers for block blobs, premium tiers for page blobs, reject append blobs), checks lease and conditional/tag guards, updates `blobs.access_tier` and `blobs.access_tier_changed` without altering ETag or `last_modified`, and returns `202 Accepted` when rehydrating from `Archive` or `200 OK` otherwise.
   - **Snapshot or non-current historical version** (`blob_history`, live `deleted_at IS NULL`):
@@ -27,7 +27,7 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
     - Checks `row.lease` (`Lease::default()` on history rows -> `412 LeaseNotPresentWithBlobOperation` if `x-ms-lease-id` is sent), conditional headers, and `x-ms-if-tags` (loading historical version tags from `blob_tags`, empty for snapshots).
     - Enforces Microsoft Learn's archive rule: rehydrating an `Archive`-tiered snapshot or non-current version to an online tier (`Hot`/`Cool`/`Cold`) fails with `409 BlobArchived` without mutating state; setting `Archive` on an already-archived snapshot/version returns `200 OK`.
     - Updates `blob_history.access_tier` and `blob_history.access_tier_changed` without modifying the current blob's tier, ETag, or `last_modified`, and returns `200 OK`.
-- `Submit Batch` (`src/blob/batch.rs`) already accepts `Operation::SetBlobTier(..)` and routes each subrequest through `protocol::parse_batched`, so batch `Set Blob Tier` subrequests targeting `?snapshot=` or `?versionid=` work automatically (with individual authorization and per-part status).
+- `Submit Batch` (`crates/azuifer-blob/src/blob/batch.rs`) already accepts `Operation::SetBlobTier(..)` and routes each subrequest through `protocol::parse_batched`, so batch `Set Blob Tier` subrequests targeting `?snapshot=` or `?versionid=` work automatically (with individual authorization and per-part status).
 
 ### 2. Align Table `Get Table Service Stats` with Blob and Queue (`crates/azuifer-table/src/error.rs`, `crates/azuifer-table/src/handlers.rs`, `crates/azuifer-table/src/lib.rs`)
 

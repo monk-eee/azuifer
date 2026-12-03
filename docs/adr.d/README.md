@@ -83,7 +83,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0073: Export a data directory as a seed bundle](0073-exportable-seed-bundles.md) | Accepted |
 | [ADR-0074: Retain deleted version roots and report NFS Premium share properties](0074-close-live-azure-version-and-nfs-share-gaps.md) | Accepted |
 | [ADR-0075: Selectively adopt Microsoft Oxidizer privacy, clock, and future-test crates](0075-adopt-microsoft-oxidizer-crates.md) | Accepted |
-| [ADR-0076: Split the binary into a lean six-crate workspace](0076-lean-six-crate-workspace.md) | Proposed |
+| [ADR-0076: Split the binary into a lean six-crate workspace](0076-lean-six-crate-workspace.md) | Accepted |
 | [ADR-0077: Build a modular in-process test harness](0077-modular-in-process-test-harness.md) | Proposed |
 
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.

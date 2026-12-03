@@ -33,7 +33,7 @@ Two wire-compatibility gaps were previously left open as explicit caveats in the
   - Missing filesystem: `404 FilesystemNotFound`.
   - Missing file (or expired file): `404 PathNotFound`, creating no phantom file, parent directories, or staged extents.
   - Existing directory (or non-block blob): `409 ResourceTypeMismatch`.
-- Retain the existing `dfs_pending` column in SQLite (`src/store/dfs_paths.rs`) and its read in `flush` so persisted pre-upgrade databases remain readable with no schema migration; newly created files never set `dfs_pending`, so `Flush Data` with `If-None-Match: *` on an existing file continues to return `409 PathAlreadyExists` (preserving SDK `upload_data(..., overwrite=False)` rejection on existing files).
+- Retain the existing `dfs_pending` column in SQLite (`crates/azuifer-blob/src/store/dfs_paths.rs`) and its read in `flush` so persisted pre-upgrade databases remain readable with no schema migration; newly created files never set `dfs_pending`, so `Flush Data` with `If-None-Match: *` on an existing file continues to return `409 PathAlreadyExists` (preserving SDK `upload_data(..., overwrite=False)` rejection on existing files).
 
 ## Unverified until live Azure recording
 

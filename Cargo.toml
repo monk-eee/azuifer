@@ -27,6 +27,7 @@ pkg-fmt = "zip"
 [workspace]
 resolver = "3"
 members = [
+    "crates/azuifer-blob",
     "crates/azuifer-core",
     "crates/azuifer-files",
     "crates/azuifer-queue",
@@ -44,6 +45,7 @@ repository = "https://github.com/monk-eee/azuifer"
 [workspace.dependencies]
 anyhow = "1"
 axum = "0.8"
+azuifer-blob = { path = "crates/azuifer-blob" }
 azuifer-core = { path = "crates/azuifer-core" }
 azuifer-files = { path = "crates/azuifer-files" }
 azuifer-queue = { path = "crates/azuifer-queue" }
@@ -86,6 +88,7 @@ unsafe_code = "forbid"
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+azuifer-blob.workspace = true
 azuifer-core.workspace = true
 azuifer-files.workspace = true
 azuifer-queue.workspace = true
@@ -121,6 +124,7 @@ tracing-subscriber = { version = "0.3", features = ["json"] }
 uuid.workspace = true
 
 [dev-dependencies]
+azuifer-blob = { path = "crates/azuifer-blob", features = ["test-util"] }
 azuifer-core = { path = "crates/azuifer-core", features = ["test-util"] }
 azuifer-files = { path = "crates/azuifer-files", features = ["test-util"] }
 azuifer-table = { path = "crates/azuifer-table", features = ["test-util"] }

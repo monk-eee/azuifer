@@ -7,7 +7,6 @@
 use crate::{
     config::{Config, Service},
     seed,
-    store::{NamespaceReset, Store as NamespaceStore},
 };
 use axum::{
     Json, Router,
@@ -16,6 +15,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::post,
 };
+use azuifer_blob::store::{NamespaceReset, Store as NamespaceStore};
 use azuifer_core::{clock::Clock, faults::Faults};
 use azuifer_files::{self as files, FilesReset};
 use azuifer_queue::{self as queue, QueueReset};
