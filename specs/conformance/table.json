@@ -224,10 +224,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 22,
-    "target_exchanges": 136,
-    "recorded_exchanges": 131,
-    "matched_exchanges": 131,
+    "cassettes": 23,
+    "target_exchanges": 144,
+    "recorded_exchanges": 139,
+    "matched_exchanges": 139,
     "matched_operation_auth": {
       "Create Table": {
         "Bearer": "T-01",
@@ -347,6 +347,6 @@
     "matched_unsupported_boundaries": {
       "Atom payloads": "T-10"
     },
-    "wire_discrepancies": 14
+    "wire_discrepancies": 15
   }
 }

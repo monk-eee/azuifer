@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "table_missing_property",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Query Entities with a filter of ne on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0062"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of not eq on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0062"
+          ],
+          [
+            "PartitionKey",
+            "U+0063"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of not ne on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0061"
+          ],
+          [
+            "PartitionKey",
+            "U+0063"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of eq on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0061"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of lt on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0061"
+          ],
+          [
+            "PartitionKey",
+            "U+0062"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of gt on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0061"
+          ],
+          [
+            "PartitionKey",
+            "U+0062"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of ne or key on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "PartitionKey",
+            "U+0062"
+          ],
+          [
+            "PartitionKey",
+            "U+0063"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Query Entities with a filter of ne and key on a missing property",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": []
+      }
+    }
+  ]
+}

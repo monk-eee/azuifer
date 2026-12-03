@@ -142,9 +142,15 @@ pub(super) fn list_containers(
                 &deleted.remaining_days.to_string(),
             );
         }
-        if info.immutable_versioning {
-            xml.element("ImmutableStorageWithVersioningEnabled", "true");
-        }
+        // Azure lists it for every container, with include=deleted too (B-71).
+        xml.element(
+            "ImmutableStorageWithVersioningEnabled",
+            if info.immutable_versioning {
+                "true"
+            } else {
+                "false"
+            },
+        );
         xml.close("Properties");
         if metadata && deleted.is_none() {
             xml.metadata(info.metadata);

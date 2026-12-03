@@ -1,0 +1,219 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_repeated_query",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "List Containers with an unknown name once",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Containers with an unknown name twice",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Containers with include twice",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Metadata",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    }
+  ]
+}

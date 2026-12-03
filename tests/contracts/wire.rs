@@ -20,6 +20,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs::File};
 
+mod audit_edges;
 mod blob;
 mod blob_config;
 mod blob_grid;
@@ -197,6 +198,10 @@ pub(super) enum Case {
     FilesGridFileWrite,
     FilesGridCopy,
     FilesGridNfsLinks,
+    DfsRecursiveDeleteLease,
+    FilesShareBreakingLease,
+    TableMissingProperty,
+    BlobRepeatedQuery,
 }
 
 impl Case {
@@ -215,6 +220,7 @@ impl Case {
             | Self::TableGridRead
             | Self::TableDelegation
             | Self::TableBearerRoles
+            | Self::TableMissingProperty
             | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas
             | Self::BlobGridService
@@ -234,6 +240,8 @@ impl Case {
             | Self::DfsPathExpiry
             | Self::DfsPathEncryption
             | Self::DfsAccessControl
+            | Self::DfsRecursiveDeleteLease
+            | Self::BlobRepeatedQuery
             | Self::DfsRecursiveAcl => Service::Blob,
             Self::DfsGridFilesystems
             | Self::DfsGridWrites
@@ -492,11 +500,15 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::TableGridModify => probe.table_grid_modify()?,
         Case::TableGridRead => probe.table_grid_read()?,
         Case::TableBearerRoles => probe.table_bearer_roles()?,
+        Case::FilesShareBreakingLease => probe.audit_share_breaking_lease()?,
+        Case::TableMissingProperty => probe.audit_table_missing_property()?,
+        Case::BlobRepeatedQuery => probe.audit_repeated_query_names()?,
         Case::DfsPathSoftDelete
         | Case::DfsPathDelete
         | Case::DfsPathExpiry
         | Case::DfsPathEncryption
         | Case::DfsAccessControl
+        | Case::DfsRecursiveDeleteLease
         | Case::DfsRecursiveAcl => {
             anyhow::bail!("HNS cases run through observe_hns")
         }
@@ -614,6 +626,9 @@ pub(super) fn observe(
                 | Case::FilesGridFileWrite
                 | Case::FilesGridCopy
                 | Case::FilesGridNfsLinks
+                | Case::FilesShareBreakingLease
+                | Case::TableMissingProperty
+                | Case::BlobRepeatedQuery
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
@@ -662,6 +677,9 @@ pub(super) fn observe_hns(
         Case::DfsGridFilesystems | Case::DfsGridWrites | Case::DfsGridReads | Case::DfsGridAcl => {
             dfs_grid::observe(client, blob, dfs, bearer, source, case)
         }
+        Case::DfsRecursiveDeleteLease => {
+            audit_edges::observe_hns(client, blob, dfs, bearer, source, case)
+        }
         _ => dfs_deletes::observe_hns(client, blob, dfs, bearer, source, case),
     }
 }
@@ -680,6 +698,21 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
         .collect();
     if case == Case::BlobPendingCopyVersioning || case == Case::BlobPendingCopyAbort {
         return blob_pending::local(case, &env, observe);
+    }
+    if case == Case::BlobRepeatedQuery {
+        // Azure ignores an unknown name, which strict mode refuses; let the one probed through.
+        return super::replay::local_case_args(
+            case.service(),
+            &[
+                "--compatibility-mode",
+                "lenient",
+                "--compatibility-allow",
+                "foo",
+            ],
+            &env,
+            case,
+            observe,
+        );
     }
     if case == Case::TableBearerRoles {
         return final_journeys::local_table_roles(case);
@@ -801,8 +834,12 @@ macro_rules! wire_case_tests {
             FilesGridFileWrite: replay_files_grid_file_write, check_live_files_grid_file_write;
             FilesGridCopy: replay_files_grid_copy, check_live_files_grid_copy;
             FilesGridNfsLinks: replay_files_grid_nfs_links, check_live_files_grid_nfs_links;
+            FilesShareBreakingLease: replay_files_share_breaking_lease, check_live_files_share_breaking_lease;
+            TableMissingProperty: replay_table_missing_property, check_live_table_missing_property;
+            BlobRepeatedQuery: replay_blob_repeated_query, check_live_blob_repeated_query;
         }
         $register! { $hns, "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account";
+            DfsRecursiveDeleteLease: replay_dfs_recursive_delete_lease, check_live_dfs_recursive_delete_lease;
             DfsAccessControl: replay_dfs_access_control, check_live_dfs_access_control;
             DfsRecursiveAcl: replay_dfs_recursive_acl, check_live_dfs_recursive_acl;
             DfsGridFilesystems: replay_dfs_grid_filesystems, check_live_dfs_grid_filesystems;

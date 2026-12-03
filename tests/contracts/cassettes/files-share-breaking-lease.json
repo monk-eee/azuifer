@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_share_breaking_lease",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Lease Share acquire",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Share without the lease ID while it is leased",
+      "version": "2023-11-03",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "LeaseIdMissing"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "LeaseIdMissing",
+        "message": "There is currently a lease on the file share and no lease ID was specified in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Lease Share break with a break period",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Share Properties while the lease is breaking",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-state": {
+          "is": "breaking"
+        },
+        "x-ms-lease-status": {
+          "is": "locked"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Share Metadata without the lease ID while breaking",
+      "version": "2023-11-03",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "LeaseIdMissing"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "LeaseIdMissing",
+        "message": "There is currently a lease on the file share and no lease ID was specified in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Share Properties without the lease ID while breaking",
+      "version": "2023-11-03",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "LeaseIdMissing"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "LeaseIdMissing",
+        "message": "There is currently a lease on the file share and no lease ID was specified in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create File without the lease ID while breaking",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Share Metadata with the lease ID while breaking",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Share without the lease ID while breaking",
+      "version": "2023-11-03",
+      "status": 412,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "LeaseIdMissing"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "LeaseIdMissing",
+        "message": "There is currently a lease on the file share and no lease ID was specified in the request.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Lease Share break with no break period",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

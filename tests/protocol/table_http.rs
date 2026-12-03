@@ -733,7 +733,10 @@ fn queries_filter_select_and_continue_across_partitions() {
         "Double literals do not match Int64 properties"
     );
     assert!(filter("PartitionKey eq 'a' and PartitionKey eq 'b'").is_empty());
-    assert_eq!(filter("Missing ne 'x'").len(), 20);
+    assert!(
+        filter("Missing ne 'x'").is_empty(),
+        "a missing property matches no comparison, `ne` included"
+    );
     assert!(filter("Missing eq 'x'").is_empty());
     assert_eq!(
         filter("Timestamp gt datetime'2000-01-01T00:00:00Z'").len(),

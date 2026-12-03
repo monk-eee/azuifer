@@ -28,11 +28,21 @@ fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
 }
 
 #[test]
-fn query_rejects_ambiguous_signature_and_literal_line_breaks() {
-    assert_eq!(
-        parse_query(Some("COMP=list&comp=list")),
-        Err(Error::InvalidQuery)
-    );
+fn a_repeated_query_name_folds_as_shared_key_signs_it() {
+    let query = parse_query(Some(
+        "COMP=list&comp=list&Foo=b&foo=a&include=metadata&include=deleted",
+    ))
+    .unwrap();
+    assert_eq!(query["comp"], "list,list");
+    assert_eq!(query["foo"], "a,b");
+    assert_eq!(query["include"], "deleted,metadata");
+}
+
+#[test]
+fn query_rejects_malformed_pairs_and_literal_line_breaks() {
+    for bad in ["comp", "=x", "a=%zz"] {
+        assert_eq!(parse_query(Some(bad)), Err(Error::InvalidQuery), "{bad}");
+    }
     assert_eq!(
         parse_query(Some("prefix=%0aNext:value")),
         Err(Error::InvalidQuery)

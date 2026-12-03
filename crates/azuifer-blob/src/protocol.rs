@@ -425,6 +425,15 @@ async fn parse_with(
         Err(Error::Unsupported) if matches!(credentials, Credentials::Anonymous) => {
             return Err(Error::AuthenticationFailed);
         }
+        // A repeated `comp` or `restype` folds into a comma list, which Azure refuses as an
+        // invalid value (B-71).
+        Err(Error::Unsupported)
+            if ["comp", "restype"]
+                .iter()
+                .any(|name| query.get(*name).is_some_and(|value| value.contains(','))) =>
+        {
+            return Err(Error::InvalidQuery);
+        }
         other => other?,
     };
     Ok(ParsedRequest {

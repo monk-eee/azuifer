@@ -156,8 +156,8 @@ impl Filter {
         }
     }
 
-    /// The comparison as the documentation states it: operands must be of the same Edm type,
-    /// and a missing property or a type mismatch makes every comparison false except `ne`.
+    /// Operands must be of the same Edm type. A missing property makes every comparison false,
+    /// `ne` included (T-23); a value of another type makes every comparison false except `ne`.
     fn matches(&self, entity: &Entity) -> bool {
         let (field, op, lit) = match self {
             Self::And(a, b) => return a.matches(entity) && b.matches(entity),
@@ -166,6 +166,10 @@ impl Filter {
             Self::Cmp(field, op, lit) => (field, *op, lit),
         };
         let property = |name: &str| entity.properties.get(name);
+        let absent = |name| property(name).is_none();
+        if matches!(field, Field::N if absent("n")) || matches!(field, Field::S if absent("s")) {
+            return false;
+        }
         let ordering = match (field, lit) {
             (Field::Partition, Lit::Text(text)) => {
                 Some(units(entity.key.partition.as_str()).cmp(&units(text)))

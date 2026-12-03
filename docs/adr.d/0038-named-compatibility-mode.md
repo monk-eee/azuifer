@@ -41,7 +41,7 @@ Whether Queue, Table, and Files should reject unknown names in `strict`. That fo
 
 ## Unverified until live Azure recording
 
-Whether Azure itself ignores `x-ms-useragent` and unknown query parameters is not recorded; the modes exist so a deployment can choose, not because Azure's behavior is known. No recording-plan row is added, because the mode's subject is a local policy rather than an Azure operation.
+A live recording (row B-71, `WD-146`) shows Azure ignoring an unknown query parameter on List Containers; the local policy still refuses it by default. Whether Azure ignores `x-ms-useragent` is not recorded; the modes exist so a deployment can choose, not because Azure's behavior is known. No recording-plan row is added, because the mode's subject is a local policy rather than an Azure operation.
 
 ## Alternatives and consequences
 

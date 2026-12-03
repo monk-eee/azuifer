@@ -1128,7 +1128,7 @@ fn file_and_share_leases_follow_their_state_machines() {
             &[],
             b"",
         )
-        .expect_error(412, "LeaseIdMissingWithFileShareOperation");
+        .expect_error(412, "LeaseIdMissing");
     emulator
         .send(
             "DELETE",
@@ -1144,7 +1144,7 @@ fn file_and_share_leases_follow_their_state_machines() {
             &[("x-ms-meta-a", "b")],
             b"",
         )
-        .expect_error(412, "LeaseIdMissingWithFileShareOperation");
+        .expect_error(412, "LeaseIdMissing");
     emulator
         .send(
             "PUT",

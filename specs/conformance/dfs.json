@@ -234,10 +234,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 25,
-    "target_exchanges": 290,
-    "recorded_exchanges": 290,
-    "matched_exchanges": 290,
+    "cassettes": 26,
+    "target_exchanges": 296,
+    "recorded_exchanges": 296,
+    "matched_exchanges": 296,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01",
@@ -371,6 +371,6 @@
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 24
+    "wire_discrepancies": 25
   }
 }

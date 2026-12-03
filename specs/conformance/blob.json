@@ -673,10 +673,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 70,
-    "target_exchanges": 633,
-    "recorded_exchanges": 597,
-    "matched_exchanges": 597,
+    "cassettes": 71,
+    "target_exchanges": 636,
+    "recorded_exchanges": 600,
+    "matched_exchanges": 600,
     "matched_operation_auth": {
       "Get User Delegation Key": {
         "Bearer": "B-01"
@@ -1039,6 +1039,6 @@
     "matched_unsupported_boundaries": {
       "Rename Container": "B-40"
     },
-    "wire_discrepancies": 43
+    "wire_discrepancies": 46
   }
 }
