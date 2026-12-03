@@ -30,6 +30,19 @@ are proposals, not implemented capabilities or compatibility evidence.
 | 3: virtual block commit | Replace assembled block-blob copies with references to immutable block extents, scatter/gather reads and reference-aware extent reclamation. | Extend the existing range/read-plan and snapshot retention boundaries only where block semantics agree. Not part of Phase A. | High |
 | 4: concurrent reads | Use read-only SQLite WAL connections for GET, HEAD and List while retaining one metadata writer. | Preserve transactional read snapshots, content pins, shutdown and checkpoint exclusion. Not part of Phase A. | High |
 
+### Tracks & Dependencies
+
+| Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
+| --- | --- | --- | --- | --- |
+| A | Phase A: steps 1 and 2 | This implementation PR | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented; the implementing PR records merge state |
+| B | Step 3: virtual block commit | Not opened | Track A, including its extent ownership and accounting invariants | Proposed; no implementation merged |
+| C | Step 4: concurrent metadata reads | Not opened | Track A; independent of Track B because read pooling also supports assembled immutable content | Proposed; no implementation merged |
+
+Tracks B and C may proceed in parallel after A merges. Each must preserve A's
+publication, reader protection, reset, restore and quota invariants. Update this
+table with their PR links before delivery; linked PRs are the source of truth for
+merge state, not the numerical order of the roadmap.
+
 ### Publication and failure boundaries
 
 ```text
