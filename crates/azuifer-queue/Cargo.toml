@@ -15,6 +15,7 @@ azuifer-core.workspace = true
 base64.workspace = true
 httpdate.workspace = true
 percent-encoding.workspace = true
+routerama.workspace = true
 quick-xml.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

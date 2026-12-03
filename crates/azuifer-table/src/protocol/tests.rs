@@ -5,6 +5,57 @@ fn target(path: &str) -> Result<Target> {
 }
 
 #[test]
+fn raw_paths_keep_their_wire_classification() {
+    let ok = |path: &str| {
+        let (account, secondary, target) = parse_path(path).unwrap();
+        (account.as_str().to_owned(), secondary, target)
+    };
+    let service = |account: &str, secondary| (account.to_owned(), secondary, Target::Service);
+    assert_eq!(ok("/acct"), service("acct", false));
+    assert_eq!(ok("/acct/"), service("acct", false));
+    assert_eq!(ok("/acct-secondary"), service("acct", true));
+    assert_eq!(ok("/acct-secondary/acct"), service("acct", true));
+    assert_eq!(ok("/acct-secondary/acct/Tables").2, Target::Tables);
+    assert_eq!(ok("/acct/Tables/").2, Target::Tables);
+    assert_eq!(
+        ok("/acct/Tables%28%27a%27%29").2,
+        Target::TableItem("a".into())
+    );
+    assert_eq!(
+        ok("/acct/tab1(PartitionKey=%27a%20b%27,RowKey=%27c%27)").0,
+        "acct"
+    );
+    // Slashes, double slashes, trailing dots and bad escapes keep the error they always had.
+    let error = |path: &str| format!("{:?}", parse_path(path).err());
+    for (path, expected) in [
+        ("", "InvalidInput"),
+        ("acct", "InvalidInput"),
+        ("//acct", "InvalidResourceName"),
+        ("/acct//Tables", "InvalidInput"),
+        ("/acct/Tables//", "InvalidInput"),
+        ("/acct/a/b", "InvalidInput"),
+        ("/acct/Tables%2Fx", "InvalidResourceName"),
+        ("/acct/Tables%zz", "InvalidInput"),
+        ("/acct/tab1.", "InvalidResourceName"),
+        ("/acct/tab1(PartitionKey=%27a%27)", "InvalidInput"),
+        ("/acct-secondary/other/Tables", "InvalidInput"),
+        ("/acct/acct/Tables", "InvalidInput"),
+        ("/acct-secondary/acct/x/y", "InvalidInput"),
+        ("/-secondary/x", "InvalidResourceName"),
+        ("/ac/Tables", "InvalidResourceName"),
+    ] {
+        assert!(
+            error(path).contains(&format!("kind: {expected},")),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        ok("/acct/tab1/").2,
+        Target::Table(TableName::parse("tab1").unwrap())
+    );
+    assert_eq!(ok("/acct-secondary/acct/Tables/").2, Target::Tables);
+}
+#[test]
 fn a_secondary_suffix_selects_the_primary_account_read_only() {
     let (account, secondary, target) = parse_path("/acct-secondary/").unwrap();
     assert_eq!(

@@ -546,6 +546,7 @@ dependencies = [
  "percent-encoding",
  "quick-xml",
  "reqwest 0.12.28",
+ "routerama",
  "rusqlite",
  "serde",
  "serde_json",
@@ -565,10 +566,12 @@ dependencies = [
  "azuifer-core",
  "base64 0.23.1",
  "hmac",
+ "http_extensions",
  "httpdate",
  "md-5",
  "percent-encoding",
  "quick-xml",
+ "routerama",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1698,6 +1701,12 @@ dependencies = [
  "thread_aware",
  "tick",
 ]
+
+[[package]]
+name = "http_path_template"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "045aabaabb2043321343e8389b25848f79952d3ff7e9d2901b0bf763fdd20570"
 
 [[package]]
 name = "httparse"
@@ -3008,6 +3017,42 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "routerama"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74e23bca314f9dc9a7a527ca5dfd08409ee91304d1cadab66ea296da0ff24168"
+dependencies = [
+ "http_path_template",
+ "itoa",
+ "routerama_build",
+ "routerama_macros",
+ "smallvec",
+]
+
+[[package]]
+name = "routerama_build"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00d846812c840e75142770cb33fd34b8baac2f759ef413310e01cd7494195613"
+dependencies = [
+ "http_path_template",
+ "proc-macro-crate 3.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "unicode-ident",
+]
+
+[[package]]
+name = "routerama_macros"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f6fdb73def0415642328964a16261c1ac6b3b6c89136b7f105247737d40409e"
+dependencies = [
+ "routerama_build",
 ]
 
 [[package]]
