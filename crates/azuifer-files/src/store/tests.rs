@@ -127,7 +127,7 @@ async fn fixed_share_leases_expire_on_the_manual_clock() {
     let blocked = store
         .delete_share(share_ref("leased"), None, SnapshotPolicy::Refuse)
         .await;
-    assert_eq!(blocked, Err(Error::LeaseIdMissingWithFileShareOperation));
+    assert_eq!(blocked, Err(Error::LeaseIdMissingOnShare));
 
     clock.advance(Duration::from_secs(16));
     let (_, renewed) = store
@@ -242,7 +242,7 @@ async fn a_breaking_share_lease_becomes_broken_after_its_period() {
         store
             .delete_share(share_ref("breaking"), None, SnapshotPolicy::Refuse)
             .await,
-        Err(Error::LeaseIdMissingWithFileShareOperation)
+        Err(Error::LeaseIdMissingOnShare)
     );
     clock.advance(Duration::from_secs(11));
     store

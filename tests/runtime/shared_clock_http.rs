@@ -279,7 +279,7 @@ fn one_admin_advance_moves_queue_blob_and_file_time_without_sleeping() {
     expect_error(
         server.send("file", "DELETE", "/clocked?restype=share", &[], ""),
         412,
-        "LeaseIdMissingWithFileShareOperation",
+        "LeaseIdMissing",
     );
 
     server.advance(31);

@@ -377,6 +377,18 @@ fn delete_tree(
             check_protected(&tx, &key.container, path, false, now)?;
             let (low, high) = subtree(path);
             immutability::check_tree_container_policy(&tx, &key.container, path, &low, &high, now)?;
+            // Azure removes a leased file below the directory without its lease ID (D-26).
+            tx.execute(
+                "UPDATE blobs SET lease_id=NULL, lease_state=0, lease_duration=0, lease_expiry=0
+                 WHERE account=?1 AND container=?2 AND name>=?3 AND name<?4 AND lease_state<>0",
+                params![
+                    key.container.account.as_str(),
+                    key.container.name.as_str(),
+                    low,
+                    high
+                ],
+            )
+            .map_err(db_error)?;
         }
         let (low, high) = subtree(path);
         let limit = sqlite_int(if recursive { batch as u64 } else { 0 })?;

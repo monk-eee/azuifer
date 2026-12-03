@@ -361,8 +361,9 @@ fn compare(left: &Value, right: &Value) -> Option<Ordering> {
 }
 
 impl Expr {
-    /// Evaluates against an entity through `lookup`. Operands must have the same Edm type;
-    /// a missing property or a type mismatch makes every comparison false except `ne`.
+    /// Evaluates against an entity through `lookup`. Operands must have the same Edm type.
+    /// A missing property makes every comparison false, `ne` included (T-23); a value of
+    /// another type makes every comparison false except `ne`.
     pub(super) fn matches<'a>(&self, lookup: &impl Fn(&str) -> Option<Cow<'a, Value>>) -> bool {
         match self {
             Self::Const(flag) => *flag,
@@ -371,8 +372,10 @@ impl Expr {
             Self::Or(a, b) => a.matches(lookup) || b.matches(lookup),
             Self::Not(inner) => !inner.matches(lookup),
             Self::Compare(name, op, literal) => {
-                let ordering = lookup(name).and_then(|value| compare(&value, literal));
-                match (ordering, op) {
+                let Some(value) = lookup(name) else {
+                    return false;
+                };
+                match (compare(&value, literal), op) {
                     (None, Op::Ne) => true,
                     (None, _) => false,
                     (Some(o), Op::Eq) => o == Ordering::Equal,
@@ -541,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn types_are_strict_and_missing_properties_only_match_ne() {
+    fn types_are_strict_and_a_missing_property_matches_no_comparison() {
         let row = [("I", Value::Int32(5)), ("L", Value::Int64(5))];
         assert!(!eval("I eq 5L", &row));
         assert!(!eval("L eq 5", &row));
@@ -549,7 +552,8 @@ mod tests {
         assert!(eval("I ne '5'", &row));
         assert!(!eval("Missing eq 'x'", &row));
         assert!(!eval("Missing gt 1", &row));
-        assert!(eval("Missing ne 'x'", &row));
+        assert!(!eval("Missing ne 'x'", &row));
+        assert!(eval("not (Missing ne 'x')", &row));
         assert!(!eval("D eq NaN", &[("D", Value::Double(f64::NAN))]));
         assert!(eval("D eq INF", &[("D", Value::Double(f64::INFINITY))]));
         assert!(eval(

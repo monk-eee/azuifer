@@ -101,7 +101,7 @@ errors! {
     LeaseIdMismatchWithFileOperation(StatusCode::PRECONDITION_FAILED, "LeaseIdMismatchWithFileOperation", "The lease ID specified did not match the lease ID for the file."),
     LeaseIdMismatchWithFileShareOperation(StatusCode::PRECONDITION_FAILED, "LeaseIdMismatchWithFileShareOperation", "The lease ID specified did not match the lease ID for the file share."),
     LeaseIdMissingWithFileOperation(StatusCode::PRECONDITION_FAILED, "LeaseIdMissing", "There is currently a lease on the file and no lease ID was specified in the request."),
-    LeaseIdMissingWithFileShareOperation(StatusCode::PRECONDITION_FAILED, "LeaseIdMissingWithFileShareOperation", "There is currently a lease on the file share and no lease ID was specified in the request."),
+    LeaseIdMissingOnShare(StatusCode::PRECONDITION_FAILED, "LeaseIdMissing", "There is currently a lease on the file share and no lease ID was specified in the request."),
     LeaseLostWithFileOperation(StatusCode::PRECONDITION_FAILED, "LeaseLostWithFileOperation", "A lease ID was specified, but the lease for the file has expired or been released."),
     LeaseLostWithFileShareOperation(StatusCode::PRECONDITION_FAILED, "LeaseLostWithFileShareOperation", "A lease ID was specified, but the lease for the file share has expired."),
     LeaseNotPresentWithFileOperation(StatusCode::PRECONDITION_FAILED, "LeaseNotPresentWithFileOperation", "There is currently no lease on the file."),

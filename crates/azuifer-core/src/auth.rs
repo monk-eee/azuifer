@@ -24,6 +24,22 @@ const SIGNED_HEADERS: [&str; 11] = [
 
 pub type Query = BTreeMap<String, String>;
 
+/// Folds decoded query pairs into a `Query`. A name that repeats keeps its values sorted and
+/// joined by commas, which is the form Shared Key signs (B-71), so signing and parsing agree.
+pub fn fold_query(pairs: impl IntoIterator<Item = (String, String)>) -> Query {
+    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, value) in pairs {
+        grouped.entry(name).or_default().push(value);
+    }
+    grouped
+        .into_iter()
+        .map(|(name, mut values)| {
+            values.sort();
+            (name, values.join(","))
+        })
+        .collect()
+}
+
 pub fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>> {
     let mut values = headers.get_all(name).iter();
     let first = values.next();
@@ -314,6 +330,29 @@ mod tests {
                 now + Duration::from_secs(901),
             ),
             Err(Error::AuthenticationFailed)
+        );
+    }
+
+    #[test]
+    fn a_repeated_query_name_folds_into_the_form_shared_key_signs() {
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let query = fold_query([
+            pair("comp", "list"),
+            pair("foo", "b"),
+            pair("foo", "a"),
+            pair("bar", "b,a"),
+            pair("empty", ""),
+            pair("empty", "x"),
+        ]);
+        assert_eq!(query["foo"], "a,b");
+        assert_eq!(query["bar"], "b,a", "a single value is never reordered");
+        assert_eq!(query["empty"], ",x");
+        assert_eq!(query["comp"], "list");
+        let account = AccountName::parse("acct").unwrap();
+        let text = canonical(&account, &Method::GET, "/", &query, &HeaderMap::new()).unwrap();
+        assert!(
+            text.ends_with("/acct/\nbar:b,a\ncomp:list\nempty:,x\nfoo:a,b"),
+            "{text}"
         );
     }
 

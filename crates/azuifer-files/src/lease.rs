@@ -302,7 +302,7 @@ pub(crate) fn check_use(
         ),
         Kind::Share => (
             Error::LeaseNotPresentWithFileShareOperation,
-            Error::LeaseIdMissingWithFileShareOperation,
+            Error::LeaseIdMissingOnShare,
             Error::LeaseIdMismatchWithFileShareOperation,
             Error::LeaseLostWithFileShareOperation,
         ),
@@ -315,9 +315,10 @@ pub(crate) fn check_use(
             Use::Read => Ok(()),
             _ => Err(missing),
         },
+        // A breaking lease still refuses writes and deletes without its lease ID (F-56).
         (State::Breaking, None) => match usage {
-            Use::Delete => Err(missing),
-            _ => Ok(()),
+            Use::Read => Ok(()),
+            Use::Write | Use::Delete => Err(missing),
         },
         (State::Leased | State::Breaking, Some(id)) => {
             if held == Some(id) {
@@ -630,7 +631,7 @@ mod tests {
         let check =
             |lease: Option<&Lease>, id, usage| check_use(Kind::Share, lease, NOW, id, usage);
         use Use::{Delete, Read, Write};
-        let share_missing = Error::LeaseIdMissingWithFileShareOperation;
+        let share_missing = Error::LeaseIdMissingOnShare;
         let share_mismatch = Error::LeaseIdMismatchWithFileShareOperation;
         let share_lost = Error::LeaseLostWithFileShareOperation;
         for usage in [Read, Write, Delete] {
@@ -661,7 +662,8 @@ mod tests {
             check(Some(&leased(A, 30)), None, Delete),
             Err(share_missing)
         );
-        assert_eq!(check(Some(&breaking(A)), None, Write), Ok(()));
+        assert_eq!(check(Some(&breaking(A)), None, Read), Ok(()));
+        assert_eq!(check(Some(&breaking(A)), None, Write), Err(share_missing));
         assert_eq!(check(Some(&breaking(A)), None, Delete), Err(share_missing));
     }
 

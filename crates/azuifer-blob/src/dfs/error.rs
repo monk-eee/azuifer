@@ -237,7 +237,7 @@ fn request_error(error: Error) -> Described {
         Error::LeaseIdMissing | Error::LeaseIdMissingBlob => (
             S::PRECONDITION_FAILED,
             "LeaseIdMissing",
-            "There is currently a lease on the resource and no lease ID was specified.",
+            "There is currently a lease on the resource and no lease ID was specified in the request.",
         ),
         Error::LeaseMismatchBlob | Error::LeaseMismatchContainer => (
             S::PRECONDITION_FAILED,

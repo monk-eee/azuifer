@@ -370,8 +370,9 @@ pub(crate) fn check_hns_path(target: &Target, config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Parses the query string; a repeated name is folded as Shared Key signs it (B-71).
 pub fn parse_query(query: Option<&str>) -> Result<Query> {
-    let mut result = Query::new();
+    let mut pairs = Vec::new();
     if let Some(query) = query.filter(|query| !query.is_empty()) {
         if query.len() > 16 * 1024 {
             return Err(Error::InvalidQuery);
@@ -382,16 +383,13 @@ pub fn parse_query(query: Option<&str>) -> Result<Query> {
                 .ok_or(Error::InvalidQuery)?
                 .to_ascii_lowercase();
             let value = decode(value, true).ok_or(Error::InvalidQuery)?;
-            if name.is_empty()
-                || !xml_safe(&name)
-                || !xml_safe(&value)
-                || result.insert(name, value).is_some()
-            {
+            if name.is_empty() || !xml_safe(&name) || !xml_safe(&value) {
                 return Err(Error::InvalidQuery);
             }
+            pairs.push((name, value));
         }
     }
-    Ok(result)
+    Ok(azuifer_core::auth::fold_query(pairs))
 }
 
 pub(super) fn decode(value: &str, query: bool) -> Option<String> {
