@@ -19,6 +19,7 @@ pub use store::{FilesReset, SCHEMA_VERSION, Store};
 #[cfg(test)]
 mod tests;
 mod time;
+mod transport;
 mod xml;
 
 use anyhow::Context as _;
