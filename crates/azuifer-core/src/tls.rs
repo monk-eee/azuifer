@@ -326,7 +326,9 @@ async fn accept_loop(
             accepted = listener.accept() => match accepted {
                 Ok(connection) => connection,
                 Err(error) => {
-                    tracing::warn!(%error, "could not accept a connection");
+                    crate::observability::record(crate::observability::TlsAcceptFailedEvent {
+                        error: error.to_string(),
+                    });
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
@@ -340,8 +342,17 @@ async fn accept_loop(
                 Ok(Ok(stream)) => {
                     let _ = sender.send((stream, peer)).await;
                 }
-                Ok(Err(error)) => tracing::debug!(%peer, %error, "TLS handshake failed"),
-                Err(_) => tracing::debug!(%peer, "TLS handshake timed out"),
+                Ok(Err(error)) => {
+                    crate::observability::record(crate::observability::TlsHandshakeFailedEvent {
+                        peer: peer.to_string(),
+                        error: error.to_string(),
+                    });
+                }
+                Err(_) => {
+                    crate::observability::record(crate::observability::TlsHandshakeTimeoutEvent {
+                        peer: peer.to_string(),
+                    });
+                }
             }
         });
     }

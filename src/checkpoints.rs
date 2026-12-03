@@ -123,7 +123,11 @@ impl IntoResponse for ApiError {
                 "checkpoint recovery required; restart the instance",
             ),
             Self::Internal(error) => {
-                tracing::error!(error = %format_args!("{error:#}"), "checkpoint operation failed");
+                azuifer_core::observability::record(
+                    azuifer_core::observability::CheckpointFailedEvent {
+                        error: format!("{error:#}"),
+                    },
+                );
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "checkpoint operation failed",

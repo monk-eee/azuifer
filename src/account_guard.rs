@@ -70,9 +70,10 @@ async fn check(State(guard): State<Guard>, request: Request, next: Next) -> Resp
             .headers
             .get("x-ms-client-request-id")
             .filter(|value| value.as_bytes().len() <= 1024);
-        tracing::info!(
-            service = guard.service.name(),
-            "request for an account not enabled on this service"
+        azuifer_core::observability::record(
+            azuifer_core::observability::AccountServiceDisabledEvent {
+                service: guard.service.name(),
+            },
         );
         let fault = unknown_account(guard.service);
         return error_response(

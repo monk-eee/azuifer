@@ -293,12 +293,11 @@ impl Versions {
 
     fn warn_once(&self, service: Service, requested: &ApiVersion, effective: &ApiVersion) {
         if self.first_sighting(service, requested.as_str()) {
-            tracing::warn!(
-                service = service.name(),
-                requested_api_version = requested.as_str(),
-                effective_api_version = effective.as_str(),
-                "serving a newer API version with the baseline's behavior"
-            );
+            crate::observability::record(crate::observability::ApiVersionOverrideEvent {
+                service: service.name(),
+                requested_api_version: requested.as_str(),
+                effective_api_version: effective.as_str(),
+            });
         }
     }
 

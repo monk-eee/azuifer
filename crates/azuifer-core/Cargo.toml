@@ -30,6 +30,11 @@ httpdate.workspace = true
 hyper-util.workspace = true
 layered.workspace = true
 md-5.workspace = true
+observed.workspace = true
+observed_destination_core.workspace = true
+observed_destination_stdout.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["logs"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs"] }
 p12-keystore.workspace = true
 percent-encoding.workspace = true
 quick-xml.workspace = true
@@ -41,6 +46,7 @@ rustls.workspace = true
 rustls-native-certs.workspace = true
 seatbelt.workspace = true
 seatbelt_http.workspace = true
+seismograph.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -56,6 +62,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 future_assert.workspace = true
+observed_destination_memory.workspace = true
 reqwest.workspace = true
 tick = { version = "0.10", default-features = false, features = ["test-util"] }
 

@@ -255,6 +255,9 @@ impl Telemetry {
                 .with_tracked_inactivity(false)
                 .with_tracer(providers.tracer.tracer("azuifer"))
         });
+        // Keep Seismograph recording off by default and install the default-redacting observed sink.
+        azuifer_core::observability::disable_seismograph_recording();
+        azuifer_core::observability::install_sink(azuifer_core::observability::default_sink());
         // A process that embeds the library (ADR-0077) may already own the global subscriber.
         let _ = tracing_subscriber::registry()
             .with(log_layer(settings)?)
@@ -299,7 +302,9 @@ impl Telemetry {
         })
         .await;
         if !matches!(flushed, Ok(Ok(()))) {
-            tracing::warn!("the OTLP exporters did not flush completely");
+            azuifer_core::observability::record(
+                azuifer_core::observability::OtlpFlushIncompleteEvent,
+            );
         }
     }
 }
