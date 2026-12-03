@@ -321,9 +321,9 @@ def report_fuzz_issue(folder: Path, gh=run_gh) -> None:
 def mutation_scope(selected: str, shard: str, day: int) -> str:
     if selected and selected not in MODULES:
         raise ValueError(f"Module is outside the ADR-0069 allowlist: {selected!r}")
-    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", shard)
-    if not match or not 1 <= int(match[1]) <= int(match[2]) <= 10000:
-        raise ValueError("MUTATION_SHARD must be N/M with 1 <= N <= M <= 10000")
+    match = re.fullmatch(r"(0|[1-9][0-9]*)/([1-9][0-9]*)", shard)
+    if not match or not 0 <= int(match[1]) < int(match[2]) <= 10000:
+        raise ValueError("MUTATION_SHARD must be K/N with 0 <= K < N <= 10000")
     return selected or MODULES[day % len(MODULES)]
 
 
@@ -336,7 +336,7 @@ def mutant_counts(path: Path) -> dict[str, int]:
 
 
 def mutants(folder: Path) -> int:
-    shard = os.environ.get("MUTATION_SHARD", "1/1")
+    shard = os.environ.get("MUTATION_SHARD", "0/1")
     module = mutation_scope(
         os.environ.get("MUTATION_MODULE", ""), shard,
         datetime.now(timezone.utc).date().toordinal(),
