@@ -10,8 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Ten live-Azure cassettes (169 exchanges, rows F-46 to F-55) record every File operation once with each credential the manifest advertises: Shared Key, Shared Key Lite, Account SAS, share-scoped service SAS, user delegation SAS and Bearer, plus the NFS link calls. Azuifer matches every answer, which takes recorded FileREST evidence to 429 of 434 planned exchanges.
 
+- Three live-Azure cassettes (21 exchanges, rows D-05, D-15 and T-07) record DFS access control and recursive ACL changes with a second, role-less identity, and Table Bearer reader versus contributor roles. Azuifer matches every answer, which takes recorded evidence to 1,256 of 1,610 planned exchanges.
+
 ### Fixed
 
+- DFS paths created with a Bearer token are owned by the caller (and take it as group when the parent's group is `$superuser`), `x-ms-permissions` ends in `+` for an extended ACL, and a malformed ACL answers `400 InvaldAccessControlList`, as Azure does.
+- DFS Set Access Control Recursive skips everything below a directory the caller cannot search, fails the call with `403` when the requested directory is unsearchable, and returns no continuation after a failure without `forceFlag`; it reported unreachable entries as failures.
+- Table answers a Bearer reader's write with `403 AuthorizationPermissionMismatch`; it answered `AuthorizationFailure`.
 - FileREST List Handles and Force Close Handles accept a directory path without `restype=directory`, as Azure does; Azuifer answered `409 ResourceTypeMismatch`.
 - FileREST Get Share ACL and Set Share ACL refuse an Account SAS with `403 AuthorizationFailure`, as Azure does, and the manifest no longer advertises that pair.
 

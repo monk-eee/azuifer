@@ -155,7 +155,7 @@ impl Probe<'_> {
         )?;
         self.step(
             "Create File in a directory the second identity may only read",
-            dfs(Call::blob(PUT, "/d/denied.txt?resource=file").as_other()),
+            dfs(Call::blob(PUT, "/d/denied.txt?resource=file").by_other()),
             Show::default(),
         )?;
         self.step(
@@ -192,7 +192,7 @@ impl Probe<'_> {
         let query = format!(
             "{path}?action=setAccessControlRecursive&mode=set&forceFlag={flag}&maxRecords=4"
         );
-        dfs(Call::blob(PATCH, &query).header("x-ms-acl", acl).as_other())
+        dfs(Call::blob(PATCH, &query).header("x-ms-acl", acl).by_other())
     }
 
     /// Row D-15: Set Access Control Recursive with and without `forceFlag`, and traversal rights.
@@ -266,11 +266,11 @@ impl Probe<'_> {
             204,
             "seed an entity",
         )?;
-        let read = || json(Call::blob(GET, &row_path("r1"))).as_other();
+        let read = || json(Call::blob(GET, &row_path("r1"))).by_other();
         self.step("Query Entities with a reader bearer token", read(), READ)?;
         self.step(
             "Update Entity with a reader bearer token",
-            write(Call::blob(PUT, &row_path("r1")), "changed").as_other(),
+            write(Call::blob(PUT, &row_path("r1")), "changed").by_other(),
             Show::default(),
         )?;
         self.step("Query Entities again as the reader", read(), READ)?;

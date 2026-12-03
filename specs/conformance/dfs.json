@@ -262,10 +262,10 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 19,
+    "cassettes": 21,
     "target_exchanges": 286,
-    "recorded_exchanges": 172,
-    "matched_exchanges": 172,
+    "recorded_exchanges": 189,
+    "matched_exchanges": 189,
     "matched_operation_auth": {
       "Create File System": {
         "Bearer": "D-01"
@@ -305,6 +305,12 @@
       "Delete Path": {
         "Bearer": "D-04"
       },
+      "Get Access Control": {
+        "Bearer": "D-05"
+      },
+      "Set Access Control": {
+        "Bearer": "D-05"
+      },
       "Set Access Control Recursive": {
         "Bearer": "D-06"
       },
@@ -322,6 +328,6 @@
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 14
+    "wire_discrepancies": 19
   }
 }

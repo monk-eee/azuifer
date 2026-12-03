@@ -154,7 +154,7 @@ impl Call {
     }
 
     /// Sent with the token of the journey's second identity instead of the first.
-    pub(super) fn as_other(mut self) -> Self {
+    pub(super) fn by_other(mut self) -> Self {
         self.other = true;
         self
     }
@@ -222,7 +222,7 @@ impl<'a> Probe<'a> {
         self
     }
 
-    /// The token of a second identity, for calls marked `as_other`. It is never recorded.
+    /// The token of a second identity, for calls marked `by_other`. It is never recorded.
     pub(super) fn with_other(mut self, token: String) -> Self {
         self.other = Some(token);
         self
