@@ -91,7 +91,32 @@ Every service crate has zero `block_in_place`, `block_on`, or `LocalSet` calls, 
 
 ## Decision and scope
 
-Execute the migration in five sequential, independently shippable phases. Each phase must merge cleanly on `main` and pass every exit gate before starting the next phase that depends on it.
+Execute the migration in five scoped delivery tracks. The numbered phase headings
+identify scope, not an implicit sequential merge order. Each track must merge
+cleanly on `main`, pass every exit gate, and wait for its declared prerequisites
+to merge.
+
+### Tracks & Dependencies
+
+| Track / phase | Declared prerequisites | Delivery status |
+| --- | --- | --- |
+| Runtime and spawning — Phase 1 | Independent | Merged in [#220](https://github.com/monk-eee/azuifer/pull/220), merge commit `f1e2573`. |
+| Allocator, observability, and health — Phase 2 | Phase 1 ([#220](https://github.com/monk-eee/azuifer/pull/220)) | Pending; the runtime prerequisite has merged. |
+| Outbound HTTP client — Phase 3 | Independent; neither Phase 1 nor Phase 2 is a prerequisite | Merged in [#223](https://github.com/monk-eee/azuifer/pull/223), commit `aa1647f`. **Independent track — no dependency on #220**. |
+| HTTP routing, headers, errors, and DI — Phase 4 | Phases 1, 2, and 3 | Pending; must wait for the allocator/observability track as well as the merged runtime and HTTP-client tracks. |
+| Pooled buffers and hot-path optimization — Phase 5 | Phase 4 (and its Phase 1–3 prerequisites) | Pending; retain the benchmark and compatibility gates below. |
+
+Phase 3's fetch migration (#223) was deliberately developed and merged in parallel
+with Phase 1's arty runtime migration (#220), while the Phase 1 musl-to-glibc
+portability decision and runtime validation were awaited. The shared outbound
+HTTP-client facade did not require the arty entrypoint or spawning spine, so
+#223 merged first; this was intentional independence, not a bypass of a
+prerequisite. Phase 1's glibc decision is now recorded in its implementation
+status below. The remaining tracks retain their declared integration joins:
+never merge one ahead of its prerequisites.
+
+This table records delivery dependencies, not acceptance of the whole decision.
+The ADR remains **Proposed**; maintainers record acceptance after review.
 
 ### Phase 1 — Runtime and spawning spine
 
