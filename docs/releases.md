@@ -8,13 +8,13 @@ The same Linux build stage supplies the executable for the [Azure Linux image](.
 
 1. Run **Release** manually from the intended branch to build a `release-preview` bundle without creating a GitHub release or publishing an image. The [checks workflow](../.github/workflows/rust.yml) runs first.
 2. Confirm the source commit and version in [Cargo.toml](../Cargo.toml) and the lockfile. Only tag a reviewed, tested commit. Restrict who can create `v*` tags on the public repository.
-3. Push a tag matching the package version, such as `v0.3.0`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. Only a version with a prerelease suffix, such as `0.3.0-rc.1`, is marked as a prerelease; a plain `0.x.y` version publishes as a stable release.
+3. Push a tag matching the package version, such as `v0.3.1`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. Only a version with a prerelease suffix, such as `0.3.1-rc.1`, is marked as a prerelease; a plain `0.x.y` version publishes as a stable release.
 
 Verify a downloaded archive from the public repo with `gh attestation verify <archive> --repo monk-eee/azuifer`. Attestations are not Windows Authenticode signatures or macOS notarization. Verify the checksum against `SHA256SUMS` before extracting.
 
 ## Native package managers (`cargo-binstall` and Homebrew)
 
-Tagged releases (currently [`v0.3.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.3.0)) publish all six native archives, `SHA256SUMS`, `azuifer.rb`, and signed build provenance:
+Tagged releases (currently [`v0.3.1`](https://github.com/monk-eee/azuifer/releases/tag/v0.3.1)) publish all six native archives, `SHA256SUMS`, `azuifer.rb`, and signed build provenance:
 
 - **`cargo-binstall`:** [Cargo.toml](../Cargo.toml) declares `[package.metadata.binstall]` pointing at the tagged GitHub Release archives (`azuifer-<version>-<target>.tar.gz` on Unix and `azuifer-<version>-<target>.zip` on Windows). Because `publish = false` in `Cargo.toml`, Azuifer is not on crates.io yet; `cargo-binstall` users can install directly from the repository manifest without compiling from source:
 
@@ -26,7 +26,7 @@ Tagged releases (currently [`v0.3.0`](https://github.com/monk-eee/azuifer/releas
 
 ## GitHub Container Registry
 
-Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds (for example, [`ghcr.io/monk-eee/azuifer:0.3.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)). Each platform builds natively on its matching Linux runner, attaches BuildKit SBOM and max-level provenance, and is assembled into a single OCI image index signed with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
+Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds (for example, [`ghcr.io/monk-eee/azuifer:0.3.1`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)). Each platform builds natively on its matching Linux runner, attaches BuildKit SBOM and max-level provenance, and is assembled into a single OCI image index signed with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
 
 When publishing for the first time from a personal GitHub account (or fork), GHCR may create the new container package as **Private** even when the repository is public and linked via `org.opencontainers.image.source`. Confirm the package visibility is **Public** once in GitHub package settings; subsequent version tags inherit public visibility.
 

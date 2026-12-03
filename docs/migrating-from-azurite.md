@@ -4,7 +4,7 @@ Start by changing the emulator, not your application. Azuifer's Azurite-compatib
 
 **Use a new data directory or volume.** Azuifer does not import Azurite's on-disk format. Repopulate test data through your SDK or fixtures; do not point `--location` at an Azurite directory. Keep the old directory if you need to switch back.
 
-The examples use the current checkout's [strict API-version policy](adr.d/0045-data-driven-api-version-policy.md). Build it with `cargo build --locked` or `docker build -t azuifer:local .`. For a hosted job, pin a published binary or image that contains the change (intended for v0.3.1); there is no `latest` image tag. If you stay on v0.3.0 or earlier, current storage SDKs can still need `--skipApiVersionCheck` (`--skip-api-version-check` with native `serve`).
+The examples use the [strict API-version policy](adr.d/0045-data-driven-api-version-policy.md) shipped in `v0.3.1` (`ghcr.io/monk-eee/azuifer:0.3.1`, or build from a checkout with `cargo build --locked` or `docker build -t azuifer:local .`); there is no `latest` image tag. Releases before `v0.3.1` still need `--skipApiVersionCheck` (`--skip-api-version-check` with native `serve`) for newer storage SDKs.
 
 ## What changes
 
@@ -92,7 +92,7 @@ Do not assume other Azurite environment variables or newer flags are translated.
 2. Set `AZUIFER_RELEASE` in your repository variables to the published binary tag you want to test, then add the setup action before your tests:
 
    ```yaml
-   - uses: monk-eee/azuifer/.github/actions/setup@v0.3.0
+   - uses: monk-eee/azuifer/.github/actions/setup@v0.3.1
      with:
        version: ${{ vars.AZUIFER_RELEASE }}
        start: true
@@ -104,7 +104,7 @@ Do not assume other Azurite environment variables or newer flags are translated.
 
 3. Keep your language setup and test command. The action verifies the release checksum, starts `serve` on loopback and waits for readiness; the runner owns its lifetime.
 
-The action ref and downloaded `version` are separate pins. See the [complete workflow and input contract](integrations.md#github-actions-native-binary), including bounded download retries in the published v0.3.0 action.
+The action ref and downloaded `version` are separate pins. See the [complete workflow and input contract](integrations.md#github-actions-native-binary), including bounded download retries in the published v0.3.1 action.
 
 ### GitHub Actions: service container
 
@@ -212,7 +212,7 @@ Keep your application references to those child resources. Setting only `WithIma
 
 ## Replace setup scripts with repeatable state
 
-The published **v0.3.0 binary** also supports this fixture, checkpoint and export workflow. Use a current checkout binary for the strict GA client defaults. These controls are local test infrastructure, not Azure APIs.
+The published **v0.3.1 binary** supports this fixture, checkpoint and export workflow along with the strict GA client defaults. These controls are local test infrastructure, not Azure APIs.
 
 1. **Generate configuration in a fresh project directory.**
 
