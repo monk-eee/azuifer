@@ -1,5 +1,3 @@
-mod common;
-
 use crate::common::{
     server,
     signing::{KeyScheme, SharedKey},
@@ -199,8 +197,12 @@ impl Server {
         };
         let now = SystemTime::now();
         let body = (!body.is_empty()).then_some(body);
-        let headers =
-            common::signing::request_headers(now, Some(version), body.map(<[u8]>::len), extra);
+        let headers = crate::common::signing::request_headers(
+            now,
+            Some(version),
+            body.map(<[u8]>::len),
+            extra,
+        );
         let key = SharedKey(ACCOUNT, &KEY);
         let auth = if self.service == "table" {
             key.table(
@@ -214,7 +216,7 @@ impl Server {
             key.sign_declared(KeyScheme::Full, &method, &url, &headers)
         };
         let headers = std::iter::once(("authorization".to_owned(), auth)).chain(headers);
-        common::http::request(&self.client, method, url, headers, body)
+        crate::common::http::request(&self.client, method, url, headers, body)
             .send()
             .expect("data request completed")
     }

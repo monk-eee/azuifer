@@ -1,7 +1,5 @@
 //! `azuifer::TestServer` (ADR-0077): the real services in the test process, over real HTTP.
 
-mod common;
-
 use crate::common::clients::{ACCOUNT, Expect as _, KEY, Node};
 use azuifer::TestServer;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -10,7 +8,10 @@ use reqwest::Method;
 #[test]
 fn in_memory_nodes_run_in_the_test_process_and_stop_cleanly() {
     let mut node = Node::start("blob,queue", None, &[], 10);
-    assert!(matches!(node.process, common::clients::Host::InProcess(_)));
+    assert!(matches!(
+        node.process,
+        crate::common::clients::Host::InProcess(_)
+    ));
     node.blob_client()
         .request(Method::PUT, "/testaccount/box?restype=container", &[], b"")
         .expect(201);

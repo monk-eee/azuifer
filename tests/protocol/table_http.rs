@@ -1,5 +1,3 @@
-mod common;
-
 use crate::common::{
     clients::{
         ACCOUNT, KEY, Node,

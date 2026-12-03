@@ -1,8 +1,6 @@
 //! One `--test-clock` shared by every service: the admin listener moves time for Queue, Blob
 //! and Files together, so visibility, TTLs and lease expiry are observed without sleeping.
 
-mod common;
-
 use crate::common::{
     http, server,
     signing::{KeyScheme, SharedKey},
@@ -96,7 +94,7 @@ impl Emulator {
         let url = Url::parse(&format!("{}/{ACCOUNT}{target}", self.urls[service])).unwrap();
         // Signed dates follow the server's clock so advancing it never trips the skew check.
         let now = UNIX_EPOCH + Duration::from_millis(self.clock_at("admin").unsigned_abs());
-        let mut headers = common::signing::request_headers(
+        let mut headers = crate::common::signing::request_headers(
             now,
             Some(VERSION),
             (!body.is_empty()).then_some(body.len()),

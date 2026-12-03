@@ -33,7 +33,7 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
 
 - Add `Kind::InsufficientAccountPermissions` (`403 InsufficientAccountPermissions`) to `crates/azuifer-table/src/error.rs`.
 - Pass `secondary: bool` in `handlers::Context` from `crates/azuifer-table/src/lib.rs` and reject `Operation::GetServiceStats` when `!ctx.secondary` with `403 InsufficientAccountPermissions`.
-- Preserve existing `-secondary` read-only routing (`GET` reads and `OPTIONS` CORS preflights succeed on host-style `{account}-secondary.table.{domain}` and path-style `/{account}-secondary/...`, while non-`GET` writes return `405 MethodNotAllowed` as tested in `tests/addressing_http.rs`).
+- Preserve existing `-secondary` read-only routing (`GET` reads and `OPTIONS` CORS preflights succeed on host-style `{account}-secondary.table.{domain}` and path-style `/{account}-secondary/...`, while non-`GET` writes return `405 MethodNotAllowed` as tested in `tests/protocol/addressing_http.rs`).
 
 ## Unverified until live Azure recording
 
@@ -48,10 +48,10 @@ Two wire-compatibility gaps remained across Blob and Table Storage:
 
 ## Verification criteria
 
-- Failing-first HTTP integration tests in `tests/blob_versions_http/tier_history.rs` verify:
+- Failing-first HTTP integration tests in `tests/protocol/blob_versions_http/tier_history.rs` verify:
   - `Set Blob Tier` on snapshots, historical versions, and current version via `versionid=` (both disk + restart persistence and in-memory), verifying `HEAD`/`GET` headers (`x-ms-access-tier`, `x-ms-access-tier-change-time`, absent `x-ms-access-tier-inferred`, unchanged ETag) and `List Blobs` (`include=snapshots,versions`) XML.
   - Current version rehydration from `Archive` returns `202 Accepted`, whereas archived snapshots and non-current historical versions refuse rehydration with `409 BlobArchived` and reject `GET` reads with `409 BlobArchived` while still serving `HEAD`.
   - Refusal of `snapshot` + `versionid` together (`400`), `x-ms-lease-id` on snapshots/non-current versions (`412`), `x-ms-if-tags` mismatch (`412`), page/append snapshot tiering (`409 InvalidBlobType`), and premium tiers on block snapshots (`400 InvalidHeaderValue`).
   - `Submit Batch` `Set Blob Tier` subrequests targeting snapshots and versions.
 - Official Python SDK check in `tests/blob_snapshots_sdk.py` exercises `set_standard_blob_tier` on a snapshot and version.
-- Failing-first Table HTTP tests in `tests/table_http.rs` verify primary `Get Table Service Stats` returns `403 InsufficientAccountPermissions`, host-style & path-style `-secondary` return `200 OK` (`<Status>live</Status>`), and `-secondary` `OPTIONS` CORS preflights succeed.
+- Failing-first Table HTTP tests in `tests/protocol/table_http.rs` verify primary `Get Table Service Stats` returns `403 InsufficientAccountPermissions`, host-style & path-style `-secondary` return `200 OK` (`<Status>live</Status>`), and `-secondary` `OPTIONS` CORS preflights succeed.

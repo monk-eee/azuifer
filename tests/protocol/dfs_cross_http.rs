@@ -3,8 +3,6 @@
 //! directory rename is atomic for concurrent Blob listings, and leases and restarts stay
 //! coherent across both protocols. DFS operation details are in `dfs_http.rs`.
 
-mod common;
-
 use crate::common::{
     http::{etag, header_text as header},
     server,

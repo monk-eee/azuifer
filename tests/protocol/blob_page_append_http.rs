@@ -1,7 +1,5 @@
 //! HTTP protocol tests for page blobs and append blobs against the built binary.
 
-mod common;
-
 use crate::common::{
     blob::{self, PageRequests, expect_error as error},
     http::{body, etag, has_header, header_text},

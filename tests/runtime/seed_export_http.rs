@@ -1,8 +1,6 @@
 //! `azuifer seed export` (ADR-0073): fill a persistent data directory through the built binary,
 //! export it, boot a new instance from the bundle and check that nothing changed.
 
-mod common;
-
 use crate::common::server;
 
 use base64::{

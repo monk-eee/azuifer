@@ -1,7 +1,5 @@
 //! FileREST HTTP protocol tests against the real binary.
 
-mod common;
-
 use crate::common::{
     clients::{ACCOUNT, KEY, Node, VERSION},
     http::Reply,

@@ -67,9 +67,9 @@
 ## Verification criteria
 
 - Schema migration test in `crates/azuifer-blob/src/store/schema.rs` verifies upgrading from `BASE` through `V10` creates `directories.encryption_scope`, `directories.cpk_sha256`, and `dfs_deleted_paths` with safe defaults.
-- DFS HTTP protocol tests in `tests/dfs_http.rs` (and submodules under `tests/dfs_http/`) verify:
+- DFS HTTP protocol tests in `tests/protocol/dfs_http.rs` (and submodules under `tests/protocol/dfs_http/`) verify:
   - Filesystem encryption scope creation, `HEAD`, `List File Systems`, and `DenyEncryptionScopeOverride` enforcement (`403 RequestForbiddenByContainerEncryptionPolicy`).
   - Path encryption scope inheritance/override and CPK lifecycle across `Create Path`, `Append Data`, `Flush Data`, `Read File`, `Get Path Properties`, `Set Path Properties`, `Rename Path`, and `List Paths`, including validation errors (`400`), missing/wrong/unexpected CPK errors (`409`), restart durability, and confirming raw CPK keys never appear in `metadata.sqlite3`.
   - File and directory deletion IDs, multiple deletions of the same path, live-only DFS listing versus paged Blob deleted listing, DFS undelete refusals, Blob-host restore of files and subtrees with ACLs and encryption, and rejection of invalid sources, expired IDs, missing parents, conflicts and non-HNS accounts.
-- Cross-protocol tests in `tests/dfs_cross_http.rs` verify Blob ↔ DFS encryption scope and CPK interoperability (Blob write -> DFS read/append/rename; DFS write -> Blob read/HEAD/list) and restored soft-deleted paths visible on both protocols.
+- Cross-protocol tests in `tests/protocol/dfs_cross_http.rs` verify Blob ↔ DFS encryption scope and CPK interoperability (Blob write -> DFS read/append/rename; DFS write -> Blob read/HEAD/list) and restored soft-deleted paths visible on both protocols.
 - The [DFS manifest](../../specs/conformance/dfs.json) distinguishes the matched D-21 journey from pending encryption row D-20. D-21 is not an `exact` rating for every auth mode or path variant.

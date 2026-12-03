@@ -3,8 +3,6 @@
 //! blobs with `403 AuthorizationPermissionMismatch` atomically across Service SAS,
 //! Stored Access Policy SAS, Account SAS, and User Delegation SAS.
 
-mod common;
-
 use crate::common::{
     http, sas, server,
     signing::{SharedKey, sign},

@@ -2,8 +2,6 @@
 //! Azurite: Azure Storage Explorer, browser apps that send `x-ms-useragent`, `adlfs` and Rclone.
 //! Each test is one client session, so a regression reads as "this tool stopped working".
 
-mod common;
-
 use crate::common::{
     clients::{ACCOUNT, Auth, Expect as _, KEY, Node, VERSION},
     sas,

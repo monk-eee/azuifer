@@ -3,8 +3,6 @@
 //! Blob, DFS, Files, Queue and Table, and a `sip` range checks the peer address the listener
 //! sees. Nothing here depends on Docker or on name resolution.
 
-mod common;
-
 use crate::common::{sas, server};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -126,7 +124,7 @@ impl Server {
     fn send(&self, method: Method, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
         let headers = std::iter::once(("x-ms-version", VERSION)).chain(headers.iter().copied());
         let body = matches!(method, Method::PUT | Method::POST | Method::PATCH).then_some(body);
-        let response = common::http::request(
+        let response = crate::common::http::request(
             &self.client,
             method,
             Url::parse(url).unwrap(),

@@ -6,8 +6,6 @@
 //! fail with a message that names the problem, and must not be modified by the refusal. A
 //! content file that has gone missing must answer an error and leave the server running.
 
-mod common;
-
 use crate::common::{
     http, server,
     signing::{KeyScheme, SharedKey},
@@ -175,7 +173,8 @@ fn call(
     body: &[u8],
 ) -> Reply {
     let url = Url::parse(&format!("{}{path}", server.url(service))).unwrap();
-    let headers = common::signing::request_headers(SystemTime::now(), Some(VERSION), None, extra);
+    let headers =
+        crate::common::signing::request_headers(SystemTime::now(), Some(VERSION), None, extra);
     let length = if body.is_empty() {
         String::new()
     } else {
