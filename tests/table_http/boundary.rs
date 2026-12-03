@@ -8,7 +8,7 @@ use std::{io::Write as _, net::TcpStream, time::Duration};
 /// real 5 MiB write races the closing socket: some platforms reset the connection under
 /// the writer (`BrokenPipe` on Linux, `ConnectionAborted` on Windows).
 fn oversize_create_table(server: &Server, length: usize) -> String {
-    let authority = server.url.trim_start_matches("http://");
+    let authority = server.url().trim_start_matches("http://");
     let date = httpdate::fmt_http_date(std::time::SystemTime::now());
     let resource = format!("/{ACCOUNT}/{ACCOUNT}/Tables");
     let sts = format!("POST\n\n{JSON}\n{date}\n{resource}");

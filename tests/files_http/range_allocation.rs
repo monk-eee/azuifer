@@ -13,19 +13,18 @@ fn clear_range_allocates_partial_512_byte_sectors_and_frees_complete_sectors() {
     put(&emulator, "sectors", "sparse.bin", 10_000, b"QRSTUVWX");
 
     let list = |path: &str, extra: &[(&str, &str)]| {
-        let reply = expect(emulator.send("GET", path, extra, b""), 200);
+        let reply = emulator.send("GET", path, extra, b"").expect(200);
         (pairs(&reply, "Start"), pairs(&reply, "End"))
     };
     let clear = |path: &str, range: &str| {
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("{path}?comp=range"),
                 &[("x-ms-range", range), ("x-ms-write", "clear")],
                 b"",
-            ),
-            201,
-        );
+            )
+            .expect(201);
     };
 
     // Partial clear 100..=1999: keeps left partial sector 0-511, frees full middle sectors
@@ -53,15 +52,14 @@ fn clear_range_allocates_partial_512_byte_sectors_and_frees_complete_sectors() {
         )
     );
     // Untouched bytes at 0..8 survive, cleared bytes at 512..520 and 1536..2000 read zeros.
-    let read_head = expect(
-        emulator.send(
+    let read_head = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sectors/sparse.bin"),
             &[("x-ms-range", "bytes=0-2047")],
             b"",
-        ),
-        206,
-    );
+        )
+        .expect(206);
     assert_eq!(&read_head.body[..8], b"ABCDEFGH");
     assert!(read_head.body[8..2048].iter().all(|&b| b == 0));
 
@@ -77,15 +75,14 @@ fn clear_range_allocates_partial_512_byte_sectors_and_frees_complete_sectors() {
             vec!["511".into(), "2047".into(), "10239".into()],
         )
     );
-    let read_zeroed = expect(
-        emulator.send(
+    let read_zeroed = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sectors/sparse.bin"),
             &[("x-ms-range", "bytes=0-15")],
             b"",
-        ),
-        206,
-    );
+        )
+        .expect(206);
     assert_eq!(read_zeroed.body, [0; 16]);
 
     // Full-sector aligned clears completely free every covered sector.
@@ -112,11 +109,10 @@ fn clear_range_allocates_partial_512_byte_sectors_and_frees_complete_sectors() {
         list(&format!("/{ACCOUNT}/sectors/tail.bin?comp=rangelist"), &[]),
         (vec!["0".into()], vec!["999".into()])
     );
-    let tail_body = expect(
-        emulator.send("GET", &format!("/{ACCOUNT}/sectors/tail.bin"), &[], b""),
-        200,
-    )
-    .body;
+    let tail_body = emulator
+        .send("GET", &format!("/{ACCOUNT}/sectors/tail.bin"), &[], b"")
+        .expect(200)
+        .body;
     assert!(tail_body[..600].iter().all(|&b| b == 7));
     assert!(tail_body[600..].iter().all(|&b| b == 0));
 

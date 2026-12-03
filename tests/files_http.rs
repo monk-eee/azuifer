@@ -3,16 +3,17 @@
 mod common;
 
 use crate::common::{
-    http::{self, Reply},
+    clients::{ACCOUNT, KEY, Node, VERSION},
+    http::Reply,
     sas, server,
-    signing::{KeyScheme, SharedKey},
+    signing::SharedKey,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crc::{CRC_64_NVME, Crc};
 use md5::{Digest as _, Md5};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::{Method, Url, blocking::Client};
+use reqwest::{Method, Url};
 use std::{
     collections::BTreeMap,
     io::Write as _,
@@ -31,18 +32,19 @@ mod nfs_trailing_dots;
 #[path = "files_http/range_allocation.rs"]
 mod range_allocation;
 
-const ACCOUNT: &str = "testaccount";
-const VERSION: &str = "2023-11-03";
-const KEY: [u8; 32] = [41; 32];
 const SDDL: &str = "O:SYG:SYD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;S-1-5-21-1-2-3-4)";
 const POLICIES: &str = "<SignedIdentifiers><SignedIdentifier><Id>read-only</Id><AccessPolicy>\
     <Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry>\
     <Permission>rl</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
 
-struct Emulator {
-    child: server::Process,
-    base: String,
-    client: Client,
+struct Emulator(Node);
+
+impl std::ops::Deref for Emulator {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.0
+    }
 }
 
 impl Emulator {
@@ -50,31 +52,31 @@ impl Emulator {
         let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("file"), location);
         command.args(extra);
         command.stderr(Stdio::null());
-        let (child, listeners) = server::spawn(&mut command);
-        assert_eq!(listeners.urls[0].0, "file", "first listener");
-        Self {
-            child,
-            base: listeners.url("file").into(),
-            client: server::client(20),
-        }
+        let node = Node::from_command(command, 20);
+        assert_eq!(node.listeners[0], "file", "first listener");
+        Self(node)
+    }
+
+    fn base(&self) -> &str {
+        self.files_client().endpoint()
     }
 
     fn url(&self, target: &str) -> Url {
-        Url::parse(&format!("{}{target}", self.base)).unwrap()
+        self.files_client().url(target)
     }
 
     fn shutdown(&mut self) {
-        if self.child.shutdown().expect("stop server").is_none() {
+        if self.0.process.shutdown().expect("stop server").is_none() {
             self.crash();
         }
     }
 
     fn crash(&mut self) {
-        self.child.crash();
+        self.0.process.crash();
     }
 
     fn send(&self, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> Reply {
-        self.send_signed(method, target, headers, body, &KEY, false)
+        self.files_client().send(method, target, headers, body)
     }
 
     fn send_signed(
@@ -86,33 +88,12 @@ impl Emulator {
         key: &[u8],
         lite: bool,
     ) -> Reply {
-        let method = Method::from_bytes(method.as_bytes()).unwrap();
-        let url = self.url(target);
-        let length = (method == Method::PUT).then_some(body.len());
-        let scheme = if lite {
-            KeyScheme::Lite
-        } else {
-            KeyScheme::Full
-        };
-        let headers = SharedKey(ACCOUNT, key)
-            .at(VERSION, SystemTime::now())
-            .headers(scheme, method.as_str(), &url, extra, length);
-        self.dispatch(method, url, headers, length.map(|_| body))
+        self.files_client()
+            .send_signed(method, target, extra, body, key, lite)
     }
 
-    /// Sends exactly the given headers, for requests that carry their own credentials.
     fn send_raw(&self, method: &str, target: &str, headers: &[(&str, &str)]) -> Reply {
-        let method = Method::from_bytes(method.as_bytes()).unwrap();
-        let headers = headers
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect();
-        self.dispatch(
-            method.clone(),
-            self.url(target),
-            headers,
-            (method == Method::PUT).then_some(b"".as_slice()),
-        )
+        self.files_client().send_raw(method, target, headers)
     }
 
     fn dispatch(
@@ -122,56 +103,29 @@ impl Emulator {
         headers: BTreeMap<String, String>,
         body: Option<&[u8]>,
     ) -> Reply {
-        let reply: Reply = http::request(&self.client, method, url, headers, body)
-            .send()
-            .expect("HTTP request completed")
-            .into();
-        assert_eq!(reply.header("x-ms-request-id").len(), 32);
-        assert!(reply.headers.contains_key("date"));
-        assert!(
-            reply.header("x-ms-version") == VERSION,
-            "every response reports the effective version"
-        );
-        reply
+        self.files_client().dispatch(method, url, headers, body)
     }
 }
-
-fn expect(reply: Reply, status: u16) -> Reply {
-    assert_eq!(reply.status, status, "body: {}", reply.text());
-    reply
-}
-
-fn expect_error(reply: Reply, status: u16, code: &str) {
-    assert_eq!(reply.status, status, "body: {}", reply.text());
-    assert_eq!(reply.header("x-ms-error-code"), code);
-    assert!(
-        reply.body.is_empty() || reply.text().contains(&format!("<Code>{code}</Code>")),
-        "HEAD responses carry no body"
-    );
-}
-
 fn share(emulator: &Emulator, name: &str) {
-    expect(
-        emulator.send("PUT", &format!("/{ACCOUNT}/{name}?restype=share"), &[], b""),
-        201,
-    );
+    emulator
+        .send("PUT", &format!("/{ACCOUNT}/{name}?restype=share"), &[], b"")
+        .expect(201);
 }
 
 fn directory(emulator: &Emulator, share: &str, path: &str) -> Reply {
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}?restype=directory"),
             &[],
             b"",
-        ),
-        201,
-    )
+        )
+        .expect(201)
 }
 
 fn file(emulator: &Emulator, share: &str, path: &str, length: usize) -> Reply {
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}"),
             &[
@@ -179,22 +133,20 @@ fn file(emulator: &Emulator, share: &str, path: &str, length: usize) -> Reply {
                 ("x-ms-content-length", &length.to_string()),
             ],
             b"",
-        ),
-        201,
-    )
+        )
+        .expect(201)
 }
 
 fn put(emulator: &Emulator, share: &str, path: &str, offset: usize, data: &[u8]) -> Reply {
     let range = format!("bytes={offset}-{}", offset + data.len() - 1);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}?comp=range"),
             &[("x-ms-range", &range), ("x-ms-write", "update")],
             data,
-        ),
-        201,
-    )
+        )
+        .expect(201)
 }
 
 fn get(emulator: &Emulator, share: &str, path: &str, range: Option<&str>) -> Reply {
@@ -217,8 +169,8 @@ fn pairs(reply: &Reply, tag: &str) -> Vec<String> {
 #[test]
 fn share_lifecycle_properties_listing_acl_and_stats() {
     let emulator = Emulator::start(None, &[]);
-    let create = expect(
-        emulator.send(
+    let create = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/alpha?restype=share"),
             &[
@@ -227,117 +179,101 @@ fn share_lifecycle_properties_listing_acl_and_stats() {
                 ("x-ms-access-tier", "Hot"),
             ],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert!(create.header("etag").starts_with("\"0x"));
     assert!(create.headers.contains_key("last-modified"));
-    expect_error(
-        emulator.send("PUT", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b""),
-        409,
-        "ShareAlreadyExists",
-    );
-    expect_error(
-        emulator.send(
+    emulator
+        .send("PUT", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b"")
+        .expect_error(409, "ShareAlreadyExists");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/Bad_Name?restype=share"),
             &[],
             b"",
-        ),
-        400,
-        "InvalidResourceName",
-    );
+        )
+        .expect_error(400, "InvalidResourceName");
 
-    let props = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b""),
-        200,
-    );
+    let props = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b"")
+        .expect(200);
     assert_eq!(props.header("x-ms-share-quota"), "7");
     assert_eq!(props.header("x-ms-meta-owner"), "ada");
     assert_eq!(props.header("x-ms-access-tier"), "Hot");
     assert_eq!(props.header("x-ms-lease-state"), "available");
     assert_eq!(props.header("x-ms-lease-status"), "unlocked");
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/alpha?restype=share&comp=properties"),
             &[("x-ms-share-quota", "9")],
             b"",
-        ),
-        200,
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect(200);
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/alpha?restype=share&comp=properties"),
             &[("x-ms-share-quota", "0")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect(
-        emulator.send(
+        )
+        .expect_error(400, "InvalidHeaderValue");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/alpha?restype=share&comp=metadata"),
             &[("x-ms-meta-stage", "two")],
             b"",
-        ),
-        200,
-    );
-    let props = expect(
-        emulator.send("GET", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b""),
-        200,
-    );
+        )
+        .expect(200);
+    let props = emulator
+        .send("GET", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b"")
+        .expect(200);
     assert_eq!(props.header("x-ms-share-quota"), "9");
     assert_eq!(props.header("x-ms-meta-stage"), "two");
     assert!(!props.headers.contains_key("x-ms-meta-owner"));
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/missing?restype=share"),
             &[],
             b"",
-        ),
-        404,
-        "ShareNotFound",
-    );
+        )
+        .expect_error(404, "ShareNotFound");
 
     share(&emulator, "beta");
     share(&emulator, "gamma");
-    let first = expect(
-        emulator.send(
+    let first = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}?comp=list&maxresults=2"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&first, "Name"), ["alpha", "beta"]);
     let marker = pairs(&first, "NextMarker").remove(0);
     assert!(!marker.is_empty());
-    let second = expect(
-        emulator.send(
+    let second = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}?comp=list&maxresults=2&marker={marker}"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&second, "Name"), ["gamma"]);
     assert!(second.text().contains("<NextMarker></NextMarker>"));
-    let filtered = expect(
-        emulator.send(
+    let filtered = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}?comp=list&prefix=al&include=metadata"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&filtered, "Name"), ["alpha"]);
     assert!(
         filtered
@@ -345,53 +281,46 @@ fn share_lifecycle_properties_listing_acl_and_stats() {
             .contains("<Metadata><stage>two</stage></Metadata>")
     );
     assert!(filtered.text().contains("<Quota>9</Quota>"));
-    expect_error(
-        emulator.send("GET", &format!("/{ACCOUNT}?comp=list&marker=!!"), &[], b""),
-        400,
-        "InvalidContinuationToken",
-    );
+    emulator
+        .send("GET", &format!("/{ACCOUNT}?comp=list&marker=!!"), &[], b"")
+        .expect_error(400, "InvalidContinuationToken");
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/alpha?restype=share&comp=acl"),
             &[],
             POLICIES.as_bytes(),
-        ),
-        200,
-    );
-    let acl = expect(
-        emulator.send(
+        )
+        .expect(200);
+    let acl = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/alpha?restype=share&comp=acl"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&acl, "Id"), ["read-only"]);
     assert_eq!(pairs(&acl, "Permission"), ["rl"]);
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/alpha?restype=share&comp=acl"),
             &[],
             b"<SignedIdentifiers><Bogus/></SignedIdentifiers>",
-        ),
-        400,
-        "InvalidXmlDocument",
-    );
+        )
+        .expect_error(400, "InvalidXmlDocument");
 
     let stats = |expected: &str| {
-        let reply = expect(
-            emulator.send(
+        let reply = emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/alpha?restype=share&comp=stats"),
                 &[],
                 b"",
-            ),
-            200,
-        );
+            )
+            .expect(200);
         assert_eq!(pairs(&reply, "ShareUsageBytes"), [expected]);
     };
     stats("0");
@@ -399,20 +328,17 @@ fn share_lifecycle_properties_listing_acl_and_stats() {
     put(&emulator, "alpha", "f.bin", 10, b"12345");
     stats("5");
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/alpha?restype=share"),
             &[],
             b"",
-        ),
-        202,
-    );
-    expect_error(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b""),
-        404,
-        "ShareNotFound",
-    );
+        )
+        .expect(202);
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/alpha?restype=share"), &[], b"")
+        .expect_error(404, "ShareNotFound");
 }
 
 #[test]
@@ -424,40 +350,34 @@ fn directories_files_properties_listing_and_errors() {
     assert!(created.header("x-ms-file-permission-key").ends_with("*1"));
     assert!(created.headers.contains_key("x-ms-file-id"));
     assert!(created.header("x-ms-file-creation-time").ends_with("0000Z"));
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports?restype=directory"),
             &[],
             b"",
-        ),
-        409,
-        "ResourceAlreadyExists",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(409, "ResourceAlreadyExists");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/missing/child?restype=directory"),
             &[],
             b"",
-        ),
-        404,
-        "ParentNotFound",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(404, "ParentNotFound");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/bad%3Aname?restype=directory"),
             &[],
             b"",
-        ),
-        400,
-        "InvalidResourceName",
-    );
+        )
+        .expect_error(400, "InvalidResourceName");
     directory(&emulator, "docs", "REPORTS/2026");
 
-    let create = expect(
-        emulator.send(
+    let create = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT"),
             &[
@@ -472,9 +392,8 @@ fn directories_files_properties_listing_and_errors() {
                 ("x-ms-file-last-write-time", "2021-02-03T04:05:06.0000000Z"),
             ],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(
         create.header("x-ms-file-creation-time"),
         "2020-02-03T04:05:06.0000000Z"
@@ -482,31 +401,26 @@ fn directories_files_properties_listing_and_errors() {
     assert_eq!(create.header("x-ms-file-attributes"), "ReadOnly|Archive");
     let parent = directory_id(&emulator, "docs", "reports");
     assert_eq!(create.header("x-ms-file-parent-id"), parent);
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports"),
             &[("x-ms-type", "file"), ("x-ms-content-length", "1")],
             b"",
-        ),
-        409,
-        "ResourceTypeMismatch",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(409, "ResourceTypeMismatch");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/other"),
             &[("x-ms-content-length", "1")],
             b"",
-        ),
-        400,
-        "MissingRequiredHeader",
-    );
+        )
+        .expect_error(400, "MissingRequiredHeader");
 
-    let head = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/docs/REPORTS/q1.txt"), &[], b""),
-        200,
-    );
+    let head = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/docs/REPORTS/q1.txt"), &[], b"")
+        .expect(200);
     assert_eq!(head.header("content-length"), "20");
     assert_eq!(head.header("content-type"), "text/plain");
     assert_eq!(head.header("content-language"), "en");
@@ -516,28 +430,25 @@ fn directories_files_properties_listing_and_errors() {
     assert_eq!(head.header("x-ms-lease-state"), "available");
     assert!(head.body.is_empty());
 
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT?comp=range"),
             &[("x-ms-range", "bytes=0-4"), ("x-ms-write", "update")],
             b"12345",
-        ),
-        409,
-        "ReadOnlyAttribute",
-    );
-    expect(
-        emulator.send(
+        )
+        .expect_error(409, "ReadOnlyAttribute");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT?comp=properties"),
             &[("x-ms-file-attributes", "None")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     let md5 = STANDARD.encode(Md5::digest(b"hello world"));
-    let written = expect(
-        emulator.send(
+    let written = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT?comp=range"),
             &[
@@ -546,12 +457,11 @@ fn directories_files_properties_listing_and_errors() {
                 ("content-md5", &md5),
             ],
             b"hello world",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(written.header("content-md5"), md5);
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT?comp=range"),
             &[
@@ -560,54 +470,38 @@ fn directories_files_properties_listing_and_errors() {
                 ("content-md5", &md5),
             ],
             b"12345",
-        ),
-        400,
-        "Md5Mismatch",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(400, "Md5Mismatch");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT?comp=range"),
             &[("x-ms-range", "bytes=18-22"), ("x-ms-write", "update")],
             b"12345",
-        ),
-        416,
-        "InvalidRange",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(416, "InvalidRange");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/Q1.TXT?comp=range"),
             &[("x-ms-range", "bytes=0-4"), ("x-ms-write", "update")],
             b"1234",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
 
-    let full = expect(get(&emulator, "docs", "reports/q1.txt", None), 200);
+    let full = get(&emulator, "docs", "reports/q1.txt", None).expect(200);
     let mut expected = vec![0; 4];
     expected.extend_from_slice(b"hello world");
     expected.extend_from_slice(&[0; 5]);
     assert_eq!(full.body, expected);
-    let part = expect(
-        get(&emulator, "docs", "reports/q1.txt", Some("bytes=4-8")),
-        206,
-    );
+    let part = get(&emulator, "docs", "reports/q1.txt", Some("bytes=4-8")).expect(206);
     assert_eq!(part.body, b"hello");
     assert_eq!(part.header("content-range"), "bytes 4-8/20");
-    let open_ended = expect(
-        get(&emulator, "docs", "reports/q1.txt", Some("bytes=15-")),
-        206,
-    );
+    let open_ended = get(&emulator, "docs", "reports/q1.txt", Some("bytes=15-")).expect(206);
     assert_eq!(open_ended.body, [0; 5]);
-    expect_error(
-        get(&emulator, "docs", "reports/q1.txt", Some("bytes=20-30")),
-        416,
-        "InvalidRange",
-    );
-    let hashed = expect(
-        emulator.send(
+    get(&emulator, "docs", "reports/q1.txt", Some("bytes=20-30")).expect_error(416, "InvalidRange");
+    let hashed = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/docs/reports/q1.txt"),
             &[
@@ -615,13 +509,12 @@ fn directories_files_properties_listing_and_errors() {
                 ("x-ms-range-get-content-md5", "true"),
             ],
             b"",
-        ),
-        206,
-    );
+        )
+        .expect(206);
     assert_eq!(hashed.header("content-md5"), md5);
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/q1.txt?comp=properties"),
             &[
@@ -629,76 +522,64 @@ fn directories_files_properties_listing_and_errors() {
                 ("x-ms-content-type", "text/csv"),
             ],
             b"",
-        ),
-        200,
-    );
-    let resized = expect(get(&emulator, "docs", "reports/q1.txt", None), 200);
+        )
+        .expect(200);
+    let resized = get(&emulator, "docs", "reports/q1.txt", None).expect(200);
     assert_eq!(resized.body, [&[0u8; 4][..], b"hell"].concat());
     assert_eq!(resized.header("content-type"), "text/csv");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports/q1.txt?comp=metadata"),
             &[("x-ms-meta-reviewed", "yes")],
             b"",
-        ),
-        200,
-    );
-    let metadata = expect(
-        emulator.send(
+        )
+        .expect(200);
+    let metadata = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/docs/reports/q1.txt?comp=metadata"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(metadata.header("x-ms-meta-reviewed"), "yes");
     assert!(!metadata.headers.contains_key("x-ms-meta-source"));
 
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/docs/reports?restype=directory"),
             &[],
             b"",
-        ),
-        409,
-        "DirectoryNotEmpty",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(409, "DirectoryNotEmpty");
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/docs/reports/none.txt"),
             &[],
             b"",
-        ),
-        404,
-        "ResourceNotFound",
-    );
-    expect_error(
-        emulator.send("GET", &format!("/{ACCOUNT}/docs/nodir/none.txt"), &[], b""),
-        404,
-        "ParentNotFound",
-    );
-    expect_error(
-        emulator.send("GET", &format!("/{ACCOUNT}/nosuch/f"), &[], b""),
-        404,
-        "ShareNotFound",
-    );
+        )
+        .expect_error(404, "ResourceNotFound");
+    emulator
+        .send("GET", &format!("/{ACCOUNT}/docs/nodir/none.txt"), &[], b"")
+        .expect_error(404, "ParentNotFound");
+    emulator
+        .send("GET", &format!("/{ACCOUNT}/nosuch/f"), &[], b"")
+        .expect_error(404, "ShareNotFound");
 
     for name in ["b.txt", "A.txt", "c.txt"] {
         file(&emulator, "docs", &format!("reports/{name}"), 1);
     }
-    let all = expect(
-        emulator.send(
+    let all = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/docs/Reports?restype=directory&comp=list"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(
         pairs(&all, "Name"),
         ["2026", "A.txt", "b.txt", "c.txt", "Q1.TXT"]
@@ -706,82 +587,70 @@ fn directories_files_properties_listing_and_errors() {
     assert!(all.text().contains("DirectoryPath=\"Reports\""));
     // Azure lists `Name` before `FileId` (live recording, F-09).
     assert!(all.text().contains("<Directory><Name>"));
-    let first = expect(
-        emulator.send(
+    let first = emulator.send(
             "GET",
             &format!("/{ACCOUNT}/docs/reports?restype=directory&comp=list&maxresults=2&include=Timestamps,ETag,Attributes,PermissionKey"),
             &[],
             b"",
-        ),
-        200,
-    );
+        ).expect(200);
     assert_eq!(pairs(&first, "Name"), ["2026", "A.txt"]);
     assert!(first.text().contains("<CreationTime>"));
     assert!(first.text().contains("<Attributes>Directory</Attributes>"));
     assert!(first.text().contains("<PermissionKey>"));
     let marker = pairs(&first, "NextMarker").remove(0);
-    let rest = expect(
-        emulator.send(
+    let rest = emulator
+        .send(
             "GET",
             &format!(
                 "/{ACCOUNT}/docs/reports?restype=directory&comp=list&maxresults=2&marker={marker}"
             ),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&rest, "Name"), ["b.txt", "c.txt"]);
-    let prefixed = expect(
-        emulator.send(
+    let prefixed = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/docs/reports?restype=directory&comp=list&prefix=Q"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&prefixed, "Name"), ["Q1.TXT"]);
     assert_eq!(pairs(&prefixed, "Content-Length"), ["8"]);
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/docs/reports/q1.txt"),
             &[],
             b"",
-        ),
-        202,
-    );
-    expect_error(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/docs/reports/q1.txt"), &[], b""),
-        404,
-        "ResourceNotFound",
-    );
-    expect_error(
-        emulator.send("GET", &format!("/{ACCOUNT}/docs/reports/%00x"), &[], b""),
-        400,
-        "InvalidResourceName",
-    );
-    let handles = expect(
-        emulator.send(
+        )
+        .expect(202);
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/docs/reports/q1.txt"), &[], b"")
+        .expect_error(404, "ResourceNotFound");
+    emulator
+        .send("GET", &format!("/{ACCOUNT}/docs/reports/%00x"), &[], b"")
+        .expect_error(400, "InvalidResourceName");
+    let handles = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/docs/reports/a.txt?comp=listhandles"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert!(handles.text().contains("<Entries></Entries>"));
-    let closed = expect(
-        emulator.send(
+    let closed = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/docs/reports?restype=directory&comp=forceclosehandles"),
             &[("x-ms-handle-id", "*")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(closed.header("x-ms-number-of-handles-closed"), "0");
 }
 
@@ -806,7 +675,7 @@ fn clear_range_list_ranges_and_snapshot_diffs() {
     put(&emulator, "snap", "data.bin", 512, &[2; 512]);
     put(&emulator, "snap", "data.bin", 2048, &[3; 100]);
     let ranges = |target: &str| {
-        let reply = expect(emulator.send("GET", target, &[], b""), 200);
+        let reply = emulator.send("GET", target, &[], b"").expect(200);
         (pairs(&reply, "Start"), pairs(&reply, "End"), reply)
     };
     let (starts, ends, reply) = ranges(&format!("/{ACCOUNT}/snap/data.bin?comp=rangelist"));
@@ -821,61 +690,56 @@ fn clear_range_list_ranges_and_snapshot_diffs() {
     let (starts, _, _) = ranges(&format!("/{ACCOUNT}/snap/data.bin?comp=rangelist"));
     assert_eq!(starts.len(), 2);
 
-    let windowed = expect(
-        emulator.send(
+    let windowed = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/snap/data.bin?comp=rangelist"),
             &[("x-ms-range", "bytes=512-2063")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&windowed, "Start"), ["512", "2048"]);
     assert_eq!(pairs(&windowed, "End"), ["1023", "2063"]);
 
-    let snapshot = expect(
-        emulator.send(
+    let snapshot = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/snap?restype=share&comp=snapshot"),
             &[],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let id = snapshot.header("x-ms-snapshot").to_owned();
     assert!(id.ends_with("0000Z"));
     put(&emulator, "snap", "data.bin", 256, &[9; 100]);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/snap/data.bin?comp=range"),
             &[("x-ms-range", "bytes=2048-2559"), ("x-ms-write", "clear")],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let (starts, ends, _) = ranges(&format!("/{ACCOUNT}/snap/data.bin?comp=rangelist"));
     assert_eq!((starts, ends), (vec!["0".into()], vec!["1023".into()]));
 
-    let old = expect(
-        emulator.send(
+    let old = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/snap/data.bin?sharesnapshot={id}"),
             &[("x-ms-range", "bytes=256-355")],
             b"",
-        ),
-        206,
-    );
+        )
+        .expect(206);
     assert_eq!(old.body, [1; 100]);
-    let diff = expect(
-        emulator.send(
+    let diff = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/snap/data.bin?comp=rangelist&prevsharesnapshot={id}"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&diff, "Start"), ["256", "2048"]);
     assert_eq!(pairs(&diff, "End"), ["355", "2147"]);
     assert!(
@@ -883,87 +747,72 @@ fn clear_range_list_ranges_and_snapshot_diffs() {
             .contains("<ClearRange><Start>2048</Start><End>2147</End></ClearRange>")
     );
 
-    expect_error(
-        emulator.send(
+    emulator.send(
             "GET",
             &format!("/{ACCOUNT}/snap/data.bin?comp=rangelist&prevsharesnapshot=2001-01-01T00:00:00.0000000Z"),
             &[],
             b"",
-        ),
-        409,
-        "PreviousSnapshotNotFound",
-    );
-    expect_error(
-        emulator.send(
+        ).expect_error(409, "PreviousSnapshotNotFound");
+    emulator
+        .send(
             "GET",
             &format!(
                 "/{ACCOUNT}/snap/data.bin?comp=rangelist&sharesnapshot={id}&prevsharesnapshot={id}"
             ),
             &[],
             b"",
-        ),
-        400,
-        "PreviousSnapshotCannotBeNewer",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(400, "PreviousSnapshotCannotBeNewer");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/snap/data.bin?sharesnapshot={id}&comp=range"),
             &[("x-ms-range", "bytes=0-0"), ("x-ms-write", "update")],
             b"x",
-        ),
-        400,
-        "ShareSnapshotOperationNotSupported",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(400, "ShareSnapshotOperationNotSupported");
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/snap/data.bin?sharesnapshot=2001-01-01T00:00:00.0000000Z"),
             &[],
             b"",
-        ),
-        404,
-        "ShareSnapshotNotFound",
-    );
+        )
+        .expect_error(404, "ShareSnapshotNotFound");
 
-    let listing = expect(
-        emulator.send(
+    let listing = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}?comp=list&include=snapshots"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(pairs(&listing, "Snapshot"), std::slice::from_ref(&id));
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/snap?restype=share"),
             &[],
             b"",
-        ),
-        409,
-        "ShareHasSnapshots",
-    );
-    expect(
-        emulator.send(
+        )
+        .expect_error(409, "ShareHasSnapshots");
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/snap?restype=share&sharesnapshot={id}"),
             &[],
             b"",
-        ),
-        202,
-    );
-    expect(
-        emulator.send(
+        )
+        .expect(202);
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/snap?restype=share"),
             &[],
             b"",
-        ),
-        202,
-    );
+        )
+        .expect(202);
 }
 
 #[test]
@@ -974,7 +823,7 @@ fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
     file(&emulator, "enc", "d/a.txt", 5);
     put(&emulator, "enc", "d/a.txt", 0, b"hello");
     file(&emulator, "enc", "d/p%252Fq", 3);
-    let base = &emulator.base;
+    let base = &emulator.base();
     let encoded = [
         format!("{base}/{ACCOUNT}/enc/d%2Fa.txt"),
         format!("{base}/{ACCOUNT}/enc/d%2fa.txt"),
@@ -988,7 +837,7 @@ fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
             &[("x-ms-copy-source", source)],
             b"",
         );
-        expect(copy, 202);
+        copy.expect(202);
         assert_eq!(
             get(&emulator, "enc", &format!("d/copy{index}.txt"), None).body,
             b"hello"
@@ -1007,9 +856,9 @@ fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
         );
         // Azure takes only the URL of a rename source; the bare path is 400 (live, F-06).
         if source.starts_with('/') {
-            expect_error(renamed, 400, "InvalidHeaderValue");
+            renamed.expect_error(400, "InvalidHeaderValue");
         } else {
-            expect(renamed, 200);
+            renamed.expect(200);
         }
     }
     // `%252F` is a name holding the text `%2F`, not a separator and not decoded twice.
@@ -1020,7 +869,7 @@ fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
         &[("x-ms-copy-source", &literal)],
         b"",
     );
-    expect(copied, 202);
+    copied.expect(202);
     let wrong = format!("{base}/{ACCOUNT}/enc/d%252Fa.txt");
     let missing = emulator.send(
         "PUT",
@@ -1039,7 +888,7 @@ fn rename_and_copy_sources_may_encode_separators_but_never_double_decode() {
             &[("x-ms-copy-source", &format!("{base}/{ACCOUNT}/enc/{bad}"))],
             b"",
         );
-        expect_error(refused, 400, "InvalidHeaderValue");
+        refused.expect_error(400, "InvalidHeaderValue");
     }
 }
 
@@ -1052,46 +901,40 @@ fn rename_and_copy_move_content_without_changing_it() {
     file(&emulator, "move", "src/inner/a.txt", 5);
     put(&emulator, "move", "src/inner/a.txt", 0, b"hello");
     file(&emulator, "move", "keep.txt", 3);
-    let source = |path: &str| format!("{}/{ACCOUNT}/move/{path}", emulator.base);
+    let source = |path: &str| format!("{}/{ACCOUNT}/move/{path}", emulator.base());
 
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/src/inner/sub?restype=directory&comp=rename"),
             &[("x-ms-file-rename-source", &source("src/inner"))],
             b"",
-        ),
-        409,
-        "RenameCycle",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(409, "RenameCycle");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/keep.txt?comp=rename"),
             &[("x-ms-file-rename-source", &source("src/inner/a.txt"))],
             b"",
-        ),
-        409,
-        "ResourceAlreadyExists",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(409, "ResourceAlreadyExists");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/keep.txt?comp=rename"),
             &[
                 (
                     "x-ms-file-rename-source",
-                    &format!("{}/{ACCOUNT}/other/x", emulator.base),
+                    &format!("{}/{ACCOUNT}/other/x", emulator.base()),
                 ),
                 ("x-ms-file-rename-replace-if-exists", "true"),
             ],
             b"",
-        ),
-        400,
-        "RenameAcrossAccountsAndSharesNotSupported",
-    );
-    let renamed = expect(
-        emulator.send(
+        )
+        .expect_error(400, "RenameAcrossAccountsAndSharesNotSupported");
+    let renamed = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/keep.txt?comp=rename"),
             &[
@@ -1099,50 +942,44 @@ fn rename_and_copy_move_content_without_changing_it() {
                 ("x-ms-file-rename-replace-if-exists", "true"),
             ],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert!(renamed.headers.contains_key("etag"));
     assert_eq!(get(&emulator, "move", "keep.txt", None).body, b"hello");
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "HEAD",
             &format!("/{ACCOUNT}/move/src/inner/a.txt"),
             &[],
             b"",
-        ),
-        404,
-        "ResourceNotFound",
-    );
+        )
+        .expect_error(404, "ResourceNotFound");
 
     file(&emulator, "move", "src/inner/b.txt", 3);
     put(&emulator, "move", "src/inner/b.txt", 0, b"abc");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/Archive?restype=directory&comp=rename"),
             &[("x-ms-file-rename-source", &source("SRC"))],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(
         get(&emulator, "move", "archive/inner/b.txt", None).body,
         b"abc"
     );
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "HEAD",
             &format!("/{ACCOUNT}/move/src?restype=directory"),
             &[],
             b"",
-        ),
-        404,
-        "ResourceNotFound",
-    );
+        )
+        .expect_error(404, "ResourceNotFound");
 
-    let copy = expect(
-        emulator.send(
+    let copy = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/archive/copy.txt"),
             &[
@@ -1150,20 +987,18 @@ fn rename_and_copy_move_content_without_changing_it() {
                 ("x-ms-meta-copied", "yes"),
             ],
             b"",
-        ),
-        202,
-    );
+        )
+        .expect(202);
     assert_eq!(copy.header("x-ms-copy-status"), "success");
     let copy_id = copy.header("x-ms-copy-id").to_owned();
-    let props = expect(
-        emulator.send(
+    let props = emulator
+        .send(
             "HEAD",
             &format!("/{ACCOUNT}/move/archive/copy.txt"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(props.header("x-ms-copy-status"), "success");
     assert_eq!(props.header("x-ms-copy-id"), copy_id);
     assert_eq!(props.header("x-ms-copy-progress"), "3/3");
@@ -1178,26 +1013,22 @@ fn rename_and_copy_move_content_without_changing_it() {
         b"abc",
         "copies are independent afterwards"
     );
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/archive/copy.txt?comp=copy&copyid={copy_id}"),
             &[("x-ms-copy-action", "abort")],
             b"",
-        ),
-        409,
-        "NoPendingCopyOperation",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(409, "NoPendingCopyOperation");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/move/archive/gone.txt"),
             &[("x-ms-copy-source", &source("archive/missing.txt"))],
             b"",
-        ),
-        404,
-        "ResourceNotFound",
-    );
+        )
+        .expect_error(404, "ResourceNotFound");
 }
 
 #[test]
@@ -1211,33 +1042,27 @@ fn file_and_share_leases_follow_their_state_machines() {
     let id = "1f812371-a41d-49e6-b123-f4b542e851c5";
     let other = "2f812371-a41d-49e6-b123-f4b542e851c5";
 
-    expect_error(
-        lease(
-            "locks/a.txt?comp=lease",
-            &[
-                ("x-ms-lease-action", "acquire"),
-                ("x-ms-lease-duration", "30"),
-            ],
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    let acquired = expect(
-        lease(
-            "locks/a.txt?comp=lease",
-            &[
-                ("x-ms-lease-action", "acquire"),
-                ("x-ms-lease-duration", "-1"),
-                ("x-ms-proposed-lease-id", id),
-            ],
-        ),
-        201,
-    );
+    lease(
+        "locks/a.txt?comp=lease",
+        &[
+            ("x-ms-lease-action", "acquire"),
+            ("x-ms-lease-duration", "30"),
+        ],
+    )
+    .expect_error(400, "InvalidHeaderValue");
+    let acquired = lease(
+        "locks/a.txt?comp=lease",
+        &[
+            ("x-ms-lease-action", "acquire"),
+            ("x-ms-lease-duration", "-1"),
+            ("x-ms-proposed-lease-id", id),
+        ],
+    )
+    .expect(201);
     assert_eq!(acquired.header("x-ms-lease-id"), id);
-    let head = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/locks/a.txt"), &[], b""),
-        200,
-    );
+    let head = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/locks/a.txt"), &[], b"")
+        .expect(200);
     assert_eq!(head.header("x-ms-lease-state"), "leased");
     assert_eq!(head.header("x-ms-lease-status"), "locked");
     assert_eq!(head.header("x-ms-lease-duration"), "infinite");
@@ -1253,144 +1078,108 @@ fn file_and_share_leases_follow_their_state_machines() {
             b"x",
         )
     };
-    expect_error(write(None), 412, "LeaseIdMissing");
-    expect_error(write(Some(other)), 412, "LeaseIdMismatchWithFileOperation");
-    expect(write(Some(id)), 201);
-    expect_error(
-        emulator.send("DELETE", &format!("/{ACCOUNT}/locks/a.txt"), &[], b""),
-        412,
-        "LeaseIdMissing",
-    );
-    expect_error(
-        lease(
-            "locks/a.txt?comp=lease",
-            &[
-                ("x-ms-lease-action", "acquire"),
-                ("x-ms-lease-duration", "-1"),
-                ("x-ms-proposed-lease-id", other),
-            ],
-        ),
-        409,
-        "LeaseAlreadyPresent",
-    );
-    let changed = expect(
-        lease(
-            "locks/a.txt?comp=lease",
-            &[
-                ("x-ms-lease-action", "change"),
-                ("x-ms-lease-id", id),
-                ("x-ms-proposed-lease-id", other),
-            ],
-        ),
-        200,
-    );
+    write(None).expect_error(412, "LeaseIdMissing");
+    write(Some(other)).expect_error(412, "LeaseIdMismatchWithFileOperation");
+    write(Some(id)).expect(201);
+    emulator
+        .send("DELETE", &format!("/{ACCOUNT}/locks/a.txt"), &[], b"")
+        .expect_error(412, "LeaseIdMissing");
+    lease(
+        "locks/a.txt?comp=lease",
+        &[
+            ("x-ms-lease-action", "acquire"),
+            ("x-ms-lease-duration", "-1"),
+            ("x-ms-proposed-lease-id", other),
+        ],
+    )
+    .expect_error(409, "LeaseAlreadyPresent");
+    let changed = lease(
+        "locks/a.txt?comp=lease",
+        &[
+            ("x-ms-lease-action", "change"),
+            ("x-ms-lease-id", id),
+            ("x-ms-proposed-lease-id", other),
+        ],
+    )
+    .expect(200);
     assert_eq!(changed.header("x-ms-lease-id"), other);
-    let broken = expect(
-        lease("locks/a.txt?comp=lease", &[("x-ms-lease-action", "break")]),
-        202,
-    );
+    let broken = lease("locks/a.txt?comp=lease", &[("x-ms-lease-action", "break")]).expect(202);
     assert_eq!(broken.header("x-ms-lease-time"), "0");
-    expect_error(write(Some(other)), 412, "LeaseLostWithFileOperation");
-    expect(write(None), 201);
-    expect_error(
-        lease(
-            "locks/a.txt?comp=lease",
-            &[("x-ms-lease-action", "release"), ("x-ms-lease-id", other)],
-        ),
-        409,
-        "LeaseNotPresentWithFileLeaseOperation",
-    );
+    write(Some(other)).expect_error(412, "LeaseLostWithFileOperation");
+    write(None).expect(201);
+    lease(
+        "locks/a.txt?comp=lease",
+        &[("x-ms-lease-action", "release"), ("x-ms-lease-id", other)],
+    )
+    .expect_error(409, "LeaseNotPresentWithFileLeaseOperation");
 
     let share_lease = |headers: &[(&str, &str)]| lease("locks?restype=share&comp=lease", headers);
-    let held = expect(
-        share_lease(&[
-            ("x-ms-lease-action", "acquire"),
-            ("x-ms-lease-duration", "60"),
-            ("x-ms-proposed-lease-id", id),
-        ]),
-        201,
-    );
+    let held = share_lease(&[
+        ("x-ms-lease-action", "acquire"),
+        ("x-ms-lease-duration", "60"),
+        ("x-ms-proposed-lease-id", id),
+    ])
+    .expect(201);
     assert_eq!(held.header("x-ms-lease-id"), id);
-    let props = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/locks?restype=share"), &[], b""),
-        200,
-    );
+    let props = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/locks?restype=share"), &[], b"")
+        .expect(200);
     assert_eq!(props.header("x-ms-lease-state"), "leased");
     assert_eq!(props.header("x-ms-lease-duration"), "fixed");
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/locks?restype=share"),
             &[],
             b"",
-        ),
-        412,
-        "LeaseIdMissingWithFileShareOperation",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(412, "LeaseIdMissingWithFileShareOperation");
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/locks?restype=share"),
             &[("x-ms-lease-id", other)],
             b"",
-        ),
-        412,
-        "LeaseIdMismatchWithFileShareOperation",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(412, "LeaseIdMismatchWithFileShareOperation");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/locks?restype=share&comp=metadata"),
             &[("x-ms-meta-a", "b")],
             b"",
-        ),
-        412,
-        "LeaseIdMissingWithFileShareOperation",
-    );
-    expect(
-        emulator.send(
+        )
+        .expect_error(412, "LeaseIdMissingWithFileShareOperation");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/locks?restype=share&comp=metadata"),
             &[("x-ms-meta-a", "b"), ("x-ms-lease-id", id)],
             b"",
-        ),
-        200,
-    );
-    expect(
-        share_lease(&[("x-ms-lease-action", "renew"), ("x-ms-lease-id", id)]),
-        200,
-    );
-    let broken = expect(
-        share_lease(&[
-            ("x-ms-lease-action", "break"),
-            ("x-ms-lease-break-period", "30"),
-        ]),
-        202,
-    );
+        )
+        .expect(200);
+    share_lease(&[("x-ms-lease-action", "renew"), ("x-ms-lease-id", id)]).expect(200);
+    let broken = share_lease(&[
+        ("x-ms-lease-action", "break"),
+        ("x-ms-lease-break-period", "30"),
+    ])
+    .expect(202);
     assert!(broken.header("x-ms-lease-time").parse::<u32>().unwrap() <= 30);
-    let state = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/locks?restype=share"), &[], b""),
-        200,
-    );
+    let state = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/locks?restype=share"), &[], b"")
+        .expect(200);
     assert_eq!(state.header("x-ms-lease-state"), "breaking");
-    expect_error(
-        share_lease(&[("x-ms-lease-action", "renew"), ("x-ms-lease-id", id)]),
-        409,
-        "LeaseIsBrokenAndCannotBeRenewed",
-    );
-    expect(
-        share_lease(&[("x-ms-lease-action", "release"), ("x-ms-lease-id", id)]),
-        200,
-    );
-    expect(
-        emulator.send(
+    share_lease(&[("x-ms-lease-action", "renew"), ("x-ms-lease-id", id)])
+        .expect_error(409, "LeaseIsBrokenAndCannotBeRenewed");
+    share_lease(&[("x-ms-lease-action", "release"), ("x-ms-lease-id", id)]).expect(200);
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/locks?restype=share"),
             &[],
             b"",
-        ),
-        202,
-    );
+        )
+        .expect(202);
 }
 
 #[test]
@@ -1398,69 +1187,61 @@ fn permissions_are_stored_per_share_and_referenced_by_key() {
     let emulator = Emulator::start(None, &[]);
     share(&emulator, "perm");
     let body = format!("{{\"permission\":\"{SDDL}\"}}");
-    let created = expect(
-        emulator.send(
+    let created = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/perm?restype=share&comp=filepermission"),
             &[],
             body.as_bytes(),
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let key = created.header("x-ms-file-permission-key").to_owned();
-    let again = expect(
-        emulator.send(
+    let again = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/perm?restype=share&comp=filepermission"),
             &[],
             body.as_bytes(),
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(
         again.header("x-ms-file-permission-key"),
         key,
         "the same descriptor reuses its key"
     );
-    let fetched = expect(
-        emulator.send(
+    let fetched = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/perm?restype=share&comp=filepermission"),
             &[("x-ms-file-permission-key", &key)],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert!(fetched.text().contains("S-1-5-21-1-2-3-4"));
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/perm?restype=share&comp=filepermission"),
             &[("x-ms-file-permission-key", "nope")],
             b"",
-        ),
-        400,
-        "FileInvalidPermissionKey",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(400, "FileInvalidPermissionKey");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/perm?restype=share&comp=filepermission"),
             &[],
             b"{\"permission\":\"junk\"}",
-        ),
-        400,
-        "FileInvalidPermission",
-    );
-    let dir = expect(
-        emulator.send(
+        )
+        .expect_error(400, "FileInvalidPermission");
+    let dir = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/perm/d?restype=directory"),
             &[("x-ms-file-permission-key", &key)],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(dir.header("x-ms-file-permission-key"), key);
     let inherited = file(&emulator, "perm", "d/f.txt", 1);
     assert_eq!(
@@ -1468,8 +1249,8 @@ fn permissions_are_stored_per_share_and_referenced_by_key() {
         key,
         "new entries inherit by default"
     );
-    let with_sddl = expect(
-        emulator.send(
+    let with_sddl = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/perm/d/g.txt"),
             &[
@@ -1478,12 +1259,11 @@ fn permissions_are_stored_per_share_and_referenced_by_key() {
                 ("x-ms-file-permission", SDDL),
             ],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(with_sddl.header("x-ms-file-permission-key"), key);
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/perm/d/h.txt"),
             &[
@@ -1492,10 +1272,8 @@ fn permissions_are_stored_per_share_and_referenced_by_key() {
                 ("x-ms-file-permission-key", "bogus"),
             ],
             b"",
-        ),
-        400,
-        "FileInvalidPermissionKey",
-    );
+        )
+        .expect_error(400, "FileInvalidPermissionKey");
 }
 
 fn service_sas(permissions: &str, expiry: &str, resource: &str, path: &str) -> String {
@@ -1553,7 +1331,7 @@ fn authentication_accepts_valid_credentials_and_rejects_the_rest() {
     let target = format!("/{ACCOUNT}/auth/f.txt");
 
     let lite = emulator.send_signed("GET", &target, &[], b"", &KEY, true);
-    assert_eq!(expect(lite, 200).body, b"data");
+    assert_eq!(lite.expect(200).body, b"data");
     let lite_meta = emulator.send_signed(
         "GET",
         &format!("{target}?comp=metadata"),
@@ -1562,28 +1340,22 @@ fn authentication_accepts_valid_credentials_and_rejects_the_rest() {
         &KEY,
         true,
     );
-    expect(lite_meta, 200);
-    expect_error(
-        emulator.send_signed("GET", &target, &[], b"", &[7; 32], false),
-        403,
-        "AuthenticationFailed",
-    );
-    expect_error(
-        emulator.send_raw("GET", &target, &[("x-ms-version", VERSION)]),
-        403,
-        "NoAuthenticationInformation",
-    );
-    expect_error(
-        emulator.send_raw(
+    lite_meta.expect(200);
+    emulator
+        .send_signed("GET", &target, &[], b"", &[7; 32], false)
+        .expect_error(403, "AuthenticationFailed");
+    emulator
+        .send_raw("GET", &target, &[("x-ms-version", VERSION)])
+        .expect_error(403, "NoAuthenticationInformation");
+    emulator
+        .send_raw(
             "GET",
             &target,
             &[("authorization", "Bearer abc"), ("x-ms-version", VERSION)],
-        ),
-        401,
-        "InvalidAuthenticationInfo",
-    );
-    expect_error(
-        emulator.send_raw(
+        )
+        .expect_error(401, "InvalidAuthenticationInfo");
+    emulator
+        .send_raw(
             "GET",
             &target,
             &[
@@ -1591,48 +1363,38 @@ fn authentication_accepts_valid_credentials_and_rejects_the_rest() {
                 ("x-ms-date", "Mon, 01 Jan 2001 00:00:00 GMT"),
                 ("x-ms-version", VERSION),
             ],
-        ),
-        403,
-        "AuthenticationFailed",
-    );
-    expect_error(
-        emulator.send_raw(
+        )
+        .expect_error(403, "AuthenticationFailed");
+    emulator
+        .send_raw(
             "GET",
             &target,
             &[("authorization", &format!("SharedKey {ACCOUNT}:AAAA"))],
-        ),
-        400,
-        "MissingRequiredHeader",
-    );
-    expect_error(
-        emulator.send_raw(
+        )
+        .expect_error(400, "MissingRequiredHeader");
+    emulator
+        .send_raw(
             "GET",
             &target,
             &[
                 ("authorization", &format!("SharedKey {ACCOUNT}:AAAA")),
                 ("x-ms-version", "2009-09-18"),
             ],
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        emulator.send_raw(
+        )
+        .expect_error(400, "InvalidHeaderValue");
+    emulator
+        .send_raw(
             "GET",
             &target,
             &[
                 ("authorization", &format!("SharedKey {ACCOUNT}:AAAA")),
                 ("x-ms-version", "2999-01-01"),
             ],
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        emulator.send("GET", "/unknownacct/auth/f.txt", &[], b""),
-        403,
-        "AuthenticationFailed",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
+    emulator
+        .send("GET", "/unknownacct/auth/f.txt", &[], b"")
+        .expect_error(403, "AuthenticationFailed");
 
     let far = "2099-01-01T00:00:00Z";
     let read = service_sas("r", far, "auth", "f.txt");
@@ -1647,92 +1409,58 @@ fn authentication_accepts_valid_credentials_and_rejects_the_rest() {
         )
     };
     assert_eq!(
-        expect(sas_get(&read, "GET", "auth/f.txt"), 200).body,
+        sas_get(&read, "GET", "auth/f.txt").expect(200).body,
         b"data"
     );
-    expect_error(
-        sas_get(&read, "GET", "auth/other.txt"),
-        403,
-        "AuthenticationFailed",
-    );
-    expect_error(
-        sas_get(&read, "DELETE", "auth/f.txt"),
-        403,
-        "AuthorizationPermissionMismatch",
-    );
-    expect_error(
-        sas_get(
-            &service_sas("r", "2001-01-01T00:00:00Z", "auth", "f.txt"),
-            "GET",
-            "auth/f.txt",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
-    expect_error(
-        sas_get(&format!("{read}x"), "GET", "auth/f.txt"),
-        403,
-        "AuthenticationFailed",
-    );
-    expect_error(
-        sas_get(
-            &service_sas("r", far, "auth", "f.txt"),
-            "GET",
-            "auth?restype=share",
-        ),
-        403,
-        "AuthenticationFailed",
-    );
+    sas_get(&read, "GET", "auth/other.txt").expect_error(403, "AuthenticationFailed");
+    sas_get(&read, "DELETE", "auth/f.txt").expect_error(403, "AuthorizationPermissionMismatch");
+    sas_get(
+        &service_sas("r", "2001-01-01T00:00:00Z", "auth", "f.txt"),
+        "GET",
+        "auth/f.txt",
+    )
+    .expect_error(403, "AuthenticationFailed");
+    sas_get(&format!("{read}x"), "GET", "auth/f.txt").expect_error(403, "AuthenticationFailed");
+    sas_get(
+        &service_sas("r", far, "auth", "f.txt"),
+        "GET",
+        "auth?restype=share",
+    )
+    .expect_error(403, "AuthenticationFailed");
     let share_sas = service_sas("rl", far, "auth", "");
     assert_eq!(
-        expect(sas_get(&share_sas, "GET", "auth/f.txt"), 200).body,
+        sas_get(&share_sas, "GET", "auth/f.txt").expect(200).body,
         b"data"
     );
-    let listing = expect(
-        sas_get(&share_sas, "GET", "auth?restype=directory&comp=list"),
-        200,
-    );
+    let listing = sas_get(&share_sas, "GET", "auth?restype=directory&comp=list").expect(200);
     assert_eq!(pairs(&listing, "Name"), ["f.txt"]);
-    expect_error(
-        sas_get(&share_sas, "GET", "auth?restype=share"),
-        403,
-        "AuthorizationFailure",
-    );
+    sas_get(&share_sas, "GET", "auth?restype=share").expect_error(403, "AuthorizationFailure");
     let overridden = service_sas_with_overrides(far);
-    let reply = expect(sas_get(&overridden, "GET", "auth/f.txt"), 200);
+    let reply = sas_get(&overridden, "GET", "auth/f.txt").expect(200);
     assert_eq!(reply.header("content-disposition"), "attachment");
 
     let account = account_sas("rwdlc", "sco", far);
     assert_eq!(
-        pairs(&expect(sas_get(&account, "GET", "?comp=list"), 200), "Name"),
+        pairs(&sas_get(&account, "GET", "?comp=list").expect(200), "Name"),
         ["auth"]
     );
-    expect(sas_get(&account, "GET", "auth?restype=share"), 200);
+    sas_get(&account, "GET", "auth?restype=share").expect(200);
     let narrow = account_sas("rl", "o", far);
-    expect_error(
-        sas_get(&narrow, "GET", "?comp=list"),
-        403,
-        "AuthorizationPermissionMismatch",
-    );
+    sas_get(&narrow, "GET", "?comp=list").expect_error(403, "AuthorizationPermissionMismatch");
     assert_eq!(
-        expect(sas_get(&narrow, "GET", "auth/f.txt"), 200).body,
+        sas_get(&narrow, "GET", "auth/f.txt").expect(200).body,
         b"data"
     );
-    expect_error(
-        sas_get(&narrow, "DELETE", "auth/f.txt"),
-        403,
-        "AuthorizationPermissionMismatch",
-    );
+    sas_get(&narrow, "DELETE", "auth/f.txt").expect_error(403, "AuthorizationPermissionMismatch");
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/auth?restype=share&comp=acl"),
             &[],
             POLICIES.as_bytes(),
-        ),
-        200,
-    );
+        )
+        .expect(200);
     let policy = |id: &str| {
         sas::literal_query(&sas::service_sas(
             sas::Service::File,
@@ -1743,20 +1471,13 @@ fn authentication_accepts_valid_credentials_and_rejects_the_rest() {
     };
     let policy_sas = policy("read-only");
     assert_eq!(
-        expect(sas_get(&policy_sas, "GET", "auth/f.txt"), 200).body,
+        sas_get(&policy_sas, "GET", "auth/f.txt").expect(200).body,
         b"data"
     );
-    expect_error(
-        sas_get(&policy_sas, "DELETE", "auth/f.txt"),
-        403,
-        "AuthorizationPermissionMismatch",
-    );
+    sas_get(&policy_sas, "DELETE", "auth/f.txt")
+        .expect_error(403, "AuthorizationPermissionMismatch");
     let unknown = policy("nope");
-    expect_error(
-        sas_get(&unknown, "GET", "auth/f.txt"),
-        403,
-        "AuthenticationFailed",
-    );
+    sas_get(&unknown, "GET", "auth/f.txt").expect_error(403, "AuthenticationFailed");
 }
 
 fn service_sas_with_overrides(expiry: &str) -> String {
@@ -1782,21 +1503,18 @@ fn conditional_reads_use_etags_and_modification_times() {
     let etag = created.header("etag").to_owned();
     let modified = created.header("last-modified").to_owned();
     let target = format!("/{ACCOUNT}/cond/f.txt");
-    expect(
-        emulator.send("GET", &target, &[("if-match", &etag)], b""),
-        200,
-    );
+    emulator
+        .send("GET", &target, &[("if-match", &etag)], b"")
+        .expect(200);
     assert_eq!(
         emulator
             .send("GET", &target, &[("if-none-match", &etag)], b"")
             .status,
         304
     );
-    expect_error(
-        emulator.send("GET", &target, &[("if-match", "\"0x1\"")], b""),
-        412,
-        "ConditionNotMet",
-    );
+    emulator
+        .send("GET", &target, &[("if-match", "\"0x1\"")], b"")
+        .expect_error(412, "ConditionNotMet");
     assert_eq!(
         emulator
             .send("HEAD", &target, &[("if-modified-since", &modified)], b"")
@@ -1824,11 +1542,9 @@ fn file_service_properties_round_trip_and_survive_restart() {
             <AllowedHeaders>*</AllowedHeaders></CorsRule></Cors></StorageServiceProperties>";
         let set = emulator.send("PUT", &target, &[], update.as_bytes());
         assert_eq!(set.status, 202);
-        expect_error(
-            emulator.send("PUT", &target, &[], b"<StorageServiceProperties><Cors>"),
-            400,
-            "InvalidXmlDocument",
-        );
+        emulator
+            .send("PUT", &target, &[], b"<StorageServiceProperties><Cors>")
+            .expect_error(400, "InvalidXmlDocument");
         emulator.shutdown();
     }
     let emulator = Emulator::start(Some(directory.path()), &[]);
@@ -1841,20 +1557,17 @@ fn a_deleted_share_is_listed_and_restorable_when_retention_is_on() {
     let emulator = Emulator::start(None, &["--share-retention-days", "3"]);
     share(&emulator, "gone");
     file(&emulator, "gone", "f.txt", 10);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/gone?restype=share"),
             &[],
             b"",
-        ),
-        202,
-    );
-    expect_error(
-        emulator.send("GET", &format!("/{ACCOUNT}/gone?restype=share"), &[], b""),
-        404,
-        "ShareNotFound",
-    );
+        )
+        .expect(202);
+    emulator
+        .send("GET", &format!("/{ACCOUNT}/gone?restype=share"), &[], b"")
+        .expect_error(404, "ShareNotFound");
     let live = emulator.send("GET", &format!("/{ACCOUNT}?comp=list"), &[], b"");
     assert!(!live.text().contains("<Name>gone</Name>"));
     let listing = emulator.send(
@@ -1893,23 +1606,17 @@ fn a_deleted_share_is_listed_and_restorable_when_retention_is_on() {
             b"",
         )
     };
-    expect_error(restore("elsewhere", "gone", "1"), 404, "ShareNotFound");
-    expect_error(
-        emulator.send(
+    restore("elsewhere", "gone", "1").expect_error(404, "ShareNotFound");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/elsewhere?restype=share&comp=undelete"),
             &[],
             b"",
-        ),
-        400,
-        "MissingRequiredHeader",
-    );
+        )
+        .expect_error(400, "MissingRequiredHeader");
     share(&emulator, "taken");
-    expect_error(
-        restore("taken", "gone", &version),
-        409,
-        "ShareAlreadyExists",
-    );
+    restore("taken", "gone", &version).expect_error(409, "ShareAlreadyExists");
     let restored = restore("elsewhere", "gone", &version);
     assert_eq!(restored.status, 201);
     assert!(!restored.header("etag").is_empty());
@@ -1930,31 +1637,25 @@ fn unknown_routes_and_verbs_return_stable_errors() {
     share(&emulator, "later");
     file(&emulator, "later", "f.txt", 1);
     // Azure routes the link operations on restype; the old comp spelling is not one.
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/later/f.txt?comp=hardlink"),
             &[],
             b"",
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect_error(
-        emulator.send("POST", &format!("/{ACCOUNT}/later/f.txt"), &[], b""),
-        405,
-        "UnsupportedHttpVerb",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect_error(400, "InvalidQueryParameterValue");
+    emulator
+        .send("POST", &format!("/{ACCOUNT}/later/f.txt"), &[], b"")
+        .expect_error(405, "UnsupportedHttpVerb");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/other?restype=share"),
             &[("x-ms-enabled-protocols", "ext4")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .expect_error(400, "InvalidHeaderValue");
 }
 
 #[test]
@@ -1970,35 +1671,33 @@ fn state_survives_restart_and_abrupt_termination() {
     {
         let mut emulator = Emulator::start(Some(location), &[]);
         share(&emulator, "keep");
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/keep?restype=share&comp=metadata"),
                 &[("x-ms-meta-persisted", "yes")],
                 b"",
-            ),
-            200,
-        );
+            )
+            .expect(200);
         directory_create(&emulator);
         file(&emulator, "keep", "Dir/data.bin", 3000);
         put(&emulator, "keep", "Dir/data.bin", 100, &[7; 200]);
         put(&emulator, "keep", "Dir/data.bin", 2900, &[9; 100]);
         expected[100..300].fill(7);
         expected[2900..].fill(9);
-        let snapshot = expect(
-            emulator.send(
+        let snapshot = emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/keep?restype=share&comp=snapshot"),
                 &[],
                 b"",
-            ),
-            201,
-        );
+            )
+            .expect(201);
         let id = snapshot.header("x-ms-snapshot").to_owned();
         put(&emulator, "keep", "Dir/data.bin", 100, &[8; 50]);
         expected[100..150].fill(8);
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/keep/Dir/data.bin?comp=lease"),
                 &[
@@ -2010,39 +1709,35 @@ fn state_survives_restart_and_abrupt_termination() {
                     ),
                 ],
                 b"",
-            ),
-            201,
-        );
+            )
+            .expect(201);
         std::fs::write(location.join("snapshot-id"), &id).unwrap();
         emulator.shutdown();
     }
     let id = std::fs::read_to_string(location.join("snapshot-id")).unwrap();
     {
         let mut emulator = Emulator::start(Some(location), &[]);
-        let props = expect(
-            emulator.send("HEAD", &format!("/{ACCOUNT}/keep?restype=share"), &[], b""),
-            200,
-        );
+        let props = emulator
+            .send("HEAD", &format!("/{ACCOUNT}/keep?restype=share"), &[], b"")
+            .expect(200);
         assert_eq!(props.header("x-ms-meta-persisted"), "yes");
         assert_eq!(digest_of(&emulator).len(), 3000);
-        let head = expect(
-            emulator.send("HEAD", &format!("/{ACCOUNT}/keep/dir/DATA.bin"), &[], b""),
-            200,
-        );
+        let head = emulator
+            .send("HEAD", &format!("/{ACCOUNT}/keep/dir/DATA.bin"), &[], b"")
+            .expect(200);
         assert_eq!(
             head.header("x-ms-lease-state"),
             "leased",
             "leases survive restart"
         );
-        let snap = expect(
-            emulator.send(
+        let snap = emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/keep/Dir/data.bin?sharesnapshot={id}"),
                 &[("x-ms-range", "bytes=100-149")],
                 b"",
-            ),
-            206,
-        );
+            )
+            .expect(206);
         assert_eq!(
             snap.body, [7; 50],
             "the snapshot keeps its bytes across restart"
@@ -2164,16 +1859,14 @@ fn memory_mode_fails_predictably_at_its_limit_and_writes_nothing_to_disk() {
     share(&emulator, "tiny");
     file(&emulator, "tiny", "f.bin", 100_000);
     put(&emulator, "tiny", "f.bin", 0, &[1; 3000]);
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/tiny/f.bin?comp=range"),
             &[("x-ms-range", "bytes=3000-5999"), ("x-ms-write", "update")],
             &[2; 3000],
-        ),
-        507,
-        "InsufficientStorage",
-    );
+        )
+        .expect_error(507, "InsufficientStorage");
     for _ in 0..3 {
         put(&emulator, "tiny", "f.bin", 0, &[3; 3000]);
     }
@@ -2241,25 +1934,23 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
         format!("{{\"format\":\"{format}\",\"permission\":\"{permission}\"}}")
     };
 
-    let created = expect(
-        emulator.send(
+    let created = emulator
+        .send(
             "PUT",
             &path,
             &at("2024-11-04"),
             json("binary", &binary).as_bytes(),
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let key = created.header("x-ms-file-permission-key").to_owned();
-    let same = expect(
-        emulator.send(
+    let same = emulator
+        .send(
             "PUT",
             &path,
             &at("2024-11-04"),
             json("sddl", "O:SYG:SYD:(A;;FA;;;SY)").as_bytes(),
-        ),
-        201,
-    );
+        )
+        .expect(201);
     // Azure stores a posted SDDL with a null SACL named, so the two forms have two keys (F-26).
     let same_key = same.header("x-ms-file-permission-key").to_owned();
     assert_ne!(same_key, key);
@@ -2273,7 +1964,7 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
         emulator.send("GET", &path, &headers, b"")
     };
     let as_json = |reply: Reply| -> serde_json::Value {
-        serde_json::from_slice(&expect(reply, 200).body).unwrap()
+        serde_json::from_slice(&reply.expect(200).body).unwrap()
     };
     assert_eq!(
         as_json(get("2024-11-04", None)),
@@ -2300,34 +1991,28 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
         serde_json::json!({"permission": "O:SYG:SYD:(A;;FA;;;SY)"}),
         "before 2024-11-04 the answer is SDDL only, with no format"
     );
-    expect_error(get("2024-11-04", Some("xml")), 400, "InvalidHeaderValue");
+    get("2024-11-04", Some("xml")).expect_error(400, "InvalidHeaderValue");
 
     for bad in [
         json("binary", "not base64!"),
         json("binary", &binary[..20]),
         json("binary", &STANDARD.encode([0u8; 4])),
     ] {
-        expect_error(
-            emulator.send("PUT", &path, &at("2024-11-04"), bad.as_bytes()),
-            400,
-            "FileInvalidPermission",
-        );
+        emulator
+            .send("PUT", &path, &at("2024-11-04"), bad.as_bytes())
+            .expect_error(400, "FileInvalidPermission");
     }
-    expect_error(
-        emulator.send("PUT", &path, &at("2024-11-04"), json("xml", "x").as_bytes()),
-        400,
-        "InvalidJsonNodeValue",
-    );
-    expect_error(
-        emulator.send(
+    emulator
+        .send("PUT", &path, &at("2024-11-04"), json("xml", "x").as_bytes())
+        .expect_error(400, "InvalidJsonNodeValue");
+    emulator
+        .send(
             "PUT",
             &path,
             &at(VERSION),
             json("binary", &binary).as_bytes(),
-        ),
-        400,
-        "FileInvalidPermission",
-    );
+        )
+        .expect_error(400, "FileInvalidPermission");
 
     let create_with = |name: &str, version: &'static str, format: &'static str, text: &str| {
         emulator.send(
@@ -2343,34 +2028,19 @@ fn binary_security_descriptors_convert_to_the_stored_sddl_by_version() {
             b"",
         )
     };
-    let from_header = expect(create_with("a.txt", "2025-01-05", "binary", &binary), 201);
+    let from_header = create_with("a.txt", "2025-01-05", "binary", &binary).expect(201);
     assert_eq!(from_header.header("x-ms-file-permission-key"), key);
-    expect_error(
-        create_with("b.txt", "2025-01-05", "binary", "O:SYG:SYD:(A;;FA;;;SY)"),
-        400,
-        "FileInvalidPermission",
-    );
-    expect_error(
-        create_with("c.txt", "2025-01-05", "xml", &binary),
-        400,
-        "InvalidHeaderValue",
-    );
-    let sddl_header = expect(
-        create_with("d.txt", "2025-01-05", "sddl", "O:SYG:SYD:(A;;FA;;;SY)"),
-        201,
-    );
+    create_with("b.txt", "2025-01-05", "binary", "O:SYG:SYD:(A;;FA;;;SY)")
+        .expect_error(400, "FileInvalidPermission");
+    create_with("c.txt", "2025-01-05", "xml", &binary).expect_error(400, "InvalidHeaderValue");
+    let sddl_header =
+        create_with("d.txt", "2025-01-05", "sddl", "O:SYG:SYD:(A;;FA;;;SY)").expect(201);
     assert_eq!(sddl_header.header("x-ms-file-permission-key"), same_key);
     // Azure reads the format header from 2024-11-04 (live, F-27), and sizes it by its base64 text.
-    expect_error(
-        create_with("e.txt", "2024-11-04", "binary", "O:SYG:SYD:(A;;FA;;;SY)"),
-        400,
-        "FileInvalidPermission",
-    );
-    expect_error(
-        create_with("f.txt", "2025-01-05", "binary", &"A".repeat(8 * 1024 + 4)),
-        400,
-        "OutOfRangeInput",
-    );
+    create_with("e.txt", "2024-11-04", "binary", "O:SYG:SYD:(A;;FA;;;SY)")
+        .expect_error(400, "FileInvalidPermission");
+    create_with("f.txt", "2025-01-05", "binary", &"A".repeat(8 * 1024 + 4))
+        .expect_error(400, "OutOfRangeInput");
 }
 
 #[test]
@@ -2381,7 +2051,7 @@ fn a_source_url_sas_must_allow_reading_the_source() {
     put(&emulator, "from", "a.txt", 0, b"hello");
     file(&emulator, "from", "range.txt", 5);
     let far = "2099-01-01T00:00:00Z";
-    let url = |sas: &str| format!("{}/{ACCOUNT}/from/a.txt?{sas}", emulator.base);
+    let url = |sas: &str| format!("{}/{ACCOUNT}/from/a.txt?{sas}", emulator.base());
     let copy = |name: &str, source: &str| {
         emulator.send(
             "PUT",
@@ -2403,7 +2073,7 @@ fn a_source_url_sas_must_allow_reading_the_source() {
             b"",
         )
     };
-    let plain = format!("{}/{ACCOUNT}/from/a.txt", emulator.base);
+    let plain = format!("{}/{ACCOUNT}/from/a.txt", emulator.base());
     let valid = service_sas("r", far, "from", "a.txt");
     let no_read = service_sas("w", far, "from", "a.txt");
     let expired = service_sas("r", "2001-01-01T00:00:00Z", "from", "a.txt");
@@ -2412,9 +2082,9 @@ fn a_source_url_sas_must_allow_reading_the_source() {
     let account_wide = account_sas("r", "o", far);
     let account_no_read = account_sas("w", "o", far);
 
-    expect(copy("plain.txt", &plain), 202);
-    expect(copy("valid.txt", &url(&valid)), 202);
-    expect(copy("account.txt", &url(&account_wide)), 202);
+    copy("plain.txt", &plain).expect(202);
+    copy("valid.txt", &url(&valid)).expect(202);
+    copy("account.txt", &url(&account_wide)).expect(202);
     assert_eq!(get(&emulator, "from", "valid.txt", None).body, b"hello");
     for (label, sas) in [
         ("without read permission", &no_read),
@@ -2438,14 +2108,12 @@ fn a_source_url_sas_must_allow_reading_the_source() {
             "{label}"
         );
     }
-    expect_error(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/from/denied.txt"), &[], b""),
-        404,
-        "ResourceNotFound",
-    );
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/from/denied.txt"), &[], b"")
+        .expect_error(404, "ResourceNotFound");
 
-    expect(range(&plain), 201);
-    expect(range(&url(&valid)), 201);
+    range(&plain).expect(201);
+    range(&url(&valid)).expect(201);
     assert_eq!(get(&emulator, "from", "range.txt", None).body, b"hello");
 }
 
@@ -2464,7 +2132,7 @@ fn put_range_from_url_checks_the_source_crc64_before_writing() {
     file(&emulator, "from", "a.txt", 10);
     put(&emulator, "from", "a.txt", 0, b"helloworld");
     file(&emulator, "from", "dest.txt", 10);
-    let source = format!("{}/{ACCOUNT}/from/a.txt", emulator.base);
+    let source = format!("{}/{ACCOUNT}/from/a.txt", emulator.base());
     let write = |range: &str, extra: &[(&str, &str)]| {
         let mut headers = vec![
             ("x-ms-copy-source", source.as_str()),
@@ -2491,52 +2159,32 @@ fn put_range_from_url_checks_the_source_crc64_before_writing() {
         )) && text.contains(&format!("<UserSpecifiedCrc>{other}</UserSpecifiedCrc>")),
         "{text}"
     );
-    expect_error(mismatch, 400, "Crc64Mismatch");
-    expect_error(
-        write(
-            "bytes=5-9",
-            &[("x-ms-source-content-crc64", &STANDARD.encode([1u8; 16]))],
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+    mismatch.expect_error(400, "Crc64Mismatch");
+    write(
+        "bytes=5-9",
+        &[("x-ms-source-content-crc64", &STANDARD.encode([1u8; 16]))],
+    )
+    .expect_error(400, "InvalidHeaderValue");
     assert_eq!(dest(), [0u8; 10], "a rejected source writes nothing");
 
-    let written = expect(
-        write("bytes=5-9", &[("x-ms-source-content-crc64", &good)]),
-        201,
-    );
+    let written = write("bytes=5-9", &[("x-ms-source-content-crc64", &good)]).expect(201);
     assert_eq!(written.header("x-ms-content-crc64"), good);
     assert_eq!(dest(), b"\0\0\0\0\0hello");
 
-    expect_error(
-        write("bytes=0-4", &[("x-ms-source-if-match-crc64", &other)]),
-        412,
-        "Crc64ConditionNotMet",
-    );
-    expect_error(
-        write("bytes=0-4", &[("x-ms-source-if-none-match-crc64", &good)]),
-        412,
-        "Crc64ConditionNotMet",
-    );
+    write("bytes=0-4", &[("x-ms-source-if-match-crc64", &other)])
+        .expect_error(412, "Crc64ConditionNotMet");
+    write("bytes=0-4", &[("x-ms-source-if-none-match-crc64", &good)])
+        .expect_error(412, "Crc64ConditionNotMet");
     assert_eq!(&dest()[..5], [0u8; 5], "a failed condition writes nothing");
-    expect(
-        write("bytes=0-4", &[("x-ms-source-if-match-crc64", &good)]),
-        201,
-    );
-    expect(
-        write("bytes=0-4", &[("x-ms-source-if-none-match-crc64", &other)]),
-        201,
-    );
+    write("bytes=0-4", &[("x-ms-source-if-match-crc64", &good)]).expect(201);
+    write("bytes=0-4", &[("x-ms-source-if-none-match-crc64", &other)]).expect(201);
     // Azure defines no source MD5 for Files and ignores the header, even when it differs from
     // the source (live, F-28).
-    expect(
-        write(
-            "bytes=0-4",
-            &[("x-ms-source-content-md5", &md5_of(b"other"))],
-        ),
-        201,
-    );
+    write(
+        "bytes=0-4",
+        &[("x-ms-source-content-md5", &md5_of(b"other"))],
+    )
+    .expect(201);
     assert_eq!(dest(), b"hellohello");
 }
 
@@ -2582,33 +2230,29 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
         let emulator = start_with_other_account(location.as_deref(), &config);
         share(&emulator, "dst");
         file(&emulator, "dst", "range.txt", 5);
-        expect(
-            as_other(
-                &emulator,
-                "PUT",
-                &format!("/{OTHER}/src?restype=share"),
-                &[],
-                b"",
-            ),
-            201,
-        );
+        as_other(
+            &emulator,
+            "PUT",
+            &format!("/{OTHER}/src?restype=share"),
+            &[],
+            b"",
+        )
+        .expect(201);
         let created = [("x-ms-type", "file"), ("x-ms-content-length", "5")];
         let file_path = format!("/{OTHER}/src/a.txt");
-        expect(as_other(&emulator, "PUT", &file_path, &created, b""), 201);
+        as_other(&emulator, "PUT", &file_path, &created, b"").expect(201);
         let write = [("x-ms-range", "bytes=0-4"), ("x-ms-write", "update")];
-        expect(
-            as_other(
-                &emulator,
-                "PUT",
-                &format!("{file_path}?comp=range"),
-                &write,
-                b"hello",
-            ),
-            201,
-        );
+        as_other(
+            &emulator,
+            "PUT",
+            &format!("{file_path}?comp=range"),
+            &write,
+            b"hello",
+        )
+        .expect(201);
 
         let far = "2099-01-01T00:00:00Z";
-        let url = |sas: &str| format!("{}/{OTHER}/src/a.txt?{sas}", emulator.base);
+        let url = |sas: &str| format!("{}/{OTHER}/src/a.txt?{sas}", emulator.base());
         let copy = |name: &str, source: &str| {
             emulator.send(
                 "PUT",
@@ -2632,25 +2276,24 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
         };
         let valid = service_sas_for(OTHER, &OTHER_KEY, "r", far, "src", "a.txt");
 
-        let started = expect(copy("ok.txt", &url(&valid)), 202);
+        let started = copy("ok.txt", &url(&valid)).expect(202);
         assert_eq!(started.header("x-ms-copy-status"), "success", "{mode}");
         assert_eq!(
             get(&emulator, "dst", "ok.txt", None).body,
             b"hello",
             "{mode}"
         );
-        expect(range(&url(&valid)), 201);
+        range(&url(&valid)).expect(201);
         assert_eq!(
             get(&emulator, "dst", "range.txt", None).body,
             b"hello",
             "{mode}"
         );
         let host_style = format!("http://{OTHER}.file.core.windows.net/src/a.txt?{valid}");
-        expect(copy("host.txt", &host_style), 202);
-        let properties = expect(
-            emulator.send("HEAD", &format!("/{ACCOUNT}/dst/ok.txt"), &[], b""),
-            200,
-        );
+        copy("host.txt", &host_style).expect(202);
+        let properties = emulator
+            .send("HEAD", &format!("/{ACCOUNT}/dst/ok.txt"), &[], b"")
+            .expect(200);
         assert!(
             !properties.header("x-ms-copy-source").contains("sig="),
             "the recorded source omits the SAS"
@@ -2667,8 +2310,8 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
         );
         let wrong_key = service_sas_for(OTHER, &KEY, "r", far, "src", "a.txt");
         let other_name = service_sas_for(ACCOUNT, &KEY, "r", far, "src", "a.txt");
-        let plain = format!("{}/{OTHER}/src/a.txt", emulator.base);
-        let unknown = format!("{}/ghost/src/a.txt?{valid}", emulator.base);
+        let plain = format!("{}/{OTHER}/src/a.txt", emulator.base());
+        let unknown = format!("{}/ghost/src/a.txt?{valid}", emulator.base());
         for (label, source) in [
             ("no SAS", plain),
             ("SAS without read", url(&no_read)),
@@ -2684,30 +2327,26 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
                 assert_eq!(reply.header("x-ms-error-code"), "CannotVerifyCopySource");
             }
         }
-        expect_error(
-            emulator.send("HEAD", &format!("/{ACCOUNT}/dst/denied.txt"), &[], b""),
-            404,
-            "ResourceNotFound",
-        );
+        emulator
+            .send("HEAD", &format!("/{ACCOUNT}/dst/denied.txt"), &[], b"")
+            .expect_error(404, "ResourceNotFound");
         let snapshot = format!(
             "{}/{OTHER}/src/a.txt?sharesnapshot=2020-01-01T00:00:00.0000000Z&{valid}",
-            emulator.base
+            emulator.base()
         );
         // A snapshot of another account is read like any source; this one does not exist.
-        expect_error(copy("snap.txt", &snapshot), 404, "CannotVerifyCopySource");
-        expect_error(range(&snapshot), 404, "ShareSnapshotNotFound");
+        copy("snap.txt", &snapshot).expect_error(404, "CannotVerifyCopySource");
+        range(&snapshot).expect_error(404, "ShareSnapshotNotFound");
 
-        expect(as_other(&emulator, "DELETE", &file_path, &[], b""), 202);
-        expect(
-            as_other(
-                &emulator,
-                "DELETE",
-                &format!("/{OTHER}/src?restype=share"),
-                &[],
-                b"",
-            ),
-            202,
-        );
+        as_other(&emulator, "DELETE", &file_path, &[], b"").expect(202);
+        as_other(
+            &emulator,
+            "DELETE",
+            &format!("/{OTHER}/src?restype=share"),
+            &[],
+            b"",
+        )
+        .expect(202);
         assert_eq!(
             get(&emulator, "dst", "ok.txt", None).body,
             b"hello",
@@ -2720,15 +2359,14 @@ fn copies_read_another_account_only_with_a_sas_of_that_account() {
 fn put_range_from_url_accepts_percent_encoded_slashes_in_copy_source() {
     let emulator = Emulator::start(None, &[]);
     share(&emulator, "src");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/src/d1?restype=directory"),
             &[],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     file(&emulator, "src", "d1/data.bin", 5);
     put(&emulator, "src", "d1/data.bin", 0, b"hello");
     file(&emulator, "src", "d1/out.bin", 5);
@@ -2753,8 +2391,8 @@ fn put_range_from_url_accepts_percent_encoded_slashes_in_copy_source() {
             b"",
         )
     };
-    expect_error(call(&encoded_write), 403, "CannotVerifyCopySource");
-    expect(call(&encoded_read), 201);
+    call(&encoded_write).expect_error(403, "CannotVerifyCopySource");
+    call(&encoded_read).expect(201);
     assert_eq!(get(&emulator, "src", "d1/out.bin", None).body, b"hello");
 }
 
@@ -2805,61 +2443,51 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
     };
 
     for sip in ["127.0.0.1", "127.0.0.0-127.0.0.255"] {
-        expect(
-            emulator.send_raw(
+        emulator
+            .send_raw(
                 "GET",
                 &format!("/{ACCOUNT}?comp=list&{}", acct_sip(sip)),
                 &[],
-            ),
-            200,
-        );
-        expect(
-            emulator.send_raw(
+            )
+            .expect(200);
+        emulator
+            .send_raw(
                 "GET",
                 &format!("/{ACCOUNT}/ipshare/doc.txt?{}", svc_sip(sip)),
                 &[],
-            ),
-            200,
-        );
+            )
+            .expect(200);
     }
     for sip in ["203.0.113.10", "10.0.0.1-10.0.0.5"] {
-        expect_error(
-            emulator.send_raw(
+        emulator
+            .send_raw(
                 "GET",
                 &format!("/{ACCOUNT}?comp=list&{}", acct_sip(sip)),
                 &[],
-            ),
-            403,
-            "AuthorizationSourceIPMismatch",
-        );
-        expect_error(
-            emulator.send_raw(
+            )
+            .expect_error(403, "AuthorizationSourceIPMismatch");
+        emulator
+            .send_raw(
                 "GET",
                 &format!("/{ACCOUNT}/ipshare/doc.txt?{}", svc_sip(sip)),
                 &[],
-            ),
-            403,
-            "AuthorizationSourceIPMismatch",
-        );
+            )
+            .expect_error(403, "AuthorizationSourceIPMismatch");
     }
     for sip in ["not-an-ip", "127.0.0.10-127.0.0.1"] {
-        expect_error(
-            emulator.send_raw(
+        emulator
+            .send_raw(
                 "GET",
                 &format!("/{ACCOUNT}?comp=list&{}", acct_sip(sip)),
                 &[],
-            ),
-            403,
-            "AuthenticationFailed",
-        );
-        expect_error(
-            emulator.send_raw(
+            )
+            .expect_error(403, "AuthenticationFailed");
+        emulator
+            .send_raw(
                 "GET",
                 &format!("/{ACCOUNT}/ipshare/doc.txt?{}", svc_sip(sip)),
                 &[],
-            ),
-            403,
-            "AuthenticationFailed",
-        );
+            )
+            .expect_error(403, "AuthenticationFailed");
     }
 }
