@@ -3,18 +3,15 @@
 //! failures. Each test drives the built binary and asserts the counts that result.
 
 use super::*;
-use crate::common::signing::{KeyScheme, SharedKey};
+use crate::common::{
+    http::{self, Reply},
+    signing::{KeyScheme, SharedKey},
+};
 use reqwest::Url;
 use std::collections::BTreeMap;
 
 const ACCOUNT: &str = "devstoreaccount1";
 const VERSION: &str = "2023-11-03";
-
-struct Reply {
-    status: u16,
-    headers: HashMap<String, String>,
-    body: String,
-}
 
 /// A Shared Key signed request to one of the server's listeners.
 fn call(
@@ -44,34 +41,17 @@ fn call(
     let key = STANDARD.decode(account_key()).unwrap();
     let authorization =
         SharedKey(ACCOUNT, &key).authorization(KeyScheme::Full, method, &url, &headers, &length);
-    let mut request = client().request(method.parse().unwrap(), url);
-    for (name, value) in &headers {
-        request = request.header(name, value);
-    }
-    request = request.header("authorization", authorization);
-    if matches!(method, "PUT" | "POST") {
-        request = request.body(body.to_vec());
-    }
-    let response = request.send().unwrap();
-    Reply {
-        status: response.status().as_u16(),
-        headers: response
-            .headers()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.as_str().to_owned(),
-                    value.to_str().unwrap_or("").to_owned(),
-                )
-            })
-            .collect(),
-        body: response.text().unwrap(),
-    }
+    let all = std::iter::once(("authorization".to_owned(), authorization)).chain(headers);
+    let body = matches!(method, "PUT" | "POST").then_some(body);
+    http::request(&client(), method.parse().unwrap(), url, all, body)
+        .send()
+        .unwrap()
+        .into()
 }
 
+#[track_caller]
 fn expect(reply: Reply, status: u16) -> Reply {
-    assert_eq!(reply.status, status, "{}", reply.body);
-    reply
+    reply.expect(status)
 }
 
 fn scrape(server: &Server) -> String {
@@ -155,10 +135,10 @@ fn queue_depth_follows_puts_receives_and_clears() {
         ),
         200,
     );
+    let received_text = received.text();
     assert!(
-        received.body.contains("<MessageText>a</MessageText>"),
-        "{}",
-        received.body
+        received_text.contains("<MessageText>a</MessageText>"),
+        "{received_text}"
     );
     let received = scrape(&server);
     assert_eq!(
@@ -260,7 +240,7 @@ fn active_leases_follow_acquire_and_release_on_blobs_containers_shares_and_files
         .iter()
         .map(|(service, path)| {
             let reply = expect(call(&server, service, "PUT", path, &acquire, b""), 201);
-            reply.headers["x-ms-lease-id"].clone()
+            reply.header("x-ms-lease-id").to_owned()
         })
         .collect();
     let held = scrape(&server);
@@ -508,7 +488,7 @@ fn damaged_content_is_counted_as_a_backend_failure_of_the_namespace_store() {
         ),
         500,
     );
-    assert_eq!(damaged.headers["x-ms-error-code"], "InternalError");
+    assert_eq!(damaged.header("x-ms-error-code"), "InternalError");
     let text = scrape(&server);
     assert_eq!(failures(&text, "internal"), Some(1.0), "{text}");
     assert_eq!(failures(&text, "database"), Some(0.0));

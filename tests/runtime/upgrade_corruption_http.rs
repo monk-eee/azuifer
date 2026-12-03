@@ -7,7 +7,8 @@
 //! content file that has gone missing must answer an error and leave the server running.
 
 use crate::common::{
-    http, server,
+    http::{self, Reply},
+    server,
     signing::{KeyScheme, SharedKey},
 };
 
@@ -159,11 +160,6 @@ fn client() -> Client {
     server::client(10)
 }
 
-struct Reply {
-    status: u16,
-    body: String,
-}
-
 fn call(
     server: &Server,
     service: &str,
@@ -184,18 +180,15 @@ fn call(
         SharedKey(ACCOUNT, KEY).authorization(KeyScheme::Full, method, &url, &headers, &length);
     let headers = std::iter::once(("authorization".to_owned(), auth)).chain(headers);
     let body = matches!(method, "PUT" | "POST").then_some(body);
-    let response = http::request(&client(), method.parse().unwrap(), url, headers, body)
+    http::request(&client(), method.parse().unwrap(), url, headers, body)
         .send()
-        .unwrap();
-    Reply {
-        status: response.status().as_u16(),
-        body: response.text().unwrap(),
-    }
+        .unwrap()
+        .into()
 }
 
+#[track_caller]
 fn expect(reply: Reply, status: u16) -> Reply {
-    assert_eq!(reply.status, status, "{}", reply.body);
-    reply
+    reply.expect(status)
 }
 
 /// Starts the store's service on a new data directory and stops it, leaving the files a
@@ -461,7 +454,7 @@ fn the_first_release_s_blob_database_is_upgraded_in_place_and_keeps_its_data() {
         ),
         200,
     );
-    assert_eq!(read.body, "first release");
+    assert_eq!(read.text(), "first release");
     let listing = expect(
         call(
             &server,
@@ -473,10 +466,10 @@ fn the_first_release_s_blob_database_is_upgraded_in_place_and_keeps_its_data() {
         ),
         200,
     );
+    let listing_text = listing.text();
     assert!(
-        listing.body.contains("<Name>kept.txt</Name>"),
-        "{}",
-        listing.body
+        listing_text.contains("<Name>kept.txt</Name>"),
+        "{listing_text}"
     );
     let put = [("x-ms-blob-type", "BlockBlob")];
     expect(
@@ -520,7 +513,11 @@ fn the_first_release_s_blob_database_is_upgraded_in_place_and_keeps_its_data() {
         ),
         200,
     );
-    assert_eq!(read.body, "first release", "the upgraded database reopens");
+    assert_eq!(
+        read.text(),
+        "first release",
+        "the upgraded database reopens"
+    );
 }
 
 fn user_version_of(db: &Connection) -> i64 {
@@ -680,11 +677,11 @@ fn a_file_whose_content_file_is_missing_does_not_stop_the_server_and_is_counted(
 
     let mut server = Server::start(data.path(), "file", &["--prometheus"]);
     let download = call(&server, "file", "GET", &file, &[], b"");
-    assert_eq!(download.status, 500, "{}", download.body);
+    let download_text = download.text();
+    assert_eq!(download.status, 500, "{download_text}");
     assert!(
-        download.body.contains("<Code>InternalError</Code>"),
-        "{}",
-        download.body
+        download_text.contains("<Code>InternalError</Code>"),
+        "{download_text}"
     );
     expect(call(&server, "file", "HEAD", &file, &[], b""), 200);
     assert!(server.alive());

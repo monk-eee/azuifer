@@ -123,9 +123,9 @@ impl Emulator {
     }
 }
 
+#[track_caller]
 fn expect_error(reply: &Reply, status: u16, code: &str) {
-    assert_eq!(reply.status, status, "{}", reply.text());
-    assert_eq!(reply.header("x-ms-error-code"), code, "{}", reply.text());
+    reply.assert_error(status, code);
 }
 
 #[test]
