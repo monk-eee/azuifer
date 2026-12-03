@@ -1,9 +1,11 @@
 //! Account credential, per-account service limit, and fixture-seed loading for `Config`.
 
 use super::{DEV_ACCOUNT, PUBLIC_DEV_KEY};
-use anyhow::{Context as _, Result, ensure};
+use crate::error::FromAnyhow as _;
+use crate::error::{Result, ensure};
 use azuifer_core::{domain::AccountName, service::Service};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ohno::IntoAppError as _;
 use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -75,7 +77,7 @@ pub(super) fn account_list(
             continue;
         }
         let account =
-            AccountName::parse(name).map_err(|_| anyhow::anyhow!("invalid name in {option}"))?;
+            AccountName::parse(name).map_err(|_| ohno::app_err!("invalid name in {option}"))?;
         ensure!(
             accounts.contains_key(&account),
             "account `{name}` in {option} is not configured"
@@ -99,7 +101,7 @@ where
     F: FnMut(&str) -> Result<Option<String>>,
 {
     if let Some(raw) = get_env("AZURITE_ACCOUNTS")?
-        && let Some(azurite_entries) = crate::azurite_compat::parse_azurite_accounts(&raw)?
+        && let Some(azurite_entries) = crate::azurite_compat::parse_azurite_accounts(&raw).app()?
     {
         for (name, keys) in azurite_entries {
             match entries.iter_mut().find(|entry| entry.name == name) {
@@ -148,7 +150,7 @@ pub(super) fn build_accounts(
     };
     for entry in entries {
         let name =
-            AccountName::parse(&entry.name).map_err(|_| anyhow::anyhow!("invalid account name"))?;
+            AccountName::parse(&entry.name).map_err(|_| ohno::app_err!("invalid account name"))?;
         ensure!(
             (1..=2).contains(&entry.keys.len()),
             "an account must have one or two Shared Keys"
@@ -167,7 +169,7 @@ pub(super) fn build_accounts(
                 );
                 let key = STANDARD
                     .decode(key)
-                    .map_err(|_| anyhow::anyhow!("Shared Key must be valid Base64"))?;
+                    .map_err(|_| ohno::app_err!("Shared Key must be valid Base64"))?;
                 ensure!(
                     (32..=64).contains(&key.len()),
                     "Shared Key must decode to 32 through 64 bytes"
@@ -177,7 +179,10 @@ pub(super) fn build_accounts(
             .collect::<Result<Vec<_>>>()?;
         let allowed_services = if let Some(names) = &entry.services {
             let services = Service::parse_names(names.iter().map(String::as_str))
-                .with_context(|| format!("invalid services for account `{}`", name.as_str()))?;
+                .app()
+                .into_app_err_with(|| {
+                    format!("invalid services for account `{}`", name.as_str())
+                })?;
             result.services.insert(name.clone(), services.clone());
             Some(services)
         } else {

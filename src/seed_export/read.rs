@@ -1,8 +1,9 @@
 //! What the exporter reads from a running instance, in the order a bundle lists it.
 
 use super::wire::{Client, Service, path};
-use anyhow::{Context as _, Result, bail};
+use crate::error::{Result, bail};
 use azuifer_core::xml_tree::Node;
+use ohno::IntoAppError as _;
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime},
@@ -229,7 +230,7 @@ async fn blobs(
 
 /// Remaining time to live as a fixture's `ttl_seconds`: positive and within 32 bits, or `-1`.
 fn ttl_seconds(expires: &str, now: SystemTime) -> Result<i64> {
-    let expires = httpdate::parse_http_date(expires).context("an invalid ExpirationTime")?;
+    let expires = httpdate::parse_http_date(expires).into_app_err("an invalid ExpirationTime")?;
     let left = expires.duration_since(now).unwrap_or(Duration::ZERO);
     Ok(match i64::try_from(left.as_secs()) {
         Ok(secs) if secs <= i64::from(i32::MAX) => secs.max(1),
@@ -280,8 +281,8 @@ async fn json(response: azuifer_core::http_client::HttpResponse) -> Result<serde
         .into_body()
         .into_bytes()
         .await
-        .context("could not read a body")?;
-    serde_json::from_slice(&body.to_vec()).context("a body is not JSON")
+        .into_app_err("could not read a body")?;
+    serde_json::from_slice(&body.to_vec()).into_app_err("a body is not JSON")
 }
 
 fn is_bookkeeping(key: &str) -> bool {
@@ -306,7 +307,7 @@ pub(super) async fn tables(client: &Client, account: &str) -> Result<Vec<Table>>
             .get("x-ms-continuation-NextTableName")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let body = json(response).await.context("invalid table list")?;
+        let body = json(response).await.into_app_err("invalid table list")?;
         for table in body["value"].as_array().into_iter().flatten() {
             if let Some(name) = table["TableName"].as_str() {
                 names.push(name.to_owned());
@@ -347,7 +348,7 @@ pub(super) async fn tables(client: &Client, account: &str) -> Result<Vec<Table>>
             let token = header("x-ms-continuation-NextPartitionKey").zip(Some(
                 header("x-ms-continuation-NextRowKey").unwrap_or_default(),
             ));
-            let body = json(response).await.context("invalid entity page")?;
+            let body = json(response).await.into_app_err("invalid entity page")?;
             for entity in body["value"].as_array().into_iter().flatten() {
                 let Some(map) = entity.as_object() else {
                     bail!("table {account}/{name} returned a non-object entity");

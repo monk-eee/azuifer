@@ -4,7 +4,8 @@
 //! file, so no stored name can escape the bundle or collide on a case-insensitive filesystem.
 
 use super::read::{Account, Pairs};
-use anyhow::{Context as _, Result, bail, ensure};
+use crate::error::{Result, bail, ensure};
+use ohno::IntoAppError as _;
 use serde::Serialize;
 use std::{
     fs::{self, OpenOptions},
@@ -158,9 +159,9 @@ impl Payloads<'_> {
             .write(true)
             .create_new(true)
             .open(&target)
-            .with_context(|| format!("could not create {}", target.display()))?;
+            .into_app_err_with(|| format!("could not create {}", target.display()))?;
         file.write_all(bytes)
-            .with_context(|| format!("could not write {}", target.display()))?;
+            .into_app_err_with(|| format!("could not write {}", target.display()))?;
         self.written.payload_bytes += bytes.len();
         Ok(relative)
     }
@@ -177,7 +178,7 @@ fn prepare(out: &Path, force: bool) -> Result<()> {
                 out.display()
             );
             let occupied = fs::read_dir(out)
-                .with_context(|| format!("could not read {}", out.display()))?
+                .into_app_err_with(|| format!("could not read {}", out.display()))?
                 .next()
                 .is_some();
             if occupied {
@@ -193,11 +194,11 @@ fn prepare(out: &Path, force: bool) -> Result<()> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
         Err(error) => {
-            return Err(error).with_context(|| format!("could not inspect {}", out.display()));
+            return Err(error).into_app_err_with(|| format!("could not inspect {}", out.display()));
         }
     }
     fs::create_dir_all(out.join("fixtures"))
-        .with_context(|| format!("could not create {}", out.display()))
+        .into_app_err_with(|| format!("could not create {}", out.display()))
 }
 
 fn remove_owned(path: &Path, directory: bool) -> Result<()> {
@@ -205,7 +206,8 @@ fn remove_owned(path: &Path, directory: bool) -> Result<()> {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => {
-            return Err(error).with_context(|| format!("could not inspect {}", path.display()));
+            return Err(error)
+                .into_app_err_with(|| format!("could not inspect {}", path.display()));
         }
     };
     if directory && metadata.is_dir() {
@@ -219,7 +221,7 @@ fn remove_owned(path: &Path, directory: bool) -> Result<()> {
             if directory { "directory" } else { "file" }
         )
     }
-    .with_context(|| format!("could not remove {}", path.display()))
+    .into_app_err_with(|| format!("could not remove {}", path.display()))
 }
 
 pub(super) fn write(
@@ -311,16 +313,16 @@ pub(super) fn write(
         }
         document.accounts.push(account);
     }
-    let body = toml::to_string_pretty(&document).context("could not render azuifer.toml")?;
+    let body = toml::to_string_pretty(&document).into_app_err("could not render azuifer.toml")?;
     let target = out.join("azuifer.toml");
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&target)
-        .with_context(|| format!("could not create {}", target.display()))?;
+        .into_app_err_with(|| format!("could not create {}", target.display()))?;
     file.write_all(HEADER.as_bytes())
         .and_then(|()| file.write_all(body.as_bytes()))
-        .with_context(|| format!("could not write {}", target.display()))?;
+        .into_app_err_with(|| format!("could not write {}", target.display()))?;
     Ok(payloads.written)
 }
 

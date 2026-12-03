@@ -1,9 +1,10 @@
 //! An in-process Azuifer for tests (ADR-0077): the real services over real storage on loopback
 //! ports, started and stopped inside the test process instead of as a subprocess.
 
+use crate::error::{Result, bail};
 use crate::{Cli, Command, Config, server};
-use anyhow::{Context as _, Result, bail};
 use clap::Parser as _;
+use ohno::IntoAppError as _;
 use std::{collections::HashMap, sync::mpsc, thread::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
@@ -53,7 +54,7 @@ impl TestServer {
                     })?
                 }
             })
-            .context("could not start the test server thread")?;
+            .into_app_err("could not start the test server thread")?;
         let mut server = Self {
             listeners: Vec::new(),
             stop,

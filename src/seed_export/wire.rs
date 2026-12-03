@@ -1,13 +1,14 @@
 //! The loopback client the exporter reads with: unsigned bearer tokens against a private
 //! `--oauth basic` instance of this binary, so every read goes through the services' own handlers.
 
-use anyhow::{Context as _, Result, bail};
+use crate::error::{Result, bail};
 use axum::http::HeaderMap;
 use azuifer_core::{
     http_client::{HttpClient, HttpResponse, Uri, client_tokio, encode_query},
     xml_tree::{self, Node},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use ohno::IntoAppError as _;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -108,7 +109,7 @@ impl Client {
             url.push_str(&encode_query(query));
         }
         let uri = Uri::try_from(url.as_str())
-            .with_context(|| format!("invalid request URI for {resource} on {account}"))?;
+            .into_app_err_with(|| format!("invalid request URI for {resource} on {account}"))?;
         let mut request = self
             .http
             .get(uri)
@@ -124,7 +125,7 @@ impl Client {
         let response = request
             .fetch()
             .await
-            .with_context(|| format!("GET {resource} on {account} failed"))?;
+            .into_app_err_with(|| format!("GET {resource} on {account} failed"))?;
         let status = response.status();
         if !status.is_success() {
             let code = response
@@ -150,7 +151,7 @@ impl Client {
             .into_body()
             .into_bytes()
             .await
-            .context("could not read a body")?;
+            .into_app_err("could not read a body")?;
         Ok((body.to_vec(), headers))
     }
 
@@ -162,7 +163,7 @@ impl Client {
         query: &[(&str, &str)],
     ) -> Result<Node> {
         let (body, _) = self.bytes(service, account, resource, query).await?;
-        xml_tree::parse(&body).map_err(|_| anyhow::anyhow!("{resource} returned invalid XML"))
+        xml_tree::parse(&body).map_err(|_| ohno::app_err!("{resource} returned invalid XML"))
     }
 
     /// Every page of an XML listing, following `NextMarker`.

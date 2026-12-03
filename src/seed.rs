@@ -11,7 +11,8 @@ pub(crate) use fixtures::{BlobSeed, FileSeed, FixtureInputs};
 use fixtures::{BlobSpec, EntitySpec, FileSpec, MessageSpec};
 
 use crate::config::{Config, Service};
-use anyhow::{Context as _, Result, bail, ensure};
+use crate::error::FromAnyhow as _;
+use crate::error::{Result, bail, ensure};
 use axum::http::HeaderValue;
 use azuifer_blob::{
     domain::{BlobWrite, ContainerCreate},
@@ -24,6 +25,7 @@ use azuifer_core::domain::{
 use azuifer_files::{Protocol as ShareProtocol, ShareName};
 use azuifer_queue::QueueName;
 use azuifer_table::TableName;
+use ohno::IntoAppError as _;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -271,7 +273,7 @@ fn parse_containers(
             ),
         };
         let name = ContainerName::parse(&raw_name).map_err(|_| {
-            anyhow::anyhow!("invalid container name `{raw_name}` in account `{account}`")
+            ohno::app_err!("invalid container name `{raw_name}` in account `{account}`")
         })?;
         ensure!(
             seen.insert(name.as_str().to_owned()),
@@ -287,7 +289,7 @@ fn parse_containers(
         };
         let metadata = validate_metadata(account, "container", name.as_str(), raw_meta)?;
         out.push(ContainerSeed {
-            blobs: inputs.blobs(account, blobs).with_context(|| {
+            blobs: inputs.blobs(account, blobs).into_app_err_with(|| {
                 format!("blob fixtures for container `{raw_name}` in account `{account}`")
             })?,
             name,
@@ -312,14 +314,14 @@ fn parse_queues(
             QueueEntry::Detailed(spec) => (spec.name, spec.metadata, spec.messages),
         };
         let name = QueueName::parse_checked(&raw_name).ok_or_else(|| {
-            anyhow::anyhow!("invalid queue name `{raw_name}` in account `{account}`")
+            ohno::app_err!("invalid queue name `{raw_name}` in account `{account}`")
         })?;
         ensure!(
             seen.insert(name.as_str().to_owned()),
             "duplicate queue `{raw_name}` in account `{account}`"
         );
         let metadata = validate_metadata(account, "queue", name.as_str(), raw_meta)?;
-        let messages = inputs.messages(messages).with_context(|| {
+        let messages = inputs.messages(messages).into_app_err_with(|| {
             format!("message fixtures for queue `{raw_name}` in account `{account}`")
         })?;
         out.push(QueueSeed {
@@ -344,13 +346,13 @@ fn parse_tables(
             TableEntry::Detailed(spec) => (spec.name, spec.entities),
         };
         let name = TableName::parse_checked(&raw_name).ok_or_else(|| {
-            anyhow::anyhow!("invalid table name `{raw_name}` in account `{account}`")
+            ohno::app_err!("invalid table name `{raw_name}` in account `{account}`")
         })?;
         ensure!(
             seen.insert(name.key()),
             "duplicate table `{raw_name}` in account `{account}`"
         );
-        let entities = inputs.entities(entities).with_context(|| {
+        let entities = inputs.entities(entities).into_app_err_with(|| {
             format!("entity fixtures for table `{raw_name}` in account `{account}`")
         })?;
         out.push(TableSeed { name, entities });
@@ -377,7 +379,7 @@ fn parse_shares(
             ),
         };
         let name = ShareName::parse(&raw_name).map_err(|_| {
-            anyhow::anyhow!("invalid share name `{raw_name}` in account `{account}`")
+            ohno::app_err!("invalid share name `{raw_name}` in account `{account}`")
         })?;
         ensure!(
             seen.insert(name.as_str().to_owned()),
@@ -392,16 +394,18 @@ fn parse_shares(
         let protocol = match raw_protocol.as_deref() {
             None => ShareProtocol::Smb,
             Some(value) => ShareProtocol::parse(value).map_err(|_| {
-                anyhow::anyhow!(
+                ohno::app_err!(
                     "invalid protocol `{value}` for share `{raw_name}` in account `{account}` (expected \"SMB\" or \"NFS\")"
                 )
             })?,
         };
         let metadata = validate_metadata(account, "share", name.as_str(), raw_meta)?;
         out.push(ShareSeed {
-            files: inputs.files(account, protocol, files).with_context(|| {
-                format!("file fixtures for share `{raw_name}` in account `{account}`")
-            })?,
+            files: inputs
+                .files(account, protocol, files)
+                .into_app_err_with(|| {
+                    format!("file fixtures for share `{raw_name}` in account `{account}`")
+                })?,
             name,
             quota_gib,
             protocol,
@@ -486,7 +490,7 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
                         store
                             .enable_immutable_versioning(key.clone())
                             .await
-                            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+                            .map_err(|error| ohno::app_err!("{error:?}"))?;
                     }
                     tracing::info!(
                         account = account.as_str(),
@@ -500,7 +504,7 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
                     "seeded container already exists; preserving state"
                 ),
                 Err(error) => {
-                    return Err(anyhow::anyhow!("{error:?}")).with_context(|| {
+                    return Err(ohno::app_err!("{error:?}")).into_app_err_with(|| {
                         format!(
                             "failed to seed container `{}` for account `{}`",
                             seed.name.as_str(),
@@ -511,7 +515,7 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
             }
             for blob in &seed.blobs {
                 seed_blob(store, &key, blob).await.map_err(|error| {
-                    anyhow::anyhow!(
+                    ohno::app_err!(
                         "failed to seed blob `{}` in container `{}`: {error:?}",
                         blob.name.as_str(),
                         seed.name.as_str()
@@ -559,8 +563,8 @@ async fn seed_blob(
 pub(crate) async fn seed_queues(
     store: &azuifer_queue::Store,
     config: &crate::config::Config,
-) -> anyhow::Result<()> {
-    use anyhow::Context as _;
+) -> crate::error::Result<()> {
+    use ohno::IntoAppError as _;
     for (account, seeds) in config.seeds.accounts() {
         if seeds.queues.is_empty() || !config.serves(Service::Queue, account) {
             continue;
@@ -587,7 +591,7 @@ pub(crate) async fn seed_queues(
                     "seeded queue already exists; preserving state"
                 ),
                 Err(error) => {
-                    return Err(anyhow::anyhow!("{}", error.code())).with_context(|| {
+                    return Err(ohno::app_err!("{}", error.code())).into_app_err_with(|| {
                         format!(
                             "failed to seed queue `{}` for account `{}`",
                             seed.name.as_str(),
@@ -605,14 +609,15 @@ pub(crate) async fn seed_tables(
     store: &azuifer_table::Store,
     config: &crate::config::Config,
     now: std::time::SystemTime,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.tables.is_empty() || !config.serves(Service::Table, account) {
             continue;
         }
         for seed in &seeds.tables {
             azuifer_table::seed_table(store, account.clone(), &seed.name, &seed.entities, now)
-                .await?;
+                .await
+                .app()?;
         }
     }
     Ok(())
@@ -621,7 +626,7 @@ pub(crate) async fn seed_tables(
 pub(crate) async fn seed_shares(
     store: &azuifer_files::Store,
     config: &crate::config::Config,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     for (account, seeds) in config.seeds.accounts() {
         if seeds.shares.is_empty() || !config.serves(Service::File, account) {
             continue;
@@ -638,7 +643,8 @@ pub(crate) async fn seed_shares(
                 seed.metadata.clone(),
                 &files,
             )
-            .await?;
+            .await
+            .app()?;
         }
     }
     Ok(())

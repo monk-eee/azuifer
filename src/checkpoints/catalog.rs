@@ -3,8 +3,10 @@ use super::{
     image::{Engine, Image, Summary},
     valid_name,
 };
+use crate::error::FromAnyhow as _;
+use crate::error::{Result, ensure, within};
 use crate::{admin_reset::ResetHandles, config::Service, store_guard as guard};
-use anyhow::{Context as _, Result, ensure};
+use ohno::IntoAppError as _;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -77,7 +79,7 @@ fn lock(path: &Path) -> Result<File> {
         .write(true)
         .open(path)?;
     file.try_lock()
-        .with_context(|| format!("checkpoint operation cannot lock {}", path.display()))?;
+        .into_app_err_with(|| format!("checkpoint operation cannot lock {}", path.display()))?;
     Ok(file)
 }
 
@@ -177,7 +179,7 @@ impl Disk {
     fn recover(&mut self, location: &Path, id: &str) -> Result<()> {
         let image = Image::open(image_dir(&self.root, id)?)?;
         let services =
-            Service::parse_names(image.meta.summary.services.iter().map(String::as_str))?;
+            Service::parse_names(image.meta.summary.services.iter().map(String::as_str)).app()?;
         let mut locked = Vec::new();
         for engine in Engine::ALL.into_iter().filter(|e| e.selected(&services)) {
             let layout = engine.layout(location);
@@ -251,31 +253,39 @@ impl Catalog {
         let mut capture = || -> Result<()> {
             if let Some(s) = &h.namespace {
                 s.with_checkpoint_source(|db, extents, held| {
-                    image.capture(Engine::Namespace, db, extents)?;
-                    for (item, bytes, path) in held {
-                        image.save_held(
-                            super::image::Held {
-                                key: item.key.clone(),
-                                id: item.id.clone(),
-                                due: item.due,
-                                md5: item.md5,
-                                length: item.length,
-                            },
-                            *bytes,
-                            *path,
-                        )?;
-                    }
-                    Ok(())
-                })?;
+                    within(|| {
+                        image.capture(Engine::Namespace, db, extents)?;
+                        for (item, bytes, path) in held {
+                            image.save_held(
+                                super::image::Held {
+                                    key: item.key.clone(),
+                                    id: item.id.clone(),
+                                    due: item.due,
+                                    md5: item.md5,
+                                    length: item.length,
+                                },
+                                *bytes,
+                                *path,
+                            )?;
+                        }
+                        Ok(())
+                    })
+                })
+                .app()?;
             }
             if let Some(s) = &h.queue {
-                s.with_db(|db| image.capture(Engine::Queue, db, None))?;
+                s.with_db(|db| within(|| image.capture(Engine::Queue, db, None)))
+                    .app()?;
             }
             if let Some(s) = &h.table {
-                s.with_db(|db| image.capture(Engine::Table, db, None))?;
+                s.with_db(|db| within(|| image.capture(Engine::Table, db, None)))
+                    .app()?;
             }
             if let Some(s) = &h.files {
-                s.with_checkpoint_source(|db, extents| image.capture(Engine::Files, db, extents))?;
+                s.with_checkpoint_source(|db, extents| {
+                    within(|| image.capture(Engine::Files, db, extents))
+                })
+                .app()?;
             }
             image.meta.clock = h.config.test_clock.then(|| h.clock.offset());
             image.meta.faults = h.faults.as_ref().map(|f| f.snapshot());
@@ -367,8 +377,9 @@ impl Catalog {
         }
         let result = apply(h, image);
         if let Err(original) = &result {
-            apply(h, &before)
-                .with_context(|| format!("rollback failed after restore error: {original:#}"))?;
+            apply(h, &before).into_app_err_with(|| {
+                format!("rollback failed after restore error: {original:#}")
+            })?;
         }
         if let Some(disk) = &mut self.disk {
             disk.journal(None)?;
@@ -394,22 +405,28 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         s.with_checkpoint_target(
             &h.config.versioning_accounts,
             held,
-            |i| image.held_bytes(i),
-            |i, dst| Ok(std::io::copy(&mut image.held_file(i)?, dst)?),
-            |db, dir| image.restore(Engine::Namespace, db, dir),
-        )?;
+            |i| within(|| image.held_bytes(i)),
+            |i, dst| within(|| Ok(std::io::copy(&mut image.held_file(i)?, dst)?)),
+            |db, dir| within(|| image.restore(Engine::Namespace, db, dir)),
+        )
+        .app()?;
     }
     if let Some(s) = &h.queue {
-        s.with_db(|db| image.restore(Engine::Queue, db, None))?;
+        s.with_db(|db| within(|| image.restore(Engine::Queue, db, None)))
+            .app()?;
     }
     if let Some(s) = &h.table {
-        s.with_db(|db| image.restore(Engine::Table, db, None))?;
+        s.with_db(|db| within(|| image.restore(Engine::Table, db, None)))
+            .app()?;
     }
     if let Some(s) = &h.files {
-        s.with_checkpoint_target(|db, extents| image.restore(Engine::Files, db, extents))?;
+        s.with_checkpoint_target(|db, extents| {
+            within(|| image.restore(Engine::Files, db, extents))
+        })
+        .app()?;
     }
     if let (Some(faults), Some(saved)) = (&h.faults, &image.meta.faults) {
-        faults.restore(saved)?;
+        faults.restore(saved).app()?;
     }
     if let Some(offset) = image.meta.clock {
         h.clock.set_offset(offset);

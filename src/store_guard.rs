@@ -6,7 +6,8 @@
 //! land. The schema stamped in `PRAGMA user_version` must not be newer than the build knows,
 //! since an older release that migrated or wrote such a database would damage it.
 
-use anyhow::{Context as _, Result, ensure};
+use crate::error::{FromAnyhow as _, Result, ensure};
+use ohno::IntoAppError as _;
 use rusqlite::{Connection, OpenFlags};
 use std::{
     fs,
@@ -23,7 +24,7 @@ pub(crate) fn user_version(db: &Connection) -> rusqlite::Result<i64> {
 
 /// Refuses a database whose schema is newer than `supported`.
 pub(crate) fn require_known_schema(found: i64, supported: i64, store: &str) -> Result<()> {
-    azuifer_core::sqlite::check_known_schema(found, supported, store)
+    azuifer_core::sqlite::check_known_schema(found, supported, store).app()
 }
 
 /// Where one store keeps its files below the data directory, and the newest schema this
@@ -105,13 +106,13 @@ pub(crate) fn inspect(layout: &Layout) -> Result<Option<String>> {
         return Ok(None);
     }
     let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .with_context(|| format!("{} is not a readable SQLite database", path.display()))?;
+        .into_app_err_with(|| format!("{} is not a readable SQLite database", path.display()))?;
     let found = user_version(&db)
-        .with_context(|| format!("{} is not a readable SQLite database", path.display()))?;
+        .into_app_err_with(|| format!("{} is not a readable SQLite database", path.display()))?;
     require_known_schema(found, layout.supported, layout.store)?;
     let check: String = db
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-        .with_context(|| format!("{} failed its integrity check", path.display()))?;
+        .into_app_err_with(|| format!("{} failed its integrity check", path.display()))?;
     ensure!(check == "ok", "{} is corrupt: {check}", path.display());
     Ok(Some(format!("schema {found} of {}", layout.supported)))
 }

@@ -9,12 +9,13 @@ mod bundle;
 mod read;
 mod wire;
 
+use crate::error::{Result, bail, ensure};
 use crate::{
     commands::PUBLIC_DEV_KEY,
     config::{Config, Options},
 };
-use anyhow::{Context as _, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ohno::IntoAppError as _;
 use std::{
     collections::BTreeMap,
     io::{BufRead as _, BufReader, Read},
@@ -43,7 +44,7 @@ struct Instance {
 }
 
 fn check_location(location: &Path, out: &Path) -> Result<()> {
-    let metadata = std::fs::metadata(location).with_context(|| {
+    let metadata = std::fs::metadata(location).into_app_err_with(|| {
         format!(
             "the data directory {} does not exist; pass --location",
             location.display()
@@ -90,7 +91,7 @@ fn private_config(accounts: &[(String, Vec<String>, bool, bool)]) -> String {
 
 /// Starts the reader and waits for it to report its listeners. Blocking: run it off the runtime.
 fn start(location: &Path, config: &Path) -> Result<Instance> {
-    let mut command = Command::new(std::env::current_exe().context("could not find azuifer")?);
+    let mut command = Command::new(std::env::current_exe().into_app_err("could not find azuifer")?);
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
         if upper.starts_with("AZUIFER_") || upper.starts_with("AZURITE_") {
@@ -117,9 +118,9 @@ fn start(location: &Path, config: &Path) -> Result<Instance> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().context("could not start the reader")?;
-    let stdout = child.stdout.take().context("no reader output")?;
-    let stderr = child.stderr.take().context("no reader errors")?;
+    let mut child = command.spawn().into_app_err("could not start the reader")?;
+    let stdout = child.stdout.take().into_app_err("no reader output")?;
+    let stderr = child.stderr.take().into_app_err("no reader errors")?;
     let errors = Errors::capture(stderr);
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
@@ -209,7 +210,7 @@ fn stop(mut instance: Instance) {
 fn url(urls: &BTreeMap<String, String>, service: &str) -> Result<String> {
     urls.get(service)
         .cloned()
-        .with_context(|| format!("the reader did not report a {service} listener"))
+        .into_app_err_with(|| format!("the reader did not report a {service} listener"))
 }
 
 async fn read_account(
@@ -228,7 +229,7 @@ async fn read_account(
 pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
     let config = azuifer_core::exec::spawn_blocking(move || Config::load(options))
         .await
-        .context("configuration loading did not complete")??;
+        .into_app_err("configuration loading did not complete")??;
     let Some(location) = config.location.clone() else {
         bail!("seed export reads a persistent data directory, not an in-memory instance");
     };
@@ -259,16 +260,16 @@ pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
             ))
         })
         .collect();
-    let scratch = tempfile::tempdir().context("could not create a scratch directory")?;
+    let scratch = tempfile::tempdir().into_app_err("could not create a scratch directory")?;
     let config_path = scratch.path().join("reader.toml");
     std::fs::write(&config_path, private_config(&selected))
-        .context("could not write the reader configuration")?;
+        .into_app_err("could not write the reader configuration")?;
 
     let (reader_location, reader_config) = (location.clone(), config_path.clone());
     let instance =
         azuifer_core::exec::spawn_blocking(move || start(&reader_location, &reader_config))
             .await
-            .context("starting the reader did not complete")??;
+            .into_app_err("starting the reader did not complete")??;
     let result = async {
         let client = wire::Client::new(
             url(&instance.urls, "blob")?,
@@ -295,7 +296,7 @@ pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
                 data,
             ));
         }
-        Ok::<_, anyhow::Error>((accounts, budget.skipped))
+        Ok::<_, ohno::AppError>((accounts, budget.skipped))
     }
     .await;
     let _ = azuifer_core::exec::spawn_blocking(move || stop(instance)).await;

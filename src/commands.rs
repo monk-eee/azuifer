@@ -1,10 +1,11 @@
 //! The operational commands: `azuifer status`, `azuifer doctor`, and `azuifer reset`.
 
+use crate::error::{Result, bail, ensure};
 use crate::{
     admin::Status,
     config::{Config, Options, Service},
 };
-use anyhow::{Context as _, Result, bail, ensure};
+use ohno::IntoAppError as _;
 
 mod init;
 pub(crate) use init::{
@@ -43,7 +44,7 @@ const STATE_ENTRIES: [&str; 8] = [
 fn http_get(base: &str, path: &str) -> Result<(u16, String)> {
     let authority = base
         .strip_prefix("http://")
-        .context("the admin URL must start with http://")?
+        .into_app_err("the admin URL must start with http://")?
         .trim_end_matches('/');
     let target = if authority.contains(':') {
         authority.to_owned()
@@ -52,9 +53,9 @@ fn http_get(base: &str, path: &str) -> Result<(u16, String)> {
     };
     let address = target
         .to_socket_addrs()
-        .with_context(|| format!("invalid admin address `{authority}`"))?
+        .into_app_err_with(|| format!("invalid admin address `{authority}`"))?
         .next()
-        .context("the admin address did not resolve")?;
+        .into_app_err("the admin address did not resolve")?;
     let timeout = Duration::from_secs(3);
     let mut stream = TcpStream::connect_timeout(&address, timeout)?;
     stream.set_read_timeout(Some(timeout))?;
@@ -67,18 +68,18 @@ fn http_get(base: &str, path: &str) -> Result<(u16, String)> {
     stream.read_to_string(&mut response)?;
     let (head, body) = response
         .split_once("\r\n\r\n")
-        .context("malformed admin response")?;
+        .into_app_err("malformed admin response")?;
     let status = head
         .split_whitespace()
         .nth(1)
         .and_then(|code| code.parse().ok())
-        .context("malformed admin status line")?;
+        .into_app_err("malformed admin status line")?;
     Ok((status, body.to_owned()))
 }
 
 pub(crate) fn status(admin_url: &str, json: bool, ready: bool) -> Result<()> {
     let unreachable = |error: &dyn std::fmt::Display| {
-        anyhow::anyhow!("Azuifer is not reachable at {admin_url}: {error}")
+        ohno::app_err!("Azuifer is not reachable at {admin_url}: {error}")
     };
     if ready {
         let (code, body) = http_get(admin_url, "/readyz").map_err(|error| unreachable(&error))?;
@@ -96,7 +97,7 @@ pub(crate) fn status(admin_url: &str, json: bool, ready: bool) -> Result<()> {
         println!("{}", body.trim_end());
         return Ok(());
     }
-    let status: Status = serde_json::from_str(&body).context("unexpected /status response")?;
+    let status: Status = serde_json::from_str(&body).into_app_err("unexpected /status response")?;
     println!(
         "Azuifer {} is running at {} (up {})",
         status.version,
@@ -323,14 +324,16 @@ fn held_locks(location: &Path) -> Result<Vec<LockFile>> {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(error).with_context(|| format!("could not open {}", path.display()));
+                return Err(error)
+                    .into_app_err_with(|| format!("could not open {}", path.display()));
             }
         };
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => held.push((name, services)),
             Err(TryLockError::Error(error)) => {
-                return Err(error).with_context(|| format!("could not lock {}", path.display()));
+                return Err(error)
+                    .into_app_err_with(|| format!("could not lock {}", path.display()));
             }
         }
     }
@@ -606,7 +609,7 @@ pub(crate) fn reset(config: &Config, yes: bool) -> Result<()> {
             .read(true)
             .write(true)
             .open(&path)
-            .with_context(|| format!("could not open {}", path.display()))?;
+            .into_app_err_with(|| format!("could not open {}", path.display()))?;
         match file.try_lock() {
             Ok(()) => locks.push((path, file)),
             Err(TryLockError::WouldBlock) => bail!(
@@ -614,7 +617,8 @@ pub(crate) fn reset(config: &Config, yes: bool) -> Result<()> {
                 path.display()
             ),
             Err(TryLockError::Error(error)) => {
-                return Err(error).with_context(|| format!("could not lock {}", path.display()));
+                return Err(error)
+                    .into_app_err_with(|| format!("could not lock {}", path.display()));
             }
         }
     }
@@ -638,7 +642,7 @@ pub(crate) fn reset(config: &Config, yes: bool) -> Result<()> {
 /// Deletes `path` recursively, except the `kept` files (and the directories holding them).
 fn remove_tree(path: &Path, kept: &[PathBuf]) -> Result<()> {
     let removing =
-        |error: std::io::Error| anyhow::anyhow!("could not remove {}: {error}", path.display());
+        |error: std::io::Error| ohno::app_err!("could not remove {}: {error}", path.display());
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

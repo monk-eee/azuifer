@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use crate::error::{Result, ensure};
 use azuifer_core::domain::AccountName;
 pub(crate) use azuifer_core::service::Service;
 use std::collections::{BTreeSet, HashMap, HashSet};

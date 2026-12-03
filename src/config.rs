@@ -1,7 +1,9 @@
+use crate::error::FromAnyhow as _;
+use crate::error::{Result, bail, ensure};
 use crate::telemetry;
-use anyhow::{Context as _, Result, bail, ensure};
 use azuifer_core::domain::{AccountName, ApiVersion};
 use clap::Args;
+use ohno::IntoAppError as _;
 use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -250,6 +252,7 @@ impl Options {
                 .as_deref()
                 .or(file.compatibility_allow.as_deref()),
         )
+        .app()
     }
 }
 
@@ -258,9 +261,10 @@ impl Config {
         Self::load_with_env(options, env_value)
     }
 
+    /// Returns `anyhow` because the Azurite tests, which still use it, chain this call.
     #[cfg(test)]
-    pub(crate) fn load_without_env_accounts(options: Options) -> Result<Self> {
-        Self::load_with_env(options, |_| Ok(None))
+    pub(crate) fn load_without_env_accounts(options: Options) -> anyhow::Result<Self> {
+        Self::load_with_env(options, |_| Ok(None)).map_err(crate::error::to_anyhow)
     }
 
     pub(crate) fn load_with_env<F>(options: Options, mut get_env: F) -> Result<Self>
@@ -285,7 +289,8 @@ impl Config {
                 .services
                 .or(file.services)
                 .unwrap_or_else(|| "blob,queue,table,dfs,file".into()),
-        )?;
+        )
+        .app()?;
         // An ephemeral Blob port makes unspecified service ports ephemeral too,
         // so parallel test runs never collide on the fixed defaults.
         let service_port = |service: Service, explicit: Option<u16>| {
@@ -419,7 +424,7 @@ impl Config {
         {
             for name in value.split(',').map(str::trim) {
                 let account = AccountName::parse(name)
-                    .map_err(|_| anyhow::anyhow!("invalid name in hns-accounts"))?;
+                    .map_err(|_| ohno::app_err!("invalid name in hns-accounts"))?;
                 ensure!(
                     accounts.contains_key(&account),
                     "HNS account `{name}` is not configured"
@@ -445,7 +450,8 @@ impl Config {
                 .or(file.allow_external_copy_sources)
                 .unwrap_or_default(),
         )
-        .context("invalid allow-external-copy-sources")?;
+        .app()
+        .into_app_err("invalid allow-external-copy-sources")?;
         let async_copy_delay_seconds = pick!(async_copy_delay_seconds, 0);
         ensure!(
             async_copy_delay_seconds <= 14 * 24 * 3600,
@@ -477,9 +483,9 @@ impl Config {
             crate::request_log::MAX_ENTRIES
         );
         let versions =
-            azuifer_core::versions::Versions::load(pick!(skip_api_version_check, false))?;
+            azuifer_core::versions::Versions::load(pick!(skip_api_version_check, false)).app()?;
         let api_version = ApiVersion::parse(versions.baseline(Service::Blob).as_str())
-            .map_err(|_| anyhow::anyhow!("invalid Blob API version in the version manifest"))?;
+            .map_err(|_| ohno::app_err!("invalid Blob API version in the version manifest"))?;
         Ok(Self {
             blob: address(Service::Blob),
             queue: address(Service::Queue),
@@ -507,7 +513,8 @@ impl Config {
                     .compatibility_allow
                     .as_deref()
                     .or(file.compatibility_allow.as_deref()),
-            )?,
+            )
+            .app()?,
             accounts: std::sync::Arc::new(accounts),
             account_services: std::sync::Arc::new(account_services),
             seeds,
@@ -519,12 +526,11 @@ impl Config {
                 .then(|| Duration::from_secs(async_copy_delay_seconds)),
             disable_product_style_url: options.disable_product_style_url,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
-            tls: azuifer_core::tls::Settings::resolve(options.tls, file.tls)?,
-            oauth: std::sync::Arc::new(azuifer_core::oauth::OAuth::resolve(
-                options.oauth,
-                file.oauth,
-                all_loopback,
-            )?),
+            tls: azuifer_core::tls::Settings::resolve(options.tls, file.tls).app()?,
+            oauth: std::sync::Arc::new(
+                azuifer_core::oauth::OAuth::resolve(options.oauth, file.oauth, all_loopback)
+                    .app()?,
+            ),
             delegation: std::sync::Arc::new(azuifer_core::delegation::Keys::default()),
             api_version,
             telemetry: telemetry::Settings::resolve(
@@ -536,7 +542,8 @@ impl Config {
                     log_format: file.log_format,
                     log_file: file.log_file,
                 },
-            )?,
+            )
+            .app()?,
         })
     }
 }
