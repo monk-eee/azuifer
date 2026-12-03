@@ -15,6 +15,11 @@
       "name": "azure-recording-plan",
       "when_exists": "scripts/audit-azure-recording-plan.py",
       "command": ["python", "scripts/audit-azure-recording-plan.py"]
+    },
+    {
+      "name": "workspace-dag-and-line-caps",
+      "when_exists": "scripts/audit-workspace-dag.py",
+      "command": ["python", "scripts/audit-workspace-dag.py"]
     }
   ],
   "tallies": [
