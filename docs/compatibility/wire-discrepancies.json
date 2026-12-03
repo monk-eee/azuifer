@@ -3764,7 +3764,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-reads.json#Read%20File%20with%20Shared%20Key%20Lite",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Read%20File%20with%20Shared%20Key%20Lite",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "shared_key_lite",
@@ -3772,7 +3772,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-reads.json#Get%20Path%20Properties%20with%20Shared%20Key%20Lite",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Get%20Path%20Properties%20with%20Shared%20Key%20Lite",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "shared_key_lite",
@@ -3780,7 +3780,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-reads.json#Set%20Path%20Expiry%20with%20Shared%20Key%20Lite",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Set%20Path%20Expiry%20with%20Shared%20Key%20Lite",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "shared_key_lite",
@@ -3805,7 +3805,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-filesystems.json#Get%20File%20System%20Properties%20with%20Service%20SAS",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-filesystems.json#Get%20File%20System%20Properties%20with%20Service%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "service_sas",
@@ -3813,7 +3813,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-filesystems.json#Create%20File%20System%20with%20User%20Delegation%20SAS",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-filesystems.json#Create%20File%20System%20with%20User%20Delegation%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "user_delegation_sas",
@@ -3838,7 +3838,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20with%20Account%20SAS",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20with%20Account%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "account_sas",
@@ -3846,7 +3846,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20Recursive%20with%20Account%20SAS",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20Recursive%20with%20Account%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "account_sas",
@@ -3871,7 +3871,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-reads.json#Read%20File%20anonymously",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-reads.json#Read%20File%20anonymously",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "anonymous",
@@ -3896,7 +3896,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-writes.json#Append%20Data%20with%20User%20Delegation%20SAS",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-writes.json#Append%20Data%20with%20User%20Delegation%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "user_delegation_sas",
@@ -3904,7 +3904,7 @@
         },
         {
           "kind": "live",
-          "reference": "087e5413d59a915983945d7c7c328a54d8006541:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20with%20User%20Delegation%20SAS",
+          "reference": "5e67ea6c08a26ad6ee7b34aa1c68eb69c595ab81:tests/contracts/cassettes/dfs-grid-acl.json#Set%20Access%20Control%20with%20User%20Delegation%20SAS",
           "source": "azure",
           "api_version": "2023-11-03",
           "auth_mode": "user_delegation_sas",
