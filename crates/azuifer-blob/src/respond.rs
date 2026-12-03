@@ -11,6 +11,8 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
+use azuifer_core::exec::AsyncReadExt as _;
+use azuifer_core::exec::ReaderStream;
 use azuifer_core::wire::Xml;
 use azuifer_core::{
     domain::{
@@ -21,8 +23,6 @@ use azuifer_core::{
 };
 use futures_util::TryStreamExt as _;
 use std::time::{Duration, UNIX_EPOCH};
-use tokio::io::AsyncReadExt as _;
-use tokio_util::io::ReaderStream;
 
 mod error;
 #[cfg(test)]
@@ -110,7 +110,7 @@ pub(crate) fn raw_download_response(download: Download) -> Result<(Response, Met
     headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
     *response.body_mut() = match payload {
         Some(Payload::Disk(file)) => {
-            let reader = tokio::fs::File::from_std(file).take(size);
+            let reader = azuifer_core::exec::File::from_std(file).take(size);
             Body::from_stream(ReaderStream::new(reader).inspect_err(|error| {
                 tracing::error!(kind = ?error.kind(), "content read failed");
             }))
@@ -304,7 +304,7 @@ pub(crate) fn download_response(
     metadata_headers(headers, info.metadata)?;
     *response.body_mut() = match payload {
         Some(Payload::Disk(file)) => {
-            let reader = tokio::fs::File::from_std(file).take(size);
+            let reader = azuifer_core::exec::File::from_std(file).take(size);
             Body::from_stream(ReaderStream::new(reader).inspect_err(|error| {
                 tracing::error!(kind = ?error.kind(), "content read failed");
             }))

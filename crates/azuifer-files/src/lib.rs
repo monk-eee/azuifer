@@ -30,6 +30,7 @@ use axum::{
     http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
+use azuifer_core::exec::Semaphore;
 use azuifer_core::{
     address,
     clock::Clock,
@@ -46,7 +47,6 @@ use request::{Headers, Operation, Query, RawTarget, Target};
 use response::{correlated_error_response, error_response, set};
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use store::{ShareOptions, ShareRef};
-use tokio::sync::Semaphore;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -68,10 +68,11 @@ pub async fn open_store(
     share_retention_days: u32,
     clock: Clock,
 ) -> anyhow::Result<Store> {
-    let store =
-        tokio::task::spawn_blocking(move || Store::open(location.as_deref(), memory_limit, clock))
-            .await
-            .context("file storage initialization did not complete")??;
+    let store = azuifer_core::exec::spawn_blocking(move || {
+        Store::open(location.as_deref(), memory_limit, clock)
+    })
+    .await
+    .context("file storage initialization did not complete")??;
     store.set_share_retention_days(share_retention_days);
     Ok(store)
 }
@@ -256,7 +257,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
 }
 
 async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
-    let permit = tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
+    let permit = azuifer_core::exec::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
         .await
         .map_err(|_| Error::ServerBusy)?
         .map_err(|_| Error::ServerBusy)?;

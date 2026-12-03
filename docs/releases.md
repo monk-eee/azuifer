@@ -1,6 +1,6 @@
 # Release Azuifer
 
-The [release workflow](../.github/workflows/release.yml) packages Linux, macOS, and Windows on x64 and ARM64. Linux archives contain a standalone musl executable; they do not depend on a particular distribution's glibc. The workflow smoke-tests it on Debian 12, Ubuntu 22.04, Alpine 3.24, and Red Hat UBI 9. These are portable archives, not `.deb` or `.rpm` packages.
+The [release workflow](../.github/workflows/release.yml) packages Linux, macOS, and Windows on x64 and ARM64. From the release after v0.3.1, Linux archives contain a glibc executable built on Debian 12 (glibc 2.36) and need glibc 2.36 or newer. The workflow smoke-tests it on Debian 12, Ubuntu 24.04, and Azure Linux 3.0 base. Releases up to v0.3.1 are static musl executables. These are portable archives, not `.deb` or `.rpm` packages.
 
 When a weekly [SDK/CLI API-version drift watch](../.github/workflows/sdk-version-watch.yml) issue reports a newer GA Azure Storage client version, follow [Raising API-version ceilings](compatibility/raising-api-version-ceilings.md) ([ADR-0079](adr.d/0079-api-version-drift-watch-and-ceiling-bumps.md)) before cutting a patch release.
 
@@ -37,7 +37,7 @@ Tagged releases (currently [`v0.3.1`](https://github.com/monk-eee/azuifer/releas
   cargo binstall --git https://github.com/monk-eee/azuifer azuifer
   ```
 
-- **Homebrew formula (`azuifer.rb`):** Every release workflow run (including manual `workflow_dispatch` previews) runs [homebrew.py](../packaging/homebrew.py) against the verified `SHA256SUMS` manifest to emit `azuifer.rb` covering macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and Linux (`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`). The formula is attached as a GitHub Release asset and covered by the workflow's build-provenance attestation so it can be verified with `gh attestation verify` and installed directly or synced into a Homebrew tap.
+- **Homebrew formula (`azuifer.rb`):** Every release workflow run (including manual `workflow_dispatch` previews) runs [homebrew.py](../packaging/homebrew.py) against the verified `SHA256SUMS` manifest to emit `azuifer.rb` covering macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and Linux (`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`). The formula is attached as a GitHub Release asset and covered by the workflow's build-provenance attestation so it can be verified with `gh attestation verify` and installed directly or synced into a Homebrew tap.
 
 ## GitHub Container Registry
 

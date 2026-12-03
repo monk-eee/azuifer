@@ -30,6 +30,7 @@ use anyhow::Context as _;
 use azuifer_core::checksum::{Checksum, Checksums, Hasher};
 use azuifer_core::clock::Clock;
 use azuifer_core::domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
+use azuifer_core::exec::AsyncWriteExt as _;
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::lease::{LeaseId, StoredLease};
 use azuifer_core::runtime_metrics::{self, Failure};
@@ -50,7 +51,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tempfile::NamedTempFile;
-use tokio::io::AsyncWriteExt as _;
 use uuid::Uuid;
 
 pub(crate) use append::Appended;
@@ -118,7 +118,7 @@ pub struct Upload {
 }
 
 enum Sink {
-    Disk(NamedTempFile, tokio::fs::File),
+    Disk(NamedTempFile, azuifer_core::exec::File),
     Memory(Vec<u8>),
 }
 
@@ -240,7 +240,7 @@ impl Store {
         F: FnOnce(&mut Connection, &Mode, i64) -> Result<T> + Send + 'static,
     {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        azuifer_core::exec::spawn_blocking(move || {
             let mut db = runtime_metrics::lock(runtime_metrics::Store::Namespace, &inner.db)
                 .map_err(|_| internal("poisoned metadata lock"))?;
             let now = inner.clock.now_millis();
@@ -256,7 +256,7 @@ impl Store {
         let sink = match &self.0.mode {
             Mode::Disk { extents, .. } => {
                 let path = extents.clone();
-                let (temp, file) = tokio::task::spawn_blocking(move || {
+                let (temp, file) = azuifer_core::exec::spawn_blocking(move || {
                     let temp = staging_file(&path)?;
                     let file = temp.reopen()?;
                     Ok::<_, std::io::Error>((temp, file))
@@ -264,7 +264,7 @@ impl Store {
                 .await
                 .map_err(|_| internal("could not start upload"))?
                 .map_err(io_error)?;
-                Sink::Disk(temp, tokio::fs::File::from_std(file))
+                Sink::Disk(temp, azuifer_core::exec::File::from_std(file))
             }
             Mode::Memory { limit } => {
                 if length.0 > *limit {

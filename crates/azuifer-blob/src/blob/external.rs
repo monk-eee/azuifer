@@ -18,6 +18,7 @@ use crate::{
     store::{SourceBytes, Store},
 };
 use anyhow::{Context as _, ensure};
+use azuifer_core::exec::Instant;
 use azuifer_core::{
     domain::{ContentHeaders, ContentLength, Entity, Error, Result},
     http_client::{HttpResponse, Uri, content_length, pinned_client_tokio},
@@ -29,7 +30,6 @@ use std::{
     pin::pin,
     time::Duration,
 };
-use tokio::time::Instant;
 use uuid::Uuid;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -256,7 +256,7 @@ async fn resolve(host: &str, port: u16) -> Result<Vec<IpAddr>> {
     if let Ok(address) = host.parse::<IpAddr>() {
         return Ok(vec![address]);
     }
-    let addresses = tokio::net::lookup_host((host, port))
+    let addresses = azuifer_core::exec::lookup_host((host, port))
         .await
         .map_err(|_| Error::CopySourceDenied)?;
     Ok(addresses.map(|address| address.ip()).collect())
@@ -295,9 +295,10 @@ async fn open_with_resolution(
         .ok_or(Error::Unsupported)?;
     let started = Instant::now();
     let deadline = started + timeout;
-    let addresses = tokio::time::timeout_at(started + timeout.min(CONNECT_TIMEOUT), resolution)
-        .await
-        .map_err(|_| Error::CopySourceDenied)??;
+    let addresses =
+        azuifer_core::exec::timeout_at(started + timeout.min(CONNECT_TIMEOUT), resolution)
+            .await
+            .map_err(|_| Error::CopySourceDenied)??;
     let address = rule.admit(&addresses).ok_or(Error::CopySourceDenied)?;
     // Connect directly to the address that passed the guard, with no second DNS lookup,
     // no proxy, and no automatic redirects.
@@ -314,7 +315,7 @@ async fn open_with_resolution(
         .checked_duration_since(Instant::now())
         .filter(|duration| !duration.is_zero())
         .ok_or(Error::CopySourceDenied)?;
-    let response = tokio::time::timeout(remaining, request.fetch())
+    let response = azuifer_core::exec::timeout(remaining, request.fetch())
         .await
         .map_err(|_| {
             tracing::warn!(timeout = true, "external copy source unreachable");
@@ -353,7 +354,7 @@ pub(crate) async fn read(store: &Store, remote: Remote, now: u64) -> Result<Sour
     };
     let mut upload = store.begin_upload(ContentLength(remote.length)).await?;
     let mut stream = pin!(remote.response.into_body().into_stream());
-    while let Some(chunk) = tokio::time::timeout_at(remote.deadline, stream.try_next())
+    while let Some(chunk) = azuifer_core::exec::timeout_at(remote.deadline, stream.try_next())
         .await
         .map_err(|_| Error::CopySourceDenied)?
         .map_err(|_| Error::CopySourceDenied)?
@@ -544,7 +545,7 @@ mod tests {
         let target =
             Target::new(&CopySource::parse("https://source.example.test/archive/example").unwrap());
         let list = allow("source.example.test");
-        let result = tokio::time::timeout(
+        let result = azuifer_core::exec::timeout(
             Duration::from_secs(1),
             open_with_resolution(
                 &list,

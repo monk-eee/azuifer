@@ -20,8 +20,8 @@ CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64}) [ *]([^\s*][^\r\n]*)$")
 HOMEBREW_TARGETS = (
     ("macos", "arm", "aarch64-apple-darwin"),
     ("macos", "intel", "x86_64-apple-darwin"),
-    ("linux", "arm", "aarch64-unknown-linux-musl"),
-    ("linux", "intel", "x86_64-unknown-linux-musl"),
+    ("linux", "arm", "aarch64-unknown-linux-gnu"),
+    ("linux", "intel", "x86_64-unknown-linux-gnu"),
 )
 
 

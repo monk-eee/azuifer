@@ -26,12 +26,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
 azuifer-core = { path = "../azuifer-core", features = ["test-util"] }
 hmac.workspace = true
 

@@ -83,6 +83,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
+arty = { version = "0.7", default-features = false, features = ["rt", "macros"] }
+arty_tokio = "0.3"
 templated_uri = { version = "0.7", default-features = false }
 tick = { version = "0.10", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -96,6 +98,8 @@ uuid = { version = "1", features = ["v4"] }
 unsafe_code = "forbid"
 
 [dependencies]
+arty.workspace = true
+arty_tokio.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 azuifer-blob.workspace = true

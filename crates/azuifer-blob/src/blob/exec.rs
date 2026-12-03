@@ -642,7 +642,7 @@ pub(crate) fn block_list_response(list: BlockList) -> Result<Response> {
 
 async fn receive_upload(app: &App, body: Body, options: &UploadOptions) -> Result<Uploaded> {
     let mut upload = app.store.begin_upload(options.length).await?;
-    tokio::time::timeout(app.config.upload_timeout, receive(body, &mut upload))
+    azuifer_core::exec::timeout(app.config.upload_timeout, receive(body, &mut upload))
         .await
         .map_err(|_| Error::Timeout)??;
     upload.finish(options.checksum).await
@@ -654,7 +654,7 @@ pub(crate) async fn read_bounded(
     body: Body,
     options: &UploadOptions,
 ) -> Result<(axum::body::Bytes, Checksums)> {
-    let bytes = tokio::time::timeout(
+    let bytes = azuifer_core::exec::timeout(
         app.config.upload_timeout,
         to_bytes(body, options.length.0 as usize),
     )

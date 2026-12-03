@@ -4,6 +4,7 @@ mod account_guard;
 mod admin;
 mod admin_reset;
 mod azurite_compat;
+mod boot;
 mod checkpoints;
 mod commands;
 mod config;
@@ -158,7 +159,7 @@ enum ConformanceCommand {
 }
 
 async fn run_serve(options: Options, shutdown_on_stdin_eof: bool) -> Result<()> {
-    let config = tokio::task::spawn_blocking(move || Config::load(options))
+    let config = azuifer_core::exec::spawn_blocking(move || Config::load(options))
         .await
         .context("configuration loading did not complete")??;
     server::serve(config, shutdown_on_stdin_eof).await
@@ -175,8 +176,13 @@ async fn run_azurite(
     run_serve(options, shutdown_on_stdin_eof).await
 }
 
-/// Runs the `azuifer` command-line interface from the process arguments.
-pub async fn run() -> Result<()> {
+/// Runs the `azuifer` command-line interface from the process arguments on Azuifer's runtime
+/// (ADR-0078): an `arty` worker over a Tokio I/O runtime.
+pub fn run() -> Result<()> {
+    boot::block_on(|_| run_cli())?
+}
+
+async fn run_cli() -> Result<()> {
     // Dispatch `azuifer azurite[-blob|-queue|-table] ...` directly so Azurite's
     // `--location` and `--oauth` flags never collide with Azuifer's global options
     // and `--help`/`-v` match Azurite.

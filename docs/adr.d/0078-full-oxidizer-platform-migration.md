@@ -100,6 +100,16 @@ Execute the migration in five sequential, independently shippable phases. Each p
 - Route task spawning and blocking SQLite/filesystem offload in `azuifer-core` and all four service crates through `anyspawn` / `performables` (and `thread_aware` where cross-thread handoff is modeled).
 - **Phase 1 invariant:** zero direct `tokio` imports or dependencies inside `azuifer-blob`, `azuifer-files`, `azuifer-queue`, and `azuifer-table`.
 
+**Phase 1 implementation status (implemented; the ADR stays Proposed until the later phases land).**
+
+- The binary and `azuifer::TestServer` start an `arty` runtime (`src/boot.rs`) with one worker, `arty_tokio` entering a Tokio context on it, and the Seismograph monitor disabled so an emulator opens no diagnostics socket. A multi-thread Tokio runtime still does all I/O.
+- **Correction to the Phase 0 portability finding:** `seismograph 0.6.0`, which `arty`'s runtime requires, calls `libc::backtrace` (`recorder.rs`, `capture_platform_stack`) and does not compile on Linux musl: the Alpine container build failed with `cannot find function backtrace in crate libc`. The decision is to move Linux to glibc rather than fork the runtime. From the release after v0.3.1 the container builds on `rust:1.100.0-bookworm` (glibc 2.36) and runs on `mcr.microsoft.com/azurelinux/distroless/base:3.0` (glibc 2.38, non-root `65532`), both pinned by digest, and the Linux archives are `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`. Releases up to v0.3.1 stay musl; `.github/actions/setup` prefers a `linux-gnu` archive and falls back to `linux-musl` when `SHA256SUMS` lists only that. The release smoke test now covers Debian 12, Ubuntu 24.04 and Azure Linux 3.0 base; Ubuntu 22.04, Alpine and UBI 9 are dropped because their glibc (or libc) cannot run a bookworm-built binary. Consequence: Alpine/musl is no longer a supported Linux target, and the container grows from the `minimal` to the `base` distroless image.
+- `azuifer_core::exec` is the single seam. Task spawning and blocking offload go through `anyspawn::Spawner` in `azuifer-core`, the root crate and all four service crates. The timer, semaphore, `lookup_host` and file adapters in the same module are still Tokio types; they are centralized, not replaced.
+- The four service crates have no normal dependency on `tokio` or `tokio-util`. `tokio` remains a dev-dependency for their `#[tokio::test]` tests, so the invariant is stated and enforced for normal dependencies (`scripts/audit-workspace-dag.py`). Tests that need `JoinHandle::abort` keep `tokio::spawn`.
+- Tasks are spawned onto the Tokio workers, not pinned to the `arty` worker, so request handling stays multi-threaded. Moving request handling onto `arty` workers waits for native `arty` network drivers.
+- Not adopted: `thread_aware` and `performables`. Nothing in Azuifer needs thread-aware relocation or their synchronization types yet, and an unused dependency would fail the dependency-hygiene check. `arty` already depends on both.
+- The lockfile grows by 77 crates, almost all from `arty` and Seismograph.
+
 ### Phase 2 — Allocator, observability, and health
 
 - Adopt `rallocator` (`rallocator::rallocator!(backend = dynamic, default = system)`), `seismograph`, `observed`, `observed_destination_stdout`, and `observed_destination_memory`.

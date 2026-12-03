@@ -124,7 +124,7 @@ impl Store {
         F: FnOnce(&Transaction<'_>, i64) -> Result<T> + Send + 'static,
     {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        azuifer_core::exec::spawn_blocking(move || {
             let mut db =
                 runtime_metrics::lock(runtime_metrics::Store::Queue, &inner.db).map_err(|_| {
                     tracing::error!("queue metadata lock is poisoned");

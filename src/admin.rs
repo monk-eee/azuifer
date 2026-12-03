@@ -162,7 +162,7 @@ async fn metrics(State(admin): State<Admin>) -> Response {
     let uptime = admin.started.elapsed();
     // Rendering samples the stores, which can wait for their metadata locks.
     let body = match admin.metrics.clone() {
-        Some(metrics) => tokio::task::spawn_blocking(move || metrics.render(uptime))
+        Some(metrics) => azuifer_core::exec::spawn_blocking(move || metrics.render(uptime))
             .await
             .unwrap_or_default(),
         None => String::new(),
