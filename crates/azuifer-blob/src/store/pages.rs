@@ -426,6 +426,7 @@ impl Store {
                 &tx,
                 &key,
                 RowWrite {
+                    id: Uuid::new_v4(),
                     options: &options,
                     encryption: &encryption,
                     length,
@@ -456,6 +457,13 @@ impl Store {
         write: PageWrite,
         upload: Option<Uploaded>,
     ) -> Result<PageWritten> {
+        let (upload, pending) = match upload {
+            Some(upload) => {
+                let (upload, pending) = self.prepare_upload(upload).await?;
+                (Some(upload), pending)
+            }
+            None => (None, None),
+        };
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
             let container_enc = container_encryption(&tx, &key.container)?;
@@ -494,7 +502,7 @@ impl Store {
             let mut staged = None;
             match upload {
                 Some(upload) => {
-                    let id = Uuid::new_v4();
+                    let id = upload.data.id();
                     after
                         .write(write.range.start, size, id, 0)
                         .map_err(|_| internal("page range overflow"))?;
@@ -514,6 +522,9 @@ impl Store {
                 data.persist(mode, id)?;
             }
             tx.commit().map_err(db_error)?;
+            if let Some(pending) = pending {
+                pending.commit();
+            }
             discard(mode, &free);
             Ok(PageWritten {
                 entity,
@@ -612,6 +623,7 @@ impl Store {
                 &tx,
                 &dest,
                 RowWrite {
+                    id: Uuid::new_v4(),
                     options: &options,
                     encryption: &encryption,
                     length: src.info.length,

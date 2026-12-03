@@ -26,7 +26,7 @@ if __package__:
 else:
     import benchmark_workloads as workload
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MODES = ("persistent", "in_memory")
 PERCENTILES = (50, 95, 99)
 OPERATIONS = {f"{service}.{op}" for service, ops in workload.OPERATIONS.items() for op in ops}
@@ -42,13 +42,17 @@ def percentile(sorted_samples, percent):
     return sorted_samples[(len(sorted_samples) * percent + 99) // 100 - 1]
 
 
-def summarize(samples_ns, transfer_bytes=0):
+def summarize(samples_ns, transfer_bytes=0, *, elapsed_ns=None):
     samples = sorted(samples_ns)
     if not samples or samples[0] <= 0:
         raise ValueError("benchmark samples must be positive")
-    ops = len(samples) * 1_000_000_000 / sum(samples)
+    elapsed = sum(samples) if elapsed_ns is None else elapsed_ns
+    if type(elapsed) is not int or elapsed <= 0:
+        raise ValueError("benchmark elapsed time must be a positive integer")
+    ops = len(samples) * 1_000_000_000 / elapsed
     return {
         "samples": len(samples),
+        "elapsed_ns": elapsed,
         "ops_per_second": ops,
         "mib_per_second": ops * transfer_bytes / workload.MIB if transfer_bytes else None,
         "latency_ms": {f"p{p}": percentile(samples, p) / 1_000_000 for p in PERCENTILES},
@@ -177,14 +181,17 @@ def run_mode(binary, mode, data_root, parameters):
         root = Path(directory)
         with server(binary, mode, root, key, parameters["memory_limit_mib"]) as (process, ports):
             client = workload.Workloads(ports, key, parameters["stream_bytes"])
+            parallel = None
             try:
                 client.setup()
+                parallel = workload.ParallelWorkloads(client, ports, key, parameters["parallel_workers"])
                 for measuring in (False, True):
                     client.measuring = measuring
                     warmup = parameters["warmup_iterations"]
                     for _ in range(parameters["measured_iterations"] if measuring else warmup):
                         for service in workload.SERVICES:
                             getattr(client, service)()
+                        parallel.run()
                     for _ in range(parameters["stream_iterations"] if measuring else warmup):
                         client.stream()
                 # A reset empties every service, so it runs after the workloads that need data.
@@ -197,11 +204,18 @@ def run_mode(binary, mode, data_root, parameters):
                 if sys.platform == "win32":
                     peak = windows_peak_kib(process.pid)
             finally:
+                if parallel is not None:
+                    parallel.close()
                 client.close()
         if sys.platform != "win32":
             peak = unix_peak_kib()
     operations = {
-        op: summarize(samples, parameters["stream_bytes"] if op in workload.STREAM_OPERATIONS else 0)
+        op: summarize(
+            samples,
+            parameters["stream_bytes"] if op in workload.STREAM_OPERATIONS
+            else parameters["parallel_block_bytes"] if op in workload.PARALLEL_OPERATIONS else 0,
+            elapsed_ns=parallel.wall_ns[op] if op in workload.PARALLEL_OPERATIONS else None,
+        )
         for op, samples in client.samples.items()
     }
     return {"peak_rss_kib": peak, "operations": operations}
@@ -230,10 +244,13 @@ def settings(args):
     memory_rss = args.max_in_memory_rss_mib if args.max_in_memory_rss_mib is not None else 128 + 4 * size
     if min(args.max_persistent_rss_mib, memory_rss) <= 0:
         raise ValueError("RSS limits must be positive")
+    if not 2 <= args.parallel_workers <= 32:
+        raise ValueError("parallel workers must be between 2 and 32")
     return {
         "api_version": workload.API_VERSION, "server_threads": 2,
         "warmup_iterations": warmup, "measured_iterations": measured,
         "stream_iterations": streaming, "stream_bytes": size * workload.MIB,
+        "parallel_workers": args.parallel_workers, "parallel_block_bytes": len(workload.BLOCK),
         "memory_limit_mib": max(64, 3 * size),
         "peak_rss_limits_kib": {
             "persistent": args.max_persistent_rss_mib * 1024,
@@ -298,11 +315,14 @@ def validate(report):
             "invalid platform or RSS source")
     params = report["parameters"]
     require(has_keys(params, ("api_version", "server_threads", "warmup_iterations", "measured_iterations",
-                              "stream_iterations", "stream_bytes", "memory_limit_mib", "peak_rss_limits_kib"))
+                              "stream_iterations", "stream_bytes", "parallel_workers", "parallel_block_bytes",
+                              "memory_limit_mib", "peak_rss_limits_kib"))
             and params["api_version"] == workload.API_VERSION, "invalid benchmark parameters")
     require(all(type(params[k]) is int and params[k] > 0 for k in
                 ("server_threads", "measured_iterations", "stream_iterations", "stream_bytes", "memory_limit_mib"))
-            and type(params["warmup_iterations"]) is int and params["warmup_iterations"] >= 0,
+            and type(params["warmup_iterations"]) is int and params["warmup_iterations"] >= 0
+            and type(params["parallel_workers"]) is int and 2 <= params["parallel_workers"] <= 32
+            and type(params["parallel_block_bytes"]) is int and params["parallel_block_bytes"] == len(workload.BLOCK),
             "invalid iteration, payload, or memory settings")
     caps = params["peak_rss_limits_kib"]
     require(has_keys(caps, MODES) and all(type(cap) is int and cap > 0 for cap in caps.values()),
@@ -315,11 +335,21 @@ def validate(report):
         for op, item in data["operations"].items():
             streaming = op in workload.STREAM_OPERATIONS
             expected = params["stream_iterations" if streaming else "measured_iterations"]
-            require(has_keys(item, ("samples", "ops_per_second", "mib_per_second", "latency_ms"))
+            parallel = op in workload.PARALLEL_OPERATIONS
+            if parallel:
+                expected *= params["parallel_workers"]
+            require(has_keys(item, ("samples", "elapsed_ns", "ops_per_second", "mib_per_second", "latency_ms"))
                     and type(item["samples"]) is int and item["samples"] == expected
+                    and type(item["elapsed_ns"]) is int and item["elapsed_ns"] > 0
                     and positive(item["ops_per_second"])
-                    and (positive(item["mib_per_second"]) if streaming else item["mib_per_second"] is None),
+                    and math.isclose(item["ops_per_second"], expected * 1_000_000_000 / item["elapsed_ns"])
+                    and (positive(item["mib_per_second"]) if streaming or parallel
+                         else item["mib_per_second"] is None),
                     f"{mode}/{op}: invalid sample count or throughput")
+            if streaming or parallel:
+                size = params["stream_bytes"] if streaming else params["parallel_block_bytes"]
+                require(math.isclose(item["mib_per_second"], item["ops_per_second"] * size / workload.MIB),
+                        f"{mode}/{op}: inconsistent byte throughput")
             ms = item["latency_ms"]
             require(has_keys(ms, ("p50", "p95", "p99")) and all(positive(value) for value in ms.values())
                     and ms["p50"] <= ms["p95"] <= ms["p99"], f"{mode}/{op}: invalid percentiles")
@@ -404,6 +434,7 @@ def main(argv=None):
     parser.add_argument("--iterations", type=int, help="measured passes per small workload (default: 100)")
     parser.add_argument("--stream-iterations", type=int, help="measured streaming pairs (default: 10)")
     parser.add_argument("--stream-mib", type=int, help="streaming blob size in MiB (default: 32)")
+    parser.add_argument("--parallel-workers", type=int, default=8, help="concurrent Blob workers (2-32; default: 8)")
     parser.add_argument("--max-persistent-rss-mib", type=int, default=128)
     parser.add_argument("--max-in-memory-rss-mib", type=int, help="default: 128 + 4 times --stream-mib")
     parser.add_argument("--throughput-tolerance-pct", type=percentage, default=10)

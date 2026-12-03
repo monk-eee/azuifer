@@ -33,6 +33,8 @@ pub(crate) struct ServiceHosts {
     pub(crate) blob: Option<IpAddr>,
     pub(crate) queue: Option<IpAddr>,
     pub(crate) table: Option<IpAddr>,
+    pub(crate) dfs: Option<IpAddr>,
+    pub(crate) file: Option<IpAddr>,
     pub(crate) admin: Option<IpAddr>,
 }
 
@@ -96,7 +98,7 @@ pub struct Options {
     #[arg(long, env = "AZUIFER_TABLE_PORT", global = true)]
     pub(crate) table_port: Option<u16>,
     #[arg(long, env = "AZUIFER_DFS_PORT", global = true)]
-    dfs_port: Option<u16>,
+    pub(crate) dfs_port: Option<u16>,
     /// Comma-separated configured accounts with the DFS namespace enabled.
     #[arg(long, env = "AZUIFER_HNS_ACCOUNTS", global = true)]
     pub(crate) hns_accounts: Option<String>,
@@ -104,7 +106,7 @@ pub struct Options {
     #[arg(long, env = "AZUIFER_VERSIONING_ACCOUNTS", global = true)]
     pub(crate) versioning_accounts: Option<String>,
     #[arg(long, env = "AZUIFER_FILE_PORT", global = true)]
-    file_port: Option<u16>,
+    pub(crate) file_port: Option<u16>,
     /// Days a deleted Azure Files share stays restorable with Restore Share; 0 deletes at once.
     #[arg(long, env = "AZUIFER_SHARE_RETENTION_DAYS", global = true)]
     share_retention_days: Option<u32>,
@@ -300,7 +302,8 @@ impl Config {
             Service::Blob => options.service_hosts.blob.unwrap_or(binding),
             Service::Queue => options.service_hosts.queue.unwrap_or(binding),
             Service::Table => options.service_hosts.table.unwrap_or(binding),
-            Service::Dfs | Service::File => binding,
+            Service::Dfs => options.service_hosts.dfs.unwrap_or(binding),
+            Service::File => options.service_hosts.file.unwrap_or(binding),
         };
         let admin_addr =
             SocketAddr::new(options.service_hosts.admin.unwrap_or(binding), admin_port);

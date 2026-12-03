@@ -2,9 +2,13 @@
 //! symbolic links and the operations NFS refuses, against the real binary. The helpers mirror
 //! `files_http.rs` so the two files merge independently.
 
-use crate::common::{server, signing::SharedKey};
+use crate::common::{
+    http::{self, Reply},
+    server,
+    signing::SharedKey,
+};
 
-use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
+use reqwest::{Method, Url, blocking::Client};
 use std::{collections::BTreeMap, path::Path, process::Stdio, time::SystemTime};
 
 #[path = "files_nfs_http/premium.rs"]
@@ -23,30 +27,6 @@ struct Emulator {
     _child: server::Process,
     base: String,
     client: Client,
-}
-
-struct Reply {
-    status: u16,
-    headers: HeaderMap,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn header(&self, name: &str) -> &str {
-        self.headers
-            .get(name)
-            .unwrap_or_else(|| panic!("missing header {name}: {:?}", self.headers))
-            .to_str()
-            .unwrap()
-    }
-
-    fn lacks(&self, name: &str) -> bool {
-        !self.headers.contains_key(name)
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8(self.body.clone()).unwrap()
-    }
 }
 
 impl Emulator {
@@ -87,19 +67,17 @@ impl Emulator {
         let mut all = vec![("x-ms-version", version)];
         all.extend_from_slice(extra);
         let headers = signed(&method, &url, &all, sends_body.then_some(body.len()));
-        let mut request = self.client.request(method, url);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if sends_body {
-            request = request.body(body.to_vec());
-        }
-        let response = request.send().expect("HTTP request completed");
-        let reply = Reply {
-            status: response.status().as_u16(),
-            headers: response.headers().clone(),
-            body: response.bytes().expect("response body").to_vec(),
-        };
+        let reply = Reply::from(
+            http::request(
+                &self.client,
+                method,
+                url,
+                headers,
+                sends_body.then_some(body),
+            )
+            .send()
+            .expect("HTTP request completed"),
+        );
         assert_eq!(reply.header("x-ms-request-id").len(), 32);
         reply
     }
@@ -114,14 +92,14 @@ fn signed(
     SharedKey(ACCOUNT, &KEY).headers(method.as_str(), url, extra, length, None, SystemTime::now())
 }
 
+#[track_caller]
 fn expect(reply: Reply, status: u16) -> Reply {
-    assert_eq!(reply.status, status, "body: {}", reply.text());
-    reply
+    reply.expect(status)
 }
 
+#[track_caller]
 fn expect_error(reply: Reply, status: u16, code: &str) {
-    assert_eq!(reply.status, status, "body: {}", reply.text());
-    assert_eq!(reply.header("x-ms-error-code"), code);
+    reply.assert_error(status, code);
 }
 
 fn nfs_share(emulator: &Emulator, name: &str) -> Reply {

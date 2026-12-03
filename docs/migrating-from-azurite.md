@@ -1,6 +1,6 @@
 # Migrate from Azurite
 
-Start by changing the emulator, not your application. Azuifer's Azurite-compatible commands run Blob, Queue and Table with the familiar development account. Move to native `serve` when you need Data Lake, FileREST or Azuifer's test controls.
+Start by changing the emulator, not your application. Azuifer's Azurite-compatible commands run Blob, Queue and Table with the familiar development account, and `--with-dfs` and `--with-files` add Data Lake and FileREST next to them. Move to native `serve` when you need a private key or Azuifer's test controls.
 
 **Use a new data directory or volume.** Azuifer does not import Azurite's on-disk format. Repopulate test data through your SDK or fixtures; do not point `--location` at an Azurite directory. Keep the old directory if you need to switch back.
 
@@ -49,13 +49,32 @@ DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02x
 
 Changing ports does not change the account. Custom accounts or keys also require an explicit connection string.
 
+### Add Data Lake and Files
+
+Azurite has no Data Lake or Files service. After `v0.3.1`, `azuifer azurite` can run them next to Blob, Queue and Table, still with the public development account:
+
+```sh
+AZUIFER_HNS_ACCOUNTS=devstoreaccount1 azuifer azurite --with-dfs --with-files --location ./azuifer-data
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--with-dfs` | Starts Data Lake Storage Gen2 on `10003`. |
+| `--dfsHost`, `--dfsPort` | Move it. The host defaults to `--blobHost`, then `127.0.0.1`. Require `--with-dfs`. |
+| `--with-files` | Starts Azure Files on `10004`. |
+| `--filesHost`, `--filesPort` | Move it, with the same default host. Require `--with-files`. |
+
+Bare `azuifer azurite` still starts only Blob, Queue and Table. The flags are refused by `azurite-blob`, `azurite-queue` and `azurite-table`, which run one service, and they never change the secure defaults of `azuifer serve`.
+
+`UseDevelopmentStorage=true` names only the Blob, Queue and Table endpoints, so give Data Lake and Files clients explicit endpoints (`http://127.0.0.1:10003/devstoreaccount1` and `http://127.0.0.1:10004/devstoreaccount1`) with the same public key. Data Lake filesystem operations need an account with a hierarchical namespace, which is what `AZUIFER_HNS_ACCOUNTS` provides; `--with-dfs` does not enable one by itself, because that changes how Blob names behave for existing Azurite tests. With it, the same container is visible through both the Blob and Data Lake endpoints.
+
 ### CLI and environment mapping
 
 Run `azuifer azurite --help` for the supported compatibility flags. The native column applies to `azuifer serve`; it is not a promise that every `AZUIFER_*` setting overrides a compatibility-mode flag.
 
 | Azurite input accepted by Azuifer | Native `serve` equivalent | Boundary |
 | --- | --- | --- |
-| `azurite`, `azurite-blob`, `azurite-queue`, `azurite-table` | `serve --services blob,queue,table` or one service | Drop-in mode does not start DFS or Files. |
+| `azurite`, `azurite-blob`, `azurite-queue`, `azurite-table` | `serve --services blob,queue,table` or one service | Bare drop-in mode starts only these three; `--with-dfs` and `--with-files` opt in to Data Lake and Files. |
 | `--blobHost`, `--queueHost`, `--tableHost` | `--bind` / `AZUIFER_BIND` | Drop-in accepts separate hosts; native `serve` uses one bind address. |
 | `--blobPort` | `--port` / `AZUIFER_PORT` | Default `10000`. |
 | `--queuePort` | `--queue-port` / `AZUIFER_QUEUE_PORT` | Default `10001`. |
@@ -139,11 +158,11 @@ For private-key settings and client wiring, use the [complete service-container 
 ### Docker Compose
 
 1. Keep the Azurite volume untouched and choose a new Compose project/volume.
-2. From an Azuifer checkout, start the checked-in drop-in recipe:
+2. Start the checked-in drop-in recipe. It pulls the published image, so it needs no clone and no build (copy `packaging/compose.azurite.yaml` if you have no checkout):
 
    ```sh
    docker compose -p azuifer-migration -f packaging/compose.azurite.yaml config --quiet
-   docker compose -p azuifer-migration -f packaging/compose.azurite.yaml up --build --wait
+   docker compose -p azuifer-migration -f packaging/compose.azurite.yaml up --wait
    ```
 
 3. Connect with `UseDevelopmentStorage=true`. The recipe publishes only Blob, Queue and Table on loopback, uses a named `/data` volume, runs non-root with a read-only root filesystem, and checks readiness by executing `/azuifer status --ready` inside the container.
@@ -151,7 +170,9 @@ For private-key settings and client wiring, use the [complete service-container 
 
 For every listener and a private key, use [the native Compose recipe](../packaging/compose.yaml) and supply `AZUIFER_ACCOUNT_KEY` as described there. Set `AZUIFER_HNS_ACCOUNTS=devstoreaccount1` in its service environment if you need DFS operations, not just the published DFS port.
 
-Both checked-in recipes **build the current checkout**, share the `azuifer:compose` image tag and use fixed host ports. Do not start them together or rebuild that tag while another project uses it. For parallel runs, make a project-owned copy with a distinct tag and host ports as well as a distinct project name. The image has no shell; replace waits for Azurite log lines or shell commands with Azuifer readiness probes.
+Both checked-in recipes run `${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.3.1}`: set `AZUIFER_IMAGE` to a local build (`docker build -t azuifer:local .`) or a later release to run that instead. They use fixed host ports, so do not start them together. For parallel runs, make a project-owned copy with distinct host ports as well as a distinct project name.
+
+To add Data Lake and Files to the Azurite recipe, use an image that has `--with-dfs` and `--with-files`, add those flags to its `command`, publish `10003` and `10004` on `127.0.0.1`, and set `AZUIFER_HNS_ACCOUNTS: devstoreaccount1` in its `environment`. The checked-in file keeps working on `0.3.1`, which does not have the flags, so it does not include them. The image has no shell; replace waits for Azurite log lines or shell commands with Azuifer readiness probes.
 
 ### Testcontainers: .NET, Java, JavaScript, Python and Go
 

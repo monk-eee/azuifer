@@ -214,20 +214,20 @@ The `api` project reads `ConnectionStrings__blobs` like any storage connection s
 
 ## Docker Compose
 
-[packaging/compose.yaml](../packaging/compose.yaml) builds the image from this repository and runs it with persistent state and a healthcheck:
+[packaging/compose.yaml](../packaging/compose.yaml) runs the published image with persistent state and a healthcheck. It needs no clone and no build; set `AZUIFER_IMAGE` to run a different image, such as a local build:
 
 ```sh
 export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
-docker compose -f packaging/compose.yaml up --build --wait
+docker compose -f packaging/compose.yaml up --wait
 ```
 
 For an existing Azurite Compose setup, [packaging/compose.azurite.yaml](../packaging/compose.azurite.yaml) runs the `azurite` command with Azurite's flags, `--loose`, `--skipApiVersionCheck` and a persistent `/data` volume, and publishes Blob, Queue and Table on `127.0.0.1` only:
 
 ```sh
-docker compose -f packaging/compose.azurite.yaml up --build --wait
+docker compose -f packaging/compose.azurite.yaml up --wait
 ```
 
-Clients then use `UseDevelopmentStorage=true`. It starts no DFS, Files or published admin port, so use `compose.yaml` when you need those or a private key. `python tests/compose_smoke.py --azurite` brings the file up, writes a blob, a queue message and a table entity, restarts the service, and reads them back; CI runs it.
+Clients then use `UseDevelopmentStorage=true`. It starts no DFS, Files or published admin port, so use `compose.yaml` when you need those or a private key. With an image that has `--with-dfs` and `--with-files` (after `v0.3.1`), you can add those flags to its `command` and publish `10003` and `10004` instead; see [Migrate from Azurite](migrating-from-azurite.md#add-data-lake-and-files). `python tests/compose_smoke.py --azurite` brings the file up, writes a blob, a queue message and a table entity, restarts the service, and reads them back; CI runs it.
 
 To use Azuifer from your own Compose project with a private key, run the image and let your service wait for its healthcheck:
 

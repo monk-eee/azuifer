@@ -13,9 +13,11 @@ Checks, all offline and deterministic:
   only on ``azuifer-core`` among workspace crates (no cross-service edges across
   normal, dev, or build dependencies);
 * no service crate has a normal (non-dev) dependency on ``tokio`` (ADR-0078 Phase 1);
+* no workspace crate has a normal (non-dev) dependency on ``reqwest`` (ADR-0078 Phase 3);
 * root ``Cargo.toml`` sets ``[workspace.lints.rust] unsafe_code = "forbid"`` and
   every workspace crate manifest sets ``[lints] workspace = true``;
-* every ``.rs`` file under ``src/`` and ``crates/*/src/`` has fewer than 800 lines.
+* every ``.rs`` file under ``src/`` and ``crates/*/src/`` has fewer than 800 lines
+  (files in the 700..799 shaving-zone band are surfaced as an informational watch).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ SERVICE_CRATES = frozenset(
     }
 )
 MAX_SOURCE_LINES = 800
+SHAVING_ZONE_MIN_LINES = 700
 
 
 def load_metadata(root: Path, metadata_path: Path | None = None) -> dict:
@@ -102,6 +105,12 @@ def check_workspace_dag(metadata: dict) -> list[str]:
             if dep.get("path") is not None or dep_name in workspace_names:
                 kind = dep.get("kind") or "normal"
                 ws_deps.append((dep_name, kind))
+
+        # ADR-0078 Phase 3: production HTTP uses Oxidizer fetch; reqwest is dev-only.
+        if any(dep.get("name") == "reqwest" and not dep.get("kind") for dep in deps):
+            errors.append(
+                f"workspace crate '{name}' must not have a normal dependency on 'reqwest' (ADR-0078 Phase 3; dev-dependencies only)"
+            )
 
         if name == "azuifer-core":
             for dep_name, kind in sorted(set(ws_deps)):
@@ -177,8 +186,8 @@ def check_workspace_lints(root: Path, metadata: dict) -> list[str]:
     return errors
 
 
-def check_source_line_caps(root: Path) -> list[str]:
-    errors: list[str] = []
+def _source_files(root: Path) -> list[tuple[str, int]]:
+    entries: list[tuple[str, int]] = []
     roots = [root / "src"]
     crates_dir = root / "crates"
     if crates_dir.is_dir():
@@ -192,13 +201,27 @@ def check_source_line_caps(root: Path) -> list[str]:
             continue
         for path in sorted(src_root.rglob("*.rs")):
             lines = len(path.read_text(encoding="utf-8").splitlines())
-            if lines >= MAX_SOURCE_LINES:
-                label = path.relative_to(root).as_posix()
-                errors.append(
-                    f"{label}: {lines} lines (must be < {MAX_SOURCE_LINES})"
-                )
+            entries.append((path.relative_to(root).as_posix(), lines))
+    return entries
 
-    return errors
+
+def check_source_line_caps(root: Path) -> list[str]:
+    return [
+        f"{label}: {lines} lines (must be < {MAX_SOURCE_LINES})"
+        for label, lines in _source_files(root)
+        if lines >= MAX_SOURCE_LINES
+    ]
+
+
+def find_shaving_zone_files(root: Path) -> list[tuple[str, int]]:
+    return sorted(
+        (
+            (label, lines)
+            for label, lines in _source_files(root)
+            if SHAVING_ZONE_MIN_LINES <= lines < MAX_SOURCE_LINES
+        ),
+        key=lambda item: (-item[1], item[0]),
+    )
 
 
 def audit(root: Path, metadata: dict | None = None) -> list[str]:
@@ -242,6 +265,13 @@ def main(argv: list[str] | None = None) -> int:
         f"workspace ok: {len(EXPECTED_CRATES)} crates verified, strict DAG, "
         f"workspace lints inherited, all sources < {MAX_SOURCE_LINES} lines"
     )
+    shaving_zone = find_shaving_zone_files(root)
+    if shaving_zone:
+        preview = ", ".join(f"{label} ({lines})" for label, lines in shaving_zone)
+        print(
+            f"shaving-zone watch ({SHAVING_ZONE_MIN_LINES}..{MAX_SOURCE_LINES - 1} lines, "
+            f"{len(shaving_zone)} file(s)): {preview}"
+        )
     return 0
 
 

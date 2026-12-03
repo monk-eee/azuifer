@@ -14,6 +14,7 @@ use axum::{
 };
 use azuifer_core::wire::{Xml, correlated_error_message, xml_error, xml_error_with_details};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use http_extensions::HeaderMapExt as _;
 use std::{ops::Range, time::SystemTime};
 
 pub(super) fn empty(status: StatusCode) -> Response {
@@ -54,8 +55,7 @@ pub(super) fn correlated_error_response(
     }
     let message = correlated_error_message(message, request_id, now);
     let sent = request
-        .get("x-ms-file-request-intent")
-        .and_then(|value| value.to_str().ok())
+        .get_str_value("x-ms-file-request-intent")
         .unwrap_or_default();
     match error {
         Error::MissingRequestIntent => xml_error_with_details(
@@ -83,8 +83,7 @@ pub(super) fn correlated_error_response(
                 (
                     "HeaderValue",
                     request
-                        .get("x-ms-file-rename-source")
-                        .and_then(|value| value.to_str().ok())
+                        .get_str_value("x-ms-file-rename-source")
                         .unwrap_or_default(),
                 ),
             ],
@@ -104,10 +103,7 @@ pub(super) fn correlated_error_response(
                     ("HeaderName", name),
                     (
                         "HeaderValue",
-                        request
-                            .get(name)
-                            .and_then(|value| value.to_str().ok())
-                            .unwrap_or_default(),
+                        request.get_str_value(name).unwrap_or_default(),
                     ),
                 ],
             )
@@ -164,8 +160,7 @@ pub(super) fn correlated_error_response(
                 (
                     "HeaderValue",
                     request
-                        .get("x-ms-file-permission-format")
-                        .and_then(|value| value.to_str().ok())
+                        .get_str_value("x-ms-file-permission-format")
                         .unwrap_or_default(),
                 ),
             ],
@@ -231,8 +226,7 @@ pub(super) fn crc_error(
 
 fn reports_copy_source_error(request: &HeaderMap) -> bool {
     request
-        .get("x-ms-version")
-        .and_then(|value| value.to_str().ok())
+        .get_str_value("x-ms-version")
         .is_some_and(|version| version >= "2024-02-04")
 }
 
@@ -709,7 +703,6 @@ pub(super) fn json(status: StatusCode, body: &serde_json::Value) -> Response {
 /// The first version recorded with the source-read details is 2025-07-05; 2023-11-03 has none.
 fn newer_than_2023(request: &HeaderMap) -> bool {
     request
-        .get("x-ms-version")
-        .and_then(|value| value.to_str().ok())
+        .get_str_value("x-ms-version")
         .is_some_and(|version| version >= "2025-05-05")
 }

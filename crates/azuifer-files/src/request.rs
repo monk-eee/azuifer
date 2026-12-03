@@ -4,7 +4,7 @@
 use super::{
     error::{Error, Result},
     name::{EntryPath, ShareName},
-    time,
+    time, transport,
 };
 use axum::http::Method;
 use azuifer_core::auth;
@@ -114,17 +114,14 @@ impl RawTarget {
     /// Parses `/{account}[/{share}[/{path}]]`, validating account and share names and
     /// percent-decoding the entry path without applying trailing-dot trimming yet.
     pub(super) fn parse(raw_path: &str) -> Result<Self> {
-        let rest = raw_path.strip_prefix('/').ok_or(Error::InvalidUri)?;
-        let mut segments = rest.splitn(3, '/');
-        let account = AccountName::parse(segments.next().unwrap_or_default())
-            .map_err(|_| Error::InvalidUri)?;
-        let share = segments.next().filter(|share| !share.is_empty());
-        let path = segments.next().unwrap_or_default();
-        let decoded = percent_decode_str(path)
+        let parts = transport::split(raw_path).ok_or(Error::InvalidUri)?;
+        let account = AccountName::parse(parts.account).map_err(|_| Error::InvalidUri)?;
+        let decoded = percent_decode_str(parts.path)
             .decode_utf8()
             .map_err(|_| Error::InvalidUri)?
             .into_owned();
-        let share = share
+        let share = parts
+            .share
             .map(|share| {
                 percent_decode_str(share)
                     .decode_utf8()
@@ -132,9 +129,6 @@ impl RawTarget {
                     .and_then(|share| ShareName::parse(&share))
             })
             .transpose()?;
-        if share.is_none() && !decoded.is_empty() {
-            return Err(Error::InvalidUri);
-        }
         Ok(Self {
             account,
             share,

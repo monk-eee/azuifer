@@ -1,6 +1,8 @@
 # ADR-0075: Selectively adopt Microsoft Oxidizer privacy, clock, and future-test crates
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0078
+
+> **Superseded:** [ADR-0078](0078-full-oxidizer-platform-migration.md) supersedes this record's "do not adopt" boundary by adopting Microsoft Oxidizer across Azuifer's runtime (`arty`, `anyspawn`), allocator/observability (`rallocator`, `seismograph`, `observed`), outbound HTTP (`fetch`, `seatbelt_http`, `templated_uri`), and HTTP routing/errors/DI (`routerama`, `http_extensions`, `ohno`, `fundle`) platform while keeping the Phase 1 and Phase 2 foundations below (`data_privacy`, `tick`, `future_assert`, `uniflight`, `seatbelt`, `recoverable`, `layered`) in place.
 
 ## Context
 

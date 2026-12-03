@@ -2,11 +2,12 @@
 //! and Files together, so visibility, TTLs and lease expiry are observed without sleeping.
 
 use crate::common::{
-    http, server,
+    http::{self, Reply},
+    server,
     signing::{KeyScheme, SharedKey},
 };
 
-use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
+use reqwest::{Method, Url, blocking::Client};
 use std::{
     collections::BTreeMap,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -21,18 +22,6 @@ struct Emulator {
     _child: server::Process,
     urls: BTreeMap<String, String>,
     client: Client,
-}
-
-struct Reply {
-    status: u16,
-    headers: HeaderMap,
-    body: String,
-}
-
-impl Reply {
-    fn header(&self, name: &str) -> &str {
-        self.headers[name].to_str().unwrap()
-    }
 }
 
 impl Emulator {
@@ -104,25 +93,21 @@ impl Emulator {
             SharedKey(ACCOUNT, &KEY).sign_declared(KeyScheme::Full, &method, &url, &headers);
         headers.insert("authorization".into(), authorization);
         let body = matches!(method, Method::PUT | Method::POST).then_some(body.as_bytes());
-        let response = http::request(&self.client, method, url, headers, body)
+        http::request(&self.client, method, url, headers, body)
             .send()
-            .expect("HTTP request completed");
-        Reply {
-            status: response.status().as_u16(),
-            headers: response.headers().clone(),
-            body: response.text().unwrap(),
-        }
+            .expect("HTTP request completed")
+            .into()
     }
 }
 
+#[track_caller]
 fn expect(reply: Reply, status: u16) -> Reply {
-    assert_eq!(reply.status, status, "{}", reply.body);
-    reply
+    reply.expect(status)
 }
 
+#[track_caller]
 fn expect_error(reply: Reply, status: u16, code: &str) {
-    assert_eq!(reply.status, status, "{}", reply.body);
-    assert_eq!(reply.header("x-ms-error-code"), code);
+    reply.assert_error(status, code);
 }
 
 const MESSAGE: &str = "<QueueMessage><MessageText>hello</MessageText></QueueMessage>";
@@ -222,9 +207,9 @@ fn one_admin_advance_moves_queue_blob_and_file_time_without_sleeping() {
         ),
         200,
     );
-    assert!(got.body.contains("<MessageText>hello</MessageText>"));
+    assert!(got.text().contains("<MessageText>hello</MessageText>"));
     let hidden = server.send("queue", "GET", "/clocked/messages?peekonly=true", &[], "");
-    assert!(!expect(hidden, 200).body.contains("<QueueMessage>"));
+    assert!(!expect(hidden, 200).text().contains("<QueueMessage>"));
 
     // Blob: a 15 second lease guards writes until it expires.
     expect(
@@ -288,7 +273,7 @@ fn one_admin_advance_moves_queue_blob_and_file_time_without_sleeping() {
         server.send("queue", "GET", "/clocked/messages?peekonly=true", &[], ""),
         200,
     );
-    assert!(visible.body.contains("<DequeueCount>1</DequeueCount>"));
+    assert!(visible.text().contains("<DequeueCount>1</DequeueCount>"));
     let blob = expect(server.send("blob", "HEAD", "/clocked/b", &[], ""), 200);
     assert_eq!(blob.header("x-ms-lease-state"), "expired");
     expect(
@@ -317,7 +302,7 @@ fn one_admin_advance_moves_queue_blob_and_file_time_without_sleeping() {
         server.send("queue", "GET", "/clocked/messages?peekonly=true", &[], ""),
         200,
     );
-    assert!(!expired.body.contains("<QueueMessage>"));
+    assert!(!expired.text().contains("<QueueMessage>"));
     let metadata = expect(
         server.send("queue", "HEAD", "/clocked?comp=metadata", &[], ""),
         200,

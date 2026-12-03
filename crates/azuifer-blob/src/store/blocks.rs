@@ -58,6 +58,7 @@ impl Store {
         create_only: bool,
         encryption: EncryptionRequest,
     ) -> Result<BlobEncryption> {
+        let (upload, pending) = self.prepare_upload(upload).await?;
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
@@ -93,7 +94,7 @@ impl Store {
                 return Err(Error::BlockCountExceeded);
             }
             check_memory_quota(&tx, mode, existing.map_or(0, |(_, length)| length), upload.length.0)?;
-            let id = Uuid::new_v4();
+            let id = upload.data.id();
             tx.execute(
                 "INSERT INTO staged_blocks
                     (account, container, name, block_id, width, id, length, bytes, encryption_scope, cpk_sha256)
@@ -107,6 +108,9 @@ impl Store {
             ).map_err(db_error)?;
             upload.data.persist(mode, id)?;
             tx.commit().map_err(db_error)?;
+            if let Some(pending) = pending {
+                pending.commit();
+            }
             if let Some((old, _)) = existing {
                 reclaim(mode, old);
             }
@@ -181,7 +185,7 @@ impl Store {
                 Mode::Memory { .. } => UploadedData::Memory(Vec::new()),
             };
             for (_, _, block) in &resolved {
-                copy_block(&tx, mode, block, assembled.writer())?;
+                copy_block(&tx, mode, block, assembled.writer()?)?;
             }
             let content = Content {
                 length: ContentLength(total),

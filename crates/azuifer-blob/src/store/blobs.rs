@@ -251,6 +251,7 @@ impl Store {
         upload: Uploaded,
         keep_existing: bool,
     ) -> Result<(Entity, BlobEncryption)> {
+        let (upload, pending) = self.prepare_upload(upload).await?;
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
@@ -300,6 +301,9 @@ impl Store {
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;
+            if let Some(pending) = pending {
+                pending.commit();
+            }
             if let Some(old) = old {
                 reclaim(mode, old.info.entity.id);
             }

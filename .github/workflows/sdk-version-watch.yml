@@ -63,6 +63,7 @@ jobs:
           )
           cat <<'PY' > /tmp/watch_python.py
           import os
+          from azure.core.credentials import AzureNamedKeyCredential
           from azure.storage.blob import BlobServiceClient
           from azure.storage.filedatalake import DataLakeServiceClient
           from azure.storage.fileshare import ShareServiceClient
@@ -72,6 +73,8 @@ jobs:
           ACCOUNT = "devstoreaccount1"
           KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
           cred = {"account_name": ACCOUNT, "account_key": KEY}
+          # azure-data-tables takes a named-key credential, not the dict the other clients accept.
+          table_cred = AzureNamedKeyCredential(ACCOUNT, KEY)
           errors = []
           def run(label, fn):
               try:
@@ -83,7 +86,7 @@ jobs:
           run("dfs", lambda: list(DataLakeServiceClient(f"{os.environ['AZUIFER_WATCH_DFS_URL']}/{ACCOUNT}", credential=cred).list_file_systems()))
           run("file", lambda: list(ShareServiceClient(f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}", credential=cred).list_shares()))
           run("queue", lambda: list(QueueServiceClient(f"{os.environ['AZUIFER_WATCH_QUEUE_URL']}/{ACCOUNT}", credential=cred).list_queues()))
-          run("table", lambda: list(TableServiceClient(f"{os.environ['AZUIFER_WATCH_TABLE_URL']}/{ACCOUNT}", credential=cred).list_tables()))
+          run("table", lambda: list(TableServiceClient(f"{os.environ['AZUIFER_WATCH_TABLE_URL']}/{ACCOUNT}", credential=table_cred).list_tables()))
           if errors:
               print("\n".join(errors))
               raise SystemExit(1)
@@ -272,8 +275,10 @@ jobs:
               run(errors, "dfs", () -> new DataLakeServiceClientBuilder()
                   .endpoint(System.getenv("AZUIFER_WATCH_DFS_URL") + "/" + ACCOUNT)
                   .credential(cred).buildClient().listFileSystems().forEach(f -> {}));
+              // The Java Share client drops the port and the account path from its endpoint, so
+              // Files is addressed host-style on port 80 (tests/java_sdk/.../Probe.java).
               run(errors, "file", () -> new ShareServiceClientBuilder()
-                  .endpoint(System.getenv("AZUIFER_WATCH_FILE_URL") + "/" + ACCOUNT)
+                  .endpoint("http://" + ACCOUNT + ".file.localhost")
                   .credential(cred).buildClient().listShares().forEach(s -> {}));
               run(errors, "queue", () -> new QueueServiceClientBuilder()
                   .endpoint(System.getenv("AZUIFER_WATCH_QUEUE_URL") + "/" + ACCOUNT)
@@ -296,10 +301,13 @@ jobs:
           }
           EOF
           cd /tmp/watch-java
-          mvn -q -B org.codehaus.mojo:versions-maven-plugin:2.18.0:use-latest-releases -Dincludes="com.azure:*" -DallowMajorUpdates=false
+          # Ignore every pre-release (-beta.N, -alpha, -preview, -rc): they send an unreleased x-ms-version.
+          mvn -q -B org.codehaus.mojo:versions-maven-plugin:2.18.0:use-latest-releases -Dincludes="com.azure:*" -DallowMajorUpdates=false "-Dmaven.version.ignore=.+-.+"
           mvn -q -B compile
       - name: Probe all five services through recording proxy
         run: |
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+          echo "127.0.0.1 devstoreaccount1.file.localhost" | sudo tee -a /etc/hosts
           PKG_VER=$(python3 - <<'PY'
           import xml.etree.ElementTree as ET
           ns = {"m": "http://maven.apache.org/POM/4.0.0"}
@@ -310,6 +318,8 @@ jobs:
               if g == "com.azure":
                   aid = d.findtext("m:artifactId", "", ns)
                   ver = d.findtext("m:version", "", ns)
+                  if "-" in ver:
+                      raise SystemExit(f"{aid}={ver} is a pre-release; the watch probes GA versions only")
                   deps.append(f"{aid}={ver}")
           print(", ".join(deps))
           PY
@@ -318,6 +328,7 @@ jobs:
             --binary bin/azuifer \
             --client java-sdk \
             --package-version "$PKG_VER" \
+            --proxy-ports file=80 \
             --output dist/java-sdk.json \
             -- mvn -q -B -f /tmp/watch-java/pom.xml org.codehaus.mojo:exec-maven-plugin:3.7.0:java
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -510,7 +521,7 @@ jobs:
           import os, subprocess, sys
           from datetime import datetime, timedelta, timezone
           from azure.storage.blob import AccountSasPermissions, BlobServiceClient, ResourceTypes, generate_account_sas
-          from azure.storage.fileshare import ShareServiceClient
+          from azure.storage.fileshare import ShareServiceClient, generate_account_sas as generate_file_sas
 
           azcopy_bin = sys.argv[1]
           ACCOUNT = "devstoreaccount1"
@@ -526,12 +537,22 @@ jobs:
               permission=AccountSasPermissions(read=True, write=True, list=True, create=True),
               expiry=datetime.now(timezone.utc) + timedelta(hours=1),
           )
+          # The blob library signs an Account SAS for the Blob service only.
+          file_sas = generate_file_sas(
+              ACCOUNT,
+              KEY,
+              resource_types=ResourceTypes(service=True, container=True, object=True),
+              permission=AccountSasPermissions(read=True, write=True, list=True, create=True),
+              expiry=datetime.now(timezone.utc) + timedelta(hours=1),
+          )
           rc = 0
-          for url in [
-              f"{os.environ['AZUIFER_WATCH_BLOB_URL']}/{ACCOUNT}/probe?{sas}",
-              f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}/probe?{sas}",
+          for location, url in [
+              ("Blob", f"{os.environ['AZUIFER_WATCH_BLOB_URL']}/{ACCOUNT}/probe?{sas}"),
+              ("File", f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}/probe?{file_sas}"),
           ]:
-              if subprocess.run([azcopy_bin, "list", url], check=False).returncode != 0:
+              # AzCopy infers the service from the host name and does not recognise a bare IP
+              # endpoint, so each location is named (tests/azcopy_smoke.py does the same).
+              if subprocess.run([azcopy_bin, "list", url, "--location", location], check=False).returncode != 0:
                   rc = 1
           raise SystemExit(rc)
           PY

@@ -1,6 +1,9 @@
 # Azuifer as an Azurite replacement: Blob, Queue and Table with Azurite's command line.
 #
-#   docker compose -f packaging/compose.azurite.yaml up --build --wait
+#   docker compose -f packaging/compose.azurite.yaml up --wait
+#
+# No clone or build is needed: Compose pulls the published image. Set AZUIFER_IMAGE to use another
+# one, for example a local build (`AZUIFER_IMAGE=azuifer:local`).
 #
 # Clients use the public development account, so `UseDevelopmentStorage=true` works with no key
 # to set. That key is well known: Azuifer accepts it on a non-loopback bind only because the
@@ -10,11 +13,12 @@
 #
 # DFS, Files and the admin listener are not started or published: `azurite` runs Blob, Queue
 # and Table, and keeps the admin listener on the container's loopback for the healthcheck.
+# To add Data Lake and Files, use an image that has `--with-dfs` and `--with-files` (v0.4.0 or
+# later), add those two flags to `command`, publish 10003 and 10004 below, and set
+# AZUIFER_HNS_ACCOUNTS=devstoreaccount1 for Data Lake filesystems (docs/migrating-from-azurite.md).
 services:
   azuifer:
-    build:
-      context: ..
-    image: azuifer:compose
+    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.3.1}
     command:
       - azurite
       - --blobHost

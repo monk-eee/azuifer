@@ -48,7 +48,7 @@ pub(super) fn assemble(
         Mode::Disk { extents, .. } => UploadedData::Disk(staging_file(extents).map_err(io_error)?),
         Mode::Memory { .. } => UploadedData::Memory(Vec::new()),
     };
-    let sink = data.writer();
+    let sink = data.writer()?;
     if committed > 0 {
         match mode {
             Mode::Disk { extents, .. } => {
