@@ -268,14 +268,9 @@ pub(crate) fn host(parts: &Parts) -> Option<&str> {
 }
 
 pub fn parse_target(path: &str) -> Result<Target> {
-    let mut segments = path
-        .strip_prefix('/')
-        .ok_or(Error::InvalidName)?
-        .splitn(3, '/');
-    let account = AccountName::parse(segments.next().ok_or(Error::InvalidName)?)?;
-    let label = segments.next();
-    let blob = segments.next();
-    Ok(match (label, blob) {
+    let segments = crate::transport::segments(path).ok_or(Error::InvalidName)?;
+    let account = AccountName::parse(segments.account)?;
+    Ok(match (segments.container, segments.blob) {
         (None | Some(""), None) => Target::Account(account),
         (Some(label), blob) => {
             // `$web` arrives percent-encoded from some SDKs.
@@ -304,9 +299,10 @@ pub fn parse_target(path: &str) -> Result<Target> {
 /// A single path segment without `restype=container` names a blob in the `$root` container, as
 /// in `https://account.blob.core.windows.net/blob.txt`; this rewrites it to the explicit form.
 fn root_container_path(logical: String, query: &Query) -> String {
-    let mut segments = logical.strip_prefix('/').unwrap_or("").split('/');
-    let (Some(account), Some(name), None) = (segments.next(), segments.next(), segments.next())
-    else {
+    let Some(segments) = crate::transport::segments(&logical) else {
+        return logical;
+    };
+    let (account, Some(name), None) = (segments.account, segments.container, segments.blob) else {
         return logical;
     };
     if name.is_empty()

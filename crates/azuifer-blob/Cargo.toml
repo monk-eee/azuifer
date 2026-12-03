@@ -20,6 +20,7 @@ futures-util.workspace = true
 httpdate.workspace = true
 md-5.workspace = true
 percent-encoding.workspace = true
+routerama.workspace = true
 quick-xml.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
