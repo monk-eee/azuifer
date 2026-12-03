@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Published release tag to install, for example v0.3.1
+        description: Published release tag to install, for example v0.4.0
         required: true
-        default: v0.3.1
+        default: v0.4.0
 
 permissions:
   contents: read
