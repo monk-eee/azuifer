@@ -36,13 +36,7 @@ fn emulator_command() -> Command {
 
 impl Emulator {
     fn start(location: Option<&Path>, extra: &[&str]) -> Self {
-        let mut command = server::serve(emulator_command(), Some("queue"), location);
-        command.args(extra);
-        Self::spawn(command)
-    }
-
-    fn spawn(command: Command) -> Self {
-        let node = Node::from_command(command, 10);
+        let node = Node::start("queue", location, extra, 10);
         assert_eq!(node.listeners.len(), 2, "queue and admin listeners");
         Self(node)
     }

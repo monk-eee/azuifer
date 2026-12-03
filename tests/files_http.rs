@@ -5,7 +5,7 @@ mod common;
 use crate::common::{
     clients::{ACCOUNT, KEY, Node, VERSION},
     http::Reply,
-    sas, server,
+    sas,
     signing::SharedKey,
 };
 
@@ -49,10 +49,7 @@ impl std::ops::Deref for Emulator {
 
 impl Emulator {
     fn start(location: Option<&Path>, extra: &[&str]) -> Self {
-        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("file"), location);
-        command.args(extra);
-        command.stderr(Stdio::null());
-        let node = Node::from_command(command, 20);
+        let node = Node::start("file", location, extra, 20);
         assert_eq!(node.listeners[0], "file", "first listener");
         Self(node)
     }
@@ -66,7 +63,7 @@ impl Emulator {
     }
 
     fn shutdown(&mut self) {
-        if self.0.process.shutdown().expect("stop server").is_none() {
+        if !self.0.process.shutdown() {
             self.crash();
         }
     }

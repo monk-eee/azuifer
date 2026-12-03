@@ -11,6 +11,8 @@ use super::{
     server,
     signing::{KeyScheme, SharedKey},
 };
+use azuifer::TestServer;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{
     Method, Url,
     blocking::{Client, Response},
@@ -36,9 +38,37 @@ pub enum Auth {
     Sas(String),
 }
 
+/// Where a [Node]'s server runs: inside the test process, or as the real binary.
+pub enum Host {
+    Binary(server::Process),
+    InProcess(Option<TestServer>),
+}
+
+impl Host {
+    /// Stops the server through its normal shutdown path; true when it ended cleanly in time.
+    pub fn shutdown(&mut self) -> bool {
+        match self {
+            Self::Binary(process) => process
+                .shutdown()
+                .ok()
+                .flatten()
+                .is_some_and(|status| status.success()),
+            Self::InProcess(server) => server.take().is_none_or(|server| server.stop().is_ok()),
+        }
+    }
+
+    /// Kills the binary. An in-process server has no process to kill, so it is discarded.
+    pub fn crash(&mut self) {
+        match self {
+            Self::Binary(process) => process.crash(),
+            Self::InProcess(server) => drop(server.take()),
+        }
+    }
+}
+
 /// A running server with the account `testaccount`, and the clock the tests move.
 pub struct Node {
-    pub process: server::Process,
+    pub process: Host,
     pub blob: Option<String>,
     pub dfs: Option<String>,
     pub queue: Option<String>,
@@ -52,8 +82,30 @@ pub struct Node {
 }
 
 impl Node {
-    /// Starts `services` on loopback, waits until the server answers `/readyz`, and returns it.
+    /// Starts `services` on loopback and waits until the server answers `/readyz`. An in-memory
+    /// server runs in this process; one with a `location` is the real binary, because restart
+    /// and crash recovery need a process to stop and start again. Setting `AZUIFER_TEST_BINARY`
+    /// runs every server as the binary.
     pub fn start(services: &str, location: Option<&Path>, extra: &[&str], timeout: u64) -> Self {
+        if location.is_some() || std::env::var_os("AZUIFER_TEST_BINARY").is_some() {
+            return Self::binary(services, location, extra, timeout);
+        }
+        let mut args = vec!["--services", services, "--in-memory"];
+        args.extend_from_slice(extra);
+        let key = STANDARD.encode(KEY);
+        let env = [
+            ("AZUIFER_ACCOUNT_NAME", ACCOUNT),
+            ("AZUIFER_ACCOUNT_KEY", key.as_str()),
+        ];
+        let server = TestServer::start(&args, &env).expect("start the in-process server");
+        let urls = (server.announced().iter())
+            .filter_map(|(name, url)| Some((name.strip_suffix("_url")?.to_owned(), url.clone())))
+            .collect();
+        Self::assemble(Host::InProcess(Some(server)), urls, timeout)
+    }
+
+    /// Starts the real `azuifer` binary, for tests of the process itself.
+    pub fn binary(services: &str, location: Option<&Path>, extra: &[&str], timeout: u64) -> Self {
         let mut command = server::serve(server::account(ACCOUNT, &KEY), Some(services), location);
         command.args(extra);
         Self::from_command(command, timeout)
@@ -62,19 +114,24 @@ impl Node {
     /// Starts the server `command` runs and waits until it answers `/readyz`.
     pub fn from_command(mut command: Command, timeout: u64) -> Self {
         let (process, listeners) = server::spawn(&mut command);
+        Self::assemble(Host::Binary(process), listeners.urls, timeout)
+    }
+
+    fn assemble(process: Host, urls: Vec<(String, String)>, timeout: u64) -> Self {
+        let url = |name: &str| {
+            (urls.iter())
+                .find(|(service, _)| service == name)
+                .map(|(_, url)| url.clone())
+        };
         let node = Self {
             process,
-            blob: listeners.get("blob").map(str::to_owned),
-            dfs: listeners.get("dfs").map(str::to_owned),
-            queue: listeners.get("queue").map(str::to_owned),
-            file: listeners.get("file").map(str::to_owned),
-            table: listeners.get("table").map(str::to_owned),
-            listeners: listeners
-                .urls
-                .iter()
-                .map(|(name, _)| name.clone())
-                .collect(),
-            admin: listeners.url("admin").into(),
+            blob: url("blob"),
+            dfs: url("dfs"),
+            queue: url("queue"),
+            file: url("file"),
+            table: url("table"),
+            listeners: urls.iter().map(|(name, _)| name.clone()).collect(),
+            admin: url("admin").expect("admin listener URL"),
             client: server::client(timeout),
             offset: AtomicU64::new(0),
         };
