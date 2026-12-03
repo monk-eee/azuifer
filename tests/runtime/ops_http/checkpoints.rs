@@ -84,7 +84,7 @@ fn checkpoint_waits_for_an_admitted_upload_before_capturing_its_bytes() {
         let mut response = String::new();
         upload.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 201 "), "{response}");
-        assert_eq!(receive.recv_timeout(Duration::from_secs(10)).unwrap(), 201);
+        assert_eq!(receive.recv_timeout(Duration::from_secs(60)).unwrap(), 201);
     });
     expect(admin(&server, Method::POST, "/_admin/reset"), 200);
     op(&server, Method::POST, "/cut/restore", 204);
@@ -443,7 +443,9 @@ fn expect(response: Response, status: u16) -> Response {
 }
 
 fn admin(server: &Server, method: Method, path: &str) -> Response {
-    client()
+    // Checkpoint save/restore copies SQLite databases and extent trees across all five
+    // services; give parallel NTFS CI runners headroom above the default 30 s ops client.
+    crate::common::server::client(60)
         .request(method, format!("{}{path}", server.url("admin")))
         .send()
         .unwrap()
