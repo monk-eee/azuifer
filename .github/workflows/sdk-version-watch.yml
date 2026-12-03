@@ -63,6 +63,7 @@ jobs:
           )
           cat <<'PY' > /tmp/watch_python.py
           import os
+          from azure.core.credentials import AzureNamedKeyCredential
           from azure.storage.blob import BlobServiceClient
           from azure.storage.filedatalake import DataLakeServiceClient
           from azure.storage.fileshare import ShareServiceClient
@@ -72,6 +73,8 @@ jobs:
           ACCOUNT = "devstoreaccount1"
           KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
           cred = {"account_name": ACCOUNT, "account_key": KEY}
+          # azure-data-tables takes a named-key credential, not the dict the other clients accept.
+          table_cred = AzureNamedKeyCredential(ACCOUNT, KEY)
           errors = []
           def run(label, fn):
               try:
@@ -83,7 +86,7 @@ jobs:
           run("dfs", lambda: list(DataLakeServiceClient(f"{os.environ['AZUIFER_WATCH_DFS_URL']}/{ACCOUNT}", credential=cred).list_file_systems()))
           run("file", lambda: list(ShareServiceClient(f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}", credential=cred).list_shares()))
           run("queue", lambda: list(QueueServiceClient(f"{os.environ['AZUIFER_WATCH_QUEUE_URL']}/{ACCOUNT}", credential=cred).list_queues()))
-          run("table", lambda: list(TableServiceClient(f"{os.environ['AZUIFER_WATCH_TABLE_URL']}/{ACCOUNT}", credential=cred).list_tables()))
+          run("table", lambda: list(TableServiceClient(f"{os.environ['AZUIFER_WATCH_TABLE_URL']}/{ACCOUNT}", credential=table_cred).list_tables()))
           if errors:
               print("\n".join(errors))
               raise SystemExit(1)
@@ -296,7 +299,8 @@ jobs:
           }
           EOF
           cd /tmp/watch-java
-          mvn -q -B org.codehaus.mojo:versions-maven-plugin:2.18.0:use-latest-releases -Dincludes="com.azure:*" -DallowMajorUpdates=false
+          # Ignore every pre-release (-beta.N, -alpha, -preview, -rc): they send an unreleased x-ms-version.
+          mvn -q -B org.codehaus.mojo:versions-maven-plugin:2.18.0:use-latest-releases -Dincludes="com.azure:*" -DallowMajorUpdates=false "-Dmaven.version.ignore=.+-.+"
           mvn -q -B compile
       - name: Probe all five services through recording proxy
         run: |
@@ -310,6 +314,8 @@ jobs:
               if g == "com.azure":
                   aid = d.findtext("m:artifactId", "", ns)
                   ver = d.findtext("m:version", "", ns)
+                  if "-" in ver:
+                      raise SystemExit(f"{aid}={ver} is a pre-release; the watch probes GA versions only")
                   deps.append(f"{aid}={ver}")
           print(", ".join(deps))
           PY
@@ -527,11 +533,13 @@ jobs:
               expiry=datetime.now(timezone.utc) + timedelta(hours=1),
           )
           rc = 0
-          for url in [
-              f"{os.environ['AZUIFER_WATCH_BLOB_URL']}/{ACCOUNT}/probe?{sas}",
-              f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}/probe?{sas}",
+          for location, url in [
+              ("Blob", f"{os.environ['AZUIFER_WATCH_BLOB_URL']}/{ACCOUNT}/probe?{sas}"),
+              ("File", f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}/probe?{sas}"),
           ]:
-              if subprocess.run([azcopy_bin, "list", url], check=False).returncode != 0:
+              # AzCopy infers the service from the host name and does not recognise a bare IP
+              # endpoint, so each location is named (tests/azcopy_smoke.py does the same).
+              if subprocess.run([azcopy_bin, "list", url, "--location", location], check=False).returncode != 0:
                   rc = 1
           raise SystemExit(rc)
           PY
