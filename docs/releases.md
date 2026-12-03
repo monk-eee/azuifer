@@ -1,18 +1,42 @@
 # Release Azuifer
 
-The [release workflow](../.github/workflows/release.yml) packages Linux, macOS, and Windows on x64 and ARM64. From the release after v0.3.1, Linux archives contain a glibc executable built on Debian 12 (glibc 2.36) and need glibc 2.36 or newer. The workflow smoke-tests it on Debian 12, Ubuntu 24.04, and Azure Linux 3.0 base. Releases up to v0.3.1 are static musl executables. These are portable archives, not `.deb` or `.rpm` packages.
+The [release workflow](../.github/workflows/release.yml) packages Linux, macOS, and Windows on x64 and ARM64. In upcoming v0.4.0, Linux archives contain a glibc executable built on Debian 12 (glibc 2.36) and need glibc 2.36 or newer ([ADR-0078](adr.d/0078-full-oxidizer-platform-migration.md)). The workflow smoke-tests it on Debian 12, Ubuntu 24.04, and Azure Linux 3.0 base. Alpine/musl is no longer a supported native target for that release. Published releases up to v0.3.1 remain static musl executables. These are portable archives, not `.deb` or `.rpm` packages.
 
 When a weekly [SDK/CLI API-version drift watch](../.github/workflows/sdk-version-watch.yml) issue reports a newer GA Azure Storage client version, follow [Raising API-version ceilings](compatibility/raising-api-version-ceilings.md) ([ADR-0079](adr.d/0079-api-version-drift-watch-and-ceiling-bumps.md)) before cutting a patch release.
 
-The same Linux build stage supplies the executable for the [Azure Linux image](../Dockerfile). The runtime is distroless, non-root, and can run with a read-only root filesystem.
+On unreleased `main`, the same glibc build stage supplies the executable for the [Azure Linux image](../Dockerfile). The published v0.3.1 image still contains its musl executable. The runtime is distroless, non-root, and can run with a read-only root filesystem.
 
 ## Preview and publish
 
-1. Run **Release** manually from the intended branch to build a `release-preview` bundle without creating a GitHub release or publishing an image. The [checks workflow](../.github/workflows/rust.yml) runs first.
-2. Confirm the source commit and version in [Cargo.toml](../Cargo.toml) and the lockfile. Only tag a reviewed, tested commit. Restrict who can create `v*` tags on the public repository.
-3. Push a tag matching the package version, such as `v0.3.1`. A version mismatch or a missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. Only a version with a prerelease suffix, such as `0.3.1-rc.1`, is marked as a prerelease; a plain `0.x.y` version publishes as a stable release.
+1. **Before tagging**, add an exact `## [vX.Y.Z]` section to [CHANGELOG.md](../CHANGELOG.md) matching the package version. Start with **3–5 plain-language lines for users** covering what's new (services, CLI flags, SDK/API coverage), what's fixed, and upgrade notes (drop-in versus breaking). Keep useful historical notes and the `## [Unreleased]` template; never describe untagged work as already shipped.
+2. Confirm the source commit and version in [Cargo.toml](../Cargo.toml) and the lockfile. Extract the notes locally with `python packaging/release_notes.py --version vX.Y.Z --output release-notes.md`. The stdlib-only helper requires an exact version heading and fails nonzero for missing, duplicate or empty sections and invalid versions. Whitespace, HTML comments and subheadings alone are empty; notes need actual content. It preserves UTF-8 text and Markdown formatting, normalizing line endings to LF.
+3. Run **Release** manually from the intended branch (`gh workflow run release.yml --ref <branch>`) to preview without creating a GitHub release or publishing any GHCR/Docker Hub image. The `metadata` job validates/extracts the **Cargo package version's** section on manual runs too, shows it in the job summary, and uploads a `release-notes` artifact before the long builds. Preview does not fall back to `Unreleased`: prepare the matching version section first. After metadata, the [checks workflow](../.github/workflows/rust.yml) and archive jobs build a `release-preview` bundle. Check the extraction step and artifact, not just dispatch acceptance; a green metadata job alone does not establish a successful release build.
+4. Only tag a reviewed, tested commit. Restrict who can create `v*` tags on the public repository. Push a tag matching the package version, such as `v0.4.0` once that version is prepared. A version mismatch, missing/empty notes or missing archive fails the workflow. The tag publishes the six native archives, `SHA256SUMS`, a generated Homebrew formula (`azuifer.rb`), a Cargo workspace SPDX SBOM, and signed GitHub build provenance. Only a version with a prerelease suffix, such as `0.4.0-rc.1`, is marked as a prerelease; a plain `0.x.y` version publishes as a stable release.
+
+The same validated `release-notes` artifact feeds publication; it is not regenerated in the publish job. `gh release create --notes-file ... --generate-notes` prepends the file to GitHub's generated notes. The file ends with a `---` separator and `### Full PR Changelog`, so the curated user summary stays above the generated categories, PR list and comparison link. Neither the generated notes nor release assets are replaced.
 
 Verify a downloaded archive from the public repo with `gh attestation verify <archive> --repo monk-eee/azuifer`. Attestations are not Windows Authenticode signatures or macOS notarization. Verify the checksum against `SHA256SUMS` before extracting.
+
+## Generated PR categories
+
+[GitHub's release-note configuration](../.github/release.yml) uses existing repository **labels**, not PR-title matching. Apply the relevant user-facing label before merge:
+
+1. **User-Facing Features** — `enhancement`.
+2. **Compatibility & Bug Fixes** — `bug`.
+3. **Documentation** — `documentation`.
+4. **Internal & Refactoring** — catch-all for everything else, including refactors, tests, CI, bots and dependency updates (`dependencies`, `github_actions`, `docker`, and language labels alone do not describe user impact).
+
+GitHub assigns the first matching category. Prefer one primary category label; add `bug` or `enhancement` to a bot/dependency PR only if it actually fixes or adds user-visible behavior. The final catch-all retains unlabelled historical PRs rather than hiding them, but cannot infer features/fixes from their titles. There is no bulk historical relabeling requirement.
+
+## Backfill existing published notes after merge
+
+The summaries in [CHANGELOG.md](../CHANGELOG.md) are derived from published release bodies and tagged source/history, not from changes on unreleased `main`. **Only after the curated-notes PR has merged**, backfill `v0.1.0`, `v0.2.0`, `v0.3.0` and `v0.3.1` with `gh release edit <tag> --repo monk-eee/azuifer --notes-file <prepared-file>`. This PR does not itself edit those release bodies.
+
+For each tag:
+
+1. Fetch the current body with `gh release view <tag> --repo monk-eee/azuifer --json body` and retain it verbatim as the generated tail, including every PR entry and the **Full Changelog** comparison link. Do not regenerate old notes, reorder PRs, or change assets, title, prerelease or Latest status.
+2. Extract that tag's summary from the merged changelog using `packaging/release_notes.py`. Prepare `summary + "\n---\n\n### Full PR Changelog\n\n" + original_body`. On a repeated run, if the body already has that separator/heading, replace only the prefix before it and reuse the tail byte-for-byte; never prepend a second copy. If the boundary is ambiguous or the tail differs from the saved body, stop rather than guessing.
+3. Compare the prepared tail against the original before editing, then read the saved body back and compare the entire intended body. A second preparation must produce exactly the same bytes. Keep the four tags' before/after evidence and report completion only after all four saved bodies have been checked.
 
 ## Post-tag release verification checklist
 
@@ -24,8 +48,9 @@ Right after pushing tag `vX.Y.Z`, complete these checks so `main` never keeps st
    - `packaging/fixtures/v<version>/SHA256SUMS` (downloaded from the published release) and `PUBLISHED_VERSIONS` in [packaging/test_setup_action.py](../packaging/test_setup_action.py), keeping historical checksum fixtures intact;
    - [README.md](../README.md) — including the `## Run locally` quickstart so it runs `ghcr.io/monk-eee/azuifer:X.Y.Z` directly without requiring a repository clone or `docker build`;
    - [docs/integrations.md](integrations.md), [docs/migrating-from-azurite.md](migrating-from-azurite.md), `docs/releases.md`, and [docs/testcontainers.md](testcontainers.md);
+   - **both** [packaging/compose.yaml](../packaging/compose.yaml) and [packaging/compose.azurite.yaml](../packaging/compose.azurite.yaml) — update their default image pins. The upcoming Azurite compatibility update adds an `AZUIFER_IMAGE` override; preserve it when present. Both recipes should default to the current published image, `ghcr.io/monk-eee/azuifer:0.3.1`; until a containing release is published, test unreleased CLI extensions with `AZUIFER_IMAGE` set to a local build or the containing release, not by implying they shipped in v0.3.1;
    - [.github/workflows/release-smoke.yml](../.github/workflows/release-smoke.yml) (`default: vX.Y.Z`) and [.github/actions/setup/](../.github/actions/setup/action.yml) (`action.yml`, `setup_azuifer.py`).
-4. **Zero-stale-pin audit:** grep across `README.md`, `docs/`, `packaging/`, and `.github/` to confirm zero stale previous-version tags or `azuifer:local` / `azuifer:quickstart` placeholders remain in active recipes (keep historical changelog entries, checksum fixtures, upgrade-rehearsal descriptions, and ADR records intact), and run `python scripts/audit-docs.py` and `python -m unittest discover -s packaging`.
+4. **Zero-stale-pin audit:** search across `README.md`, `docs/`, `packaging/`, and `.github/`, explicitly including **both** `packaging/compose.yaml` and `packaging/compose.azurite.yaml`, to confirm zero stale previous-version tags or `azuifer:local` / `azuifer:quickstart` placeholders remain in active recipes. Check default pins and examples, not just one Compose recipe; preserve intentional `AZUIFER_IMAGE` overrides. Keep historical changelog entries, published-release descriptions, checksum fixtures, upgrade-rehearsal descriptions, and ADR records intact. Run `python scripts/audit-docs.py` and `python -m unittest discover -s packaging`; a green docs audit does not replace inspecting image pins. Record the search scope and findings before claiming zero stale recipes.
 
 ## Native package managers (`cargo-binstall` and Homebrew)
 
