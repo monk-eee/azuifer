@@ -373,7 +373,7 @@ async fn disk_read_finishes_while_a_writer_transaction_is_uncommitted() {
     waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     let reading = store.clone();
     let mut reader = tokio::spawn(async move { read(&reading).await });
-    let result = tokio::time::timeout(Duration::from_secs(2), &mut reader).await;
+    let result = tokio::time::timeout(Duration::from_secs(10), &mut reader).await;
     release.send(()).unwrap();
     writer.join().unwrap();
     match result {

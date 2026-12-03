@@ -118,6 +118,11 @@ pub(in crate::store) fn source_bytes(
     window: Range<u64>,
 ) -> Result<SourceBytes> {
     let length = window.end - window.start;
+    if let Mode::Memory { limit } = mode
+        && length > *limit
+    {
+        return Err(Error::QuotaExceeded);
+    }
     let body = open_body(db, mode, key, source, info.length.0, window)?;
     source_body_bytes(mode, info, length, body)
 }
@@ -128,11 +133,6 @@ pub(in crate::store) fn source_body_bytes(
     length: u64,
     body: RangeBody,
 ) -> Result<SourceBytes> {
-    if let Mode::Memory { limit } = mode
-        && length > *limit
-    {
-        return Err(Error::QuotaExceeded);
-    }
     let mut hasher = Hasher::new();
     let data = match mode {
         Mode::Disk { extents, .. } => {
