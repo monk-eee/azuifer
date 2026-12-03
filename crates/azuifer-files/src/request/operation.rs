@@ -254,12 +254,12 @@ impl Operation {
             Self::CreateShare | Self::RestoreShare => (Level::Share, "c", "cw", ""),
             Self::GetShareProperties
             | Self::GetShareMetadata
-            | Self::GetShareAcl
             | Self::GetShareStats
             | Self::GetPermission => (Level::Share, "c", "r", ""),
+            // Azure refuses an account SAS for a share's access policy (live, F-47).
+            Self::GetShareAcl | Self::SetShareAcl => (Level::Share, "c", "", ""),
             Self::SetShareProperties
             | Self::SetShareMetadata
-            | Self::SetShareAcl
             | Self::LeaseShare
             | Self::CreatePermission => (Level::Share, "c", "w", ""),
             Self::SnapshotShare => (Level::Share, "c", "cw", ""),

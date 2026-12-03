@@ -458,10 +458,14 @@ impl SasGrant {
         };
         if allowed {
             Ok(())
-        } else if matches!(self.kind, Kind::Service { .. })
-            && matches!(needs.level, Level::Account | Level::Share)
+        } else if (matches!(self.kind, Kind::Service { .. })
+            && matches!(needs.level, Level::Account | Level::Share))
+            || (matches!(self.kind, Kind::Account { .. })
+                && matches!(needs.level, Level::Share)
+                && needs.account_permissions.is_empty())
         {
-            // A service SAS never covers share or account operations (live, F-40).
+            // A service SAS never covers share or account operations (live, F-40), and no SAS
+            // covers a share's access policy (live, F-47).
             Err(Error::AuthorizationFailure)
         } else {
             Err(Error::AuthorizationPermissionMismatch)
