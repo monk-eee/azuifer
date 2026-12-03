@@ -8,7 +8,12 @@ use crate::common::{
     signing::{KeyScheme, SharedKey},
 };
 use reqwest::{Method, Url, blocking::Client};
-use std::{process::Stdio, time::SystemTime};
+use std::{
+    io::{Read as _, Write as _},
+    net::TcpStream,
+    process::Stdio,
+    time::{Duration, SystemTime},
+};
 
 const ACCOUNT: &str = "testaccount";
 const VERSION: &str = "2023-11-03";
@@ -83,6 +88,34 @@ impl Emulator {
             );
             assert_eq!(written.status, 201, "{}", written.text());
         }
+    }
+
+    /// Sends only the signed HTTP/1.1 headers declaring `content_length` body bytes and
+    /// reads the early refusal. The server rejects an oversized XML body before reading it,
+    /// so writing >1 MiB through `reqwest` races the closing socket (`ECONNRESET` on macOS).
+    fn send_headers_only(&self, method: &str, target: &str, content_length: usize) -> String {
+        let url = Url::parse(&format!("{}{target}", self.base)).unwrap();
+        let headers = SharedKey(ACCOUNT, &KEY)
+            .at(VERSION, SystemTime::now())
+            .headers(KeyScheme::Full, method, &url, &[], Some(content_length));
+        let authority = self.base.trim_start_matches("http://");
+        let mut raw = format!("{method} {target} HTTP/1.1\r\nhost: {authority}\r\n");
+        for (name, value) in headers {
+            if !name.eq_ignore_ascii_case("content-length") {
+                raw.push_str(&format!("{name}: {value}\r\n"));
+            }
+        }
+        raw.push_str(&format!(
+            "content-length: {content_length}\r\nconnection: close\r\n\r\n"
+        ));
+        let mut stream = TcpStream::connect(authority).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream.write_all(raw.as_bytes()).unwrap();
+        let mut response = String::new();
+        let _ = stream.read_to_string(&mut response);
+        response
     }
 
     fn url(&self, share: &str, name: &str) -> String {
@@ -181,17 +214,22 @@ fn abort_copy_needs_the_abort_action_and_a_copy_id() {
 fn xml_bodies_over_a_mebibyte_are_refused_before_they_are_read() {
     let server = Emulator::start();
     server.share("sss");
-    let big = vec![b' '; 1024 * 1024 + 1];
-    expect_error(
-        &server.send(
-            "PUT",
-            &format!("/{ACCOUNT}/sss?restype=share&comp=acl"),
-            &[],
-            &big,
-        ),
-        413,
-        "RequestBodyTooLarge",
+    let target = format!("/{ACCOUNT}/sss?restype=share&comp=acl");
+    let refusal = server.send_headers_only("PUT", &target, 1024 * 1024 + 1);
+    assert!(refusal.starts_with("HTTP/1.1 413"), "{refusal}");
+    assert!(
+        refusal
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("x-ms-error-code: RequestBodyTooLarge")),
+        "{refusal}"
     );
+    assert!(
+        refusal.contains("<Code>RequestBodyTooLarge</Code>"),
+        "{refusal}"
+    );
+    // The refusal is per request: the server still answers normally afterwards.
+    let ok = server.send("GET", &target, &[], b"");
+    assert_eq!(ok.status, 200, "{}", ok.text());
 }
 
 #[test]
