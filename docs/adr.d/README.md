@@ -88,6 +88,21 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0078: Migrate Azuifer's runtime, observability, HTTP, and buffer platform to Microsoft Oxidizer](0078-full-oxidizer-platform-migration.md) | Proposed |
 | [ADR-0079: Automated SDK/CLI API-version drift watch and ceiling-bump playbook](0079-api-version-drift-watch-and-ceiling-bumps.md) | Accepted |
 
+## Multi-PR delivery: Tracks & Dependencies
+
+An ADR delivered across multiple PRs must include a **Tracks & Dependencies**
+section with a status table naming each track, its PR, explicit prerequisites,
+and merge status. For example: Track A — independent; Track B — independent;
+Track C — depends on A. Numbered phases describe scope, not an implicit sequential
+Phase 1/2/3 order when work can proceed in parallel.
+
+Never merge a track ahead of any declared prerequisite. Verify that every
+prerequisite PR has merged before merging its dependent track. If an independent
+track merges before an earlier-numbered track, include the exact phrase
+**Independent track — no dependency on #NNN** in both its PR description and the
+ADR status table, replacing `#NNN` with the earlier track's PR number. Document
+deliberate parallelism rather than inferring independence from merge order.
+
 Search the index before drafting a record. If a change needs a new decision, use the [template](template.md), pick the next four-digit number, and add the proposed record to the index. Keep separate decisions in separate records.
 
 Maintainers record acceptance after review; publishing a proposal does not accept it. Acceptance records intent, not proof: link actual tests, fixtures, or results from the implementing change. Keep an accepted rationale in history and link a superseding ADR if the decision changes. This collection does not install a blocking check.
