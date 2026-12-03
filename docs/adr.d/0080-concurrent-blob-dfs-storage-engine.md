@@ -34,7 +34,7 @@ are proposals, not implemented capabilities or compatibility evidence.
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
-| A | Phase A: steps 1 and 2 | This implementation PR | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented; the implementing PR records merge state |
+| A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented; the implementing PR records merge state |
 | B | Step 3: virtual block commit | Not opened | Track A, including its extent ownership and accounting invariants | Proposed; no implementation merged |
 | C | Step 4: concurrent metadata reads | Not opened | Track A; independent of Track B because read pooling also supports assembled immutable content | Proposed; no implementation merged |
 
