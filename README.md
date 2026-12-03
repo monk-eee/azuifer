@@ -5,6 +5,8 @@
 </p>
 
 [![CI](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml/badge.svg?branch=main&event=push)](https://github.com/monk-eee/azuifer/actions/workflows/rust.yml)
+[![Nightly quality](https://github.com/monk-eee/azuifer/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/monk-eee/azuifer/actions/workflows/quality.yml)
+[![API-Version Watch](https://github.com/monk-eee/azuifer/actions/workflows/sdk-version-watch.yml/badge.svg?branch=main)](https://github.com/monk-eee/azuifer/actions/workflows/sdk-version-watch.yml)
 [![Release](https://github.com/monk-eee/azuifer/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/monk-eee/azuifer/actions/workflows/release.yml)
 [![Release version](https://img.shields.io/github/v/release/monk-eee/azuifer?label=release)](https://github.com/monk-eee/azuifer/releases)
 [![GHCR](https://img.shields.io/badge/ghcr.io-monk--eee%2Fazuifer-blue?logo=docker&logoColor=white)](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)

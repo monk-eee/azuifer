@@ -25,9 +25,9 @@ on:
         description: 'ADR-0069 source path (blank rotates one module per UTC day)'
         type: string
       mutation_shard:
-        description: 'Mutant shard N/M (use 1/100 for a small smoke run)'
+        description: 'Mutant shard K/N, 0-based (use 0/100 for a small smoke run)'
         type: string
-        default: '1/1'
+        default: '0/1'
 
 permissions:
   contents: read
@@ -115,7 +115,7 @@ jobs:
         timeout-minutes: 165
         env:
           MUTATION_MODULE: ${{ inputs.mutation_module }}
-          MUTATION_SHARD: ${{ inputs.mutation_shard || '1/1' }}
+          MUTATION_SHARD: ${{ inputs.mutation_shard || '0/1' }}
         run: python3 scripts/nightly_quality.py mutants
       - name: Preserve per-module outcomes and logs
         if: always()

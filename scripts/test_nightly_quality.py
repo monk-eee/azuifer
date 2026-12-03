@@ -87,16 +87,20 @@ class QualityTests(unittest.TestCase):
                 quality.seed_fuzz_corpus()
 
     def test_rotation_covers_every_module_and_dispatch_is_allowlisted(self) -> None:
-        modules = {quality.mutation_scope("", "1/1", day) for day in range(10)}
+        modules = {quality.mutation_scope("", "0/1", day) for day in range(10)}
         self.assertEqual(modules, set(quality.MODULES))
         self.assertEqual(
-            quality.mutation_scope("crates/azuifer-files/src/lease.rs", "1/100", 42),
+            quality.mutation_scope("crates/azuifer-files/src/lease.rs", "0/100", 42),
+            "crates/azuifer-files/src/lease.rs",
+        )
+        self.assertEqual(
+            quality.mutation_scope("crates/azuifer-files/src/lease.rs", "99/100", 42),
             "crates/azuifer-files/src/lease.rs",
         )
         for module, shard in (
-            ("src/main.rs", "1/1"), ("src/*", "1/1"),
-            ("", "0/1"), ("", "2/1"), ("", "1/0"), ("", "1/10001"),
-            ("", "1/1 --check"),
+            ("src/main.rs", "0/1"), ("src/*", "0/1"),
+            ("", "1/1"), ("", "2/1"), ("", "0/0"), ("", "00/1"), ("", "0/10001"),
+            ("", "0/1 --check"),
         ):
             with self.subTest(module=module, shard=shard), self.assertRaises(ValueError):
                 quality.mutation_scope(module, shard, 0)
@@ -268,6 +272,8 @@ class QualityTests(unittest.TestCase):
         def fake_run(command: list[str], log: Path) -> int:
             self.assertIn("crates/azuifer-core/src/conditions.rs", command)
             self.assertIn("--cargo-arg=--locked", command)
+            shard_idx = command.index("--shard")
+            self.assertEqual(command[shard_idx + 1], "0/1")
             output = log.parent / "mutants.out"
             output.mkdir()
             (output / "outcomes.json").write_text(json.dumps({
