@@ -2,6 +2,8 @@
 
 The [release workflow](../.github/workflows/release.yml) packages Linux, macOS, and Windows on x64 and ARM64. Linux archives contain a standalone musl executable; they do not depend on a particular distribution's glibc. The workflow smoke-tests it on Debian 12, Ubuntu 22.04, Alpine 3.24, and Red Hat UBI 9. These are portable archives, not `.deb` or `.rpm` packages.
 
+When a weekly [SDK/CLI API-version drift watch](../.github/workflows/sdk-version-watch.yml) issue reports a newer GA Azure Storage client version, follow [Raising API-version ceilings](compatibility/raising-api-version-ceilings.md) ([ADR-0079](adr.d/0079-api-version-drift-watch-and-ceiling-bumps.md)) before cutting a patch release.
+
 The same Linux build stage supplies the executable for the [Azure Linux image](../Dockerfile). The runtime is distroless, non-root, and can run with a read-only root filesystem.
 
 ## Preview and publish

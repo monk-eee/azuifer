@@ -1,0 +1,595 @@
+name: SDK/CLI API-Version Drift Watch
+
+on:
+  schedule:
+    # Weekly Monday 06:00 UTC check against latest unpinned GA Azure Storage SDKs, CLI, and AzCopy (ADR-0079).
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Compute the drift report without creating or editing GitHub issues
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-version-watch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build strict-mode Azuifer binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo build --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: azuifer-linux-debug
+          path: target/debug/azuifer
+          retention-days: 1
+
+  probe-python:
+    name: Probe latest GA Python SDKs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: azuifer-linux-debug
+          path: bin
+      - run: chmod +x bin/azuifer
+      - name: Install latest unpinned GA Python Azure Storage SDKs
+        run: |
+          python3 -m pip install --upgrade \
+            azure-storage-blob azure-storage-file-datalake azure-storage-file-share \
+            azure-storage-queue azure-data-tables
+      - name: Probe all five services through recording proxy
+        run: |
+          PKG_VER=$(python3 - <<'PY'
+          import importlib.metadata as m
+          pkgs = [
+              "azure-storage-blob",
+              "azure-storage-file-datalake",
+              "azure-storage-file-share",
+              "azure-storage-queue",
+              "azure-data-tables",
+          ]
+          print(", ".join(f"{p}={m.version(p)}" for p in pkgs))
+          PY
+          )
+          cat <<'PY' > /tmp/watch_python.py
+          import os
+          from azure.storage.blob import BlobServiceClient
+          from azure.storage.filedatalake import DataLakeServiceClient
+          from azure.storage.fileshare import ShareServiceClient
+          from azure.storage.queue import QueueServiceClient
+          from azure.data.tables import TableServiceClient
+
+          ACCOUNT = "devstoreaccount1"
+          KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+          cred = {"account_name": ACCOUNT, "account_key": KEY}
+          errors = []
+          def run(label, fn):
+              try:
+                  fn()
+              except Exception as exc:
+                  errors.append(f"{label}: {exc}")
+
+          run("blob", lambda: list(BlobServiceClient(f"{os.environ['AZUIFER_WATCH_BLOB_URL']}/{ACCOUNT}", credential=cred).list_containers()))
+          run("dfs", lambda: list(DataLakeServiceClient(f"{os.environ['AZUIFER_WATCH_DFS_URL']}/{ACCOUNT}", credential=cred).list_file_systems()))
+          run("file", lambda: list(ShareServiceClient(f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}", credential=cred).list_shares()))
+          run("queue", lambda: list(QueueServiceClient(f"{os.environ['AZUIFER_WATCH_QUEUE_URL']}/{ACCOUNT}", credential=cred).list_queues()))
+          run("table", lambda: list(TableServiceClient(f"{os.environ['AZUIFER_WATCH_TABLE_URL']}/{ACCOUNT}", credential=cred).list_tables()))
+          if errors:
+              print("\n".join(errors))
+              raise SystemExit(1)
+          PY
+          python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client python-sdk \
+            --package-version "$PKG_VER" \
+            --output dist/python-sdk.json \
+            -- python3 /tmp/watch_python.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-python-sdk
+          path: dist/python-sdk.json
+          retention-days: 7
+
+  probe-js:
+    name: Probe latest GA JavaScript SDKs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: azuifer-linux-debug
+          path: bin
+      - run: chmod +x bin/azuifer
+      - name: Install latest unpinned GA JavaScript Azure Storage SDKs
+        run: |
+          mkdir -p /tmp/watch-js
+          cd /tmp/watch-js
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund \
+            @azure/storage-blob@latest \
+            @azure/storage-file-datalake@latest \
+            @azure/storage-file-share@latest \
+            @azure/storage-queue@latest \
+            @azure/data-tables@latest
+      - name: Probe all five services through recording proxy
+        run: |
+          PKG_VER=$(node -e '
+          const fs = require("fs");
+          const pkgs = ["@azure/storage-blob","@azure/storage-file-datalake","@azure/storage-file-share","@azure/storage-queue","@azure/data-tables"];
+          console.log(pkgs.map(p => `${p}=${JSON.parse(fs.readFileSync(`/tmp/watch-js/node_modules/${p}/package.json`)).version}`).join(", "));
+          ')
+          NODE_PATH=/tmp/watch-js/node_modules python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client js-sdk \
+            --package-version "$PKG_VER" \
+            --output dist/js-sdk.json \
+            -- node -e '
+          const { BlobServiceClient, StorageSharedKeyCredential: BlobCred } = require("@azure/storage-blob");
+          const { DataLakeServiceClient, StorageSharedKeyCredential: DfsCred } = require("@azure/storage-file-datalake");
+          const { ShareServiceClient, StorageSharedKeyCredential: FileCred } = require("@azure/storage-file-share");
+          const { QueueServiceClient, StorageSharedKeyCredential: QueueCred } = require("@azure/storage-queue");
+          const { TableServiceClient, AzureNamedKeyCredential } = require("@azure/data-tables");
+
+          const ACCOUNT = "devstoreaccount1";
+          const KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+          (async () => {
+            const errors = [];
+            const run = async (label, fn) => { try { await fn(); } catch (e) { errors.push(`${label}: ${e.message}`); } };
+            await run("blob", async () => { for await (const _ of new BlobServiceClient(`${process.env.AZUIFER_WATCH_BLOB_URL}/${ACCOUNT}`, new BlobCred(ACCOUNT, KEY)).listContainers()) break; });
+            await run("dfs", async () => { for await (const _ of new DataLakeServiceClient(`${process.env.AZUIFER_WATCH_DFS_URL}/${ACCOUNT}`, new DfsCred(ACCOUNT, KEY)).listFileSystems()) break; });
+            await run("file", async () => { for await (const _ of new ShareServiceClient(`${process.env.AZUIFER_WATCH_FILE_URL}/${ACCOUNT}`, new FileCred(ACCOUNT, KEY)).listShares()) break; });
+            await run("queue", async () => { for await (const _ of new QueueServiceClient(`${process.env.AZUIFER_WATCH_QUEUE_URL}/${ACCOUNT}`, new QueueCred(ACCOUNT, KEY)).listQueues()) break; });
+            await run("table", async () => { for await (const _ of new TableServiceClient(`${process.env.AZUIFER_WATCH_TABLE_URL}/${ACCOUNT}`, new AzureNamedKeyCredential(ACCOUNT, KEY), { allowInsecureConnection: true }).listTables()) break; });
+            if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
+          })();
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-js-sdk
+          path: dist/js-sdk.json
+          retention-days: 7
+
+  probe-dotnet:
+    name: Probe latest GA .NET SDKs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: azuifer-linux-debug
+          path: bin
+      - run: chmod +x bin/azuifer
+      - name: Build probe project against latest unpinned GA .NET packages
+        run: |
+          mkdir -p /tmp/watch-dotnet
+          cd /tmp/watch-dotnet
+          dotnet new console --framework net8.0 --force > /dev/null
+          for pkg in Azure.Storage.Blobs Azure.Storage.Files.DataLake Azure.Storage.Files.Shares Azure.Storage.Queues Azure.Data.Tables; do
+            dotnet add package "$pkg" > /dev/null
+          done
+          cat <<'EOF' > Program.cs
+          using Azure.Data.Tables;
+          using Azure.Storage;
+          using Azure.Storage.Blobs;
+          using Azure.Storage.Files.DataLake;
+          using Azure.Storage.Files.Shares;
+          using Azure.Storage.Queues;
+
+          const string account = "devstoreaccount1";
+          const string key = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+          var errors = new List<string>();
+          void Run(string label, Action action)
+          {
+              try { action(); } catch (Exception ex) { errors.Add($"{label}: {ex.Message}"); }
+          }
+          Run("blob", () => _ = new BlobServiceClient(new Uri($"{Environment.GetEnvironmentVariable("AZUIFER_WATCH_BLOB_URL")}/{account}"), new StorageSharedKeyCredential(account, key)).GetBlobContainers().ToList());
+          Run("dfs", () => _ = new DataLakeServiceClient(new Uri($"{Environment.GetEnvironmentVariable("AZUIFER_WATCH_DFS_URL")}/{account}"), new StorageSharedKeyCredential(account, key)).GetFileSystems().ToList());
+          Run("file", () => _ = new ShareServiceClient(new Uri($"{Environment.GetEnvironmentVariable("AZUIFER_WATCH_FILE_URL")}/{account}"), new StorageSharedKeyCredential(account, key)).GetShares().ToList());
+          Run("queue", () => _ = new QueueServiceClient(new Uri($"{Environment.GetEnvironmentVariable("AZUIFER_WATCH_QUEUE_URL")}/{account}"), new StorageSharedKeyCredential(account, key)).GetQueues().ToList());
+          Run("table", () => _ = new TableServiceClient(new Uri($"{Environment.GetEnvironmentVariable("AZUIFER_WATCH_TABLE_URL")}/{account}"), new TableSharedKeyCredential(account, key)).Query().ToList());
+          if (errors.Count > 0)
+          {
+              Console.Error.WriteLine(string.Join("\n", errors));
+              Environment.Exit(1);
+          }
+          EOF
+          dotnet build -nologo -v q
+      - name: Probe all five services through recording proxy
+        run: |
+          PKG_VER=$(python3 -c '
+          import xml.etree.ElementTree as ET
+          root = ET.parse("/tmp/watch-dotnet/watch-dotnet.csproj").getroot()
+          refs = [(e.attrib["Include"], e.attrib["Version"]) for e in root.iter("PackageReference")]
+          print(", ".join(f"{k}={v}" for k, v in refs))
+          ')
+          python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client dotnet-sdk \
+            --package-version "$PKG_VER" \
+            --output dist/dotnet-sdk.json \
+            -- dotnet run --no-build --project /tmp/watch-dotnet
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-dotnet-sdk
+          path: dist/dotnet-sdk.json
+          retention-days: 7
+
+  probe-java:
+    name: Probe latest GA Java SDKs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: azuifer-linux-debug
+          path: bin
+      - run: chmod +x bin/azuifer
+      - name: Upgrade temporary Java probe POM to latest GA releases and build
+        run: |
+          mkdir -p /tmp/watch-java/src/main/java/probe
+          cp tests/java_sdk/pom.xml /tmp/watch-java/pom.xml
+          cat <<'EOF' > /tmp/watch-java/src/main/java/probe/Probe.java
+          package probe;
+
+          import com.azure.data.tables.TableServiceClientBuilder;
+          import com.azure.data.tables.models.TableServiceException;
+          import com.azure.storage.blob.BlobServiceClientBuilder;
+          import com.azure.storage.common.StorageSharedKeyCredential;
+          import com.azure.storage.file.datalake.DataLakeServiceClientBuilder;
+          import com.azure.storage.file.share.ShareServiceClientBuilder;
+          import com.azure.storage.queue.QueueServiceClientBuilder;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class Probe {
+            private static final String ACCOUNT = "devstoreaccount1";
+            private static final String KEY =
+                "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
+
+            private static void run(List<String> errors, String label, Runnable action) {
+              try { action.run(); } catch (RuntimeException ex) { errors.add(label + ": " + ex.getMessage()); }
+            }
+
+            public static void main(String[] args) {
+              StorageSharedKeyCredential cred = new StorageSharedKeyCredential(ACCOUNT, KEY);
+              List<String> errors = new ArrayList<>();
+              run(errors, "blob", () -> new BlobServiceClientBuilder()
+                  .endpoint(System.getenv("AZUIFER_WATCH_BLOB_URL") + "/" + ACCOUNT)
+                  .credential(cred).buildClient().listBlobContainers().forEach(c -> {}));
+              run(errors, "dfs", () -> new DataLakeServiceClientBuilder()
+                  .endpoint(System.getenv("AZUIFER_WATCH_DFS_URL") + "/" + ACCOUNT)
+                  .credential(cred).buildClient().listFileSystems().forEach(f -> {}));
+              run(errors, "file", () -> new ShareServiceClientBuilder()
+                  .endpoint(System.getenv("AZUIFER_WATCH_FILE_URL") + "/" + ACCOUNT)
+                  .credential(cred).buildClient().listShares().forEach(s -> {}));
+              run(errors, "queue", () -> new QueueServiceClientBuilder()
+                  .endpoint(System.getenv("AZUIFER_WATCH_QUEUE_URL") + "/" + ACCOUNT)
+                  .credential(cred).buildClient().listQueues().forEach(q -> {}));
+              run(errors, "table", () -> {
+                try {
+                  new TableServiceClientBuilder()
+                      .endpoint(System.getenv("AZUIFER_WATCH_TABLE_URL") + "/" + ACCOUNT)
+                      .credential(new com.azure.core.credential.AzureNamedKeyCredential(ACCOUNT, KEY))
+                      .buildClient().listTables().forEach(t -> {});
+                } catch (TableServiceException ex) {
+                  throw ex;
+                }
+              });
+              if (!errors.isEmpty()) {
+                System.err.println(String.join("\n", errors));
+                System.exit(1);
+              }
+            }
+          }
+          EOF
+          cd /tmp/watch-java
+          mvn -q -B org.codehaus.mojo:versions-maven-plugin:2.18.0:use-latest-releases -Dincludes="com.azure:*" -DallowMajorUpdates=false
+          mvn -q -B compile
+      - name: Probe all five services through recording proxy
+        run: |
+          PKG_VER=$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+          root = ET.parse("/tmp/watch-java/pom.xml").getroot()
+          deps = []
+          for d in root.findall(".//m:dependency", ns):
+              g = d.findtext("m:groupId", "", ns)
+              if g == "com.azure":
+                  aid = d.findtext("m:artifactId", "", ns)
+                  ver = d.findtext("m:version", "", ns)
+                  deps.append(f"{aid}={ver}")
+          print(", ".join(deps))
+          PY
+          )
+          python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client java-sdk \
+            --package-version "$PKG_VER" \
+            --output dist/java-sdk.json \
+            -- mvn -q -B -f /tmp/watch-java/pom.xml org.codehaus.mojo:exec-maven-plugin:3.7.0:java
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-java-sdk
+          path: dist/java-sdk.json
+          retention-days: 7
+
+  probe-go:
+    name: Probe latest GA Go SDKs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: azuifer-linux-debug
+          path: bin
+      - run: chmod +x bin/azuifer
+      - name: Build probe module against latest unpinned GA Go SDKs
+        run: |
+          mkdir -p /tmp/watch-go
+          cd /tmp/watch-go
+          go mod init watchgo
+          go get \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azblob@latest \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake@latest \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azfile@latest \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azqueue@latest \
+            github.com/Azure/azure-sdk-for-go/sdk/data/aztables@latest
+          cat <<'EOF' > main.go
+          package main
+
+          import (
+          	"context"
+          	"fmt"
+          	"os"
+          	"strings"
+
+          	"github.com/Azure/azure-sdk-for-go/sdk/data/aztables"
+          	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+          	"github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake/service"
+          	azfileservice "github.com/Azure/azure-sdk-for-go/sdk/storage/azfile/service"
+          	"github.com/Azure/azure-sdk-for-go/sdk/storage/azqueue"
+          )
+
+          const (
+          	account = "devstoreaccount1"
+          	key     = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+          )
+
+          func main() {
+          	ctx := context.Background()
+          	var errs []string
+          	check := func(label string, err error) {
+          		if err != nil {
+          			errs = append(errs, fmt.Sprintf("%s: %v", label, err))
+          		}
+          	}
+          	if cred, err := azblob.NewSharedKeyCredential(account, key); err == nil {
+          		if c, err := azblob.NewClientWithSharedKeyCredential(os.Getenv("AZUIFER_WATCH_BLOB_URL")+"/"+account, cred, nil); err == nil {
+          			p := c.NewListContainersPager(nil)
+          			if p.More() {
+          				_, err = p.NextPage(ctx)
+          				check("blob", err)
+          			}
+          		} else {
+          			check("blob", err)
+          		}
+          	}
+          	if cred, err := service.NewSharedKeyCredential(account, key); err == nil {
+          		if c, err := service.NewClientWithSharedKeyCredential(os.Getenv("AZUIFER_WATCH_DFS_URL")+"/"+account, cred, nil); err == nil {
+          			p := c.NewListFileSystemsPager(nil)
+          			if p.More() {
+          				_, err = p.NextPage(ctx)
+          				check("dfs", err)
+          			}
+          		} else {
+          			check("dfs", err)
+          		}
+          	}
+          	if cred, err := azfileservice.NewSharedKeyCredential(account, key); err == nil {
+          		if c, err := azfileservice.NewClientWithSharedKeyCredential(os.Getenv("AZUIFER_WATCH_FILE_URL")+"/"+account, cred, nil); err == nil {
+          			p := c.NewListSharesPager(nil)
+          			if p.More() {
+          				_, err = p.NextPage(ctx)
+          				check("file", err)
+          			}
+          		} else {
+          			check("file", err)
+          		}
+          	}
+          	if cred, err := azqueue.NewSharedKeyCredential(account, key); err == nil {
+          		if c, err := azqueue.NewServiceClientWithSharedKeyCredential(os.Getenv("AZUIFER_WATCH_QUEUE_URL")+"/"+account, cred, nil); err == nil {
+          			p := c.NewListQueuesPager(nil)
+          			if p.More() {
+          				_, err = p.NextPage(ctx)
+          				check("queue", err)
+          			}
+          		} else {
+          			check("queue", err)
+          		}
+          	}
+          	if cred, err := aztables.NewSharedKeyCredential(account, key); err == nil {
+          		if c, err := aztables.NewServiceClientWithSharedKey(os.Getenv("AZUIFER_WATCH_TABLE_URL")+"/"+account, cred, nil); err == nil {
+          			p := c.NewListTablesPager(nil)
+          			if p.More() {
+          				_, err = p.NextPage(ctx)
+          				check("table", err)
+          			}
+          		} else {
+          			check("table", err)
+          		}
+          	}
+          	if len(errs) > 0 {
+          		fmt.Fprintln(os.Stderr, strings.Join(errs, "\n"))
+          		os.Exit(1)
+          	}
+          }
+          EOF
+          go mod tidy
+          go build -o /tmp/watch-go/probe .
+      - name: Probe all five services through recording proxy
+        run: |
+          PKG_VER=$(cd /tmp/watch-go && go list -m -f '{{.Path}}={{.Version}}' \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azblob \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azdatalake \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azfile \
+            github.com/Azure/azure-sdk-for-go/sdk/storage/azqueue \
+            github.com/Azure/azure-sdk-for-go/sdk/data/aztables | paste -sd ', ' - | sed 's|github.com/Azure/azure-sdk-for-go/sdk/||g')
+          python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client go-sdk \
+            --package-version "$PKG_VER" \
+            --output dist/go-sdk.json \
+            -- /tmp/watch-go/probe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-go-sdk
+          path: dist/go-sdk.json
+          retention-days: 7
+
+  probe-cli-and-azcopy:
+    name: Probe latest GA Azure CLI and AzCopy
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: azuifer-linux-debug
+          path: bin
+      - run: chmod +x bin/azuifer
+      - name: Probe latest Azure CLI across Blob, DFS, Files, Queue, and Table
+        run: |
+          python3 -m pip install --upgrade azure-cli
+          AZ_VER=$(az version --query '"azure-cli"' -o tsv)
+          cat <<'SH' > /tmp/watch_az.sh
+          #!/usr/bin/env bash
+          set -u
+          KEY="Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+          CONN="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$KEY;BlobEndpoint=$AZUIFER_WATCH_BLOB_URL/devstoreaccount1;QueueEndpoint=$AZUIFER_WATCH_QUEUE_URL/devstoreaccount1;TableEndpoint=$AZUIFER_WATCH_TABLE_URL/devstoreaccount1;FileEndpoint=$AZUIFER_WATCH_FILE_URL/devstoreaccount1;"
+          DFS_CONN="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$KEY;BlobEndpoint=$AZUIFER_WATCH_DFS_URL/devstoreaccount1;"
+          rc=0
+          az storage container list --connection-string "$CONN" --only-show-errors > /dev/null || rc=1
+          AZURE_STORAGE_CONNECTION_STRING="$DFS_CONN" az storage fs list --auth-mode key --only-show-errors > /dev/null || rc=1
+          az storage share list --connection-string "$CONN" --only-show-errors > /dev/null || rc=1
+          az storage queue list --connection-string "$CONN" --only-show-errors > /dev/null || rc=1
+          az storage table list --connection-string "$CONN" --only-show-errors > /dev/null || rc=1
+          exit $rc
+          SH
+          chmod +x /tmp/watch_az.sh
+          python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client azure-cli \
+            --package-version "azure-cli=$AZ_VER" \
+            --output dist/azure-cli.json \
+            -- /tmp/watch_az.sh
+      - name: Probe latest GA AzCopy against Blob and Files
+        run: |
+          mkdir -p /tmp/watch-azcopy
+          curl -fsSL https://aka.ms/downloadazcopy-v10-linux -o /tmp/watch-azcopy/azcopy.tar.gz
+          tar -xzf /tmp/watch-azcopy/azcopy.tar.gz -C /tmp/watch-azcopy
+          AZCOPY=$(find /tmp/watch-azcopy -type f -name azcopy | head -n 1)
+          chmod +x "$AZCOPY"
+          AZCOPY_VER=$("$AZCOPY" --version | head -n 1)
+          python3 -m pip install --upgrade azure-storage-blob azure-storage-file-share
+          cat <<'PY' > /tmp/watch_azcopy.py
+          import os, subprocess, sys
+          from datetime import datetime, timedelta, timezone
+          from azure.storage.blob import AccountSasPermissions, BlobServiceClient, ResourceTypes, generate_account_sas
+          from azure.storage.fileshare import ShareServiceClient
+
+          azcopy_bin = sys.argv[1]
+          ACCOUNT = "devstoreaccount1"
+          KEY = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+          cred = {"account_name": ACCOUNT, "account_key": KEY}
+          # Seed directly against upstream Azuifer so only AzCopy's own x-ms-version is recorded by the proxy.
+          BlobServiceClient(f"{os.environ['AZUIFER_WATCH_BLOB_UPSTREAM_URL']}/{ACCOUNT}", credential=cred).create_container("probe")
+          ShareServiceClient(f"{os.environ['AZUIFER_WATCH_FILE_UPSTREAM_URL']}/{ACCOUNT}", credential=cred).create_share("probe")
+          sas = generate_account_sas(
+              ACCOUNT,
+              KEY,
+              resource_types=ResourceTypes(service=True, container=True, object=True),
+              permission=AccountSasPermissions(read=True, write=True, list=True, create=True),
+              expiry=datetime.now(timezone.utc) + timedelta(hours=1),
+          )
+          rc = 0
+          for url in [
+              f"{os.environ['AZUIFER_WATCH_BLOB_URL']}/{ACCOUNT}/probe?{sas}",
+              f"{os.environ['AZUIFER_WATCH_FILE_URL']}/{ACCOUNT}/probe?{sas}",
+          ]:
+              if subprocess.run([azcopy_bin, "list", url], check=False).returncode != 0:
+                  rc = 1
+          raise SystemExit(rc)
+          PY
+          python3 scripts/sdk_version_watch.py probe \
+            --binary bin/azuifer \
+            --client azcopy \
+            --package-version "$AZCOPY_VER" \
+            --services blob,file \
+            --output dist/azcopy.json \
+            -- python3 /tmp/watch_azcopy.py "$AZCOPY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: obs-cli-and-azcopy
+          path: |
+            dist/azure-cli.json
+            dist/azcopy.json
+          retention-days: 7
+
+  report:
+    name: Analyze drift and sync issue
+    needs: [probe-python, probe-js, probe-dotnet, probe-java, probe-go, probe-cli-and-azcopy]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: obs-*
+          path: dist/observations
+          merge-multiple: true
+      - name: Analyze observed x-ms-version headers against specs/versions.json
+        run: |
+          python3 scripts/sdk_version_watch.py analyze \
+            --versions specs/versions.json \
+            --observations dist/observations \
+            --json-out dist/drift-analysis.json \
+            --markdown-out dist/drift-report.md \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          cat dist/drift-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sdk-version-drift-report
+          path: |
+            dist/drift-analysis.json
+            dist/drift-report.md
+          retention-days: 30
+      - name: Create or update deduplicated [api-version-drift] issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          EXTRA=()
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            EXTRA+=(--dry-run)
+          fi
+          python3 scripts/sdk_version_watch.py sync-issue \
+            --analysis dist/drift-analysis.json \
+            --markdown dist/drift-report.md \
+            --repo "${{ github.repository }}" \
+            "${EXTRA[@]}"
