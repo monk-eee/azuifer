@@ -43,6 +43,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/monk-eee/azuifer"
 
 [workspace.dependencies]
+anyspawn = { version = "0.12", default-features = false, features = ["tokio"] }
 anyhow = "1"
 axum = "0.8"
 azuifer-blob = { path = "crates/azuifer-blob" }
@@ -51,13 +52,19 @@ azuifer-files = { path = "crates/azuifer-files" }
 azuifer-queue = { path = "crates/azuifer-queue" }
 azuifer-table = { path = "crates/azuifer-table" }
 base64 = "0.23"
+bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 crc = "3"
 data_privacy = { version = "0.13", default-features = false }
+fetch = { version = "0.22", default-features = false }
+fetch_hyper = { version = "0.13", default-features = false, features = ["rustls"] }
+fetch_tls = { version = "0.5", default-features = false, features = ["rustls"] }
 future_assert = "0.1"
 futures-util = "0.3"
 hmac = "0.13"
+http_extensions = { version = "0.16", default-features = false }
 httpdate = "1"
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 layered = { version = "0.3.10", default-features = false }
 md-5 = "0.11"
 p12-keystore = "0.4.1"
@@ -69,11 +76,14 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 ring = "0.17"
 rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 seatbelt = { version = "0.13", default-features = false, features = ["retry", "timeout"] }
+seatbelt_http = { version = "0.14", default-features = false, features = ["retry", "timeout"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
+templated_uri = { version = "0.7", default-features = false }
 tick = { version = "0.10", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
@@ -103,7 +113,6 @@ opentelemetry = { version = "0.33", default-features = false, features = ["metri
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "http-proto", "metrics", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 percent-encoding.workspace = true
-reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

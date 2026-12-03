@@ -275,9 +275,13 @@ pub(super) async fn queues(
     Ok(out)
 }
 
-async fn json(response: reqwest::Response) -> Result<serde_json::Value> {
-    let body = response.bytes().await.context("could not read a body")?;
-    serde_json::from_slice(&body).context("a body is not JSON")
+async fn json(response: azuifer_core::http_client::HttpResponse) -> Result<serde_json::Value> {
+    let body = response
+        .into_body()
+        .into_bytes()
+        .await
+        .context("could not read a body")?;
+    serde_json::from_slice(&body.to_vec()).context("a body is not JSON")
 }
 
 fn is_bookkeeping(key: &str) -> bool {

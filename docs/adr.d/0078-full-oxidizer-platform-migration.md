@@ -106,11 +106,11 @@ Execute the migration in five sequential, independently shippable phases. Each p
 - Replace ad-hoc `tracing::` calls (61 production sites) with default-redacting typed `observed` events backed by [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md)'s `data_privacy` redaction boundary, bridged to Azuifer's existing `--log-format json|text`, `--log-file`, `--prometheus` (`/metrics`), and `--otlp-endpoint` contracts without breaking log or metric redaction tests.
 - Keep `/healthz`, `/readyz`, and `/status` behind a small health-report abstraction in `azuifer`; adopt `process_health` once Microsoft publishes it to crates.io (no git dependency in `Cargo.toml`).
 
-### Phase 3 — Outbound HTTP client
+### Phase 3 — Outbound HTTP client (implemented)
 
-- Adopt `fetch`, `fetch_hyper`, `fetch_tls`, `seatbelt_http`, and `templated_uri` to replace `reqwest` across remote JWKS retrieval (`azuifer-core`) and copy-from-URL / external-source fetches (`azuifer-blob`, `azuifer-files`, and root CLI probes; 29 production `reqwest` references total).
-- Wire `fetch` with `default-features = false` + `fetch_hyper/rustls` + `fetch_tls/rustls` using Azuifer's existing `rustls/ring` provider and native roots so `cargo deny` remains green without weakening `deny.toml` and without introducing `aws-lc-rs`.
-- Preserve exact allowlist enforcement, 1 MiB JWKS streaming cap, bounded copy-from-URL error codes (`CannotVerifyCopySource`, `CopySource*` headers), and `seatbelt` retry/timeout policies from [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md).
+- Adopted `fetch`, `fetch_hyper`, `fetch_tls`, `seatbelt_http`, and `templated_uri` behind a shared `crates/azuifer-core/src/http_client.rs` facade and removed `reqwest` from production `[dependencies]` across all six workspace crates (replacing remote JWKS retrieval in `crates/azuifer-core/src/oauth/jwks.rs`, allowlisted copy-from-URL in `crates/azuifer-blob/src/blob/external.rs`, and the loopback `seed export` reader in `src/seed_export/wire.rs` and `src/seed_export/read.rs`).
+- Wired `fetch` with `default-features = false` + `fetch_hyper/rustls` + `fetch_tls/rustls` on Azuifer's existing `rustls/ring` provider and `rustls-native-certs` so `cargo deny --all-features --locked check` stays green without weakening `deny.toml` and without introducing `aws-lc-rs` or `webpki-root-certs`.
+- Preserved exact allowlist and pinned-`SocketAddr` SSRF enforcement (no second DNS lookup, no proxy, no redirects), 1 MiB JWKS streaming cap, bounded copy-from-URL error codes (`CannotVerifyCopySource`, `CopySource*` headers), and `seatbelt` retry/timeout policies from [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md). Dev-dependencies keep `reqwest` for existing HTTP test suites until test-harness work completes.
 
 ### Phase 4 — HTTP routing, headers, errors, and dependency injection
 
