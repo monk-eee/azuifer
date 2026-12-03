@@ -58,10 +58,11 @@ its blocking metadata operation finishes. A failed filesystem synchronization mu
 not leave a publishable reference. Reset and checkpoint restore must not reclaim a
 prepared extent that can still be committed.
 
-Content assembled from existing metadata, including `commit_blocks` and DFS flush,
-remains serialized until its source-reference and revalidation boundary is changed
-in Step 3. Phase A must not introduce optimistic retries or alter conditions merely
-to move that assembly outside the mutex.
+In Phase A, content assembled from existing metadata, including `commit_blocks`
+and DFS flush, remained serialized. Step 3 replaces disk block-list assembly with
+manifest publication; DFS flush still assembles its output under the writer.
+Neither phase introduces optimistic retries or changes conditions merely to move
+assembly outside the mutex.
 
 ### Steps 3 and 4 implementation boundary
 
@@ -95,7 +96,9 @@ reading the preceding committed state while a writer
 transaction is open, without a publication mutex around the entire write.
 Reset and checkpoint restore pause new read leases and drain existing read
 transactions before replacing state; idle connections must see restored schema
-and data on their next transaction.
+and data on their next transaction. On final store shutdown, close pooled readers
+before the writer so SQLite checkpoints its WAL while the directory lock is still
+held. Closing the writer first can leave committed metadata only in the WAL.
 
 Read-only connections cannot perform lazy expiry or complete a due held copy.
 Check for due maintenance in the read snapshot and release the lease before
@@ -131,15 +134,16 @@ throughput from the entire concurrent wave's elapsed time, not summed overlappin
 request latencies. Record worker count and payload size in a new report schema so
 comparison rejects incompatible parameters and older sequential-only reports.
 
-Measure the unchanged engine and Phase A with the same harness, release profile,
-host, storage location and settings. Publish before/after numbers without treating
-a noisy local timing result as Azure compatibility evidence.
+Measure each phase against its unchanged predecessor with the same harness,
+release profile, host, storage location and settings. Publish before/after numbers
+without treating a noisy local timing result as Azure compatibility evidence.
 
 ### Dependencies and exclusions
 
-Phase A is confined to this record/index, benchmark scripts and their focused
-tests, and the Blob/DFS store implementation/tests. It adds no dependency, crate,
-public configuration, endpoint, unsafe code or persistent schema version.
+Implementation is confined to this record/index, benchmark scripts and their
+focused tests, and the Blob/DFS store implementation and workflow tests. It adds
+no dependency, crate, public configuration, endpoint or unsafe code. Phase A
+required no persistent schema change; Step 3 adds schema V13 for content manifests.
 Core authentication, application startup and Azure recordings are unchanged.
 
 Track a separate follow-up to verify repeated-query-parameter Shared Key
@@ -162,9 +166,31 @@ trigger work. The counter is temporary process state, never checkpoint payload.
 The quota still measures stored content, not in-flight upload reservations or
 total process RSS.
 
-Virtual block commit and WAL read pooling are larger semantic boundaries; combining
-them with Phase A would obscure durability and performance regressions. Deferring
-them means assembled content and metadata reads still contend on the writer.
+Virtual block commit and WAL read pooling follow Phase A separately so their
+durability and performance effects remain measurable. They share the immutable
+extent lifetime boundary: read transactions protect planning until stream pins
+take over, and metadata references determine when a physical extent can retire.
+Memory mode retains its original representation and serialized connection.
+
+## Steps 3 and 4 validation
+
+The Windows candidate at `d2b2147803b9c6c56222bd7df2be76a9f6eedb95`
+passed formatting, strict workspace clippy, all 1,545 enabled Rust tests,
+the workspace DAG and documentation/conformance-record audits, all Python tooling
+tests, and the real-binary benchmark smoke test. The 166 existing ignored tests
+were not enabled; no Azure resources were used.
+
+Focused regressions first failed for assembled disk commits, reads blocked by an
+uncommitted writer, and missing main-database metadata after shutdown. The fixes
+pass those regressions and the existing customer-provided-key restart test.
+Additional coverage exercises retained manifests and physical extent reclamation,
+legacy/repeated/empty block selection, all cached read connections after restore,
+and Blob/DFS checksums, soft delete, rename, checkpoint restore and seed export
+through a running binary.
+
+Real-binary upgrades from published `v0.1.0`, `v0.2.0` and `v0.3.0` passed
+37, 40 and 40 checks respectively. These upgrade live stores to V13; they do not
+change the exact-schema requirement for older named checkpoint images.
 
 ## Verification criteria
 
@@ -180,5 +206,6 @@ them means assembled content and metadata reads still contend on the writer.
 - Run formatting, strict workspace clippy, complete workspace tests, workspace DAG
   and documentation audits, and the benchmark Python suite. Record matched
   before/after parallel measurements in the implementing PR.
-- Steps 3 and 4 need separate implementation and evidence; this proposal alone
-  establishes neither zero-copy block commit nor a concurrent SQLite read pool.
+- Steps 3 and 4 must demonstrate metadata-only disk commits and concurrent read
+  snapshots, including retention, shutdown, restart, reset and restore. An ADR
+  status alone establishes neither behavior.
