@@ -2,7 +2,7 @@ use crate::blob::{self, app::App};
 use crate::{
     account_guard,
     config::{Config, Service},
-    dfs, files,
+    dfs,
     store::Store,
 };
 use crate::{
@@ -18,6 +18,7 @@ use azuifer_core::{
     oauth,
     tls::{self, TlsListener},
 };
+use azuifer_files as files;
 use azuifer_queue as queue;
 use azuifer_table as table;
 use std::{net::SocketAddr, sync::Arc};
@@ -168,9 +169,16 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                 table::router_with_store(config.service_runtime(), address, clock.clone(), store)
             }
             Service::File => {
-                let store = files::open_store(&config, clock.clone()).await?;
+                let store = files::open_store(
+                    config.location.clone(),
+                    config.memory_limit,
+                    config.share_retention_days,
+                    clock.clone(),
+                )
+                .await?;
+                crate::seed::seed_shares(&store, &config).await?;
                 files_store = Some(store.clone());
-                files::router_with_store(config.clone(), address, clock.clone(), store)?
+                files::router_with_store(config.service_runtime(), address, clock.clone(), store)?
             }
         };
         let router = match &faults {

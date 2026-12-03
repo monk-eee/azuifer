@@ -15,10 +15,10 @@ Two Azure Files wire-compatibility gaps remained open in [`specs/conformance/fil
 
 ## Decision and scope
 
-### 1. Share-snapshot copy guards (`src/files/ops/content.rs`, `src/files/error.rs`, `src/files/mod.rs`, `src/files/ops.rs`)
+### 1. Share-snapshot copy guards (`crates/azuifer-files/src/ops/content.rs`, `crates/azuifer-files/src/error.rs`, `crates/azuifer-files/src/lib.rs`, `crates/azuifer-files/src/ops.rs`)
 
-- Carry `is_sas: bool` on `files::ops::Context` (already determined during request authentication in `src/files/mod.rs`).
-- Add `Error::FileSnapshotSourceSignedAccessNotSupported` (`400 Bad Request`) in `src/files/error.rs`.
+- Carry `is_sas: bool` on `files::ops::Context` (already determined during request authentication in `crates/azuifer-files/src/lib.rs`).
+- Add `Error::FileSnapshotSourceSignedAccessNotSupported` (`400 Bad Request`) in `crates/azuifer-files/src/error.rs`.
 - In `authorized_source` (shared by `Copy File` and `Put Range From URL`):
   - Keep existing cross-account SAS authorization (`403 CannotVerifyCopySource` when a foreign source lacks a valid read SAS or its account disables `file`).
   - When the source URL carries `sharesnapshot`:
@@ -26,10 +26,10 @@ Two Azure Files wire-compatibility gaps remained open in [`specs/conformance/fil
     - Require `(query.get("sig").is_some()) == ctx.is_sas`, otherwise return `400 FileSnapshotSourceSignedAccessNotSupported`.
   - Both same-share non-SAS (`SharedKey` / `Bearer` destination + non-SAS snapshot source) and same-share SAS (`SAS` destination + valid read-SAS snapshot source) continue to succeed.
 
-### 2. XML 1.0 illegal-character encoding (`crates/azuifer-core/src/wire.rs`, `src/files/xml.rs`, `src/files/response.rs`)
+### 2. XML 1.0 illegal-character encoding (`crates/azuifer-core/src/wire.rs`, `crates/azuifer-files/src/xml.rs`, `crates/azuifer-files/src/response.rs`)
 
 - Add `Xml::element_with(&mut self, tag, attributes, value)` to `crates/azuifer-core/src/wire.rs` so attribute-bearing XML elements reuse the shared XML escaper.
-- Add `encode_xml_value(value: &str, keep_slash: bool) -> Option<String>` in `src/files/xml.rs`:
+- Add `encode_xml_value(value: &str, keep_slash: bool) -> Option<String>` in `crates/azuifer-files/src/xml.rs`:
   - Returns `None` when `value` contains no XML 1.0 illegal character (`U+0000..=U+0008`, `U+000B`, `U+000C`, `U+000E..=U+001F`, `U+FFFE`, `U+FFFF`).
   - Otherwise returns `Some(encoded)` by percent-encoding UTF-8 bytes outside unreserved ASCII (`A-Za-z0-9-_.~`, plus `/` when `keep_slash` is true), so `U+FFFE` becomes `%EF%BF%BE`, `U+FFFF` becomes `%EF%BF%BF`, `%` becomes `%25`, and `+` becomes `%2B` — guaranteeing valid XML 1.0 and lossless decoding across all official Azure Files SDKs (`StringEncoded`).
 - Apply `encode_xml_value` in `files::response::list_entries`:
@@ -37,9 +37,9 @@ Two Azure Files wire-compatibility gaps remained open in [`specs/conformance/fil
   - `<Prefix [Encoded="true"]>` when `Prefix` needs encoding.
   - `<Name [Encoded="true"]>` per `<File>` / `<Directory>` entry only when that entry's name needs encoding.
 
-### 3. Store & probe edge-case hardening (`src/files/store/tests.rs`)
+### 3. Store & probe edge-case hardening (`crates/azuifer-files/src/store/tests.rs`)
 
-- Add focused behavioral tests covering `src/files/store/mod.rs` and `src/files/store/probe.rs` error and metrics paths: lock contention on a second `Store::open`, corrupt stored share/node rows (`protocol`, `root_squash`, negative `quota`/`length`, invalid `file_type`, malformed JSON), `to_sql`/`from_sql` bounds, `resolve()` through a non-directory ancestor and hard link, and `Probe::sample` lease gauges across `Leased`, `Breaking`, `Expired`, `Broken`, corrupt lease JSON, and share-snapshot exclusion.
+- Add focused behavioral tests covering `crates/azuifer-files/src/store/mod.rs` and `crates/azuifer-files/src/store/probe.rs` error and metrics paths: lock contention on a second `Store::open`, corrupt stored share/node rows (`protocol`, `root_squash`, negative `quota`/`length`, invalid `file_type`, malformed JSON), `to_sql`/`from_sql` bounds, `resolve()` through a non-directory ancestor and hard link, and `Probe::sample` lease gauges across `Leased`, `Breaking`, `Expired`, `Broken`, corrupt lease JSON, and share-snapshot exclusion.
 
 ## Unverified until live Azure recording
 

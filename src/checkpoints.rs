@@ -18,7 +18,7 @@ pub(crate) use catalog::owned_directory;
 /// The newest schema each service store reads, for the checks that inspect store directories.
 pub(crate) fn schema_versions() -> crate::store::guard::SchemaVersions {
     crate::store::guard::SchemaVersions {
-        files: crate::files::SCHEMA_VERSION,
+        files: azuifer_files::SCHEMA_VERSION,
         queue: azuifer_queue::SCHEMA_VERSION,
         table: azuifer_table::SCHEMA_VERSION,
     }

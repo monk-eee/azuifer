@@ -6,7 +6,6 @@
 
 use crate::{
     config::{Config, Service},
-    files::{self, FilesReset},
     seed,
     store::{NamespaceReset, Store as NamespaceStore},
 };
@@ -18,6 +17,7 @@ use axum::{
     routing::post,
 };
 use azuifer_core::{clock::Clock, faults::Faults};
+use azuifer_files::{self as files, FilesReset};
 use azuifer_queue::{self as queue, QueueReset};
 use azuifer_table::{self as table, TableReset};
 use percent_encoding::percent_decode_str;
@@ -327,7 +327,7 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             }
         }
         if request.reseed
-            && let Err(error) = files::seed_shares(store, &handles.config).await
+            && let Err(error) = crate::seed::seed_shares(store, &handles.config).await
         {
             tracing::error!(%error, "failed to reseed shares after reset");
             return json_error(

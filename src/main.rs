@@ -10,7 +10,6 @@ mod config;
 mod conformance;
 mod dfs;
 mod domain;
-mod files;
 #[cfg(test)]
 mod hostile;
 mod protocol;

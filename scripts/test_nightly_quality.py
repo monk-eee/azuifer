@@ -90,8 +90,8 @@ class QualityTests(unittest.TestCase):
         modules = {quality.mutation_scope("", "1/1", day) for day in range(10)}
         self.assertEqual(modules, set(quality.MODULES))
         self.assertEqual(
-            quality.mutation_scope("src/files/lease.rs", "1/100", 42),
-            "src/files/lease.rs",
+            quality.mutation_scope("crates/azuifer-files/src/lease.rs", "1/100", 42),
+            "crates/azuifer-files/src/lease.rs",
         )
         for module, shard in (
             ("src/main.rs", "1/1"), ("src/*", "1/1"),

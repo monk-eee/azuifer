@@ -244,9 +244,9 @@ public_access = "container"
     assert_eq!(seeds.tables.len(), 2);
     assert_eq!(seeds.tables[0].name.as_str(), "Users");
     assert_eq!(seeds.shares.len(), 2);
-    assert_eq!(seeds.shares[0].protocol, crate::files::Protocol::Smb);
+    assert_eq!(seeds.shares[0].protocol, azuifer_files::Protocol::Smb);
     assert_eq!(seeds.shares[0].quota_gib, None);
-    assert_eq!(seeds.shares[1].protocol, crate::files::Protocol::Nfs);
+    assert_eq!(seeds.shares[1].protocol, azuifer_files::Protocol::Nfs);
     assert_eq!(seeds.shares[1].quota_gib, Some(50));
     assert_eq!(seeds.shares[1].metadata["owner"], "ops");
 
