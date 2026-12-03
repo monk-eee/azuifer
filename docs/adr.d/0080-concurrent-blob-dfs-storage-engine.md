@@ -195,6 +195,11 @@ Real-binary upgrades from published `v0.1.0`, `v0.2.0` and `v0.3.0` passed
 37, 40 and 40 checks respectively. These upgrade live stores to V13; they do not
 change the exact-schema requirement for older named checkpoint images.
 
+After integrating upstream changes, `7b033bdb9201a1ed76049a115229d10d727b7f33`
+passed the complete gate again: 1,556 Rust tests passed, with 170 existing tests
+left ignored. The real-binary smoke and all three upgrade rehearsals also passed
+again against that integrated binary.
+
 ### Matched eight-worker measurements
 
 Release builds with no optional features and optimization level 3 were frozen
