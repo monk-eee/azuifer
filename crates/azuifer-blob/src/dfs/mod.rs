@@ -142,6 +142,7 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     let head = parts.method == Method::HEAD;
     let client_request_id = parts.headers.get("x-ms-client-request-id").cloned();
     let preflight = parts.method == Method::OPTIONS;
+    let mut reports_version = true;
     let mut response = if preflight {
         cors_preflight(&app, &parts, &request_id, now).await
     } else {
@@ -153,22 +154,21 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
                     }
                     response
                 }
-                Err(error) => error_response(error, &request_id, now),
+                Err(error) => {
+                    reports_version = !matches!(
+                        error,
+                        DfsError::SharedKeyLite
+                            | DfsError::NoAuthenticationInformation
+                            | DfsError::UnsupportedSas
+                    );
+                    error_response(error, &request_id, now)
+                }
             },
             _ => error_response(Error::Busy.into(), &request_id, now),
         }
     };
     let headers = response.headers_mut();
-    if !matches!(
-        headers
-            .get("x-ms-error-code")
-            .and_then(|value| value.to_str().ok()),
-        Some(
-            "AuthenticationFailed"
-                | "NoAuthenticationInformation"
-                | "AuthorizationPermissionMismatch"
-        )
-    ) {
+    if reports_version {
         headers.insert("x-ms-version", app.version.clone());
     }
     if let Some(id) = client_request_id {
@@ -257,10 +257,12 @@ async fn handle(
             .dfs_caller(azuifer_core::oauth::is_write(&parts.method));
         let parsed = request::parse(parts, &authenticated, &app.config, &caller, request_id)?;
         if let Credentials::Sas(token) = &authenticated.credentials
-            && matches!(token.kind, blob::sas::Kind::Service { .. })
-            && parsed.sas.service.is_none()
+            && match token.kind {
+                blob::sas::Kind::Service { .. } => parsed.sas.service.is_none(),
+                blob::sas::Kind::Account => parsed.sas.account.is_none(),
+            }
         {
-            return Err(Error::PermissionMismatch.into());
+            return Err(DfsError::UnsupportedSas);
         }
         let connection = Connection {
             now,

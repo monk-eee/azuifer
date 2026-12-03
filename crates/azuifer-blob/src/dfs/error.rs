@@ -13,6 +13,8 @@ pub(super) const JSON: &str = "application/json;charset=utf-8";
 
 pub(super) enum DfsError {
     AuthorizationFailure,
+    SharedKeyLite,
+    UnsupportedSas,
     NoAuthenticationInformation,
     MissingRecursive,
     MissingParameter(&'static str),
@@ -343,6 +345,8 @@ fn request_error(error: Error) -> Described {
 pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime) -> Response {
     use StatusCode as S;
     let (status, code, message) = match &error {
+        DfsError::SharedKeyLite => request_error(Error::AuthenticationFailed),
+        DfsError::UnsupportedSas => request_error(Error::PermissionMismatch),
         DfsError::NoAuthenticationInformation => (
             S::UNAUTHORIZED,
             "NoAuthenticationInformation",

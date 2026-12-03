@@ -58,7 +58,7 @@ pub(super) async fn authenticate(
         .and_then(|value| value.split_once(' '))
         .is_some_and(|(scheme, _)| scheme == "SharedKeyLite")
     {
-        return Err(Error::AuthenticationFailed.into());
+        return Err(DfsError::SharedKeyLite);
     }
     let mut query = protocol::parse_query(parts.uri.query())?;
     // DFS accepts `{account}.dfs.{domain}`; the signature covers the path as sent.
