@@ -1,0 +1,156 @@
+# ADR-0078: Migrate Azuifer's runtime, observability, HTTP, and buffer platform to Microsoft Oxidizer
+
+- **Status:** Proposed
+
+## Context
+
+[ADR-0075](0075-adopt-microsoft-oxidizer-crates.md) selectively adopted Microsoft Oxidizer (`microsoft/oxidizer`) crates for classified credential formatting (`data_privacy`), injectable time (`tick`), manual future polling (`future_assert`), JWKS refresh coalescing (`uniflight`), and bounded retry/timeout middleware (`seatbelt`, `recoverable`, `layered`), while explicitly deferring broader runtime, allocator, HTTP, routing, error, DI, and buffer adoption until boundaries were clearer.
+
+With [ADR-0076](0076-lean-six-crate-workspace.md) now implemented, Azuifer is a lean six-crate Cargo workspace (`azuifer-core`, `azuifer-blob`, `azuifer-files`, `azuifer-queue`, `azuifer-table`, and the root `azuifer` binary/library). Separating platform plumbing (task spawning, allocator telemetry, redacted structured logging, outbound HTTP resilience, route/query parsing, typed headers, internal error enrichment, dependency wiring, and pooled byte buffers) from Azure Storage protocol semantics is now practical without entangling service crates.
+
+This ADR proposes to supersede the "do not adopt" boundary in [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md) with a phased, empirically pre-flighted platform migration to Microsoft Oxidizer while preserving every Azure Storage wire contract, storage format, CLI contract, six-target portability requirement, and Azuifer's `unsafe_code = "forbid"` guarantee.
+
+## Phase 0 empirical pre-flight findings
+
+Before drafting the phases below, every candidate crate was verified against crates.io, `microsoft/oxidizer`, Azuifer's `deny.toml`, and `rustc 1.100.0` in an isolated throwaway project (2026-12-03, zero changes to Azuifer's `Cargo.toml`).
+
+### 1. Published crate availability, versions, MSRV, and licenses
+
+All 23 published candidate crates are MIT-licensed with `rust-version = "1.95"` (compatible with Azuifer's pinned `1.100`). One requested crate — **`process_health`** — is **not published on crates.io** yet:
+
+| Crate | Latest crates.io version | MSRV | License | Pre-flight status |
+| --- | --- | --- | --- | --- |
+| `arty` | `0.7.0` | `1.95` | `MIT` | Ready (`macros`, `rt`, `test-util`) |
+| `arty_tokio` | `0.3.0` | `1.95` | `MIT` | Ready |
+| `anyspawn` | `0.12.0` | `1.95` | `MIT` | Ready (`arty`, `observed`, `tokio`) |
+| `thread_aware` | `0.12.3` | `1.95` | `MIT` | Ready (`derive`, `std`, `test-utils`) |
+| `performables` | `0.5.0` | `1.95` | `MIT` | Ready (`seismograph`, `serde`) |
+| `rallocator` | `0.5.0` | `1.95` | `MIT` | Ready with `default = system` guard (see below) |
+| `seismograph` | `0.6.0` | `1.95` | `MIT` | Ready (`monitor`, `test-util`) |
+| `observed` | `0.31.0` | `1.95` | `MIT` | Ready (`test-util`) |
+| `observed_destination_stdout` | `0.2.0` | `1.95` | `MIT` | Ready |
+| `observed_destination_memory` | `0.1.1` | `1.95` | `MIT` | Ready |
+| `process_health` | **Unpublished (HTTP 404)** | `1.95` | `MIT` | **Blocked** until published to crates.io (`deny.toml` denies git sources) |
+| `fetch` | `0.22.0` | `1.95` | `MIT` | Ready with ring-only `fetch_hyper`/`fetch_tls` wiring (see below) |
+| `seatbelt_http` | `0.14.0` | `1.95` | `MIT` | Ready (`breaker`, `hedging`, `retry`, `timeout`) |
+| `templated_uri` | `0.7.2` | `1.95` | `MIT` | Ready (`serde`, `uuid`) |
+| `routerama` | `0.3.2` | `1.95` | `MIT` | Ready (`query`) |
+| `http_headers` | `0.1.3` | `1.95` | `MIT` | Ready (`headers-all`, `http`, `serde`) |
+| `http_extensions` | `0.16.0` | `1.95` | `MIT` | Ready (`json`, `test-util`) |
+| `http_telemetry` | `0.2.0` | `1.95` | `MIT` | Ready |
+| `ohno` | `0.5.5` | `1.95` | `MIT` | Ready (`app-err`, `test-util`) |
+| `fundle` | `0.4.2` | `1.95` | `MIT` | Ready |
+| `bytesbuf` | `0.15.0` | `1.95` | `MIT` | Ready (`bytes-compat`, `seismograph`, `std`, `test-util`) |
+| `bytesbuf_io` | `0.15.0` | `1.95` | `MIT` | Ready (`futures-stream`, `test-util`) |
+| `internity` | `0.3.2` | `1.95` | `MIT` | Ready (Phase 5, benchmark-gated) |
+| `cachet` | `0.19.0` | `1.95` | `MIT` | Ready (Phase 5, benchmark-gated) |
+
+`process_health` exists in `microsoft/oxidizer` (`crates/process_health`, `0.1.0`, `[lib] name = "health"`), but `deny.toml` sets `unknown-git = "deny"`. Phase 2 must not add a git dependency for it; Azuifer keeps its existing `/healthz`/`/readyz`/`/status` health aggregator behind a small local trait/boundary until `process_health` lands on crates.io.
+
+### 2. `cargo deny` and TLS crypto-provider findings (`fetch` / `aws-lc-rs` / `webpki-root-certs`)
+
+Testing all 23 published crates against Azuifer's `deny.toml` exposed a concrete Phase 3 decision point:
+
+- **Default `fetch` convenience features (`features = ["rustls", "tokio"]`):**
+  - Unfiltered `cargo deny check` (the exact mode CI runs via `EmbarkStudios/cargo-deny-action`) **fails** on `webpki-root-certs 1.0.12` (`CDLA-Permissive-2.0`), pulled transitively by `fetch/rustls` -> `rustls-platform-verifier 0.7.1`. (Per-target `cargo deny --target <triple> check` passes on all six Azuifer release targets because `webpki-root-certs` is only compiled on other platforms, yet unfiltered CI evaluates the full lockfile.)
+  - Enabling both `fetch/rustls` and `fetch/tokio` also activates `rustls?/aws-lc-rs`, pulling `aws-lc-rs 1.19.0` and `aws-lc-sys 0.47.0`. While `aws-lc-sys 0.47.0` ships pregenerated bindings for all six Azuifer targets and its license expression passes `deny.toml`, it adds a second C/assembly crypto library alongside Azuifer's existing `ring` (used by `rcgen` and the `rustls` TLS server) and increases Alpine `musl` and Windows ARM64 build complexity.
+  - Lockfile impact: `337` unique crate names (`+150` new vs Azuifer's current `334`).
+- **Ring-only `fetch` + `fetch_hyper` + `fetch_tls` wiring (recommended for Phase 3):**
+  - Enabling `fetch` (`default-features = false`), `fetch_hyper` (`features = ["rustls"]`), and `fetch_tls` (`features = ["rustls"]`) with Azuifer's existing `rustls` (`ring` + `std` + `tls12`) and native roots eliminates `rustls-platform-verifier`, `webpki-root-certs`, `aws-lc-rs`, and `aws-lc-sys` completely.
+  - Unfiltered `cargo deny check` **passes cleanly** (`advisories ok, bans ok, licenses ok, sources ok`) with zero edits to `deny.toml`.
+  - Lockfile impact drops to `310` unique crate names (`+131` new; 28 fewer total locked packages).
+
+### 3. Six-target portability and `rallocator` Linux `musl` / page-size constraints
+
+- `rallocator 0.5.0` is pure Rust (uses `libc` on Linux/macOS and `windows-sys` on Windows MSVC; no C/C++ FFI compiler needed). Its compile-time target guard accepts `x86_64` and `aarch64` on Linux (both `gnu` and `musl`), macOS, and Windows MSVC — matching all six Azuifer release targets.
+- **Linux ARM64 page-size caveat:** `rallocator`'s `snmalloc` Linux HAL (`rallocator` 0.5.0 `backend::snmalloc::hal::linux`) hardcodes `PAGE = 4096` and returns null from `reserve()` when `sysconf(_SC_PAGESIZE) != 4096` (such as 16-KiB or 64-KiB ARM64 Linux hosts). In addition, `rallocator` documents its `snmalloc` and `mimalloc` backends as non-hardened.
+- **Required Phase 2 guardrail:** Invoke `rallocator::rallocator!(backend = dynamic, default = system)` so Seismograph allocation telemetry works safely on every kernel and target (including static `musl` and non-4-KiB ARM64 Linux) while allowing opt-in testing via `RALLOCATOR_DYNAMIC_PERSONALITY=snmalloc|mimalloc`. Do not switch the default backend away from `system` without multi-kernel ARM64 and static Alpine `musl` verification.
+
+### 4. `#![forbid(unsafe_code)]` macro-expansion compatibility
+
+- Static inspection of all seven Oxidizer proc-macro implementation crates (`arty_macros_impl`, `fundle_macros_impl`, `observed_macros_impl`, `ohno_macros_impl`, `routerama_macros`, `templated_uri_macros_impl`, `thread_aware_macros_impl`) found **0 `unsafe` tokens**.
+- Empirical compilation on `rustc 1.100.0` in a crate declaring `#![forbid(unsafe_code)]` succeeded (`exit 0`) with all eight macros expanded together: `rallocator::rallocator!(backend = dynamic, default = system)`, `#[arty::main]`, `#[routerama::resolver]`, `#[derive(routerama::query::FromQuery)]`, `#[ohno::error]`, `#[observed::event("...")]`, `#[fundle::bundle]`, and `#[derive(thread_aware::ThreadAware)]`.
+- No weakening of `[workspace.lints.rust] unsafe_code = "forbid"` is needed. (`data_privacy`'s classification proc-macro remains excluded per [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md).)
+
+### 5. Current workspace call-site blast-radius inventory
+
+Measured across all six crates (`src/` and `crates/*/src/`, split into production code vs in-crate `#[cfg(test)]`/model modules):
+
+| Pattern | Production sites | In-crate test sites | Total (files) | Production breakdown by crate |
+| --- | ---: | ---: | ---: | --- |
+| `tokio::spawn` | 7 | 9 | 16 (12) | `azuifer`=3, `azuifer-core`=4 |
+| `spawn_blocking` | 16 | 6 | 22 (16) | `azuifer`=8, `azuifer-core`=3, `azuifer-blob`=2, `azuifer-files`=1, `azuifer-queue`=1, `azuifer-table`=1 |
+| `block_in_place` / `block_on` / `LocalSet` | 0 | 0 | 0 (0) | none |
+| `tokio::` (any reference) | 110 | 158 | 268 (64) | `azuifer`=27, `azuifer-core`=47, `azuifer-blob`=16, `azuifer-files`=9, `azuifer-queue`=1, `azuifer-table`=10 |
+| `reqwest` | 29 | 11 | 40 (10) | `azuifer`=4, `azuifer-core`=21, `azuifer-blob`=4 |
+| `tracing::` | 61 | 25 | 86 (30) | `azuifer`=22, `azuifer-core`=19, `azuifer-blob`=11, `azuifer-files`=1, `azuifer-queue`=2, `azuifer-table`=6 |
+| `anyhow::` | 99 | 54 | 153 (47) | `azuifer`=35, `azuifer-core`=17, `azuifer-blob`=27, `azuifer-files`=1, `azuifer-queue`=10, `azuifer-table`=9 |
+| `axum::Router` / `Router` | 46 | 10 | 56 (18) | `azuifer`=27, `azuifer-core`=12, `azuifer-blob`=3, `azuifer-queue`=1, `azuifer-table`=3 |
+
+Every service crate has zero `block_in_place`, `block_on`, or `LocalSet` calls, and only 5 production `spawn_blocking` calls across all four service crates combined — making Phase 1 runtime decoupling small and clean.
+
+## Decision and scope
+
+Execute the migration in five sequential, independently shippable phases. Each phase must merge cleanly on `main` and pass every exit gate before starting the next phase that depends on it.
+
+### Phase 1 — Runtime and spawning spine
+
+- Adopt `arty`, `arty_tokio`, `anyspawn` (`arty`, `observed`), `thread_aware`, and `performables`.
+- Isolate `arty_tokio` strictly to the root TCP/TLS/Hyper accept seam in `azuifer` (`src/server.rs`, `src/lib.rs`, `src/main.rs`) until native `arty` network drivers exist.
+- Route task spawning and blocking SQLite/filesystem offload in `azuifer-core` and all four service crates through `anyspawn` / `performables` (and `thread_aware` where cross-thread handoff is modeled).
+- **Phase 1 invariant:** zero direct `tokio` imports or dependencies inside `azuifer-blob`, `azuifer-files`, `azuifer-queue`, and `azuifer-table`.
+
+### Phase 2 — Allocator, observability, and health
+
+- Adopt `rallocator` (`rallocator::rallocator!(backend = dynamic, default = system)`), `seismograph`, `observed`, `observed_destination_stdout`, and `observed_destination_memory`.
+- Replace ad-hoc `tracing::` calls (61 production sites) with default-redacting typed `observed` events backed by [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md)'s `data_privacy` redaction boundary, bridged to Azuifer's existing `--log-format json|text`, `--log-file`, `--prometheus` (`/metrics`), and `--otlp-endpoint` contracts without breaking log or metric redaction tests.
+- Keep `/healthz`, `/readyz`, and `/status` behind a small health-report abstraction in `azuifer`; adopt `process_health` once Microsoft publishes it to crates.io (no git dependency in `Cargo.toml`).
+
+### Phase 3 — Outbound HTTP client
+
+- Adopt `fetch`, `fetch_hyper`, `fetch_tls`, `seatbelt_http`, and `templated_uri` to replace `reqwest` across remote JWKS retrieval (`azuifer-core`) and copy-from-URL / external-source fetches (`azuifer-blob`, `azuifer-files`, and root CLI probes; 29 production `reqwest` references total).
+- Wire `fetch` with `default-features = false` + `fetch_hyper/rustls` + `fetch_tls/rustls` using Azuifer's existing `rustls/ring` provider and native roots so `cargo deny` remains green without weakening `deny.toml` and without introducing `aws-lc-rs`.
+- Preserve exact allowlist enforcement, 1 MiB JWKS streaming cap, bounded copy-from-URL error codes (`CannotVerifyCopySource`, `CopySource*` headers), and `seatbelt` retry/timeout policies from [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md).
+
+### Phase 4 — HTTP routing, headers, errors, and dependency injection
+
+- Adopt `routerama` (`#[resolver]` and `FromQuery`) behind a single HTTP transport fallback seam that preserves exact Azure Storage raw-path, double-slash, trailing-dot, host-style account extraction, and percent-encoding semantics (never normalizing away wire-significant path bytes before routing or Shared Key canonicalization).
+- Adopt `http_headers`, `http_extensions`, and `http_telemetry` where header parsing and HTTP telemetry semantics agree with Azure Storage contracts; keep Azure-specific custom header and `x-ms-*` strict-mode rules in `azuifer-core` ([ADR-0040](0040-strict-unknown-headers-across-all-services.md)).
+- Adopt `ohno` (`app-err`) for CLI, startup, storage, and internal error chains (replacing `anyhow::` across 99 production sites) while keeping every Azure wire error enum (`ErrorCode`, HTTP status, XML/JSON body, and required headers) untouched and strongly typed.
+- Adopt `fundle` for compile-time dependency wiring in `src/lib.rs` and `src/server.rs`.
+
+### Phase 5 — Zero-copy pooled buffers and hot-path optimization
+
+- Adopt `bytesbuf` (`bytes-compat`, `seismograph`) and `bytesbuf_io` (`futures-stream`) for Blob and FileREST payload streaming and extent I/O.
+- Evaluate `internity` (for repeated account/container/header strings) and `cachet` (for read-heavy metadata/JWKS/permission caches) strictly as benchmark-gated optimizations: adopt only when `scripts/benchmark.py` shows a reproducible throughput, latency, or peak-RSS gain without regressions.
+
+### Explicit exclusions (out of scope)
+
+- `rest_over_grpc` — Azuifer emulates Azure Storage HTTP/REST XML, JSON, and OData wire formats, not gRPC services.
+- `fetch_winhttp` — Windows-only transport; Azuifer requires uniform TLS and certificate behavior across Linux `musl`, macOS, and Windows.
+- `anyspawn_azure` and `fetch_azure` — Azure cloud runtime integrations; Azuifer is a local emulator with zero runtime dependency on Azure cloud services.
+- `data_privacy` classification proc-macros — emit `unsafe` code and remain excluded under `unsafe_code = "forbid"` ([ADR-0075](0075-adopt-microsoft-oxidizer-crates.md)).
+- Any change to Azure Storage wire compatibility, SQLite schemas, extent layouts, checkpoint formats, CLI flags, or `deny.toml` source restrictions (`unknown-git = "deny"`).
+
+## Alternatives and consequences
+
+- **Stay on the selective [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md) subset (`tokio`, `axum`, `reqwest`, `tracing`, `anyhow`, `bytes`):** lowest short-term churn and smaller lockfile (`334` unique crates), but keeps duplicated runtime/HTTP/logging plumbing across crates and forfeits default-redacting typed `observed` events, unified `anyspawn`/`performables` runtime boundaries, Seismograph allocator diagnostics, and pooled zero-copy `bytesbuf` I/O.
+- **Enable `fetch/rustls,tokio` directly (`aws-lc-rs` + `rustls-platform-verifier`):** simpler wiring in Phase 3, but fails unfiltered `cargo deny` on `webpki-root-certs` (`CDLA-Permissive-2.0`) and introduces a dual-crypto binary (`ring` + `aws-lc-rs`) with extra C/assembly build surface on Alpine `musl` and Windows ARM64. Using `fetch_hyper` + `fetch_tls` with `ring` avoids both costs.
+- **Big-bang single-PR migration:** rejected; too risky to isolate wire, leak, or cross-platform regressions. Five phased PRs keep every diff reviewable and reversible.
+- **Consequences:** Adopting all five phases increases the locked dependency count by roughly `+131` unique crates (ring-only variant) and couples Azuifer's platform layer to pre-1.0 Oxidizer crates (`0.x`). Mitigations: keep Azure protocol logic isolated from Oxidizer crates in service domain modules, pin `Cargo.lock`, enable only required features, and gate every phase on full compatibility and benchmark checks.
+
+## Verification criteria
+
+Every phase (Phases 1–5) must pass all of the following exit gates before merge:
+
+1. **Workspace quality & safety:** `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, and `[workspace.lints.rust] unsafe_code = "forbid"` preserved across all six workspace crates.
+2. **Dependency & license hygiene:** `cargo deny --all-features --locked check` passes without weakening `deny.toml` (`unknown-git = "deny"`, allowlisted licenses only).
+3. **Workspace DAG & runtime isolation:** `cargo metadata --no-deps --locked` confirms zero sibling service-crate dependencies and (from Phase 1 onward) zero direct `tokio` dependencies in `azuifer-blob`, `azuifer-files`, `azuifer-queue`, and `azuifer-table`.
+4. **Full Azure compatibility matrix:** 100% of offline live-Azure cassettes match without regression across Blob, DFS, FileREST, Queue, and Table; all five official SDK suites (Python, .NET, JavaScript, Java, Go), the four-release Azure CLI matrix, AzCopy, and real-binary upgrade rehearsals (`v0.1.0`, `v0.2.0`, `v0.3.0`) pass in CI.
+5. **Six-target & container portability:** release-target builds (`x86_64`/`aarch64` on Linux `musl`, macOS, and Windows MSVC) and the static Alpine `musl` `Dockerfile` build succeed; Phase 2 additionally verifies `rallocator` startup and Seismograph recording inside the Azure Linux container and rejects silent fallback crashes on non-4-KiB page sizes.
+6. **Phase-specific behavioral proof:**
+   - Phase 2: log, `/metrics`, OTLP, and `/_admin/requests` credential-redaction tests pass with zero secret leakage.
+   - Phase 3: JWKS coalescing/retry/1 MiB cap tests and copy-from-URL allowlist/error-code tests pass without `reqwest` in production dependencies.
+   - Phase 4: hostile raw-path, double-slash, trailing-dot, percent-encoding, and Azure wire-error tests pass identically through `routerama`, `http_headers`, and `ohno`.
+   - Phase 5: `scripts/benchmark.py` demonstrates no throughput, latency, or peak-RSS regression for `bytesbuf`/`bytesbuf_io`, and measurable improvement before adopting `internity` or `cachet`.
+7. **Documentation & audits:** `python scripts/audit-docs.py` passes, and once Phase 1+ is implemented, [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md) and [docs/adr.d/README.md](README.md) are updated to record supersession/acceptance.
