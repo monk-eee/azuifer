@@ -1,9 +1,6 @@
-use crate::blob::{self, app::App};
 use crate::{
     account_guard,
     config::{Config, Service},
-    dfs,
-    store::Store,
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
@@ -12,6 +9,7 @@ use crate::{
 };
 use anyhow::Context as _;
 use axum::{Router, http::HeaderValue};
+use azuifer_blob::{App, Store, blob, dfs};
 use azuifer_core::{
     clock::{self, Clock},
     faults::{self, Faults},
@@ -24,7 +22,7 @@ use azuifer_table as table;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
 use tokio_util::sync::CancellationToken;
-pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Result<()> {
+pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow::Result<()> {
     let config = Arc::new(config);
     // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
     let checkpoints = crate::checkpoints::Setup::open(&config).await?;
@@ -141,14 +139,14 @@ pub(crate) async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> anyhow
                     )?
                 } else {
                     let blob = App::new(
-                        config.clone(),
+                        config.blob_config(),
                         address,
                         store.clone(),
                         permits.clone(),
                         clock.clone(),
                     )?;
                     dfs::router(
-                        config.clone(),
+                        config.blob_config(),
                         store.clone(),
                         permits.clone(),
                         clock.clone(),
@@ -294,7 +292,7 @@ fn blob_router(
     permits: Arc<Semaphore>,
     clock: Clock,
 ) -> anyhow::Result<Router> {
-    let app = App::new(config, address, store, permits, clock)?;
+    let app = App::new(config.blob_config(), address, store, permits, clock)?;
     Ok(Router::new().fallback(blob::app::dispatch).with_state(app))
 }
 

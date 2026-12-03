@@ -1,6 +1,10 @@
 //! Typed service clients over a real `azuifer` process (ADR-0077): real HTTP and real storage,
 //! no mocks, one place for starting a server, signing a request and asserting a response.
 
+pub mod files;
+pub mod queue;
+pub mod table;
+
 use super::{
     http,
     sas::{self},
@@ -37,6 +41,11 @@ pub struct Node {
     pub process: server::Process,
     pub blob: Option<String>,
     pub dfs: Option<String>,
+    pub queue: Option<String>,
+    pub file: Option<String>,
+    pub table: Option<String>,
+    /// The listeners the server announced, in order.
+    pub listeners: Vec<String>,
     pub admin: String,
     pub client: Client,
     offset: AtomicU64,
@@ -57,6 +66,14 @@ impl Node {
             process,
             blob: listeners.get("blob").map(str::to_owned),
             dfs: listeners.get("dfs").map(str::to_owned),
+            queue: listeners.get("queue").map(str::to_owned),
+            file: listeners.get("file").map(str::to_owned),
+            table: listeners.get("table").map(str::to_owned),
+            listeners: listeners
+                .urls
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
             admin: listeners.url("admin").into(),
             client: server::client(timeout),
             offset: AtomicU64::new(0),
@@ -178,6 +195,18 @@ impl Node {
     pub fn dfs_client(&self) -> DfsClient<'_> {
         DfsClient(self)
     }
+
+    pub fn files_client(&self) -> files::FilesClient<'_> {
+        files::FilesClient(self)
+    }
+
+    pub fn table_client(&self) -> table::TableClient<'_> {
+        table::TableClient(self)
+    }
+
+    pub fn queue_client(&self) -> queue::QueueClient<'_> {
+        queue::QueueClient(self)
+    }
 }
 
 fn with_version(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -275,8 +304,9 @@ pub trait Expect: Sized {
     /// Asserts the status and returns the response for further checks.
     fn expect(self, status: u16) -> Response;
 
-    /// Asserts a Blob-style error: the status, the `x-ms-error-code` header and the XML code.
-    fn expect_error(self, status: u16, code: &str);
+    /// Asserts a Blob-style error (the status, the `x-ms-error-code` header and the XML code)
+    /// and returns the body.
+    fn expect_error(self, status: u16, code: &str) -> String;
 }
 
 impl Expect for Response {
@@ -287,10 +317,11 @@ impl Expect for Response {
     }
 
     #[track_caller]
-    fn expect_error(self, status: u16, code: &str) {
+    fn expect_error(self, status: u16, code: &str) -> String {
         assert_eq!(self.status().as_u16(), status);
         assert_eq!(self.headers()["x-ms-error-code"], code);
         let body = self.text().unwrap();
         assert!(body.contains(&format!("<Code>{code}</Code>")), "{body}");
+        body
     }
 }

@@ -13,7 +13,7 @@ Previously, Azuifer hardcoded `$account-encryption-key` and `false` in `Get Cont
 
 ## Decision and scope
 
-- **Dedicated domain & enforcement module (`src/blob/encryption.rs`):**
+- **Dedicated domain & enforcement module (`crates/azuifer-blob/src/blob/encryption.rs`):**
   - `ContainerEncryption` (`default_scope: Option<String>`, `deny_override: bool`), where `None` represents `$account-encryption-key`.
   - `CustomerKey` (`sha256: String`) — stores **only** the Base64-encoded SHA-256 digest. The raw 32-byte key from `x-ms-encryption-key` is decoded, length-verified, hashed, compared against `x-ms-encryption-key-sha256`, and immediately dropped at the HTTP edge. Raw key material is never persisted to SQLite, logged, traced, or echoed.
   - `EncryptionRequest` (`None`, `Scope(String)`, `CustomerKey(CustomerKey)`) and `BlobEncryption` (`scope: Option<String>`, `cpk_sha256: Option<String>`).
@@ -52,6 +52,6 @@ Previously, Azuifer hardcoded `$account-encryption-key` and `false` in `Get Cont
 
 ## Verification criteria
 
-- Unit tests in `src/blob/encryption.rs` verify container encryption header parsing, scope name validation, CPK 32-byte key + SHA-256 + algorithm validation, mutual exclusion of scope and CPK, and policy resolution/access checks.
-- Schema migration tests in `src/store/schema.rs` verify upgrading from `V0..V8` to `V9` populates safe defaults.
+- Unit tests in `crates/azuifer-blob/src/blob/encryption.rs` verify container encryption header parsing, scope name validation, CPK 32-byte key + SHA-256 + algorithm validation, mutual exclusion of scope and CPK, and policy resolution/access checks.
+- Schema migration tests in `crates/azuifer-blob/src/store/schema.rs` verify upgrading from `V0..V8` to `V9` populates safe defaults.
 - HTTP protocol tests in `tests/blob_encryption_http.rs` and `tests/blob_encryption_http/cpk.rs` cover container scope creation/listing/properties, `DenyEncryptionScopeOverride` enforcement (scope mismatch + CPK rejection -> `403 RequestForbiddenByContainerEncryptionPolicy`), blob scope inheritance and override, CPK validation errors (`400`), CPK lifecycle across block/staged-block/page/append/snapshot/metadata/copy operations, missing/mismatched/unexpected CPK errors (`409`), SQLite persistence across restarts, and verifying raw CPK key material never appears in `metadata.sqlite3`.

@@ -98,7 +98,7 @@ pub struct BlobKey {
     pub path: BlobPath,
 }
 
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ApiVersion(String);
 
 impl ApiVersion {

@@ -10,13 +10,13 @@ mod fixtures;
 pub(crate) use fixtures::{BlobSeed, FileSeed, FixtureInputs};
 use fixtures::{BlobSpec, EntitySpec, FileSpec, MessageSpec};
 
-use crate::{
-    config::{Config, Service},
+use crate::config::{Config, Service};
+use anyhow::{Context as _, Result, bail, ensure};
+use axum::http::HeaderValue;
+use azuifer_blob::{
     domain::{BlobWrite, ContainerCreate},
     store::Store as NamespaceStore,
 };
-use anyhow::{Context as _, Result, bail, ensure};
-use axum::http::HeaderValue;
 use azuifer_core::domain::{
     AccountName, BlobKey, ContainerKey, ContainerName, ContentHeaders, ContentLength, Error,
     Metadata, PublicAccess, xml_safe,
@@ -540,18 +540,17 @@ async fn seed_blob(
                 container: container.clone(),
                 path: blob.name.clone(),
             },
-            BlobWrite {
-                headers: ContentHeaders {
+            BlobWrite::seed(
+                ContentHeaders {
                     content_type: data
                         .content_type
                         .clone()
                         .unwrap_or_else(|| "application/octet-stream".into()),
                     ..Default::default()
                 },
-                metadata: data.metadata.clone(),
-                tags: blob.tags.clone(),
-                ..Default::default()
-            },
+                data.metadata.clone(),
+                blob.tags.clone(),
+            ),
             upload.finish(None).await?,
         )
         .await

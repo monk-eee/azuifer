@@ -22,9 +22,6 @@ const DEV_ACCOUNT: &str = "devstoreaccount1";
 const PUBLIC_DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 const MIB: u64 = 1024 * 1024;
-/// How long a request queues for one of the 16 active-request permits before the
-/// listener answers `503 ServerBusy`; AzCopy opens hundreds of connections at once.
-pub(crate) const PERMIT_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const CONFORMANCE: &str = include_str!("../specs/conformance/blob.json");
 
 /// Per-service bind host overrides used by `azuifer azurite` (ADR-0061).
@@ -37,7 +34,7 @@ pub(crate) struct ServiceHosts {
 }
 
 #[derive(Args, Default)]
-pub(crate) struct Options {
+pub struct Options {
     #[arg(long, env = "AZUIFER_CONFIG", global = true)]
     pub(crate) config: Option<PathBuf>,
     #[arg(long, env = "AZUIFER_BIND", global = true)]
@@ -225,7 +222,7 @@ struct Accounts {
     uses_public_dev_key: bool,
 }
 
-pub(crate) struct Config {
+pub struct Config {
     pub(crate) services: BTreeSet<Service>,
     pub(crate) blob: SocketAddr,
     pub(crate) queue: SocketAddr,
@@ -256,7 +253,7 @@ pub(crate) struct Config {
     pub(crate) hns_accounts: HashSet<AccountName>,
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
-    pub(crate) external_copy_sources: crate::blob::external::Allowlist,
+    pub(crate) external_copy_sources: azuifer_blob::Allowlist,
     /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
     pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
@@ -306,7 +303,7 @@ impl Options {
 }
 
 impl Config {
-    pub(crate) fn load(options: Options) -> Result<Self> {
+    pub fn load(options: Options) -> Result<Self> {
         Self::load_with_env(options, env_value)
     }
 
@@ -491,7 +488,7 @@ impl Config {
         versioning_accounts.extend(account_versioning);
         check_service_limits(&account_services, &hns_accounts)?;
         seeds.check_blobs(&hns_accounts, max_blob_bytes)?;
-        let external_copy_sources = crate::blob::external::Allowlist::parse(
+        let external_copy_sources = azuifer_blob::Allowlist::parse(
             &options
                 .allow_external_copy_sources
                 .or(file.allow_external_copy_sources)
@@ -770,6 +767,21 @@ impl Config {
     /// `https` when the listeners terminate TLS, otherwise `http`.
     pub(crate) fn scheme(&self) -> &'static str {
         if self.tls.is_some() { "https" } else { "http" }
+    }
+
+    pub(crate) fn blob_config(&self) -> std::sync::Arc<azuifer_blob::BlobConfig> {
+        std::sync::Arc::new(azuifer_blob::BlobConfig {
+            runtime: self.service_runtime(),
+            max_blob_bytes: self.max_blob_bytes,
+            max_block_bytes: self.max_block_bytes,
+            max_assembled_blob_bytes: self.max_assembled_blob_bytes,
+            test_clock: self.test_clock,
+            hns_accounts: self.hns_accounts.clone(),
+            versioning_accounts: self.versioning_accounts.clone(),
+            external_copy_sources: self.external_copy_sources.clone(),
+            async_copy_delay: self.async_copy_delay,
+            api_version: self.api_version.clone(),
+        })
     }
 
     pub(crate) fn service_runtime(&self) -> std::sync::Arc<azuifer_core::runtime::ServiceRuntime> {
