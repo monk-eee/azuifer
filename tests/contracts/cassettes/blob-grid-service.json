@@ -1,0 +1,589 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_grid_service",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Set Blob Service Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Service Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Service Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Blob Service Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ],
+          [
+            "StorageServiceProperties/DeleteRetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/DeleteRetentionPolicy/AllowPermanentDelete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/StaticWebsite/Enabled",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Blob Service Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ],
+          [
+            "StorageServiceProperties/DeleteRetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/DeleteRetentionPolicy/AllowPermanentDelete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/StaticWebsite/Enabled",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Blob Service Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "StorageServiceProperties/Logging/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Read",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Write",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/Delete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Logging/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/HourMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Version",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/MinuteMetrics/RetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/Cors",
+            "(empty)"
+          ],
+          [
+            "StorageServiceProperties/DeleteRetentionPolicy/Enabled",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/DeleteRetentionPolicy/AllowPermanentDelete",
+            "(present)"
+          ],
+          [
+            "StorageServiceProperties/StaticWebsite/Enabled",
+            "(present)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Containers with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Containers with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List Containers with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Prefix",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Name",
+            "{share}"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Last-Modified",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/Etag",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseStatus",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/LeaseState",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DefaultEncryptionScope",
+            "$account-encryption-key"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/DenyEncryptionScopeOverride",
+            "false"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasImmutabilityPolicy",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/HasLegalHold",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/Containers/Container/Properties/ImmutableStorageWithVersioningEnabled",
+            "(present)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Get Account Information with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-account-kind": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-sku-name": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Account Information with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-account-kind": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-sku-name": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Account Information with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-account-kind": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-sku-name": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Account Information with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-account-kind": "missing",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-sku-name": "missing"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {
+          "AuthenticationErrorDetail": "(present)"
+        }
+      }
+    }
+  ]
+}

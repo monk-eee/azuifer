@@ -22,6 +22,8 @@ use std::{collections::BTreeMap, fs::File, path::Path};
 
 mod blob;
 mod blob_config;
+mod blob_grid;
+mod blob_grid_blobs;
 mod blob_pending;
 mod delegated;
 mod dfs_deletes;
@@ -39,6 +41,7 @@ mod probe;
 mod projection;
 mod queue_grid;
 mod queue_keys;
+mod stems;
 mod table_grid;
 mod table_keys;
 
@@ -142,6 +145,11 @@ pub(super) enum Case {
     TableDelegation,
     FilesDelegation,
     BlobCreateOnlySas,
+    BlobGridService,
+    BlobGridContainerRead,
+    BlobGridContainerWrite,
+    BlobGridBlobRead,
+    BlobGridBlobWrite,
     BlobPendingCopyAbort,
     BlobPendingCopyVersioning,
     TableKeyOrder,
@@ -177,6 +185,11 @@ impl Case {
             | Self::TableDelegation
             | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas
+            | Self::BlobGridService
+            | Self::BlobGridContainerRead
+            | Self::BlobGridContainerWrite
+            | Self::BlobGridBlobRead
+            | Self::BlobGridBlobWrite
             | Self::BlobPendingCopyAbort
             | Self::BlobPendingCopyVersioning => Service::Blob,
             Self::DfsPathSoftDelete
@@ -217,76 +230,6 @@ impl Case {
             Service::Table => Store::Table,
             _ if self.is_nfs() => Store::NfsShare,
             _ => Store::Share,
-        }
-    }
-
-    pub(super) fn file_stem(self) -> &'static str {
-        match self {
-            Self::Directories => "files-directory-lifecycle",
-            Self::Files => "files-file-lifecycle",
-            Self::Metadata => "files-metadata-rename-delete",
-            Self::Listing => "files-list-directories-and-files",
-            Self::Intent => "files-request-intent",
-            Self::ManagementApis => "files-management-apis-need-srp",
-            Self::Leases => "files-leases",
-            Self::Permissions => "files-permissions",
-            Self::Copies => "files-copy-from-url",
-            Self::TrailingDots => "files-trailing-dot",
-            Self::RangeAllocation => "files-range-allocation",
-            Self::ManagementVersions => "files-management-versions",
-            Self::BlobSealedCopy => "blob-copy-seal-blob",
-            Self::BlobTags => "blob-tags-and-find",
-            Self::BlobSourceChecksums => "blob-from-url-source-checksums",
-            Self::BlobQuerySql => "blob-query-sql-extensions",
-            Self::BlobPublicAccess => "blob-public-access",
-            Self::BlobEncryption => "blob-encryption-scopes-cpk",
-            Self::FilesSharedKeyIntent => "files-shared-key-intent",
-            Self::FilesShareAcl => "files-share-acl-policy-sas",
-            Self::QueueAclAndSas => "queue-acl-and-service-sas",
-            Self::QueueGridService => "queue-grid-service",
-            Self::QueueGridMetadataAcl => "queue-grid-metadata-acl",
-            Self::QueueGridRead => "queue-grid-read",
-            Self::QueueGridWrite => "queue-grid-write",
-            Self::TableAclAndSas => "table-acl-and-service-sas",
-            Self::TableGridService => "table-grid-service",
-            Self::TableGridUpsert => "table-grid-upsert",
-            Self::TableGridModify => "table-grid-modify",
-            Self::TableGridRead => "table-grid-read",
-            Self::DfsPathSoftDelete => "dfs-path-soft-delete",
-            Self::DfsPathDelete => "dfs-path-delete",
-            Self::DfsPathExpiry => "dfs-path-expiry",
-            Self::DfsPathEncryption => "dfs-path-encryption",
-            Self::FilesNfsLinks => "files-nfs-links",
-            Self::FilesNfsSymlinkDefaults => "files-nfs-symlink-defaults",
-            Self::FilesNfsMissingParent => "files-nfs-missing-parent",
-            Self::FilesNfsListLink => "files-nfs-list-link",
-            Self::FilesNfsRecreateLinked => "files-nfs-recreate-linked",
-            Self::FilesNfsShareProperties => "files-nfs-share-properties",
-            Self::FilesNfsHeaderModels => "files-nfs-header-models",
-            Self::FilesNfsCopyPosix => "files-nfs-copy-posix",
-            Self::FilesNfsProtocolGate => "files-nfs-protocol-gate",
-            Self::FilesNfsVersionGate => "files-nfs-version-gate",
-            Self::FilesNfsLinkOperations => "files-nfs-link-operations",
-            Self::QueueDelegation => "queue-user-delegation-sas",
-            Self::TableDelegation => "table-user-delegation-sas",
-            Self::FilesDelegation => "files-user-delegation-sas",
-            Self::BlobCreateOnlySas => "blob-create-only-sas",
-            Self::BlobPendingCopyAbort => "blob-pending-copy-abort",
-            Self::BlobPendingCopyVersioning => "blob-pending-copy-versioning",
-            Self::TableKeyOrder => "table-key-order",
-            Self::FilesShareLifecycle => "files-share-lifecycle",
-            Self::FilesCopySourceSas => "files-copy-source-sas",
-            Self::FilesRangeChecksums => "files-range-source-checksums",
-            Self::FilesServiceProperties => "files-service-properties",
-            Self::FilesCopyTamperedSas => "files-copy-tampered-source-sas",
-            Self::FilesBinaryPermissions => "files-binary-permissions",
-            Self::FilesBinaryPermissionHeaders => "files-binary-permission-headers",
-            Self::FilesRangeCrc64Errors => "files-range-crc64-errors",
-            Self::FilesCrossAccountCopy => "files-cross-account-copy",
-            Self::FilesSnapshotCopies => "files-snapshot-copies",
-            Self::FilesEncodedNames => "files-encoded-names",
-            Self::FilesServiceCors => "files-service-cors",
-            Self::FilesTrailingDotHeaders => "files-trailing-dot-headers",
         }
     }
 }
@@ -525,6 +468,11 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::TableDelegation => probe.table_delegation()?,
         Case::FilesDelegation => probe.files_delegation()?,
         Case::BlobCreateOnlySas => probe.create_only_sas()?,
+        Case::BlobGridService => probe.blob_grid_service()?,
+        Case::BlobGridContainerRead => probe.blob_grid_container_read()?,
+        Case::BlobGridContainerWrite => probe.blob_grid_container_write()?,
+        Case::BlobGridBlobRead => probe.blob_grid_blob_read()?,
+        Case::BlobGridBlobWrite => probe.blob_grid_blob_write()?,
         Case::BlobPendingCopyAbort => probe.pending_copy_abort()?,
         Case::BlobPendingCopyVersioning => probe.pending_copy_versioning()?,
         Case::TableKeyOrder => probe.table_key_order()?,
@@ -569,6 +517,11 @@ pub(super) fn observe(
                 | Case::TableGridModify
                 | Case::TableGridRead
                 | Case::BlobCreateOnlySas
+                | Case::BlobGridService
+                | Case::BlobGridContainerRead
+                | Case::BlobGridContainerWrite
+                | Case::BlobGridBlobRead
+                | Case::BlobGridBlobWrite
                 | Case::FilesCopySourceSas
                 | Case::FilesRangeChecksums
                 | Case::FilesServiceProperties
@@ -693,6 +646,11 @@ macro_rules! wire_case_tests {
             TableDelegation: replay_table_delegation, check_live_table_delegation;
             FilesDelegation: replay_files_delegation, check_live_files_delegation;
             BlobCreateOnlySas: replay_blob_create_only_sas, check_live_blob_create_only_sas;
+            BlobGridService: replay_blob_grid_service, check_live_blob_grid_service;
+            BlobGridContainerRead: replay_blob_grid_container_read, check_live_blob_grid_container_read;
+            BlobGridContainerWrite: replay_blob_grid_container_write, check_live_blob_grid_container_write;
+            BlobGridBlobRead: replay_blob_grid_blob_read, check_live_blob_grid_blob_read;
+            BlobGridBlobWrite: replay_blob_grid_blob_write, check_live_blob_grid_blob_write;
             BlobPendingCopyAbort: replay_blob_pending_copy_abort, check_live_blob_pending_copy_abort;
             BlobPendingCopyVersioning: replay_blob_pending_copy_versioning, check_live_blob_pending_copy_versioning;
             TableKeyOrder: replay_table_key_order, check_live_table_key_order;
@@ -791,6 +749,11 @@ fn dump_local_files_observations() -> Result<()> {
         Case::TableDelegation,
         Case::FilesDelegation,
         Case::BlobCreateOnlySas,
+        Case::BlobGridService,
+        Case::BlobGridContainerRead,
+        Case::BlobGridContainerWrite,
+        Case::BlobGridBlobRead,
+        Case::BlobGridBlobWrite,
         Case::BlobPendingCopyAbort,
         Case::BlobPendingCopyVersioning,
         Case::TableKeyOrder,

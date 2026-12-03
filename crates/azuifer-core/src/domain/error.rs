@@ -277,6 +277,10 @@ pub enum Error {
     Internal,
     ResourceNotFound,
     PermissionMismatch,
+    /// A service SAS cannot authorize the operation, which names no permission it could hold.
+    AuthorizationFailure,
+    /// A service SAS signed for a container, presented on an account URL: its signature cannot match.
+    SasResourceMismatch,
     /// A create-only SAS tried to overwrite an existing blob with Put Blob.
     UnauthorizedBlobOverwrite,
     ResourceTypeMismatch,

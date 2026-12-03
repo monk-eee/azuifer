@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Blob authorization answers match a live Azure recording of the key-backed grid** (rows B-61 to B-65, 92 exchanges): a container service SAS is refused for Get and Set Container Properties, Metadata and ACL, Lease Container and Delete Container with 403 `AuthorizationFailure`; an Account SAS is refused for the container ACL with `AuthorizationPermissionMismatch`; a container service SAS on the account URL is `AuthenticationFailed` with an `AuthenticationErrorDetail`; Get Blob Service Properties lists Logging as Read, Write, Delete and always reports `AllowPermanentDelete`; and Snapshot Blob reports `x-ms-request-server-encrypted: false`. The manifests no longer advertise those service SAS and Account SAS pairs.
+
 ## [0.3.1] - 2026-12-03
 
 Highlights: default `strict` compatibility with browser JS SDKs (`x-ms-useragent`) and current GA Azure SDK API versions without `--skip-api-version-check`, reliable macOS `seed export` startup diagnostics, live-verified Queue/Table/Blob wire fixes bringing recorded Azure coverage to 1,066 of 1,610 planned exchanges (111 empirical wire discrepancies tracked), and the first workspace crate extractions (`azuifer-core` and `azuifer-queue`).

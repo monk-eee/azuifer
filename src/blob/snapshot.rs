@@ -241,6 +241,12 @@ pub(crate) async fn execute(
                 response.headers_mut(),
                 &snapshot.encryption,
             );
+            // The request carries no bytes, so Azure reports nothing of it as encrypted (B-65).
+            set(
+                response.headers_mut(),
+                "x-ms-request-server-encrypted",
+                "false",
+            )?;
             Ok(response)
         }
         Operation::UndeleteBlob(key) => {

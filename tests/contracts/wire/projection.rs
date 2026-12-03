@@ -288,6 +288,7 @@ fn leaves(bytes: &[u8], exact: &[&str]) -> Result<Vec<(String, String)>> {
                 encoded_flag(&tag, &path, &mut out);
                 out.push((path.join("/"), "(empty)".to_owned()));
                 path.pop();
+                childless = false;
             }
             Event::Text(value) => {
                 childless = false;

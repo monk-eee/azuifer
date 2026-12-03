@@ -3285,9 +3285,11 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
         403,
         "AuthorizationPermissionMismatch",
     );
-    assert_eq!(
-        sas_request(&server, Method::GET, CONTAINER, &container_sas("r"), b"").status(),
-        200
+    // Azure refuses a container SAS for the container itself; only listing and blobs take one.
+    denied(
+        sas_request(&server, Method::GET, CONTAINER, &container_sas("r"), b""),
+        403,
+        "AuthorizationFailure",
     );
     let elsewhere = service_sas("elsewhere", None, "rl", far).build();
     denied(
@@ -3305,12 +3307,12 @@ fn service_sas_tokens_authorize_by_resource_permission_and_time() {
             b"",
         ),
         403,
-        "AuthorizationResourceTypeMismatch",
+        "AuthenticationFailed",
     );
     denied(
         sas_request(&server, Method::PUT, CONTAINER, &container_sas("rwdl"), b""),
         403,
-        "AuthorizationResourceTypeMismatch",
+        "AuthorizationFailure",
     );
     // Tampering with any signed field invalidates the signature.
     let tampered = blob_sas("r").replace("sp=r", "sp=rw");

@@ -26,11 +26,11 @@ fn unknown_account(service: Service) -> FaultSpec {
             "AuthorizationFailure",
             "This request is not authorized to perform this operation.",
         ),
-        Service::Table => (
+        Service::Table | Service::Blob => (
             "AuthenticationFailed",
             "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
         ),
-        Service::Blob | Service::Queue | Service::File => (
+        Service::Queue | Service::File => (
             "AuthenticationFailed",
             "Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature.",
         ),
