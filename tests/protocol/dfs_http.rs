@@ -2,8 +2,6 @@
 //! leases, POSIX permissions and ACLs, authentication, limits, and persistence.
 //! Blob and DFS interoperability lives in `dfs_cross_http.rs`.
 
-mod common;
-
 use crate::common::{
     clients::{Auth, Expect as _, Node},
     http::{etag, header_text as header},

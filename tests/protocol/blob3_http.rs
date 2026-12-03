@@ -3,8 +3,6 @@
 //! and legal holds, soft-deleted containers, external copy sources, and the
 //! hierarchical-namespace invariants of every new writer.
 
-mod common;
-
 use crate::common::{
     blob::{self, PageRequests, expect_error as error},
     http::{body, etag, has_header, header_text},

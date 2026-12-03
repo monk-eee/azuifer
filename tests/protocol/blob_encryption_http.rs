@@ -1,8 +1,6 @@
 //! Integration tests for ADR-0064: Blob container encryption scopes, blob encryption scopes,
 //! and customer-provided encryption keys (CPK).
 
-mod common;
-
 use crate::common::{
     server,
     signing::{self, KeyScheme, SharedKey},

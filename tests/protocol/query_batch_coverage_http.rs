@@ -2,8 +2,6 @@
 //! not reach: a sub-request addressed to another account, an unparsable sub-request target,
 //! a non-delete item, and query bodies with no expression or broken XML.
 
-mod common;
-
 use crate::common::{server, signing::SharedKey};
 use reqwest::{
     Method, Url,

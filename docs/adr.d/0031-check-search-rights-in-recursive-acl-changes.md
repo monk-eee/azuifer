@@ -26,5 +26,5 @@ Reading rights after each change would let a request lock itself out part way th
 
 - A bearer owner of a tree with one directory at mode `0600`: the directory itself changes, everything below it fails, siblings succeed; without `forceFlag` the call stops at the first unreachable entry.
 - A `set` that removes the caller's execute right still changes the whole subtree in that call, and the next call cannot reach it.
-- Shared Key passes sealed directories, including paths created through Blob (`tests/dfs_cross_http.rs`, `tests/dfs_sdk.py`).
+- Shared Key passes sealed directories, including paths created through Blob (`tests/protocol/dfs_cross_http.rs`, `tests/dfs_sdk.py`).
 - A recording against real Azure DFS is needed before any of this is `exact`.

@@ -4,8 +4,6 @@
 //! Set `AZCOPY_REGRESSION_BINARY` to run the suite against another build, for example
 //! one made before a fix, to see the test fail.
 
-mod common;
-
 use crate::common::{
     http::{self, Reply},
     sas, server,

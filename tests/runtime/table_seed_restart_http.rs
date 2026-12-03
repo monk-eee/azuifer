@@ -1,8 +1,6 @@
 //! Seeded tables on a persistent location: a restart keeps what users changed and puts back
 //! only what is missing (ADR-0062).
 
-mod common;
-
 use crate::common::server;
 use base64::{
     Engine as _, engine::general_purpose::STANDARD, engine::general_purpose::URL_SAFE_NO_PAD,

@@ -4,8 +4,6 @@
 //! - XML 1.0 illegal-character (`U+FFFE`, `U+FFFF`) percent-encoding with `Encoded="true"` on
 //!   `List Directories and Files` (`<Name>`, `<Prefix>`, and `<EnumerationResults DirectoryPath>`).
 
-mod common;
-
 use crate::common::{http, sas, server, signing::SharedKey};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};

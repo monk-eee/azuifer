@@ -1,5 +1,3 @@
-mod common;
-
 use crate::common::{
     blob::expect_error as error,
     clients::{Expect as _, Node},

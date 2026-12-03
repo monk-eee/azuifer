@@ -2,8 +2,6 @@
 //! symbolic links and the operations NFS refuses, against the real binary. The helpers mirror
 //! `files_http.rs` so the two files merge independently.
 
-mod common;
-
 use crate::common::{server, signing::SharedKey};
 
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};

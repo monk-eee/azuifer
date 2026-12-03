@@ -2,8 +2,6 @@
 //! not reach: bad header values, snapshot-and-metadata combinations, lease timing limits,
 //! rename and copy source checks, handle operations and oversized XML bodies.
 
-mod common;
-
 use crate::common::{
     http::{self, Reply},
     server,

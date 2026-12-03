@@ -45,7 +45,7 @@ Microsoft Learn's [Delete Blob](https://learn.microsoft.com/en-us/rest/api/stora
 
 ### 3. State-machine model and tests
 
-- Add failing-first HTTP protocol tests in `tests/blob_versions_http/permanent_delete.rs` covering `AllowPermanentDelete` gating, base-blob and live-item `409` refusal, soft-deleted snapshot and soft-deleted version permanent deletion (including `Submit Batch`, WORM refusal, `Undelete Blob`, restart persistence, disk extent reclamation, and in-memory mode), and SAS `sp=d` (`403`) vs `sp=y` (`202`) on Account SAS, Service SAS, and User Delegation SAS.
+- Add failing-first HTTP protocol tests in `tests/protocol/blob_versions_http/permanent_delete.rs` covering `AllowPermanentDelete` gating, base-blob and live-item `409` refusal, soft-deleted snapshot and soft-deleted version permanent deletion (including `Submit Batch`, WORM refusal, `Undelete Blob`, restart persistence, disk extent reclamation, and in-memory mode), and SAS `sp=d` (`403`) vs `sp=y` (`202`) on Account SAS, Service SAS, and User Delegation SAS.
 - Extend `crates/azuifer-blob/src/store/snapshots/model/` with a `SoftPermanent` profile (`AllowPermanentDelete=true`) verifying permanent deletion and exact on-disk extent accounting across restarts.
 - Add an official Python `azure-storage-blob` check in `tests/blob_snapshots_sdk.py` calling `delete_blob(blob_delete_type="Permanent")` on a soft-deleted snapshot.
 
@@ -63,7 +63,7 @@ Microsoft Learn's [Delete Blob](https://learn.microsoft.com/en-us/rest/api/stora
 
 ## Verification criteria
 
-- Failing-first HTTP tests in `tests/blob_versions_http/permanent_delete.rs` fail before the implementation and pass after.
+- Failing-first HTTP tests in `tests/protocol/blob_versions_http/permanent_delete.rs` fail before the implementation and pass after.
 - Extended state-machine oracle in `crates/azuifer-blob/src/store/snapshots/model/` passes in both in-memory and disk+restart modes with exact extent counts.
 - Official Python SDK check in `tests/blob_snapshots_sdk.py` passes against the built binary.
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, and all Python audit scripts pass.

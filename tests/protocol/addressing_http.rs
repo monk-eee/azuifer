@@ -2,8 +2,6 @@
 //! against the real binary. Requests connect to the loopback listener and name the account in
 //! the `Host` header, so the tests do not depend on the platform resolving `*.localhost`.
 
-mod common;
-
 use crate::common::{
     sas, server,
     signing::{self, KeyScheme, SharedKey},
@@ -76,7 +74,7 @@ impl Emulator {
     ) -> Reply {
         let method = Method::from_bytes(method.as_bytes()).unwrap();
         let (url, host) = self.target(service, style, target);
-        let mut all = common::signing::request_headers(
+        let mut all = crate::common::signing::request_headers(
             SystemTime::now(),
             Some(VERSION),
             (!body.is_empty()).then_some(body.len()),

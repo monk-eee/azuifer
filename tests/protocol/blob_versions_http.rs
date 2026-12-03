@@ -2,8 +2,6 @@
 //! and Submit Batch (ADR-0018, ADR-0019). The server is the built binary; the
 //! helpers mirror `blob_http.rs` so the two files merge independently.
 
-mod common;
-
 use crate::common::{sas::encode, server, signing::SharedKey};
 
 #[path = "blob_versions_http/copy_edges.rs"]
@@ -14,7 +12,7 @@ mod creation_immutability;
 mod list_includes;
 #[path = "blob_versions_http/permanent_delete.rs"]
 mod permanent_delete;
-#[path = "support/query_avro.rs"]
+#[path = "../support/query_avro.rs"]
 mod query_avro;
 #[path = "blob_versions_http/query_defaults.rs"]
 mod query_defaults;
