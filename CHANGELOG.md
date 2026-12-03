@@ -1,9 +1,10 @@
-# Changelog
+﻿# Changelog
 
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.4.0...HEAD
+[v0.4.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.4.0
 [v0.3.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.3.1
 [v0.3.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.3.0
 [v0.2.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.2.0
@@ -11,15 +12,21 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 
 ## [Unreleased]
 
-What's new: upcoming v0.4.0 moves Linux archives and the container build from musl to glibc under [ADR-0078](docs/adr.d/0078-full-oxidizer-platform-migration.md); this is not part of published v0.3.1. `azuifer azurite --with-dfs --with-files` also adds Data Lake (`10003`) and Files (`10004`) next to Blob, Queue and Table, and the Compose recipes in `packaging/` now pull the published image instead of building a checkout (set `AZUIFER_IMAGE` to override).
-What's fixed: further recorded Blob, DFS and FileREST authorization and response compatibility fixes are listed below.
-Upgrade notes: upcoming Linux archives require glibc 2.36 or newer and use `linux-gnu` names; Alpine/musl is no longer a supported native target. Use a glibc host or the Azure Linux container. Published v0.3.1 Linux archives remain static musl builds.
-
-<!-- Before tagging, create ## [vX.Y.Z] with 3–5 plain-language lines covering
+<!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
-### Compatibility changes not yet released
+## [v0.4.0]
 
+What's new: `azuifer azurite --with-dfs --with-files` adds Data Lake (`10003`) and Files (`10004`) next to Blob, Queue and Table, and the Compose recipes in `packaging/` pull the published image instead of building a checkout (set `AZUIFER_IMAGE` to override). Blob and Data Lake handle concurrent writers better, and a weekly job now checks the newest GA Azure SDKs, CLI and AzCopy against the API versions Azuifer accepts.
+What's fixed: recorded live-Azure edge cases now match, including repeated Blob query parameters, recursive Data Lake deletes of leased files, breaking-lease Files shares and Table filters on a missing property; the recorded authorization coverage grew to 1,585 matching exchanges in 187 cassettes, with 138 logged wire discrepancies.
+Upgrade notes: drop-in for data directories written by v0.1.0, v0.2.0, v0.3.0 and v0.3.1. Linux release archives change from static `linux-musl` to `linux-gnu` (glibc 2.36 or newer), and the multi-architecture container image now runs on Azure Linux 3.0 distroless (glibc); Alpine/musl is no longer a supported native target. The setup action still falls back to the musl archive for v0.3.1 and earlier.
+Compatibility: this is not a claim of full Azure parity; every recorded difference is in the wire ledger.
+
+### Details
+
+- Blob and Data Lake uploads are prepared off the store lock, a block list commit re-uses the staged bytes without copying them, and read requests share a pool of SQLite WAL connections ([ADR-0080](docs/adr.d/0080-concurrent-blob-dfs-storage-engine.md)).
+- The runtime and edge now use the Microsoft Oxidizer crates ([ADR-0078](docs/adr.d/0078-full-oxidizer-platform-migration.md)): `arty`, `rallocator`, `seismograph`, `observed`, the ring-only `fetch` client, `ohno` errors, `fundle`, and `routerama` path splitting for every service, with raw paths, headers and signatures unchanged.
+- A weekly workflow probes the newest GA Python, .NET, JavaScript, Java and Go SDKs, the Azure CLI and AzCopy and opens an issue when one sends an API version above the accepted ceiling ([ADR-0079](docs/adr.d/0079-api-version-drift-watch-and-ceiling-bumps.md)). The nightly mutation run now uses 0-based shards.
 - Three live-Azure cassettes (21 exchanges, rows D-05, D-15 and T-07) record DFS access control and recursive ACL changes with a second, role-less identity, and Table Bearer reader versus contributor roles.
 - Ten live-Azure FileREST cassettes (rows F-46 to F-55) cover the advertised Shared Key, Shared Key Lite, Account SAS, share-scoped service SAS, user delegation SAS and Bearer credentials, plus NFS link calls.
 - FileREST List Handles and Force Close Handles accept a directory path without `restype=directory` instead of returning `409 ResourceTypeMismatch`. Get Share ACL and Set Share ACL refuse Account SAS with `403 AuthorizationFailure`.
