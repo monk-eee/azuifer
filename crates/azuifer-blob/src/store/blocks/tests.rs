@@ -234,6 +234,29 @@ async fn legacy_committed_slices_and_virtual_recommits_keep_snapshot_and_version
 }
 
 #[tokio::test]
+async fn shutdown_checkpoints_virtual_content_metadata_before_releasing_the_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = open(directory.path()).await;
+    staged(&store, "YQ==", b"durable").await;
+    commit(&store, &["YQ=="]).await;
+    assert_eq!(read(&store).await, b"durable");
+    drop(store);
+
+    let standalone = directory.path().join("closed.sqlite3");
+    std::fs::copy(directory.path().join("metadata.sqlite3"), &standalone).unwrap();
+    let db = Connection::open(standalone).unwrap();
+    let length: i64 = db
+        .query_row(
+            "SELECT b.length FROM blobs b JOIN block_contents c ON b.id=c.id",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(length, 7);
+    assert!(!directory.path().join("metadata.sqlite3-wal").exists());
+}
+
+#[tokio::test]
 async fn empty_and_zero_length_commits_survive_restart_without_physical_content() {
     let directory = tempfile::tempdir().unwrap();
     let store = open(directory.path()).await;
