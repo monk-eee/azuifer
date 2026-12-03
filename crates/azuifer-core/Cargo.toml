@@ -12,15 +12,22 @@ publish = false
 test-util = ["tick/test-util"]
 
 [dependencies]
+anyspawn.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+bytesbuf.workspace = true
 clap.workspace = true
 crc.workspace = true
 data_privacy.workspace = true
+fetch.workspace = true
+fetch_hyper.workspace = true
+fetch_tls.workspace = true
 futures-util.workspace = true
 hmac.workspace = true
+http_extensions.workspace = true
 httpdate.workspace = true
+hyper-util.workspace = true
 layered.workspace = true
 md-5.workspace = true
 p12-keystore.workspace = true
@@ -28,15 +35,17 @@ percent-encoding.workspace = true
 quick-xml.workspace = true
 rcgen.workspace = true
 recoverable.workspace = true
-reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
+rustls-native-certs.workspace = true
 seatbelt.workspace = true
+seatbelt_http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
+templated_uri.workspace = true
 tick.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
@@ -47,6 +56,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 future_assert.workspace = true
+reqwest.workspace = true
 tick = { version = "0.10", default-features = false, features = ["test-util"] }
 
 [lints]

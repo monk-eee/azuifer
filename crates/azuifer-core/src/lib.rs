@@ -14,6 +14,7 @@ pub mod extent_readers;
 pub mod faults;
 #[cfg(any(test, feature = "test-util"))]
 pub mod hostile_sweep;
+pub mod http_client;
 pub mod jwt;
 pub mod lease;
 pub mod metrics;

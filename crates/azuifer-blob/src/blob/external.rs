@@ -20,10 +20,13 @@ use crate::{
 use anyhow::{Context as _, ensure};
 use azuifer_core::{
     domain::{ContentHeaders, ContentLength, Entity, Error, Result},
+    http_client::{HttpResponse, Uri, content_length, pinned_client_tokio},
     lease::StoredLease,
 };
+use futures_util::TryStreamExt as _;
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    pin::pin,
     time::Duration,
 };
 use tokio::time::Instant;
@@ -244,8 +247,9 @@ impl Target {
 
 /// An open response to stream into an upload.
 pub(crate) struct Remote {
-    response: reqwest::Response,
+    response: HttpResponse,
     length: u64,
+    deadline: Instant,
 }
 
 async fn resolve(host: &str, port: u16) -> Result<Vec<IpAddr>> {
@@ -295,47 +299,50 @@ async fn open_with_resolution(
         .await
         .map_err(|_| Error::CopySourceDenied)??;
     let address = rule.admit(&addresses).ok_or(Error::CopySourceDenied)?;
-    let mut builder = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .user_agent("azuifer-copy");
-    if target.host.parse::<IpAddr>().is_err() {
-        // Connect to the address that passed the guard, not to a second lookup.
-        builder = builder.resolve(&target.host, SocketAddr::new(address, target.port));
-    }
-    let client = builder.build().map_err(|_| Error::Internal)?;
-    let mut request = client.get(&target.url);
+    // Connect directly to the address that passed the guard, with no second DNS lookup,
+    // no proxy, and no automatic redirects.
+    let client = pinned_client_tokio(SocketAddr::new(address, target.port), CONNECT_TIMEOUT);
+    let uri = Uri::try_from(target.url.as_str()).map_err(|_| Error::CopySourceDenied)?;
+    let mut request = client
+        .get(uri)
+        .header(axum::http::header::USER_AGENT, "azuifer-copy");
     if let Some(range) = range {
-        request = request.header("range", range);
+        request = request.header(axum::http::header::RANGE, range);
     }
-    // Reqwest applies the remaining budget through the last response body byte.
+    // Enforce the remaining budget across headers and through the last response body byte.
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .filter(|duration| !duration.is_zero())
         .ok_or(Error::CopySourceDenied)?;
-    let response = request.timeout(remaining).send().await.map_err(|error| {
-        tracing::warn!(
-            timeout = error.is_timeout(),
-            "external copy source unreachable"
-        );
-        Error::CopySourceDenied
-    })?;
+    let response = tokio::time::timeout(remaining, request.fetch())
+        .await
+        .map_err(|_| {
+            tracing::warn!(timeout = true, "external copy source unreachable");
+            Error::CopySourceDenied
+        })?
+        .map_err(|_| {
+            tracing::warn!(timeout = false, "external copy source unreachable");
+            Error::CopySourceDenied
+        })?;
     let status = response.status().as_u16();
     match status {
         200 | 206 => (),
         404 => return Err(Error::CopySourceMissing),
         _ => return Err(Error::CopySourceDenied),
     }
-    let length = response.content_length().ok_or(Error::CopySourceDenied)?;
+    let length = content_length(&response).ok_or(Error::CopySourceDenied)?;
     if length > limit {
         return Err(Error::TooLarge);
     }
-    Ok(Remote { response, length })
+    Ok(Remote {
+        response,
+        length,
+        deadline,
+    })
 }
 
 /// Streams the source into a staged upload and presents it as a copy source.
-pub(crate) async fn read(store: &Store, mut remote: Remote, now: u64) -> Result<SourceBytes> {
+pub(crate) async fn read(store: &Store, remote: Remote, now: u64) -> Result<SourceBytes> {
     let headers = ContentHeaders {
         content_type: header(&remote.response, "content-type")
             .unwrap_or_else(|| "application/octet-stream".to_owned()),
@@ -345,13 +352,15 @@ pub(crate) async fn read(store: &Store, mut remote: Remote, now: u64) -> Result<
         cache_control: header(&remote.response, "cache-control").unwrap_or_default(),
     };
     let mut upload = store.begin_upload(ContentLength(remote.length)).await?;
-    while let Some(chunk) = remote
-        .response
-        .chunk()
+    let mut stream = pin!(remote.response.into_body().into_stream());
+    while let Some(chunk) = tokio::time::timeout_at(remote.deadline, stream.try_next())
         .await
         .map_err(|_| Error::CopySourceDenied)?
+        .map_err(|_| Error::CopySourceDenied)?
     {
-        upload.append(&chunk).await?;
+        for (slice, _) in chunk.slices() {
+            upload.append(slice).await?;
+        }
     }
     // A source `Content-MD5` covers the whole resource, not a requested range, so it is not checked.
     let upload = upload.finish(None).await?;
@@ -382,7 +391,7 @@ pub(crate) async fn read(store: &Store, mut remote: Remote, now: u64) -> Result<
     })
 }
 
-fn header(response: &reqwest::Response, name: &str) -> Option<String> {
+fn header(response: &HttpResponse, name: &str) -> Option<String> {
     response
         .headers()
         .get(name)
