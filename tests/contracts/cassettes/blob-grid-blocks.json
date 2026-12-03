@@ -1,0 +1,498 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_grid_blocks",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Put Block with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block List with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block List with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block List with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block List with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Block List with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block From URL with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block From URL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block From URL with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block From URL with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Append Block From URL with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-blob-append-offset": "present",
+        "x-ms-blob-committed-block-count": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Seal Append Blob with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-blob-sealed": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Seal Append Blob with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-blob-sealed": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Seal Append Blob with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-blob-sealed": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Seal Append Blob with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-blob-sealed": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Seal Append Blob with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-blob-sealed": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

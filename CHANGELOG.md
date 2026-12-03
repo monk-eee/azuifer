@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Blob authorization grid for pages, appends, copies, leases, tiers, queries and user delegation SAS** (rows B-66 to B-70, 108 matched exchanges in five cassettes): every one of those operations answers Shared Key, Shared Key Lite, Account SAS, service SAS and user delegation SAS alike, as Azuifer already did. Two answers differ and now match: an anonymous Get Block List of uncommitted or all blocks is `401 NoAuthenticationInformation` even in a public container, and a preflight with no matching CORS rule reads "CORS not enabled or no matching rule found for this request." with a correlated message and a `MessageDetails` element.
 - **Blob authorization answers match a live Azure recording of the key-backed grid** (rows B-61 to B-65, 92 exchanges): a container service SAS is refused for Get and Set Container Properties, Metadata and ACL, Lease Container and Delete Container with 403 `AuthorizationFailure`; an Account SAS is refused for the container ACL with `AuthorizationPermissionMismatch`; a container service SAS on the account URL is `AuthenticationFailed` with an `AuthenticationErrorDetail`; Get Blob Service Properties lists Logging as Read, Write, Delete and always reports `AllowPermanentDelete`; and Snapshot Blob reports `x-ms-request-server-encrypted: false`. The manifests no longer advertise those service SAS and Account SAS pairs.
 
 ### Fixed

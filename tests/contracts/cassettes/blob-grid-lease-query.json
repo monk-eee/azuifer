@@ -1,0 +1,415 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_grid_lease_query",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Lease Blob with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Blob with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Blob with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Blob with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Blob with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Tier with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Tier with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Tier with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Tier with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Blob Tier with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Query Blob Contents with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":1,\"name\":\"  Ann  \"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"cy\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query Blob Contents with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":1,\"name\":\"  Ann  \"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"cy\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query Blob Contents with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":1,\"name\":\"  Ann  \"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"cy\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query Blob Contents with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":1,\"name\":\"  Ann  \"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"cy\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Query Blob Contents with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "avro/binary"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "query",
+        "data": "{\"id\":1,\"name\":\"  Ann  \"}\n{\"id\":2,\"name\":\"Bob\"}\n{\"id\":3,\"name\":\"cy\"}\n",
+        "scanned": 218,
+        "errors": []
+      }
+    },
+    {
+      "step": "Find Blobs by Tags with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Where",
+            "grid"
+          ],
+          [
+            "EnumerationResults/Where",
+            "="
+          ],
+          [
+            "EnumerationResults/Where",
+            "absent"
+          ],
+          [
+            "EnumerationResults/Blobs",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Find Blobs by Tags with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Where",
+            "grid"
+          ],
+          [
+            "EnumerationResults/Where",
+            "="
+          ],
+          [
+            "EnumerationResults/Where",
+            "absent"
+          ],
+          [
+            "EnumerationResults/Blobs",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Find Blobs by Tags with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "content-type": {
+          "is": "application/xml"
+        },
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "EnumerationResults/Where",
+            "grid"
+          ],
+          [
+            "EnumerationResults/Where",
+            "="
+          ],
+          [
+            "EnumerationResults/Where",
+            "absent"
+          ],
+          [
+            "EnumerationResults/Blobs",
+            "(empty)"
+          ],
+          [
+            "EnumerationResults/NextMarker",
+            "(empty)"
+          ]
+        ]
+      }
+    }
+  ]
+}

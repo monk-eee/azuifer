@@ -389,7 +389,7 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
         Error::CorsPreflight => (
             S::FORBIDDEN,
             "CorsPreflightFailure",
-            "CORS is not enabled or no matching rule was found for this request.",
+            "CORS not enabled or no matching rule found for this request.",
         ),
         Error::EncryptionPolicyForbidden => (
             S::FORBIDDEN,
@@ -448,6 +448,15 @@ pub(crate) fn request_error_response(
                     "AuthenticationErrorDetail",
                     "The signature did not match the resource the request addresses.",
                 )],
+            );
+        }
+        Error::CorsPreflight => {
+            let (status, code, message) = describe(error);
+            return xml_error_with_details(
+                status,
+                code,
+                &correlated_error_message(message, request_id, now),
+                &[("MessageDetails", "No CORS rules matches this request")],
             );
         }
         Error::ContainerRenameUnsupported => {

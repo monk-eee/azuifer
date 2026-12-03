@@ -70,7 +70,7 @@ pub async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response
     let mut response = if app.config.test_clock && parts.uri.path().starts_with("/_azuifer/") {
         clock::endpoint(&app.clock, &parts)
     } else if parts.method == Method::OPTIONS {
-        preflight(&app, &parts).await
+        preflight(&app, &parts, &request_id).await
     } else {
         let response = match tokio::time::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
             .await
@@ -200,12 +200,17 @@ async fn cors_rules(
 }
 
 /// Answers a browser preflight from the account's stored CORS rules.
-async fn preflight(app: &App, parts: &Parts) -> Response {
+async fn preflight(app: &App, parts: &Parts, request_id: &str) -> Response {
     let rules = cors_rules(app, parts).await.unwrap_or_default();
     match cors::respond(&parts.headers, &rules) {
         Ok(response) => response,
         Err(cors::Refusal::Malformed(_)) => error_response(Error::CorsHeaderMissing),
-        Err(cors::Refusal::NoRule) => error_response(Error::CorsPreflight),
+        Err(cors::Refusal::NoRule) => respond::request_error_response(
+            Error::CorsPreflight,
+            &parts.headers,
+            request_id,
+            app.clock.now(),
+        ),
     }
 }
 

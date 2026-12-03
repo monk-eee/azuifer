@@ -143,6 +143,32 @@ pub(super) fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> 
     Ok(format!("{query}&sig={signature}"))
 }
 
+/// Signs a Blob user-delegation SAS over `canonical` (`/blob/account/container[/blob]`) for
+/// the resource type `resource` (`b` or `c`).
+pub(super) fn blob_sas(
+    key: &Key,
+    canonical: &str,
+    resource: &str,
+    permission: &str,
+) -> Result<String> {
+    let to_sign = format!(
+        "{permission}\n\n{}\n{canonical}\n{}\n{}\n{}\n{}\nb\n{}\n\n\n\n\n\n\nhttps\n{VERSION}\n{resource}\n\n\n\n\n\n\n",
+        key.expiry, key.oid, key.tid, key.start, key.expiry, key.version
+    );
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key.value).map_err(|_| anyhow::anyhow!("key"))?;
+    mac.update(to_sign.as_bytes());
+    let signature = escape(&STANDARD.encode(mac.finalize().into_bytes()));
+    Ok(format!(
+        "sv={VERSION}&sr={resource}&sp={permission}&spr=https&se={}&skoid={}&sktid={}&skt={}&ske={}&sks=b&skv={}&sig={signature}",
+        escape(&key.expiry),
+        key.oid,
+        key.tid,
+        escape(&key.start),
+        escape(&key.expiry),
+        key.version,
+    ))
+}
+
 impl Probe<'_> {
     fn key_request() -> Call {
         Call::blob(POST, "?restype=service&comp=userdelegationkey")

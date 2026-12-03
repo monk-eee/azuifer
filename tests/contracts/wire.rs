@@ -24,6 +24,7 @@ mod blob;
 mod blob_config;
 mod blob_grid;
 mod blob_grid_blobs;
+mod blob_grid_more;
 mod blob_pending;
 mod delegated;
 mod dfs_deletes;
@@ -152,6 +153,11 @@ pub(super) enum Case {
     BlobGridContainerWrite,
     BlobGridBlobRead,
     BlobGridBlobWrite,
+    BlobGridDelegation,
+    BlobGridPages,
+    BlobGridBlocks,
+    BlobGridCopies,
+    BlobGridLeaseQuery,
     BlobPendingCopyAbort,
     BlobPendingCopyVersioning,
     TableKeyOrder,
@@ -202,6 +208,11 @@ impl Case {
             | Self::BlobGridContainerWrite
             | Self::BlobGridBlobRead
             | Self::BlobGridBlobWrite
+            | Self::BlobGridDelegation
+            | Self::BlobGridPages
+            | Self::BlobGridBlocks
+            | Self::BlobGridCopies
+            | Self::BlobGridLeaseQuery
             | Self::BlobPendingCopyAbort
             | Self::BlobPendingCopyVersioning => Service::Blob,
             Self::DfsPathSoftDelete
@@ -486,6 +497,11 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::BlobGridContainerWrite => probe.blob_grid_container_write()?,
         Case::BlobGridBlobRead => probe.blob_grid_blob_read()?,
         Case::BlobGridBlobWrite => probe.blob_grid_blob_write()?,
+        Case::BlobGridDelegation => probe.blob_grid_delegation()?,
+        Case::BlobGridPages => probe.blob_grid_pages()?,
+        Case::BlobGridBlocks => probe.blob_grid_blocks()?,
+        Case::BlobGridCopies => probe.blob_grid_copies()?,
+        Case::BlobGridLeaseQuery => probe.blob_grid_lease_query()?,
         Case::BlobPendingCopyAbort => probe.pending_copy_abort()?,
         Case::BlobPendingCopyVersioning => probe.pending_copy_versioning()?,
         Case::TableKeyOrder => probe.table_key_order()?,
@@ -545,6 +561,11 @@ pub(super) fn observe(
                 | Case::BlobGridContainerWrite
                 | Case::BlobGridBlobRead
                 | Case::BlobGridBlobWrite
+                | Case::BlobGridDelegation
+                | Case::BlobGridPages
+                | Case::BlobGridBlocks
+                | Case::BlobGridCopies
+                | Case::BlobGridLeaseQuery
                 | Case::FilesCopySourceSas
                 | Case::FilesRangeChecksums
                 | Case::FilesServiceProperties
@@ -569,6 +590,17 @@ pub(super) fn observe(
                 | Case::FilesGridNfsLinks
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
+        }
+        if matches!(
+            case,
+            Case::BlobGridDelegation
+                | Case::BlobGridPages
+                | Case::BlobGridBlocks
+                | Case::BlobGridCopies
+                | Case::BlobGridLeaseQuery
+        ) {
+            let key = probe.quiet_delegation_key()?;
+            probe = probe.with_delegation(key);
         }
         if let Some(second) = blob_pending::second(case, endpoint, source)? {
             probe = probe.with_second(second);
@@ -694,6 +726,11 @@ macro_rules! wire_case_tests {
             BlobGridContainerWrite: replay_blob_grid_container_write, check_live_blob_grid_container_write;
             BlobGridBlobRead: replay_blob_grid_blob_read, check_live_blob_grid_blob_read;
             BlobGridBlobWrite: replay_blob_grid_blob_write, check_live_blob_grid_blob_write;
+            BlobGridDelegation: replay_blob_grid_delegation, check_live_blob_grid_delegation;
+            BlobGridPages: replay_blob_grid_pages, check_live_blob_grid_pages;
+            BlobGridBlocks: replay_blob_grid_blocks, check_live_blob_grid_blocks;
+            BlobGridCopies: replay_blob_grid_copies, check_live_blob_grid_copies;
+            BlobGridLeaseQuery: replay_blob_grid_lease_query, check_live_blob_grid_lease_query;
             BlobPendingCopyAbort: replay_blob_pending_copy_abort, check_live_blob_pending_copy_abort;
             BlobPendingCopyVersioning: replay_blob_pending_copy_versioning, check_live_blob_pending_copy_versioning;
             TableKeyOrder: replay_table_key_order, check_live_table_key_order;
@@ -807,6 +844,11 @@ fn dump_local_files_observations() -> Result<()> {
         Case::BlobGridContainerWrite,
         Case::BlobGridBlobRead,
         Case::BlobGridBlobWrite,
+        Case::BlobGridDelegation,
+        Case::BlobGridPages,
+        Case::BlobGridBlocks,
+        Case::BlobGridCopies,
+        Case::BlobGridLeaseQuery,
         Case::BlobPendingCopyAbort,
         Case::BlobPendingCopyVersioning,
         Case::TableKeyOrder,

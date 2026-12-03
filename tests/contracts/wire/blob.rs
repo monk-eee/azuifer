@@ -332,8 +332,8 @@ impl Probe<'_> {
     }
 }
 
-const QUERY_BLOB: &[u8] = b"{\"id\":1,\"name\":\"  Ann  \",\"tag\":null,\"ts\":\"2024-01-15T10:30:00+05:30\",\"code\":\"a_b\"}\n{\"id\":2,\"name\":\"Bob\",\"ts\":\"2024-03-01T00:00:00Z\",\"code\":\"a%b\"}\n{\"id\":3,\"name\":\"cy\",\"tag\":\"x\",\"ts\":\"2023-12-31T23:59:59Z\",\"code\":\"axb\"}\n";
-const JSON_FORMAT: &str = "<Format><Type>json</Type><JsonTextConfiguration><RecordSeparator>&#10;</RecordSeparator></JsonTextConfiguration></Format>";
+pub(super) const QUERY_BLOB: &[u8] = b"{\"id\":1,\"name\":\"  Ann  \",\"tag\":null,\"ts\":\"2024-01-15T10:30:00+05:30\",\"code\":\"a_b\"}\n{\"id\":2,\"name\":\"Bob\",\"ts\":\"2024-03-01T00:00:00Z\",\"code\":\"a%b\"}\n{\"id\":3,\"name\":\"cy\",\"tag\":\"x\",\"ts\":\"2023-12-31T23:59:59Z\",\"code\":\"axb\"}\n";
+pub(super) const JSON_FORMAT: &str = "<Format><Type>json</Type><JsonTextConfiguration><RecordSeparator>&#10;</RecordSeparator></JsonTextConfiguration></Format>";
 const QUERIES: [(&str, &str); 11] = [
     (
         "Query with IS MISSING",

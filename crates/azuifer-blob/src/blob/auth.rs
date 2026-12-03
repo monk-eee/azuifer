@@ -323,6 +323,7 @@ async fn anonymous(store: &Store, target: &Target, need: &Need) -> Result<()> {
         Public::Never => return Err(Error::AuthenticationFailed),
         Public::Blob => Error::ResourceNotFound,
         Public::Container => Error::AuthenticationFailed,
+        Public::Credentials => return Err(Error::NoAuthenticationInformation),
     };
     let Some(container) = target.container() else {
         return Err(denied);

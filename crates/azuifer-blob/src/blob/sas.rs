@@ -122,6 +122,8 @@ pub(crate) enum Public {
     Blob,
     /// Allowed only when the container is public at `container` level.
     Container,
+    /// Never public, even in a public container: an anonymous caller is asked to sign in (401).
+    Credentials,
 }
 
 /// The resource a request addresses, as the string-to-sign needs it.

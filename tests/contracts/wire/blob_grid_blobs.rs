@@ -15,14 +15,14 @@ const GET: Method = Method::GET;
 const HEAD: Method = Method::HEAD;
 const DELETE: Method = Method::DELETE;
 const DATA: &[u8] = b"AZUIFER-";
-const TAGS: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Tags><TagSet><Tag><Key>grid</Key><Value>one</Value></Tag></TagSet></Tags>";
+pub(super) const TAGS: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Tags><TagSet><Tag><Key>grid</Key><Value>one</Value></Tag></TagSet></Tags>";
 /// Every permission a blob service SAS may carry here, so the credential is never the reason
 /// an operation is refused.
 const PERMISSIONS: &str = "racwdxyt";
 
 impl Probe<'_> {
     /// A block blob `name` with metadata, left for the journey to use (unrecorded setup).
-    fn seed_blob(&self, name: &str) -> Result<()> {
+    pub(super) fn seed_blob(&self, name: &str) -> Result<()> {
         self.setup(
             Call::blob(PUT, &format!("/{name}"))
                 .header("x-ms-blob-type", "BlockBlob")
@@ -33,7 +33,7 @@ impl Probe<'_> {
         )
     }
 
-    fn on_blob(&self, auth: Auth, call: Call, name: &str) -> Result<Call> {
+    pub(super) fn on_blob(&self, auth: Auth, call: Call, name: &str) -> Result<Call> {
         let resource = format!("{}/{name}", self.share());
         self.blob_grid_call(auth, call, &resource, PERMISSIONS)
     }
