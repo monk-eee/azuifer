@@ -1,11 +1,11 @@
 use super::{
-    Content, ContentSource, Mode, Store, Uploaded, UploadedData, blob, blob_params,
+    Content, ContentSource, Mode, RowWrite, Store, Uploaded, UploadedData, blob, blob_params,
     blobs::{check_overwrite, guard_write},
-    check_memory_quota, container, container_encryption, db_error, internal, io_error, namespace,
-    open_extent,
+    block_content, check_memory_quota, container, container_encryption, db_error, internal,
+    io_error, namespace, open_extent,
     pages::block_length,
-    read_memory_slice, reclaim, remove_staged, row_uint, save_blob, snapshots, sqlite_int,
-    staging_file,
+    read_memory_slice, reclaim, remove_staged, row_uint, save_blob, save_row, snapshots,
+    sqlite_int,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
@@ -28,6 +28,9 @@ use std::{
 use uuid::Uuid;
 
 const MAX_STAGED_BLOCKS: u32 = 100_000;
+
+#[cfg(test)]
+mod tests;
 
 struct BlockRange {
     extent: Uuid,
@@ -112,7 +115,7 @@ impl Store {
                 pending.commit();
             }
             if let Some((old, _)) = existing {
-                reclaim(mode, old);
+                reclaim(db, mode, old)?;
             }
             Ok(effective)
         }).await
@@ -178,20 +181,6 @@ impl Store {
             let retired = staged.values().map(|block| block.length).sum::<u64>()
                 + old.as_ref().map_or(0, |row| block_length(&row.info));
             check_memory_quota(&tx, mode, retired, total)?;
-            let mut assembled = match mode {
-                Mode::Disk { extents, .. } => {
-                    UploadedData::Disk(staging_file(extents).map_err(io_error)?)
-                }
-                Mode::Memory { .. } => UploadedData::Memory(Vec::new()),
-            };
-            for (_, _, block) in &resolved {
-                copy_block(&tx, mode, block, assembled.writer()?)?;
-            }
-            let content = Content {
-                length: ContentLength(total),
-                data: assembled,
-                computed_md5: None,
-            };
             let version = snapshots::begin_write(
                 &tx,
                 mode,
@@ -200,7 +189,63 @@ impl Store {
                 snapshots::Change::Content,
                 now,
             )?;
-            let entity = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
+            let entity = match mode {
+                Mode::Disk { .. } => {
+                    crate::blob::page::check_tier(
+                        crate::blob::page::BlobKind::Block,
+                        options.tier,
+                    )?;
+                    let mut slices = Vec::new();
+                    for (_, offset, block) in &resolved {
+                        let end = block
+                            .offset
+                            .checked_add(block.length)
+                            .ok_or_else(|| internal("block range overflow"))?;
+                        for (source_offset, mapping) in block_content::slices(
+                            &tx,
+                            block.extent,
+                            block.extent_length,
+                            block.offset..end,
+                        )? {
+                            slices.push((offset + (source_offset - block.offset), mapping));
+                        }
+                    }
+                    let id = Uuid::new_v4();
+                    block_content::save(&tx, mode, id, total, slices)?;
+                    save_row(
+                        &tx,
+                        &key,
+                        RowWrite {
+                            id,
+                            options: &options,
+                            encryption: &encryption,
+                            length: ContentLength(total),
+                            bytes: None,
+                            computed_md5: None,
+                        },
+                        now,
+                    )?
+                }
+                Mode::Memory { .. } => {
+                    let mut data = UploadedData::Memory(Vec::new());
+                    for (_, _, block) in &resolved {
+                        copy_block(&tx, mode, block, data.writer()?)?;
+                    }
+                    save_blob(
+                        &tx,
+                        mode,
+                        &key,
+                        &options,
+                        &encryption,
+                        Content {
+                            length: ContentLength(total),
+                            data,
+                            computed_md5: None,
+                        },
+                        now,
+                    )?
+                }
+            };
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             let discard = remove_staged(&tx, mode, &key)?;
@@ -225,10 +270,10 @@ impl Store {
             }
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                reclaim(mode, old.info.entity.id);
+                reclaim(db, mode, old.info.entity.id)?;
             }
             for id in discard {
-                reclaim(mode, id);
+                reclaim(db, mode, id)?;
             }
             Ok((entity, encryption))
         })
@@ -242,7 +287,7 @@ impl Store {
         guard: Guard,
     ) -> Result<BlockList> {
         let hierarchical = self.hierarchical(&key.container);
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             container(db, &key.container)?;
             if hierarchical {
                 namespace::validate_staged_path(db, &key)?;

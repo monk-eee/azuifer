@@ -36,6 +36,13 @@ pub(super) struct Staged {
 /// Held copies by destination (`account`, `container`, `name`); a destination holds at most one.
 pub(super) type Registry = Mutex<HashMap<[String; 3], Staged>>;
 
+pub(super) fn has_due(registry: &Registry, now: i64) -> Result<bool> {
+    let held = registry
+        .lock()
+        .map_err(|_| internal("poisoned pending copies"))?;
+    Ok(held.values().any(|staged| staged.due <= now))
+}
+
 fn slot(key: &BlobKey) -> [String; 3] {
     blob_params(key).map(str::to_owned)
 }
@@ -202,7 +209,7 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
     .map_err(db_error)?;
     data.persist(mode, entity.id)?;
     tx.commit().map_err(db_error)?;
-    reclaim(mode, row.info.entity.id);
+    reclaim(db, mode, row.info.entity.id)?;
     Ok(())
 }
 

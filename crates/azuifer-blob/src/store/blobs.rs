@@ -174,7 +174,19 @@ pub(super) fn read_row(
         .map(|range| range.resolve(info.length))
         .transpose()?;
     let mut payload = None;
-    if options.with_body && !info.kind.is_block() {
+    if options.with_body
+        && info.kind.is_block()
+        && super::block_content::contains(db, info.entity.id, info.length.0)?
+    {
+        let window = range.clone().unwrap_or(0..info.length.0);
+        payload = Some(Payload::Ranges(super::block_content::body(
+            db,
+            mode,
+            info.entity.id,
+            info.length.0,
+            window,
+        )?));
+    } else if options.with_body && !info.kind.is_block() {
         let window = range.clone().unwrap_or(0..info.length.0);
         payload = Some(Payload::Ranges(pages::open_body(
             db,
@@ -305,10 +317,10 @@ impl Store {
                 pending.commit();
             }
             if let Some(old) = old {
-                reclaim(mode, old.info.entity.id);
+                reclaim(db, mode, old.info.entity.id)?;
             }
             for id in discard {
-                reclaim(mode, id);
+                reclaim(db, mode, id)?;
             }
             Ok((entity, encryption))
         })
@@ -317,7 +329,7 @@ impl Store {
 
     pub(crate) async fn read_path(&self, key: BlobKey, options: BlobRead) -> Result<PathRead> {
         let hierarchical = self.hierarchical(&key.container);
-        self.run(move |db, mode, now| {
+        self.read(move |db, mode, now| {
             if hierarchical
                 && let Some(entity) = namespace::directory(db, &key.container, key.path.as_str())?
             {
@@ -370,7 +382,7 @@ impl Store {
                     let discard = namespace::remove_empty_directory(&tx, &directory_key)?;
                     tx.commit().map_err(db_error)?;
                     for id in discard {
-                        reclaim(mode, id);
+                        reclaim(db, mode, id)?;
                     }
                     Ok(true)
                 })
@@ -433,7 +445,7 @@ impl Store {
                 .map_err(db_error)?;
             }
             tx.commit().map_err(db_error)?;
-            pages::discard(mode, &free);
+            pages::discard(db, mode, &free)?;
             Ok((entity, sequence))
         })
         .await

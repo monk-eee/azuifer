@@ -79,7 +79,7 @@ impl Store {
         recursive: bool,
         mut page: PageRequest,
     ) -> Result<(Entity, Page<(PathEntry, Attributes)>)> {
-        self.run(move |db, _, _| {
+        self.read(move |db, _, _| {
             let root = container(db, &key)?;
             let entity = if let Some(parent) = parent {
                 let entity = directory(db, &key, parent.as_str())?.ok_or(Error::BlobMissing)?;

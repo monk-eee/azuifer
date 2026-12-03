@@ -114,7 +114,7 @@ impl Store {
         version: Option<Ticks>,
         guard: Guard,
     ) -> Result<Tags> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             container(db, &key.container)?;
             let (_, row) = target(db, &key, version, now)?;
             row.lease
@@ -134,7 +134,7 @@ impl Store {
         filter: TagFilter,
         page: PageRequest,
     ) -> Result<Page<TaggedBlob>> {
-        self.run(move |db, _, _| {
+        self.read(move |db, _, _| {
             if let Some(scope) = &scope {
                 container(db, scope)?;
             }

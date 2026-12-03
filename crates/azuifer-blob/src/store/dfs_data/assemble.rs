@@ -52,8 +52,19 @@ pub(super) fn assemble(
     if committed > 0 {
         match mode {
             Mode::Disk { extents, .. } => {
-                let file = open_extent(extents, old.info.entity.id, committed, 0)?;
-                copy_exact(file, committed, sink)?;
+                if crate::store::block_content::contains(db, old.info.entity.id, committed)? {
+                    crate::store::block_content::body(
+                        db,
+                        mode,
+                        old.info.entity.id,
+                        committed,
+                        0..committed,
+                    )?
+                    .copy_into(|chunk| sink.write_all(chunk))?;
+                } else {
+                    let file = open_extent(extents, old.info.entity.id, committed, 0)?;
+                    copy_exact(file, committed, sink)?;
+                }
             }
             Mode::Memory { .. } => {
                 let bytes =

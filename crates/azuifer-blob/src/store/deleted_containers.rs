@@ -126,7 +126,7 @@ pub(super) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
     }
     tx.commit().map_err(db_error)?;
     for erased in erased {
-        erased.finish(mode);
+        erased.finish(db, mode)?;
     }
     Ok(())
 }
@@ -150,7 +150,7 @@ impl Store {
         page: PageRequest,
         include_system: bool,
     ) -> Result<Page<ListedContainer>> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let mut query = db
                 .prepare(&format!(
                     "SELECT {CONTAINER_COLUMNS}, name, name, NULL, NULL, NULL FROM containers

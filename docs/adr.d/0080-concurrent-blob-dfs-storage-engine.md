@@ -18,9 +18,12 @@ Blob and DFS must continue sharing object identity and content.
 
 ## Decision and scope
 
-Develop the engine in four separately verifiable steps. Phase A implements the
-parallel harness and ready-upload publication/quota changes; the remaining steps
-are proposals, not implemented capabilities or compatibility evidence.
+Develop the engine in four separately verifiable steps. Phase A delivered the
+parallel harness and ready-upload publication/quota changes. Steps 3 and 4 add
+virtual block commits and concurrent disk reads; acceptance still requires the
+validation and matched measurements below. The implementation is available, but
+this record remains Proposed pending review of the measured performance
+regressions; functional checks alone do not establish a performance pass.
 
 | Step | Boundary and changes | Reuse / implementation | Effort |
 | --- | --- | --- | --- |
@@ -34,9 +37,9 @@ are proposals, not implemented capabilities or compatibility evidence.
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
-| A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented; the implementing PR records merge state |
-| B | Step 3: virtual block commit | Not opened | Track A, including its extent ownership and accounting invariants | Proposed; no implementation merged |
-| C | Step 4: concurrent metadata reads | Not opened | Track A; independent of Track B because read pooling also supports assembled immutable content | Proposed; no implementation merged |
+| A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented and merged |
+| B | Step 3: virtual block commit | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A, including its extent ownership and accounting invariants | Implemented; see PR for merge state |
+| C | Step 4: concurrent metadata reads | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented; see PR for merge state |
 
 Tracks B and C may proceed in parallel after A merges. Each must preserve A's
 publication, reader protection, reset, restore and quota invariants. Update this
@@ -57,10 +60,63 @@ its blocking metadata operation finishes. A failed filesystem synchronization mu
 not leave a publishable reference. Reset and checkpoint restore must not reclaim a
 prepared extent that can still be committed.
 
-Content assembled from existing metadata, including `commit_blocks` and DFS flush,
-remains serialized until its source-reference and revalidation boundary is changed
-in Step 3. Phase A must not introduce optimistic retries or alter conditions merely
-to move that assembly outside the mutex.
+In Phase A, content assembled from existing metadata, including `commit_blocks`
+and DFS flush, remained serialized. Step 3 replaces disk block-list assembly with
+manifest publication; DFS flush still assembles its output under the writer.
+Neither phase introduces optimistic retries or changes conditions merely to move
+assembly outside the mutex.
+
+### Steps 3 and 4 implementation boundary
+
+Disk block-list commits publish an immutable, ordered extent manifest under
+the new content UUID, in the same transaction as the blob and committed block
+list. A forward-only schema migration adds manifest tables; existing monolithic
+content needs no rewrite. Resolving a committed block flattens its source window
+to physical extent slices, never chains manifests. Empty manifests remain
+distinguishable from legacy empty extent files. In-memory commits retain their
+current byte representation and quota accounting.
+
+Reuse the existing pinned range body for streaming, ranged MD5/CRC64, copy
+sources and DFS flush input. Snapshots, versions and deleted DFS paths already
+retain content UUIDs, so manifests outlive names and renames without copying
+their payloads. Reclamation must check all metadata roots and manifest slices
+before unlinking a physical extent. Checkpoint extent enumeration includes only
+physical files, and recovery removes unreachable manifests before finding
+orphaned files. One indexed metadata-reference view replaces the former retained-ID
+cache, so current blobs, staging, history, deleted DFS paths and manifests share
+the same reclamation rule. Existing named checkpoints still require a matching
+schema version; upgrading a live store does not convert an older checkpoint image.
+
+Disk reads lease one of four read-only WAL connections and establish one
+SQLite read transaction for the complete metadata lookup and content plan.
+Writes retain the existing serialized connection. Track active read plans before
+establishing their SQLite snapshots: reclamation waits until these plans have
+opened or pinned their content, while downloads retain the existing file/pin
+lifetime. Retired extents wait only for read plans from their epoch or an older
+one, so a continuous stream of newer reads cannot starve collection. This permits
+reading the preceding committed state while a writer
+transaction is open, without a publication mutex around the entire write.
+Reset and checkpoint restore pause new read leases and drain existing read
+transactions before replacing state; idle connections must see restored schema
+and data on their next transaction. On final store shutdown, close pooled readers
+before the writer so SQLite checkpoints its WAL while the directory lock is still
+held. Closing the writer first can leave committed metadata only in the WAL.
+
+Read-only connections cannot perform lazy expiry or complete a due held copy.
+Check for due maintenance in the read snapshot and release the lease before
+falling back to the existing writer path. Preserve the same clock, lease,
+condition, expiry and pending-copy semantics; do not retry failed reads against
+another backend or hide a SQLite busy error. Memory mode keeps its single
+connection.
+
+Verification must include metadata-only commits, legacy committed-block reuse, repeated and
+empty blocks, range boundaries/checksums, retained content and reclamation,
+restart, checkpoint/reset races, and reads completing while the writer holds an
+uncommitted transaction. Run real-binary upgrade and seed-export workflows plus
+matched eight-worker ABBA measurements with distinct executable hashes, including
+large multi-block commits. `--parallel-block-kib` selects 1 through 8192 KiB per
+worker, retaining the existing 64 KiB default and recording the exact payload
+size in schema-v4 reports. Keep performance regressions and unrun checks visible.
 
 ### Accounting invariant
 
@@ -80,20 +136,21 @@ throughput from the entire concurrent wave's elapsed time, not summed overlappin
 request latencies. Record worker count and payload size in a new report schema so
 comparison rejects incompatible parameters and older sequential-only reports.
 
-Measure the unchanged engine and Phase A with the same harness, release profile,
-host, storage location and settings. Publish before/after numbers without treating
-a noisy local timing result as Azure compatibility evidence.
+Measure each phase against its unchanged predecessor with the same harness,
+release profile, host, storage location and settings. Publish before/after numbers
+without treating a noisy local timing result as Azure compatibility evidence.
 
 ### Dependencies and exclusions
 
-Phase A is confined to this record/index, benchmark scripts and their focused
-tests, and the Blob/DFS store implementation/tests. It adds no dependency, crate,
-public configuration, endpoint, unsafe code or persistent schema version.
+Implementation is confined to this record/index, benchmark scripts and their
+focused tests, and the Blob/DFS store implementation and workflow tests. It adds
+no dependency, crate, public configuration, endpoint or unsafe code. Phase A
+required no persistent schema change; Step 3 adds schema V13 for content manifests.
 Core authentication, application startup and Azure recordings are unchanged.
 
-Track a separate follow-up to verify repeated-query-parameter Shared Key
-canonicalization against the Azure specification and focused differential evidence.
-Do not change authentication as part of this storage work.
+The separate repeated-query-parameter Shared Key follow-up landed in
+[#242](https://github.com/monk-eee/azuifer/pull/242), with B-71 differential evidence.
+Authentication changes are not part of this storage work.
 
 ## Alternatives and consequences
 
@@ -111,9 +168,85 @@ trigger work. The counter is temporary process state, never checkpoint payload.
 The quota still measures stored content, not in-flight upload reservations or
 total process RSS.
 
-Virtual block commit and WAL read pooling are larger semantic boundaries; combining
-them with Phase A would obscure durability and performance regressions. Deferring
-them means assembled content and metadata reads still contend on the writer.
+Virtual block commit and WAL read pooling follow Phase A separately so their
+durability and performance effects remain measurable. They share the immutable
+extent lifetime boundary: read transactions protect planning until stream pins
+take over, and metadata references determine when a physical extent can retire.
+Memory mode retains its original representation and serialized connection.
+
+## Steps 3 and 4 validation
+
+The Windows candidate at `d2b2147803b9c6c56222bd7df2be76a9f6eedb95`
+passed formatting, strict workspace clippy, all 1,545 enabled Rust tests,
+the workspace DAG and documentation/conformance-record audits, all Python tooling
+tests, and the real-binary benchmark smoke test. The 166 existing ignored tests
+were not enabled; no Azure resources were used.
+
+Focused regressions first failed for assembled disk commits and reads blocked by
+an uncommitted writer. The initial pool also introduced a shutdown checkpoint
+regression: committed metadata remained only in the WAL. Its failing regression
+now passes, along with the existing customer-provided-key restart test.
+Additional coverage exercises retained manifests and physical extent reclamation,
+legacy/repeated/empty block selection, all cached read connections after restore,
+and Blob/DFS checksums, soft delete, rename, checkpoint restore and seed export
+through a running binary.
+
+Real-binary upgrades from published `v0.1.0`, `v0.2.0` and `v0.3.0` passed
+37, 40 and 40 checks respectively. These upgrade live stores to V13; they do not
+change the exact-schema requirement for older named checkpoint images.
+
+After integrating upstream changes, `7b033bdb9201a1ed76049a115229d10d727b7f33`
+passed the complete gate again: 1,556 Rust tests passed, with 170 existing tests
+left ignored. The real-binary smoke and all three upgrade rehearsals also passed
+again against that integrated binary.
+
+### Matched eight-worker measurements
+
+Release builds with no optional features and optimization level 3 were frozen
+before the integration rebase:
+
+| Build | Source | Executable SHA-256 |
+| --- | --- | --- |
+| Baseline | `caad2fb3d9c1b42eeab4c201545dec9bd296c732` | `e528664bc69a6717e71f20f68e441266d97fc72a5393beaab21650428bbbdf00` |
+| Candidate | `d2b2147803b9c6c56222bd7df2be76a9f6eedb95` | `ac65cab47cc555fdb88a7470e16bc4862be948861950b7fb3fe8d7b410d657ca` |
+
+Each profile ran baseline, candidate, candidate, baseline, serially on the same
+shared Windows 11 / AMD64 host (16 logical CPUs, Python 3.14.10), using two server
+threads and the same storage root. The 64 KiB profile used five warmups and
+100 measured waves per run; the 8 MiB profile used three warmups and 20 measured
+waves, committing eight blocks into a 64 MiB blob. Both used ten 32 MiB streaming
+pairs. Comparisons validated matching parameters, and executable hashes were
+verified distinct. The later upstream CLI/auth/wire fixes are outside this timing
+comparison.
+
+The following values are arithmetic means of the two run-level measurements,
+including the run-level p95s; they are not pooled percentiles. Mixed GET throughput
+counts GET operations only; PUT throughput has the same wave denominator.
+
+| Payload / mode | Put Block op/s | Commit p95 ms | Mixed GET op/s | Mixed GET p95 ms | Peak RSS MiB |
+| --- | --- | --- | --- | --- | --- |
+| 64 KiB / disk | 158.66 -> 198.98 | 29.71 -> 17.71 | 134.94 -> 155.63 | 24.57 -> 8.90 | 37.15 -> 37.40 |
+| 64 KiB / memory | 1541.64 -> 1602.01 | 3.98 -> 3.53 | 745.54 -> 916.29 | 5.64 -> 4.66 | 193.81 -> 188.34 |
+| 8 MiB / disk | 50.55 -> 43.34 | 280.45 -> 20.74 | 8.24 -> 10.43 | 667.83 -> 631.95 | 48.09 -> 49.17 |
+| 8 MiB / memory | 43.01 -> 42.55 | 143.30 -> 138.64 | 39.33 -> 40.05 | 113.88 -> 111.43 | 1047.33 -> 1046.57 |
+
+Disk commit p95 improved by 40.4% and 92.6% for the small and large profiles,
+respectively. This is not a blanket performance pass: all four pairwise
+comparisons returned 1 under the default 10% throughput / 15% latency / 15% RSS
+regression tolerances, flagging 10, 9, 18 and 22 operation rows. Large-profile
+disk staging throughput fell 14.3% on average; one large commit run's p99 rose
+from 364 to 676 ms despite its improved p95. Large-profile streaming GET p95
+increased 21.3% on disk and 16.0% in memory. Small reads, checkpoint restore and
+untouched FileREST/Queue/Table operations also had regressed rows. Shared-host
+variability limits attribution, but does not justify discarding those results.
+
+The disk RSS cap was 256 MiB throughout. Memory caps were 768 MiB for the small
+profile and 1536 MiB for the large profile, identically for both builds. A
+completed large baseline pilot exceeded 768 MiB at 1047.1 MiB; all four final
+large runs were measured again with the disclosed higher cap. Logical memory
+quota was 96 MiB and 256 MiB respectively, not a process-RSS promise. An initial
+100-wave large run was stopped to bound shared-host I/O before it produced a
+report; no incomplete timing data is included.
 
 ## Verification criteria
 
@@ -129,5 +262,6 @@ them means assembled content and metadata reads still contend on the writer.
 - Run formatting, strict workspace clippy, complete workspace tests, workspace DAG
   and documentation audits, and the benchmark Python suite. Record matched
   before/after parallel measurements in the implementing PR.
-- Steps 3 and 4 need separate implementation and evidence; this proposal alone
-  establishes neither zero-copy block commit nor a concurrent SQLite read pool.
+- Steps 3 and 4 must demonstrate metadata-only disk commits and concurrent read
+  snapshots, including retention, shutdown, restart, reset and restore. An ADR
+  status alone establishes neither behavior.

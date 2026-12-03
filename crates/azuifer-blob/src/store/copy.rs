@@ -62,6 +62,11 @@ impl Store {
             if !info.kind.is_block() {
                 return super::pages::source_bytes(db, mode, &key, source.into(), info, window);
             }
+            if super::block_content::contains(db, info.entity.id, info.length.0)? {
+                let body =
+                    super::block_content::body(db, mode, info.entity.id, info.length.0, window)?;
+                return super::pages::source_body_bytes(mode, info, length, body);
+            }
             let mut hasher = Hasher::new();
             let data = match mode {
                 Mode::Disk { extents, .. } => {

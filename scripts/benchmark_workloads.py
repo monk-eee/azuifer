@@ -349,8 +349,9 @@ class Workloads:
 class ParallelWorkloads:
     """Independent connections measure overlapping requests against the same server."""
 
-    def __init__(self, client, ports, key, workers):
+    def __init__(self, client, ports, key, workers, block_bytes=len(BLOCK)):
         self.client = client
+        self.block = (BLOCK * ((block_bytes + len(BLOCK) - 1) // len(BLOCK)))[:block_bytes]
         self.generation = 0
         self.wall_ns = {op: 0 for op in PARALLEL_OPERATIONS}
         self.block_ids = [base64.b64encode(f"{i:06}".encode("ascii")).decode("ascii") for i in range(workers)]
@@ -367,9 +368,8 @@ class ParallelWorkloads:
     def path(index):
         return f"/parallel-{index % 2}/worker-{index}"
 
-    @staticmethod
-    def payload(index, generation):
-        return bytes((generation % 256, index)) + BLOCK[2:]
+    def payload(self, index, generation):
+        return bytes((generation % 256, index)) + self.block[2:]
 
     def close(self):
         self.executor.shutdown(wait=True, cancel_futures=True)
@@ -423,7 +423,8 @@ class ParallelWorkloads:
                             headers=BLOB_TYPE, body=self.payload(index, self.generation))
 
             def get(generation):
-                actual = client.call("blob", "GET", self.path(index), 200, op="get_mixed_parallel")
+                actual = client.call("blob", "GET", self.path(index), 200, op="get_mixed_parallel",
+                                     limit=len(self.block))
                 require(actual == self.payload(index, generation), "mixed GET returned incorrect bytes")
 
             if index % 2:
@@ -435,7 +436,8 @@ class ParallelWorkloads:
 
         self.wave(("blob.put_mixed_parallel", "blob.get_mixed_parallel"), mixed)
         for i in range(len(self.clients)):
-            require(self.client.call("blob", "GET", self.path(i), 200) == self.payload(i, self.generation),
+            require(self.client.call("blob", "GET", self.path(i), 200, limit=len(self.block))
+                    == self.payload(i, self.generation),
                     "mixed parallel write did not publish its bytes")
 
 

@@ -32,7 +32,7 @@ use uuid::Uuid;
 mod body;
 
 pub(crate) use body::RangeBody;
-pub(super) use body::{open_body, source_bytes};
+pub(super) use body::{open_body, source_body_bytes, source_bytes};
 
 /// Bytes a block blob holds in memory-mode quota; page and append blobs count their extents.
 pub(super) fn block_length(info: &BlobInfo) -> u64 {
@@ -284,10 +284,11 @@ impl Reclaim {
 }
 
 /// Removes extent files after the transaction that dropped their last reference committed.
-pub(super) fn discard(mode: &Mode, ids: &[Uuid]) {
+pub(super) fn discard(db: &Connection, mode: &Mode, ids: &[Uuid]) -> Result<()> {
     for id in ids {
-        super::reclaim(mode, *id);
+        super::reclaim(db, mode, *id)?;
     }
+    Ok(())
 }
 
 /// Drops the content of a blob that is being replaced or deleted. Block blobs
@@ -442,9 +443,9 @@ impl Store {
             check_memory_quota(&tx, mode, 0, 0)?;
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                super::reclaim(mode, old.info.entity.id);
+                super::reclaim(db, mode, old.info.entity.id)?;
             }
-            self::discard(mode, &discard);
+            self::discard(db, mode, &discard)?;
             Ok((entity, encryption))
         })
         .await
@@ -525,7 +526,7 @@ impl Store {
             if let Some(pending) = pending {
                 pending.commit();
             }
-            discard(mode, &free);
+            discard(db, mode, &free)?;
             Ok(PageWritten {
                 entity,
                 sequence,
@@ -640,9 +641,9 @@ impl Store {
             check_memory_quota(&tx, mode, 0, 0)?;
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                super::reclaim(mode, old.info.entity.id);
+                super::reclaim(db, mode, old.info.entity.id)?;
             }
-            self::discard(mode, &discard);
+            self::discard(db, mode, &discard)?;
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
             Ok(Some(Copied {
                 entity,

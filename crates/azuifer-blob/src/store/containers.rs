@@ -116,11 +116,11 @@ pub(super) struct Erased {
 }
 
 impl Erased {
-    pub(super) fn finish(self, mode: &super::Mode) {
-        snapshots::unpin_all(mode, &self.retained);
+    pub(super) fn finish(self, db: &Connection, mode: &super::Mode) -> Result<()> {
         for id in self.reclaimed.into_iter().chain(self.retained) {
-            reclaim(mode, id);
+            reclaim(db, mode, id)?;
         }
+        Ok(())
     }
 }
 
@@ -225,7 +225,7 @@ impl Store {
         key: ContainerKey,
         lease: Option<LeaseId>,
     ) -> Result<ContainerInfo> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let row = require_container(db, &key, now)?;
             row.lease
                 .check(lease, LeaseNeed::Optional, LeaseOwner::Container, now)?;
@@ -239,7 +239,7 @@ impl Store {
         &self,
         key: ContainerKey,
     ) -> Result<(PublicAccess, Vec<SignedIdentifier>)> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let info = require_container(db, &key, now)?.info;
             Ok((info.public_access, info.identifiers))
         })
@@ -347,7 +347,7 @@ impl Store {
             }
             let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;
-            erased.finish(mode);
+            erased.finish(db, mode)?;
             Ok(())
         })
         .await
@@ -375,7 +375,7 @@ impl Store {
             }
             let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;
-            erased.finish(mode);
+            erased.finish(db, mode)?;
             Ok(())
         })
         .await
@@ -396,7 +396,7 @@ impl Store {
         page: PageRequest,
         include_system: bool,
     ) -> Result<Page<ContainerInfo>> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let mut query = db
                 .prepare(&format!(
                     "SELECT {CONTAINER_COLUMNS}, name FROM containers

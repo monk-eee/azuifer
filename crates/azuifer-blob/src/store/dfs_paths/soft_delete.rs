@@ -176,7 +176,6 @@ pub(in crate::store) fn archive_file(
         ],
     )
     .map_err(db_error)?;
-    snapshots::pin(ctx.mode, old.info.entity.id);
     released.extend(remove_staged(tx, ctx.mode, key)?);
     tx.execute(
         "DELETE FROM blob_tags WHERE account=?1 AND container=?2 AND name=?3 AND state=0",
@@ -333,6 +332,21 @@ fn deleted_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<(i64, Dele
 }
 
 fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) -> Result<String> {
+    if crate::store::block_content::contains(db, item.entity.id, item.length.0)? {
+        let body = crate::store::block_content::body(
+            db,
+            mode,
+            item.entity.id,
+            item.length.0,
+            0..item.length.0,
+        )?;
+        let mut hasher = azuifer_core::checksum::Hasher::new();
+        body.copy_into(|chunk| {
+            hasher.update(chunk);
+            Ok(())
+        })?;
+        return Ok(hasher.finish(None)?.crc64_text());
+    }
     let result = match mode {
         Mode::Disk { extents, .. } => azuifer_core::checksum::read_crc64(
             crate::store::open_extent(extents, item.entity.id, item.length.0, 0)?,
@@ -408,7 +422,7 @@ impl Store {
                 items.push(item);
             }
             tx.commit().map_err(db_error)?;
-            snapshots::release(db, mode, &purged);
+            snapshots::release(db, mode, &purged)?;
             let next = if more {
                 items.last().map_or_else(String::new, |item| {
                     encode_deleted_cursor(&item.name, &item.deletion_id)
@@ -464,7 +478,7 @@ impl Store {
             let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
                 if !released.is_empty() {
                     tx.commit().map_err(db_error)?;
-                    snapshots::release(db, mode, &released);
+                    snapshots::release(db, mode, &released)?;
                 }
                 return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
             };
@@ -544,7 +558,7 @@ impl Store {
                 PathKind::File
             };
             tx.commit().map_err(db_error)?;
-            snapshots::release(db, mode, &released);
+            snapshots::release(db, mode, &released)?;
             Ok(Undeleted {
                 entity: Entity {
                     id: content_id.unwrap_or(etag),

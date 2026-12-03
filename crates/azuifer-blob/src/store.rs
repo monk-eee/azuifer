@@ -1,5 +1,6 @@
 mod append;
 mod blobs;
+mod block_content;
 mod blocks;
 mod containers;
 mod copy;
@@ -18,6 +19,7 @@ mod pages;
 mod pending_copy;
 mod prepared_upload;
 mod probe;
+mod read_pool;
 mod readers;
 mod recovery;
 pub(crate) mod reset;
@@ -94,10 +96,9 @@ enum Mode {
     Disk {
         extents: PathBuf,
         _lock: File,
-        /// Extents that snapshots, versions, or soft-deleted blobs still reference.
-        pinned: snapshots::Pinned,
         /// Extents that downloads in flight still read.
         readers: Arc<Readers>,
+        read_pool: read_pool::ReadPool,
     },
     Memory {
         limit: u64,
@@ -192,13 +193,17 @@ impl Store {
                 "could not open metadata",
                 "storage does not support SQLite WAL",
             )?;
+            let readers = Arc::new(Readers::default());
+            let read_pool =
+                read_pool::ReadPool::open(&root.join("metadata.sqlite3"), readers.clone())
+                    .context("could not open namespace WAL readers")?;
             (
                 db,
                 Mode::Disk {
                     extents,
                     _lock: lock,
-                    pinned: Default::default(),
-                    readers: Default::default(),
+                    readers,
+                    read_pool,
                 },
             )
         } else {
@@ -211,7 +216,7 @@ impl Store {
         };
         schema::migrate(&mut db).context("could not migrate metadata")?;
         namespace::restore_parents(&mut db, &hns_accounts, clock.now_millis())?;
-        snapshots::load_pins(&db, &mode).context("could not load retained content")?;
+        block_content::purge_unreferenced(&db).context("could not recover block manifests")?;
         if let Mode::Disk { extents, .. } = &mode {
             recovery::recover(&db, extents).context("could not recover unreferenced content")?;
         }
@@ -246,16 +251,9 @@ impl Store {
         F: FnOnce(&mut Connection, &Mode, i64) -> Result<T> + Send + 'static,
     {
         let inner = self.0.clone();
-        azuifer_core::exec::spawn_blocking(move || {
-            let mut db = runtime_metrics::lock(runtime_metrics::Store::Namespace, &inner.db)
-                .map_err(|_| internal("poisoned metadata lock"))?;
-            let now = inner.clock.now_millis();
-            expiry::sweep(&mut db, &inner.mode, now)?;
-            pending_copy::complete_due(&mut db, &inner.mode, &inner.pending_copies, now)?;
-            action(&mut db, &inner.mode, now)
-        })
-        .await
-        .map_err(|_| internal("metadata operation did not complete"))?
+        azuifer_core::exec::spawn_blocking(move || inner.run(action))
+            .await
+            .map_err(|_| internal("metadata operation did not complete"))?
     }
 
     pub async fn begin_upload(&self, length: ContentLength) -> Result<Upload> {
