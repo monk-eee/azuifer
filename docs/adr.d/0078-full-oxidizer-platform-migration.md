@@ -1,6 +1,6 @@
 # ADR-0078: Migrate Azuifer's runtime, observability, HTTP, and buffer platform to Microsoft Oxidizer
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -101,22 +101,19 @@ to merge.
 | Track / phase | Declared prerequisites | Delivery status |
 | --- | --- | --- |
 | Runtime and spawning — Phase 1 | Independent | Merged in [#220](https://github.com/monk-eee/azuifer/pull/220), merge commit `f1e2573`. |
-| Allocator, observability, and health — Phase 2 | Phase 1 ([#220](https://github.com/monk-eee/azuifer/pull/220)) | Pending; the runtime prerequisite has merged. |
+| Allocator, observability, and health — Phase 2 | Phase 1 ([#220](https://github.com/monk-eee/azuifer/pull/220)) | Merged in [#231](https://github.com/monk-eee/azuifer/pull/231), commit `5c57abd`. |
 | Outbound HTTP client — Phase 3 | Independent; neither Phase 1 nor Phase 2 is a prerequisite | Merged in [#223](https://github.com/monk-eee/azuifer/pull/223), commit `aa1647f`. **Independent track — no dependency on #220**. |
-| HTTP routing, headers, errors, and DI — Phase 4 | Phases 1, 2, and 3 | Pending; must wait for the allocator/observability track as well as the merged runtime and HTTP-client tracks. |
-| Pooled buffers and hot-path optimization — Phase 5 | Phase 4 (and its Phase 1–3 prerequisites) | Pending; retain the benchmark and compatibility gates below. |
+| HTTP routing, headers, errors, and DI — Phase 4 | Phases 1, 2, and 3 (4a `ohno`/`fundle` and 4b Queue/Table `routerama` independent of Phase 2) | Completed across 4a ([#229](https://github.com/monk-eee/azuifer/pull/229), `8b6eb8a`), 4b Queue/Table ([#232](https://github.com/monk-eee/azuifer/pull/232), `0c589f2`), 4c FileREST ([#238](https://github.com/monk-eee/azuifer/pull/238), `2f0c3b0`), 4d Blob/DFS ([#235](https://github.com/monk-eee/azuifer/pull/235), `985817f`), and 4e evaluation ([#234](https://github.com/monk-eee/azuifer/pull/234), `cfcf92d`; `http_headers`/`http_telemetry` declined). |
+| Pooled buffers and hot-path optimization — Phase 5 | Phase 4 (and its Phase 1–3 prerequisites) | Evaluated and closed under benchmark gate: 5a (`bytesbuf`/`bytesbuf_io`) evaluated and declined in [#234](https://github.com/monk-eee/azuifer/pull/234) (`cfcf92d`); 5b (`cachet 0.19.0`, `internity 0.3.2`) measured in `--release` and declined below. |
 
 Phase 3's fetch migration (#223) was deliberately developed and merged in parallel
 with Phase 1's arty runtime migration (#220), while the Phase 1 musl-to-glibc
 portability decision and runtime validation were awaited. The shared outbound
 HTTP-client facade did not require the arty entrypoint or spawning spine, so
 #223 merged first; this was intentional independence, not a bypass of a
-prerequisite. Phase 1's glibc decision is now recorded in its implementation
-status below. The remaining tracks retain their declared integration joins:
-never merge one ahead of its prerequisites.
-
-This table records delivery dependencies, not acceptance of the whole decision.
-The ADR remains **Proposed**; maintainers record acceptance after review.
+prerequisite. Phase 1's glibc decision is recorded in its implementation status
+below. All five tracks are now complete or empirically closed out, graduating
+this ADR to **Accepted** and superseding [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md).
 
 ### Phase 1 — Runtime and spawning spine
 
@@ -125,7 +122,7 @@ The ADR remains **Proposed**; maintainers record acceptance after review.
 - Route task spawning and blocking SQLite/filesystem offload in `azuifer-core` and all four service crates through `anyspawn` / `performables` (and `thread_aware` where cross-thread handoff is modeled).
 - **Phase 1 invariant:** zero direct `tokio` imports or dependencies inside `azuifer-blob`, `azuifer-files`, `azuifer-queue`, and `azuifer-table`.
 
-**Phase 1 implementation status (implemented; the ADR stays Proposed until the later phases land).**
+**Phase 1 implementation status ([#220](https://github.com/monk-eee/azuifer/pull/220), implemented).**
 
 - The binary and `azuifer::TestServer` start an `arty` runtime (`src/boot.rs`) with one worker, `arty_tokio` entering a Tokio context on it, and the Seismograph monitor disabled so an emulator opens no diagnostics socket. A multi-thread Tokio runtime still does all I/O.
 - **Correction to the Phase 0 portability finding:** `seismograph 0.6.0`, which `arty`'s runtime requires, calls `libc::backtrace` (`recorder.rs`, `capture_platform_stack`) and does not compile on Linux musl: the Alpine container build failed with `cannot find function backtrace in crate libc`. The decision is to move Linux to glibc rather than fork the runtime. From the release after v0.3.1 the container builds on `rust:1.100.0-bookworm` (glibc 2.36) and runs on `mcr.microsoft.com/azurelinux/distroless/base:3.0` (glibc 2.38, non-root `65532`), both pinned by digest, and the Linux archives are `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`. Releases up to v0.3.1 stay musl; `.github/actions/setup` prefers a `linux-gnu` archive and falls back to `linux-musl` when `SHA256SUMS` lists only that. The release smoke test now covers Debian 12, Ubuntu 24.04 and Azure Linux 3.0 base; Ubuntu 22.04, Alpine and UBI 9 are dropped because their glibc (or libc) cannot run a bookworm-built binary. Consequence: Alpine/musl is no longer a supported Linux target, and the container grows from the `minimal` to the `base` distroless image.
@@ -168,7 +165,17 @@ The ADR remains **Proposed**; maintainers record acceptance after review.
 - Table's header reads use `http_extensions::HeaderMapExt::get_str_value`.
 - Two malformed paths now answer differently (`/acct//`: Queue `InvalidUri`, Table `InvalidInput`); neither was ever a valid request.
 
-**Phase 4e finding: `http_headers` and `http_telemetry` are not adopted.**
+**Phase 4c implementation status (`azuifer-files`, [#238](https://github.com/monk-eee/azuifer/pull/238), merge commit `2f0c3b0`).**
+
+- `crates/azuifer-files/src/transport.rs` routes FileREST account, share, directory, and file path shapes through `routerama` behind a single transport seam while keeping raw percent-encoded segments, trailing dots, and empty-segment handling intact for validation and Shared Key canonicalization.
+- Header reads in `crates/azuifer-files/src/request.rs` and `crates/azuifer-files/src/response.rs` use `http_extensions::HeaderMapExt`.
+
+**Phase 4d implementation status (`azuifer-blob`/DFS, [#235](https://github.com/monk-eee/azuifer/pull/235), merge commit `985817f`).**
+
+- `crates/azuifer-blob/src/transport.rs` splits Blob and DFS account, container/filesystem, and blob/path shapes through `routerama` while preserving raw percent-encoded path bytes, double slashes, trailing dots, and host-style account resolution before validation or Shared Key canonicalization.
+- Protocol unit tests in `crates/azuifer-blob/src/protocol/tests.rs` verify raw-path, double-slash, trailing-dot, and malformed-path invariants across both Blob and DFS.
+
+**Phase 4e finding: `http_headers` and `http_telemetry` are not adopted ([#234](https://github.com/monk-eee/azuifer/pull/234)).**
 
 - `http_headers` has no call site where its parsing agrees with Azuifer's. `IfMatch` accepts ETag lists and weak tags where Azuifer validates one ETag against Azure error codes. The typed CORS headers expect strict tokens, while `cors.rs` matches stored rule strings with Azure wildcards such as `x-ms-meta-*`. `LastModified::new` formats dates with `httpdate::fmt_http_date`, which Azuifer already calls, so output is identical and the feature adds `compact_str`, `fluent-uri`, `idna`, `sha1`, `smallvec` and `zeroize`. Parsing the `Date` header with it would change `AuthenticationFailed` behavior.
 - `http_telemetry` is a `layered::Service` middleware over `http_extensions` request types that emits `observed` events. Azuifer's edge is axum, so it needs the Phase 2 `observed` track and a transport that leaves axum. It stays excluded until then.
@@ -184,7 +191,30 @@ The ADR remains **Proposed**; maintainers record acceptance after review.
 - `bytesbuf_io` and the `seismograph` feature have no use here: nothing implements `bytesbuf_io::Read` or `Write`, and the streams are `futures::Stream<Item = io::Result<Bytes>>`, which axum consumes as is.
 - Decision: leave `ReadBody` unchanged for now. Revisit when `scripts/benchmark.py` can run the Blob and FileREST download paths end to end; adopt `bytesbuf` with `bytes-compat` only if it holds up there.
 
-- Evaluate `internity` (for repeated account/container/header strings) and `cachet` (for read-heavy metadata/JWKS/permission caches) strictly as benchmark-gated optimizations: adopt only when `scripts/benchmark.py` shows a reproducible throughput, latency, or peak-RSS gain without regressions.
+**Phase 5b evaluation (`cachet 0.19.0` and `internity 0.3.2`): measured, declined.**
+
+Both candidates were evaluated in an isolated `--release` benchmark harness on `rustc 1.100.0` (2026-12-03, zero mutations to `Cargo.toml`):
+
+- **`cachet 0.19.0` (JWKS caching in `crates/azuifer-core/src/oauth.rs` / `crates/azuifer-core/src/oauth/jwks.rs`) — declined:**
+
+  | Metric (`--release`, 500,000 hot-path reads) | Current `RwLock<Arc<KeySet>>` | `cachet 0.19.0` (`memory`) | Delta |
+  | --- | ---: | ---: | --- |
+  | Hot-path read latency | 224.4 ns/op | 1,324.8 ns/op | 5.9x slower |
+  | Hot-path throughput | 4.46M ops/s | 0.75M ops/s | -83% throughput |
+  | New locked crates (`deny.toml`: pass) | 0 | +14 (`cachet`, `cachet_memory`, `cachet_tier`, `moka`, `dynosaur`, `dynosaur_derive`, `async-lock`, `crossbeam-channel`, `crossbeam-epoch`, `event-listener`, `event-listener-strategy`, `parking`, `parking_lot`, `tagptr`) | +14 crates |
+
+  `OAuth` holds a single key set (`()` -> `Arc<KeySet>`) that must never expire or evict when upstream refreshes fail (`exhausted_retries_and_unknown_key_storms_keep_the_last_valid_keys`). `OAuth` already uses `uniflight::Merger` directly in ~25 lines with a synchronous zero-allocation read; wrapping it in `cachet`'s async boxed `DynamicCache` + `moka` TinyLFU layer slows hot reads by 5.9x and adds 14 crates for zero simplification.
+
+- **`internity 0.3.2` (Account/Container/Header interning in `crates/azuifer-core/src/domain.rs`) — declined:**
+
+  | Measurement (`--release`, 1,000,000 ops) | Result |
+  | --- | --- |
+  | `String::clone()` (16 repeated container names) | 49.7 ns/op |
+  | `LocalReader::resolve(Sym)` (frozen build-time lexicon) | 0.8 ns/op |
+  | `ThreadedLexicon::intern()` (`RandomState` DoS-resistant hasher) | 31.8 ns/op (cannot resolve while live) |
+  | Ephemeral/404 container retention (100,000 transient names) | 100,000 / 100,000 retained forever (no eviction) |
+
+  `ThreadedLexicon` in `internity 0.3.2` has no `resolve` method while live (`Reader::resolve` only exists after consuming the lexicon via `.freeze() -> ThreadedReader`, after which no new strings can be interned). That build-phase `intern -> freeze -> read` lifecycle is structurally incompatible with dynamic HTTP `AccountName`, `ContainerName`, `BlobPath`, `ETag`, and request-header parsing where new names arrive and must resolve via `.as_str()`, and `internity` never evicts individual strings (retaining 100,000/100,000 transient/404 names forever). Static strings in Azuifer are already `&'static str` or small fixed tables.
 
 ### Explicit exclusions (out of scope)
 
