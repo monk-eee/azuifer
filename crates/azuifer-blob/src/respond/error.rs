@@ -15,11 +15,12 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
     use StatusCode as S;
     match error {
         Error::AuthenticationFailed
+        | Error::SasResourceMismatch
         | Error::DelegationSasWindow { .. }
         | Error::DelegationKeyExpired { .. } => (
             S::FORBIDDEN,
             "AuthenticationFailed",
-            "Server failed to authenticate the request. Make sure the value of the Authorization header is formed correctly including the signature.",
+            "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
         ),
         Error::NoAuthenticationInformation => (
             S::UNAUTHORIZED,
@@ -209,6 +210,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             S::FORBIDDEN,
             "AuthorizationPermissionMismatch",
             "This request is not authorized to perform this operation using this permission.",
+        ),
+        Error::AuthorizationFailure => (
+            S::FORBIDDEN,
+            "AuthorizationFailure",
+            "This request is not authorized to perform this operation.",
         ),
         Error::UnauthorizedBlobOverwrite => (
             S::FORBIDDEN,
@@ -432,6 +438,18 @@ pub(crate) fn request_error_response(
         Error::DelegationSasWindow { .. } | Error::DelegationKeyExpired { .. } => {
             return delegation_sas_error(error, request_id, now).unwrap_or_else(error_response);
         }
+        Error::SasResourceMismatch => {
+            let (status, code, message) = describe(error);
+            return xml_error_with_details(
+                status,
+                code,
+                &correlated_error_message(message, request_id, now),
+                &[(
+                    "AuthenticationErrorDetail",
+                    "The signature did not match the resource the request addresses.",
+                )],
+            );
+        }
         Error::ContainerRenameUnsupported => {
             let (status, code, message) = describe(error);
             return xml_error_with_details(
@@ -516,6 +534,7 @@ pub(crate) fn request_error_response(
     let correlation = matches!(
         error,
         Error::PermissionMismatch
+            | Error::AuthorizationFailure
             | Error::UnauthorizedBlobOverwrite
             | Error::NoAuthenticationInformation
             | Error::InvalidHeader

@@ -1,0 +1,367 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "blob_grid_container_write",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Create Container with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Container with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create Container with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Container with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Container with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Container with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete Container with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationFailure",
+        "message": "This request is not authorized to perform this operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Container Metadata with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Container Metadata with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Container Metadata with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Container Metadata with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationFailure",
+        "message": "This request is not authorized to perform this operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Container ACL with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Container ACL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Container ACL with Account SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Container ACL with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationFailure"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationFailure",
+        "message": "This request is not authorized to perform this operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Lease Container with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Container with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Container with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Lease Container with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationFailure"
+        },
+        "x-ms-lease-id": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationFailure",
+        "message": "This request is not authorized to perform this operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

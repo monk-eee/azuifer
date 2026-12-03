@@ -35,5 +35,5 @@ azuifer init [--out <path>] [--force] [--hns] [--versioning] [--seed]
 
 ## Verification criteria
 
-- `tests/cli_commands/init.rs` runs the real binary for all eight flag combinations to a file and to standard output and validates each result with `config validate`; checks refusal without `--force`, replacement with it, a missing parent directory, a directory in place of the file, and that nothing but TOML reaches standard output with `--out -`.
+- `tests/runtime/cli_commands/init.rs` runs the real binary for all eight flag combinations to a file and to standard output and validates each result with `config validate`; checks refusal without `--force`, replacement with it, a missing parent directory, a directory in place of the file, and that nothing but TOML reaches standard output with `--out -`.
 - Unit tests in `src/commands/init.rs` load every combination through `Config::load` and check the seeded resources and `hns`/`versioning` switches.

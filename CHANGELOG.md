@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Three live-Azure cassettes (21 exchanges, rows D-05, D-15 and T-07) record DFS access control and recursive ACL changes with a second, role-less identity, and Table Bearer reader versus contributor roles. Azuifer matches every answer, which takes recorded evidence to 1,256 of 1,610 planned exchanges.
 
+### Changed
+
+- **Blob authorization answers match a live Azure recording of the key-backed grid** (rows B-61 to B-65, 92 exchanges): a container service SAS is refused for Get and Set Container Properties, Metadata and ACL, Lease Container and Delete Container with 403 `AuthorizationFailure`; an Account SAS is refused for the container ACL with `AuthorizationPermissionMismatch`; a container service SAS on the account URL is `AuthenticationFailed` with an `AuthenticationErrorDetail`; Get Blob Service Properties lists Logging as Read, Write, Delete and always reports `AllowPermanentDelete`; and Snapshot Blob reports `x-ms-request-server-encrypted: false`. The manifests no longer advertise those service SAS and Account SAS pairs.
+
 ### Fixed
 
 - DFS paths created with a Bearer token are owned by the caller (and take it as group when the parent's group is `$superuser`), `x-ms-permissions` ends in `+` for an extended ACL, and a malformed ACL answers `400 InvaldAccessControlList`, as Azure does.

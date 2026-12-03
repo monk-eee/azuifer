@@ -148,9 +148,9 @@ impl ServiceProperties {
             xml.open("Logging");
             xml.element("Version", &logging.version);
             for (name, value) in [
-                ("Delete", logging.delete),
                 ("Read", logging.read),
                 ("Write", logging.write),
+                ("Delete", logging.delete),
             ] {
                 xml.element(name, bool_text(value));
             }
@@ -172,7 +172,12 @@ impl ServiceProperties {
             xml.element("DefaultServiceVersion", version);
         }
         if let Some(retention) = &self.delete_retention {
-            write_retention(&mut xml, "DeleteRetentionPolicy", retention);
+            // Azure always reports AllowPermanentDelete for the blob delete retention policy.
+            let retention = Retention {
+                allow_permanent_delete: Some(retention.allow_permanent_delete.unwrap_or(false)),
+                ..retention.clone()
+            };
+            write_retention(&mut xml, "DeleteRetentionPolicy", &retention);
         }
         if let Some(site) = &self.static_website {
             xml.open("StaticWebsite");

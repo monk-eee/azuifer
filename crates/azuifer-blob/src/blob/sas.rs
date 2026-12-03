@@ -200,7 +200,7 @@ impl Token {
                 }
                 _ => return Err(Error::AuthenticationFailed),
             };
-            let container = resource.container.ok_or(Error::ResourceTypeMismatch)?;
+            let container = resource.container.ok_or(Error::SasResourceMismatch)?;
             if scope != Scope::Container && resource.blob.is_none() {
                 return Err(Error::ResourceTypeMismatch);
             }
@@ -406,7 +406,7 @@ impl Token {
                 if !need.scope.allows(*scope) {
                     return Err(Error::ResourceTypeMismatch);
                 }
-                let any = need.service.ok_or(Error::ResourceTypeMismatch)?;
+                let any = need.service.ok_or(Error::AuthorizationFailure)?;
                 if !grants(any) {
                     return Err(Error::PermissionMismatch);
                 }

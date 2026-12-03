@@ -18,7 +18,7 @@ Reading rights after each change would let a request lock itself out part way th
 
 ## Update: verified against Azure
 
-Rows D-05 and D-15 recorded this against live Azure (`WD-126`, `WD-127`) and contradict part of the decision above:
+Rows D-05 and D-15 recorded this against live Azure (`WD-131`, `WD-132`) and contradict part of the decision above:
 
 - An entry below a directory the caller cannot search is **skipped silently**, not reported as a failed entry. It is in neither the counts nor `failedEntries`.
 - A failed entry is one the caller does not own, and `forceFlag=false` stops there with no continuation.
@@ -35,5 +35,5 @@ Azuifer follows these. How a resumed call treats ACLs that changed between batch
 
 - A bearer owner of a tree with one directory at mode `0600`: the directory itself changes, everything below it is skipped, siblings succeed; a foreign-owned entry is a failed entry and, without `forceFlag`, stops the call.
 - A `set` that removes the caller's execute right still changes the whole subtree in that call, and the next call cannot reach it.
-- Shared Key passes sealed directories, including paths created through Blob (`tests/dfs_cross_http.rs`, `tests/dfs_sdk.py`).
+- Shared Key passes sealed directories, including paths created through Blob (`tests/protocol/dfs_cross_http.rs`, `tests/dfs_sdk.py`).
 - The `dfs-recursive-acl` cassette replays the Azure recording offline.

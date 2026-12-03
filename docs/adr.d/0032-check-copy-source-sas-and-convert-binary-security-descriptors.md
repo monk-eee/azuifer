@@ -35,8 +35,8 @@ Storing the binary form beside the SDDL would double the permission table. Skipp
 
 ## Verification criteria
 
-- `tests/files_http.rs`: a read SAS on the source passes for both operations; a write-only, expired, tampered, other-file or account-SAS-without-read source is `403 CannotVerifyCopySource` and creates nothing; no SAS on the source still works. Disabling the check fails the test.
+- `tests/protocol/files_http.rs`: a read SAS on the source passes for both operations; a write-only, expired, tampered, other-file or account-SAS-without-read source is `403 CannotVerifyCopySource` and creates nothing; no SAS on the source still works. Disabling the check fails the test.
 - `crates/azuifer-files/src/sd.rs` unit tests: a known descriptor converts both ways byte for byte; many entries and flags round-trip; descriptors with a SACL, no DACL, an object ACE, bad base64 or truncation are refused.
-- `tests/files_http.rs`: Create and Get Permission by version and format, binary and SDDL forms sharing one key, bad descriptors, and the header on Create File.
+- `tests/protocol/files_http.rs`: Create and Get Permission by version and format, binary and SDDL forms sharing one key, bad descriptors, and the header on Create File.
 - `tests/files_sdk.py`: the Python SDK creates a directory from a binary descriptor at 2025-01-05, copies with a read SAS, and is refused with a write-only one. In `azure-storage-file-share` 12.27 the share-level permission calls do not pass `file_permission_format` through, so only the directory and file calls are driven.
 - Recorded in F-25, F-26 and F-27; the rows are matched, but no operation is `exact`.

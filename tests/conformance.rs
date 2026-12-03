@@ -65,7 +65,15 @@ fn json_export_counts_reviewed_cassettes_without_upgrading_operations() {
     let service = &report["services"]["blob"]["live_azure_evidence"];
     assert_eq!(
         service["matched_operation_auth"]["Get Blob"],
-        serde_json::json!({"Anonymous": "B-35", "Bearer": "B-06", "UserDelegationSAS": "B-03"})
+        serde_json::json!({
+            "AccountSAS": "B-64",
+            "Anonymous": "B-35",
+            "Bearer": "B-06",
+            "ServiceSAS": "B-64",
+            "SharedKey": "B-64",
+            "SharedKeyLite": "B-64",
+            "UserDelegationSAS": "B-03"
+        })
     );
     assert_eq!(
         service["matched_unsupported_boundaries"]["Rename Container"],

@@ -16,6 +16,7 @@ mod seed_export;
 mod server;
 mod store_guard;
 mod telemetry;
+mod test_server;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
@@ -23,6 +24,7 @@ use clap::{Parser, Subcommand};
 pub use azuifer_core::service::Service;
 pub use config::{Config, Options};
 pub use server::serve;
+pub use test_server::TestServer;
 
 #[derive(Parser)]
 #[command(
