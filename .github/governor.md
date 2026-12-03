@@ -49,4 +49,12 @@ overlaps, and safety findings.
 
 ## 5. Merge Order
 - Prefer merging branches closest to `main` and scoped to a single service before branches touching shared core modules (`crates/azuifer-blob/src/domain.rs`, `crates/azuifer-blob/src/protocol.rs`, `crates/azuifer-blob/src/respond.rs`, `src/server.rs`, `crates/azuifer-core/src/wire.rs`).
-- Every branch must pass `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace --all-features` after rebasing onto `main`.
+- Rebase onto `main` before merging. Branches affecting Rust or its build must pass `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace --all-features`. Docs/tooling-only branches must run their affected checks and explain why Rust checks are N/A in the PR.
+- Multi-PR ADRs must declare **Tracks & Dependencies**, including each track's prerequisite PRs and a status table. For example: Track A — independent; Track B — independent; Track C — depends on A. Use explicit tracks rather than implying sequential Phase 1/2/3 when work is parallel.
+- Never merge a track ahead of any declared prerequisite. Track labels or phase numbers do not establish dependencies; verify the declared prerequisite PRs have merged.
+- If an independent track merges before an earlier-numbered track, include the exact phrase **Independent track — no dependency on #NNN** in both its PR description and the ADR status table, replacing `#NNN` with the earlier track's PR number. Independence must be deliberate and documented, not inferred from merge order.
+
+## 6. PR Checklist Hygiene
+- Before approving a merge, read the current PR body and verify zero unticked `- [ ]` boxes: every line matching `^\s*-\s*\[ \]` fails the gate, including indented, fenced, or commented lines. A passing Rust job does not substitute for this check.
+- Check only completed work with `[x]`. Remove inapplicable scope-conditional boxes or replace the whole checkbox item with **N/A — <reason>** or **Deferred to #<number>**. An explanation after an unchecked box still fails. Sign-off and no credentials remain always required; never tick unrun checks or unrelated pre-existing checkbox state.
+- The standalone [PR hygiene workflow](workflows/pr-hygiene.yml) checks the event JSON on PR open, edit, reopen, and synchronize. Run `python scripts/audit-pr-hygiene.py <event-json-file>` to reproduce its result locally; it reads `pull_request.body` as data, never shell code.
