@@ -3,6 +3,7 @@
 //! the `Host` header, so the tests do not depend on the platform resolving `*.localhost`.
 
 use crate::common::{
+    http::{self, Reply},
     sas, server,
     signing::{self, KeyScheme, SharedKey},
 };
@@ -111,25 +112,15 @@ impl Emulator {
         headers: &BTreeMap<String, String>,
         body: &str,
     ) -> Reply {
-        let mut request = self.client.request(method.clone(), url);
-        if let Some(host) = host {
-            request = request.header("host", host);
-        }
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        if matches!(method, Method::PUT | Method::POST) {
-            request = request.body(body.to_owned());
-        }
-        let response = request.send().expect("HTTP request completed");
-        Reply {
-            status: response.status().as_u16(),
-            error_code: response
-                .headers()
-                .get("x-ms-error-code")
-                .map(|value| value.to_str().unwrap().to_owned()),
-            body: response.text().unwrap(),
-        }
+        let extra = host
+            .into_iter()
+            .map(|value| ("host".to_owned(), value))
+            .chain(headers.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let body = matches!(method, Method::PUT | Method::POST).then_some(body.as_bytes());
+        http::request(&self.client, method, url, extra, body)
+            .send()
+            .expect("HTTP request completed")
+            .into()
     }
 }
 
@@ -144,28 +135,26 @@ enum Style {
 
 const HOSTED: Style = Style::Host(ACCOUNT);
 
-struct Reply {
-    status: u16,
-    error_code: Option<String>,
-    body: String,
-}
-
+#[track_caller]
 fn expect(reply: Reply, status: u16) -> Reply {
     assert_eq!(
-        reply.status, status,
+        reply.status,
+        status,
         "{:?}: {}",
-        reply.error_code, reply.body
+        reply.error_code(),
+        reply.text()
     );
     reply
 }
 
+#[track_caller]
 fn expect_auth_failure(reply: Reply) {
     assert!(
         matches!(reply.status, 403),
         "expected 403, got {} {:?}: {}",
         reply.status,
-        reply.error_code,
-        reply.body
+        reply.error_code(),
+        reply.text()
     );
 }
 
@@ -223,25 +212,25 @@ fn queue_accepts_host_style_urls_and_signs_the_path_as_sent() {
         ),
         200,
     );
-    assert!(peek.body.contains("<MessageText>hello</MessageText>"));
+    assert!(peek.text().contains("<MessageText>hello</MessageText>"));
     let got = expect(
         server.send("queue", HOSTED, "GET", "/hosted/messages", &[], ""),
         200,
     );
-    assert!(got.body.contains("<MessageText>hello</MessageText>"));
+    assert!(got.text().contains("<MessageText>hello</MessageText>"));
 
     let listing = expect(
         server.send("queue", HOSTED, "GET", "/?comp=list", &[], ""),
         200,
-    );
+    )
+    .text();
     assert!(
-        listing.body.contains(&format!(
+        listing.contains(&format!(
             "ServiceEndpoint=\"http://{ACCOUNT}.queue.localhost:{host}/\""
         )),
-        "{}",
-        listing.body
+        "{listing}"
     );
-    assert!(listing.body.contains("<Name>hosted</Name>"));
+    assert!(listing.contains("<Name>hosted</Name>"));
 }
 
 #[test]
@@ -288,7 +277,7 @@ fn queue_sas_validates_on_a_host_style_url() {
         server.send_sas("queue", HOSTED, "/?comp=list", &account),
         200,
     );
-    assert!(listing.body.contains("<Name>sassy</Name>"));
+    assert!(listing.text().contains("<Name>sassy</Name>"));
 
     let service = sas::queue_sas(
         SharedKey(ACCOUNT, &KEY),
@@ -300,7 +289,7 @@ fn queue_sas_validates_on_a_host_style_url() {
         server.send_sas("queue", HOSTED, "/sassy/messages?peekonly=true", &service),
         200,
     );
-    assert!(peek.body.contains("<MessageText>hello</MessageText>"));
+    assert!(peek.text().contains("<MessageText>hello</MessageText>"));
     let mut forged = service;
     forged.last_mut().unwrap().1 = signing::sign(&KEY, "forged");
     expect_auth_failure(server.send_sas("queue", HOSTED, "/sassy/messages?peekonly=true", &forged));
@@ -324,13 +313,13 @@ fn table_accepts_host_style_urls_including_the_secondary_location() {
             r#"{"TableName":"hosted"}"#,
         ),
         201,
-    );
+    )
+    .text();
     assert!(
-        created.body.contains(&format!(
+        created.contains(&format!(
             "http://{ACCOUNT}.table.localhost:{host}/$metadata#Tables/@Element"
         )),
-        "{}",
-        created.body
+        "{created}"
     );
     expect(
         server.send(
@@ -354,7 +343,7 @@ fn table_accepts_host_style_urls_including_the_secondary_location() {
         ),
         200,
     );
-    assert!(entity.body.contains("\"Value\":\"v\""));
+    assert!(entity.text().contains("\"Value\":\"v\""));
     let same = expect(
         server.send(
             "table",
@@ -366,7 +355,7 @@ fn table_accepts_host_style_urls_including_the_secondary_location() {
         ),
         200,
     );
-    assert!(same.body.contains("\"Value\":\"v\""));
+    assert!(same.text().contains("\"Value\":\"v\""));
 
     let secondary = Style::Host("testaccount-secondary");
     expect(
@@ -381,11 +370,11 @@ fn table_accepts_host_style_urls_including_the_secondary_location() {
         &json,
         r#"{"PartitionKey":"p","RowKey":"r2"}"#,
     );
-    assert_eq!(write.status, 405, "{}", write.body);
+    assert_eq!(write.status, 405, "{}", write.text());
 
     let account = account_sas("t");
     let tables = expect(server.send_sas("table", HOSTED, "/Tables", &account), 200);
-    assert!(tables.body.contains("hosted"));
+    assert!(tables.text().contains("hosted"));
 }
 
 #[test]
@@ -422,30 +411,30 @@ fn files_accepts_host_style_urls() {
         server.send("file", HOSTED, "GET", "/hosted/doc.txt", &[], ""),
         200,
     );
-    assert_eq!(read.body, "hello");
+    assert_eq!(read.text(), "hello");
     let path_style = expect(
         server.send("file", Style::Path, "GET", "/hosted/doc.txt", &[], ""),
         200,
     );
-    assert_eq!(path_style.body, "hello");
+    assert_eq!(path_style.text(), "hello");
 
     let listing = expect(
         server.send("file", HOSTED, "GET", "/?comp=list", &[], ""),
         200,
-    );
+    )
+    .text();
     assert!(
-        listing.body.contains(&format!(
+        listing.contains(&format!(
             "ServiceEndpoint=\"http://{ACCOUNT}.file.localhost:{host}/\""
         )),
-        "{}",
-        listing.body
+        "{listing}"
     );
     let account = account_sas("f");
     let shares = expect(
         server.send_sas("file", HOSTED, "/?comp=list", &account),
         200,
     );
-    assert!(shares.body.contains("<Name>hosted</Name>"));
+    assert!(shares.text().contains("<Name>hosted</Name>"));
     expect_auth_failure(server.send_sas(
         "file",
         HOSTED,
@@ -482,13 +471,14 @@ fn dfs_accepts_host_style_urls() {
             "",
         ),
         200,
-    );
-    assert!(paths.body.contains("\"name\":\"dir\""), "{}", paths.body);
+    )
+    .text();
+    assert!(paths.contains("\"name\":\"dir\""), "{paths}");
     let filesystems = expect(
         server.send("dfs", HOSTED, "GET", "/?resource=account", &[], ""),
         200,
     );
-    assert!(filesystems.body.contains("\"name\":\"hosted\""));
+    assert!(filesystems.text().contains("\"name\":\"hosted\""));
     expect(
         server.send("dfs", Style::Path, "HEAD", "/hosted/dir", &[], ""),
         200,
@@ -511,5 +501,5 @@ fn a_host_for_another_service_is_not_host_style() {
         ),
         200,
     );
-    assert!(listing.body.contains("<EnumerationResults"));
+    assert!(listing.text().contains("<EnumerationResults"));
 }

@@ -137,9 +137,9 @@ fn expect(reply: Reply, status: u16) -> Reply {
     reply
 }
 
+#[track_caller]
 fn expect_error(reply: Reply, status: u16, code: &str) {
-    let reply = expect(reply, status);
-    assert_eq!(reply.header("x-ms-error-code"), code);
+    reply.assert_error(status, code);
 }
 
 fn wait_for_staged_uploads(directory: &Path, count: usize) {

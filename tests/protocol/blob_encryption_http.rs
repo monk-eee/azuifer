@@ -1,10 +1,7 @@
 //! Integration tests for ADR-0064: Blob container encryption scopes, blob encryption scopes,
 //! and customer-provided encryption keys (CPK).
 
-use crate::common::{
-    server,
-    signing::{self, KeyScheme, SharedKey},
-};
+use crate::common::{server, signing::SharedKey};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{
@@ -12,11 +9,7 @@ use reqwest::{
     blocking::{Client, Response},
 };
 use sha2::{Digest, Sha256};
-use std::{
-    path::Path,
-    process::Stdio,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{path::Path, process::Stdio, time::SystemTime};
 
 #[path = "blob_encryption_http/cpk.rs"]
 mod cpk;
@@ -52,70 +45,14 @@ impl Emulator {
         headers: &[(&str, &str)],
         body: &[u8],
     ) -> Response {
-        let url = format!("{}/{ACCOUNT}{path_and_query}", self.blob);
-        let parsed = Url::parse(&url).expect("parse url");
-        let date = httpdate::fmt_http_date(
-            UNIX_EPOCH
-                + SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .expect("system clock"),
-        );
-        let mut all_headers: Vec<(String, String)> = vec![
-            ("x-ms-date".into(), date),
-            ("x-ms-version".into(), VERSION.into()),
-        ];
-        for (name, value) in headers {
-            all_headers.push((name.to_ascii_lowercase(), (*value).to_owned()));
-        }
-        let content_length = if body.is_empty() {
-            String::new()
-        } else {
-            body.len().to_string()
-        };
-        let auth = shared_key(method.as_str(), &parsed, &all_headers, &content_length);
-        let mut req = self.client.request(method, &url);
-        for (name, value) in &all_headers {
-            req = req.header(name, value);
-        }
-        req = req.header("authorization", auth);
-        if !body.is_empty() {
-            req = req.body(body.to_vec());
-        } else {
-            req = req.header("content-length", "0");
-        }
-        req.send().expect("send request")
+        let parsed =
+            Url::parse(&format!("{}/{ACCOUNT}{path_and_query}", self.blob)).expect("parse url");
+        SharedKey(ACCOUNT, &KEY)
+            .at(VERSION, SystemTime::now())
+            .signed(&self.client, method, parsed, headers, Some(body))
+            .send()
+            .expect("send request")
     }
-}
-
-fn shared_key(
-    method: &str,
-    parsed: &Url,
-    headers: &[(String, String)],
-    content_length: &str,
-) -> String {
-    let mut canonical = signing::Headers::new();
-    for (name, value) in headers {
-        if name.starts_with("x-ms-") {
-            canonical
-                .entry(name.clone())
-                .and_modify(|v| {
-                    v.push(',');
-                    v.push_str(value.trim());
-                })
-                .or_insert_with(|| value.trim().to_owned());
-        } else {
-            canonical
-                .entry(name.clone())
-                .or_insert_with(|| value.clone());
-        }
-    }
-    SharedKey(ACCOUNT, &KEY).authorization(
-        KeyScheme::Full,
-        method,
-        parsed,
-        &canonical,
-        content_length,
-    )
 }
 
 fn cpk_pair(seed: u8) -> (String, String) {

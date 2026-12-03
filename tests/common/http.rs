@@ -47,6 +47,18 @@ impl Reply {
             .unwrap()
     }
 
+    pub fn header_opt(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+
+    pub fn lacks(&self, name: &str) -> bool {
+        !self.headers.contains_key(name)
+    }
+
+    pub fn error_code(&self) -> Option<&str> {
+        self.header_opt("x-ms-error-code")
+    }
+
     pub fn text(&self) -> String {
         String::from_utf8(self.body.clone()).unwrap()
     }
@@ -56,6 +68,13 @@ impl Reply {
     pub fn expect(self, status: u16) -> Self {
         assert_eq!(self.status, status, "body: {}", self.text());
         self
+    }
+
+    /// Asserts status and `x-ms-error-code` by reference.
+    #[track_caller]
+    pub fn assert_error(&self, status: u16, code: &str) {
+        assert_eq!(self.status, status, "{}", self.text());
+        assert_eq!(self.header("x-ms-error-code"), code, "{}", self.text());
     }
 
     /// Asserts an Azure error: the status and the `x-ms-error-code` header, plus the XML code

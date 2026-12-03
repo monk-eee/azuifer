@@ -130,12 +130,60 @@ class WorkspaceDagAuditTests(unittest.TestCase):
         )
 
     def test_service_crate_with_a_normal_tokio_dependency_fails_but_dev_is_allowed(self) -> None:
-        queue = next(p for p in self.metadata["packages"] if p["name"] == "azuifer-queue")
-        queue["dependencies"].append({"name": "tokio", "kind": "dev"})
+        for allowed in ("azuifer-core", "azuifer"):
+            pkg = next(p for p in self.metadata["packages"] if p["name"] == allowed)
+            pkg["dependencies"].append({"name": "tokio", "kind": None})
         self.assertEqual(AUDIT.audit(self.root, self.metadata), [])
-        queue["dependencies"].append({"name": "tokio", "kind": None})
-        errors = AUDIT.audit(self.root, self.metadata)
-        self.assertTrue(any("'azuifer-queue' must not have a normal dependency on 'tokio'" in e for e in errors), errors)
+
+        for service in sorted(AUDIT.SERVICE_CRATES):
+            with self.subTest(service=service):
+                pkg = next(p for p in self.metadata["packages"] if p["name"] == service)
+                pkg["dependencies"].append({"name": "tokio", "kind": "dev"})
+                self.assertEqual(AUDIT.audit(self.root, self.metadata), [])
+                pkg["dependencies"].append({"name": "tokio", "kind": None})
+                errors = AUDIT.audit(self.root, self.metadata)
+                self.assertTrue(
+                    any(f"'{service}' must not have a normal dependency on 'tokio'" in e for e in errors),
+                    errors,
+                )
+                pkg["dependencies"].pop()
+
+    def test_any_workspace_crate_with_normal_reqwest_fails_but_dev_is_allowed(self) -> None:
+        for name in sorted(AUDIT.EXPECTED_CRATES):
+            with self.subTest(crate=name):
+                pkg = next(p for p in self.metadata["packages"] if p["name"] == name)
+                pkg["dependencies"].append({"name": "reqwest", "kind": "dev"})
+                self.assertEqual(AUDIT.audit(self.root, self.metadata), [])
+                pkg["dependencies"].append({"name": "reqwest", "kind": None})
+                errors = AUDIT.audit(self.root, self.metadata)
+                self.assertTrue(
+                    any(
+                        f"workspace crate '{name}' must not have a normal dependency on 'reqwest'" in e
+                        for e in errors
+                    ),
+                    errors,
+                )
+                pkg["dependencies"].pop()
+
+    def test_shaving_zone_files_are_reported_informational_without_failing(self) -> None:
+        write(self.root / "src" / "watch_a.rs", "// line\n" * 700)
+        write(self.root / "crates" / "azuifer-blob" / "src" / "watch_b.rs", "// line\n" * 799)
+        write(self.root / "src" / "small.rs", "// line\n" * 699)
+        self.assertEqual(
+            AUDIT.find_shaving_zone_files(self.root),
+            [("crates/azuifer-blob/src/watch_b.rs", 799), ("src/watch_a.rs", 700)],
+        )
+        metadata_file = self.root / "meta.json"
+        metadata_file.write_text(json.dumps(self.metadata), encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = AUDIT.main(["--root", str(self.root), "--metadata", str(metadata_file)])
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        self.assertIn("shaving-zone watch (700..799 lines, 2 file(s))", text)
+        self.assertIn("crates/azuifer-blob/src/watch_b.rs (799)", text)
+        self.assertIn("src/watch_a.rs (700)", text)
+        self.assertNotIn("src/small.rs", text)
 
     def test_missing_workspace_lint_inheritance_fails(self) -> None:
         write(
