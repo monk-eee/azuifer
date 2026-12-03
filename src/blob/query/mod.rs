@@ -7,8 +7,8 @@ mod sql;
 
 use crate::blob;
 use crate::{
-    blob::exec::Context, blob::snapshot::Selector, domain::BlobRead, protocol::Operation, respond,
-    server::App, store::PathRead,
+    blob::app::App, blob::exec::Context, blob::snapshot::Selector, domain::BlobRead,
+    protocol::Operation, respond, store::PathRead,
 };
 use axum::{
     body::{Body, Bytes, to_bytes},

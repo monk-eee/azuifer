@@ -1,5 +1,6 @@
 //! Blob service operations, grouped by feature.
 
+pub(crate) mod app;
 pub(crate) mod auth;
 pub(crate) mod batch;
 pub(crate) mod copy;

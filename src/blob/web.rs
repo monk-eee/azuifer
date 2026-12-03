@@ -3,10 +3,10 @@
 //! static website service property.
 
 use crate::{
+    blob::app::App,
     domain::BlobRead,
     protocol,
     respond::{self, set},
-    server::App,
     store::PathRead,
 };
 use axum::{

@@ -14,6 +14,15 @@ use axum::{
 };
 use catalog::Catalog;
 pub(crate) use catalog::owned_directory;
+
+/// The newest schema each service store reads, for the checks that inspect store directories.
+pub(crate) fn schema_versions() -> crate::store::guard::SchemaVersions {
+    crate::store::guard::SchemaVersions {
+        files: azuifer_files::SCHEMA_VERSION,
+        queue: azuifer_queue::SCHEMA_VERSION,
+        table: azuifer_table::SCHEMA_VERSION,
+    }
+}
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;

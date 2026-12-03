@@ -20,34 +20,34 @@ All five services run from one binary: Blob on port `10000`, Queue `10001`, Tabl
 
 ## Packages and CI
 
-Versioned packages are published from tagged releases (currently [`v0.3.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.3.0)). No `latest` container tag is published; pin a version tag.
+Versioned packages are published from tagged releases (currently [`v0.3.1`](https://github.com/monk-eee/azuifer/releases/tag/v0.3.1)). No `latest` container tag is published; pin a version tag.
 
 | Distribution / CI channel | Artifact or entry point | Platforms & verification |
 | --- | --- | --- |
-| **Container image (GHCR)** | [`ghcr.io/monk-eee/azuifer:0.3.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) | Multi-arch (`linux/amd64`, `linux/arm64`) distroless non-root Azure Linux 3.0 image with BuildKit SBOM, provenance, and signed GitHub build provenance |
-| **GitHub Actions (native binary)** | [`monk-eee/azuifer/.github/actions/setup@v0.3.0`](.github/actions/setup/action.yml) | Downloads the pinned release archive, enforces `SHA256SUMS`, adds `azuifer` to `PATH`, and optionally starts it and waits for `/readyz` (Linux, macOS, Windows on x64 & ARM64) |
-| **GitHub Actions (service container), Testcontainers, .NET Aspire, Compose & dev containers** | `ghcr.io/monk-eee/azuifer:0.3.0`, [packaging/compose.yaml](packaging/compose.yaml), [packaging/compose.azurite.yaml](packaging/compose.azurite.yaml) | Supports both native `serve` and drop-in `azurite` command modes; see [Integrations](docs/integrations.md) and [Testcontainers](docs/testcontainers.md) |
-| **Standalone release archives** | [GitHub Releases (`v0.3.0`)](https://github.com/monk-eee/azuifer/releases/tag/v0.3.0) | Static Linux musl (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`), plus `SHA256SUMS`, Cargo SPDX 2.3 SBOM (`azuifer-0.3.0-cargo.spdx.json`), and signed build provenance |
+| **Container image (GHCR)** | [`ghcr.io/monk-eee/azuifer:0.3.1`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) | Multi-arch (`linux/amd64`, `linux/arm64`) distroless non-root Azure Linux 3.0 image with BuildKit SBOM, provenance, and signed GitHub build provenance |
+| **GitHub Actions (native binary)** | [`monk-eee/azuifer/.github/actions/setup@v0.3.1`](.github/actions/setup/action.yml) | Downloads the pinned release archive, enforces `SHA256SUMS`, adds `azuifer` to `PATH`, and optionally starts it and waits for `/readyz` (Linux, macOS, Windows on x64 & ARM64) |
+| **GitHub Actions (service container), Testcontainers, .NET Aspire, Compose & dev containers** | `ghcr.io/monk-eee/azuifer:0.3.1`, [packaging/compose.yaml](packaging/compose.yaml), [packaging/compose.azurite.yaml](packaging/compose.azurite.yaml) | Supports both native `serve` and drop-in `azurite` command modes; see [Integrations](docs/integrations.md) and [Testcontainers](docs/testcontainers.md) |
+| **Standalone release archives** | [GitHub Releases (`v0.3.1`)](https://github.com/monk-eee/azuifer/releases/tag/v0.3.1) | Static Linux musl (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`), plus `SHA256SUMS`, Cargo SPDX 2.3 SBOM (`azuifer-0.3.1-cargo.spdx.json`), and signed build provenance |
 | **`cargo-binstall`** | `cargo binstall --git https://github.com/monk-eee/azuifer azuifer` | Installs the matching GitHub Release archive via `[package.metadata.binstall]` in [Cargo.toml](Cargo.toml) without compiling from source (not on crates.io while `publish = false`) |
-| **Homebrew formula** | [`azuifer.rb`](https://github.com/monk-eee/azuifer/releases/download/v0.3.0/azuifer.rb) | Generated from `SHA256SUMS` and attached to every release for macOS and Linux (`arm64` and `x86_64`), covered by GitHub build provenance |
+| **Homebrew formula** | [`azuifer.rb`](https://github.com/monk-eee/azuifer/releases/download/v0.3.1/azuifer.rb) | Generated from `SHA256SUMS` and attached to every release for macOS and Linux (`arm64` and `x86_64`), covered by GitHub build provenance |
 | **Docker Hub (opt-in)** | Configured via `DOCKERHUB_IMAGE` in [release.yml](.github/workflows/release.yml) | Optional mirror for forks/deployments; see [Releases](docs/releases.md#opt-in-to-docker-hub) |
 
 ### Verify a published package
 
 ```sh
 # Verify the multi-arch GHCR container image provenance
-gh attestation verify oci://ghcr.io/monk-eee/azuifer:0.3.0 --repo monk-eee/azuifer
+gh attestation verify oci://ghcr.io/monk-eee/azuifer:0.3.1 --repo monk-eee/azuifer
 
 # Verify a downloaded release archive or Homebrew formula
-gh attestation verify azuifer-0.3.0-x86_64-unknown-linux-musl.tar.gz --repo monk-eee/azuifer
+gh attestation verify azuifer-0.3.1-x86_64-unknown-linux-musl.tar.gz --repo monk-eee/azuifer
 ```
 
 ### Use in GitHub Actions
 
-Install and start the native binary on Linux, macOS, or Windows runners (binds `127.0.0.1`, so `UseDevelopmentStorage=true` works with no secret). Set the repository variable `AZUIFER_RELEASE` to a published binary tag. The no-override GA SDK policy is in the current checkout, intended for v0.3.1; binaries through v0.3.0 still need the old version override for newer clients. The action ref and the binary tag are independent.
+Install and start the native binary on Linux, macOS, or Windows runners (binds `127.0.0.1`, so `UseDevelopmentStorage=true` works with no secret). Set the repository variable `AZUIFER_RELEASE` to a published binary tag (for example `v0.3.1`, which admits current GA storage SDK versions without `--skip-api-version-check`). The action ref and the binary tag are independent.
 
 ```yaml
-- uses: monk-eee/azuifer/.github/actions/setup@v0.3.0
+- uses: monk-eee/azuifer/.github/actions/setup@v0.3.1
   with:
     version: ${{ vars.AZUIFER_RELEASE }}
     start: true
@@ -67,19 +67,18 @@ For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker C
 
 ### 1. Start the container
 
-Run these Bash commands from this checkout with Docker, OpenSSL and Azure CLI (`az`). Docker builds the current version; no Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
+Run these Bash commands with Docker, OpenSSL and Azure CLI (`az`). No repository clone, Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
 
 ```sh
 export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
-docker build -t azuifer:quickstart .
 docker run --detach --rm --name azuifer-quickstart --read-only \
   -p 127.0.0.1:10000:10000 -p 127.0.0.1:10005:10005 \
-  -e AZUIFER_ACCOUNT_KEY azuifer:quickstart \
+  -e AZUIFER_ACCOUNT_KEY ghcr.io/monk-eee/azuifer:0.3.1 \
   serve --bind 0.0.0.0 --in-memory
 curl --noproxy 127.0.0.1 --fail --retry 5 --retry-connrefused http://127.0.0.1:10005/readyz
 ```
 
-Once a release containing this policy is published, use its pinned GHCR image in place of `azuifer:quickstart`. To use the published `ghcr.io/monk-eee/azuifer:0.3.0` image instead, append `--skip-api-version-check` to `serve` if your client sends a version above `2023-11-03`.
+To test an unreleased checkout instead, run `docker build -t azuifer:local .` from the repository root and substitute `azuifer:local` for `ghcr.io/monk-eee/azuifer:0.3.1`.
 
 The readiness endpoint returns `ready`. Blob listens on port `10000`; health, readiness, and status are on `10005`. Both ports are published only on localhost. To reach Queue, Table, DFS, or Azure Files from the host, publish `10001` through `10004` the same way. Check the running instance with `docker exec azuifer-quickstart /azuifer status`.
 
@@ -158,7 +157,7 @@ The [Azure contract harness](docs/compatibility/azure-contracts.md) has **161 re
 From the built binary, run `azuifer conformance export --format markdown` for the operation states and the matching evidence by service, operation, and auth mode. The default format is JSON. From the published container image:
 
 ```sh
-docker run --rm ghcr.io/monk-eee/azuifer:0.3.0 conformance export --format markdown
+docker run --rm ghcr.io/monk-eee/azuifer:0.3.1 conformance export --format markdown
 ```
 
 ## Build natively

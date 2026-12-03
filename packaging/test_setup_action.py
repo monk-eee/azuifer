@@ -548,7 +548,7 @@ class ActionDefinitionTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^    - id: setup$")
 
 
-PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0")
+PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0", "0.3.1")
 PLATFORMS = [
     ("Linux", "x86_64"),
     ("Linux", "aarch64"),

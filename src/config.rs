@@ -250,7 +250,7 @@ pub(crate) struct Config {
     pub(crate) compat: azuifer_core::compat::Policy,
     pub(crate) accounts: std::sync::Arc<HashMap<AccountName, Vec<Vec<u8>>>>,
     /// The services an account is limited to; an account not listed has all of them.
-    pub(crate) account_services: HashMap<AccountName, BTreeSet<Service>>,
+    pub(crate) account_services: std::sync::Arc<HashMap<AccountName, BTreeSet<Service>>>,
     /// Declarative startup resources to ensure exist before listeners serve (ADR-0062).
     pub(crate) seeds: crate::seed::SeedPlan,
     pub(crate) hns_accounts: HashSet<AccountName>,
@@ -561,7 +561,7 @@ impl Config {
                     .or(file.compatibility_allow.as_deref()),
             )?,
             accounts: std::sync::Arc::new(accounts),
-            account_services,
+            account_services: std::sync::Arc::new(account_services),
             seeds,
             hns_accounts,
             versioning_accounts,
@@ -775,6 +775,7 @@ impl Config {
     pub(crate) fn service_runtime(&self) -> std::sync::Arc<azuifer_core::runtime::ServiceRuntime> {
         std::sync::Arc::new(azuifer_core::runtime::ServiceRuntime {
             accounts: self.accounts.clone(),
+            account_services: self.account_services.clone(),
             oauth: self.oauth.clone(),
             delegation: self.delegation.clone(),
             versions: self.versions.clone(),

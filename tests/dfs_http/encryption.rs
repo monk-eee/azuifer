@@ -32,8 +32,9 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
     let cpk_a = cpk_headers(&key_a, &sha_a);
 
     // Default filesystem reports $account-encryption-key and deny=false.
-    let default_fs = server.dfs("PUT", "/testaccount/plain?resource=filesystem", &[], b"");
-    assert_eq!(default_fs.status(), 201);
+    let default_fs = server
+        .dfs("PUT", "/testaccount/plain?resource=filesystem", &[], b"")
+        .expect(201);
     assert_eq!(
         header(&default_fs, "x-ms-default-encryption-scope"),
         "$account-encryption-key"
@@ -79,16 +80,17 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
     );
 
     // Scoped filesystem with deny-override enabled.
-    let locked_fs = server.dfs(
-        "PUT",
-        "/testaccount/locked?resource=filesystem",
-        &[
-            ("x-ms-default-encryption-scope", "team-alpha"),
-            ("x-ms-deny-encryption-scope-override", "true"),
-        ],
-        b"",
-    );
-    assert_eq!(locked_fs.status(), 201);
+    let locked_fs = server
+        .dfs(
+            "PUT",
+            "/testaccount/locked?resource=filesystem",
+            &[
+                ("x-ms-default-encryption-scope", "team-alpha"),
+                ("x-ms-deny-encryption-scope-override", "true"),
+            ],
+            b"",
+        )
+        .expect(201);
     assert_eq!(
         header(&locked_fs, "x-ms-default-encryption-scope"),
         "team-alpha"
@@ -99,8 +101,9 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
     );
 
     // HEAD filesystem surfaces persisted policy.
-    let head = server.dfs("HEAD", "/testaccount/locked?resource=filesystem", &[], b"");
-    assert_eq!(head.status(), 200);
+    let head = server
+        .dfs("HEAD", "/testaccount/locked?resource=filesystem", &[], b"")
+        .expect(200);
     assert_eq!(header(&head, "x-ms-default-encryption-scope"), "team-alpha");
     assert_eq!(header(&head, "x-ms-deny-encryption-scope-override"), "true");
 
@@ -124,34 +127,33 @@ fn filesystem_encryption_scope_create_head_list_and_deny_override() {
     assert_eq!(plain_item["denyEncryptionScopeOverride"], "false");
 
     // Creating a nested file inherits team-alpha on both the file and its implicit parent dir.
-    let file = server.dfs(
-        "PUT",
-        "/testaccount/locked/nested/a.txt?resource=file",
-        &[],
-        b"",
-    );
-    assert_eq!(file.status(), 201);
+    let file = server
+        .dfs(
+            "PUT",
+            "/testaccount/locked/nested/a.txt?resource=file",
+            &[],
+            b"",
+        )
+        .expect(201);
     assert_eq!(header(&file, "x-ms-request-server-encrypted"), "true");
     assert_eq!(header(&file, "x-ms-encryption-scope"), "team-alpha");
 
-    let parent_head = server.dfs("HEAD", "/testaccount/locked/nested", &[], b"");
-    assert_eq!(parent_head.status(), 200);
+    let parent_head = server
+        .dfs("HEAD", "/testaccount/locked/nested", &[], b"")
+        .expect(200);
     assert_eq!(header(&parent_head, "x-ms-server-encrypted"), "true");
     assert_eq!(header(&parent_head, "x-ms-encryption-scope"), "team-alpha");
 
     // Explicit matching scope succeeds. Live Azure answers Create Path with another scope or the
     // account key as an unsupported header (400); a customer key is forbidden by the policy (403).
-    assert_eq!(
-        server
-            .dfs(
-                "PUT",
-                "/testaccount/locked/same.txt?resource=file",
-                &[("x-ms-encryption-scope", "team-alpha")],
-                b"",
-            )
-            .status(),
-        201
-    );
+    server
+        .dfs(
+            "PUT",
+            "/testaccount/locked/same.txt?resource=file",
+            &[("x-ms-encryption-scope", "team-alpha")],
+            b"",
+        )
+        .expect(201);
     dfs_error(
         server.dfs(
             "PUT",
@@ -249,17 +251,14 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
 
     {
         let server = Emulator::start_on_disk(dir.path(), &[]);
-        assert_eq!(
-            server
-                .dfs(
-                    "PUT",
-                    &format!("{LAKE}?resource=filesystem"),
-                    &[("x-ms-default-encryption-scope", "corp-scope")],
-                    b"",
-                )
-                .status(),
-            201
-        );
+        server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}?resource=filesystem"),
+                &[("x-ms-default-encryption-scope", "corp-scope")],
+                b"",
+            )
+            .expect(201);
 
         // Validation errors: mutually exclusive scope+CPK, partial CPK, bad algo, bad key len, bad sha.
         let mut both = cpk_a.to_vec();
@@ -320,21 +319,23 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
         );
 
         // Explicit scope override and explicit $account-encryption-key on files.
-        let scoped = server.dfs(
-            "PUT",
-            &format!("{LAKE}/override.txt?resource=file"),
-            &[("x-ms-encryption-scope", "override-scope")],
-            b"",
-        );
-        assert_eq!(scoped.status(), 201);
+        let scoped = server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/override.txt?resource=file"),
+                &[("x-ms-encryption-scope", "override-scope")],
+                b"",
+            )
+            .expect(201);
         assert_eq!(header(&scoped, "x-ms-encryption-scope"), "override-scope");
-        let acct_key = server.dfs(
-            "PUT",
-            &format!("{LAKE}/defaultkey.txt?resource=file"),
-            &[("x-ms-encryption-scope", "$account-encryption-key")],
-            b"",
-        );
-        assert_eq!(acct_key.status(), 201);
+        let acct_key = server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/defaultkey.txt?resource=file"),
+                &[("x-ms-encryption-scope", "$account-encryption-key")],
+                b"",
+            )
+            .expect(201);
         assert_eq!(opt_header(&acct_key, "x-ms-encryption-scope"), None);
 
         // Passing CPK on a non-CPK file is rejected with 409 BlobDoesNotUseCustomerSpecifiedEncryption.
@@ -365,23 +366,25 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
         }
 
         // Create CPK directory + CPK file inside it, append (flush=false & flush=true), flush, properties, read.
-        let cpk_dir = server.dfs(
-            "PUT",
-            &format!("{LAKE}/vault?resource=directory"),
-            &cpk_a,
-            b"",
-        );
-        assert_eq!(cpk_dir.status(), 201);
+        let cpk_dir = server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/vault?resource=directory"),
+                &cpk_a,
+                b"",
+            )
+            .expect(201);
         assert_eq!(header(&cpk_dir, "x-ms-request-server-encrypted"), "true");
         assert_eq!(header(&cpk_dir, "x-ms-encryption-key-sha256"), sha_a);
 
-        let cpk_file = server.dfs(
-            "PUT",
-            &format!("{LAKE}/vault/secret.txt?resource=file"),
-            &cpk_a,
-            b"",
-        );
-        assert_eq!(cpk_file.status(), 201);
+        let cpk_file = server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/vault/secret.txt?resource=file"),
+                &cpk_a,
+                b"",
+            )
+            .expect(201);
         assert_eq!(header(&cpk_file, "x-ms-encryption-key-sha256"), sha_a);
 
         // Append without CPK is BlobUsesCustomerSpecifiedEncryption; a wrong CPK is the Mismatch (live, D-20).
@@ -405,13 +408,14 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
             409,
             "BlobCustomerSpecifiedEncryptionMismatch",
         );
-        let app1 = server.dfs(
-            "PATCH",
-            &format!("{LAKE}/vault/secret.txt?action=append&position=0"),
-            &cpk_a,
-            b"hello ",
-        );
-        assert_eq!(app1.status(), 202);
+        let app1 = server
+            .dfs(
+                "PATCH",
+                &format!("{LAKE}/vault/secret.txt?action=append&position=0"),
+                &cpk_a,
+                b"hello ",
+            )
+            .expect(202);
         assert_eq!(header(&app1, "x-ms-encryption-key-sha256"), sha_a);
 
         // Flush without CPK -> 409; flush with matching CPK -> 200.
@@ -425,23 +429,25 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
             409,
             "BlobUsesCustomerSpecifiedEncryption",
         );
-        let fl = server.dfs(
-            "PATCH",
-            &format!("{LAKE}/vault/secret.txt?action=flush&position=6"),
-            &cpk_a,
-            b"",
-        );
-        assert_eq!(fl.status(), 200);
+        let fl = server
+            .dfs(
+                "PATCH",
+                &format!("{LAKE}/vault/secret.txt?action=flush&position=6"),
+                &cpk_a,
+                b"",
+            )
+            .expect(200);
         assert_eq!(header(&fl, "x-ms-encryption-key-sha256"), sha_a);
 
         // Append with flush=true enforces CPK and echoes digest.
-        let app2 = server.dfs(
-            "PATCH",
-            &format!("{LAKE}/vault/secret.txt?action=append&position=6&flush=true"),
-            &cpk_a,
-            b"world",
-        );
-        assert_eq!(app2.status(), 202);
+        let app2 = server
+            .dfs(
+                "PATCH",
+                &format!("{LAKE}/vault/secret.txt?action=append&position=6&flush=true"),
+                &cpk_a,
+                b"world",
+            )
+            .expect(202);
         assert_eq!(header(&app2, "x-ms-encryption-key-sha256"), sha_a);
 
         // Set Properties on CPK file and CPK directory enforce CPK.
@@ -458,21 +464,23 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
         );
         let mut set_props_headers = cpk_a.to_vec();
         set_props_headers.push(("x-ms-properties", &props));
-        let set_f = server.dfs(
-            "PATCH",
-            &format!("{LAKE}/vault/secret.txt?action=setProperties"),
-            &set_props_headers,
-            b"",
-        );
-        assert_eq!(set_f.status(), 200);
+        let set_f = server
+            .dfs(
+                "PATCH",
+                &format!("{LAKE}/vault/secret.txt?action=setProperties"),
+                &set_props_headers,
+                b"",
+            )
+            .expect(200);
         assert_eq!(header(&set_f, "x-ms-encryption-key-sha256"), sha_a);
-        let set_d = server.dfs(
-            "PATCH",
-            &format!("{LAKE}/vault?action=setProperties"),
-            &set_props_headers,
-            b"",
-        );
-        assert_eq!(set_d.status(), 200);
+        let set_d = server
+            .dfs(
+                "PATCH",
+                &format!("{LAKE}/vault?action=setProperties"),
+                &set_props_headers,
+                b"",
+            )
+            .expect(200);
         assert_eq!(header(&set_d, "x-ms-encryption-key-sha256"), sha_a);
 
         // Read & HEAD (getProperties, getStatus) enforce CPK; getAccessControl allows omitting CPK
@@ -504,8 +512,9 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
             409,
             "BlobUsesCustomerSpecifiedEncryption",
         );
-        let read = server.dfs("GET", &format!("{LAKE}/vault/secret.txt"), &cpk_a, b"");
-        assert_eq!(read.status(), 200);
+        let read = server
+            .dfs("GET", &format!("{LAKE}/vault/secret.txt"), &cpk_a, b"")
+            .expect(200);
         assert_eq!(header(&read, "x-ms-server-encrypted"), "true");
         assert_eq!(header(&read, "x-ms-encryption-key-sha256"), sha_a);
         assert_eq!(read.bytes().unwrap().as_ref(), b"hello world");
@@ -539,35 +548,34 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
             409,
             "BlobUsesCustomerSpecifiedEncryption",
         );
-        let moved_file = server.dfs(
-            "PUT",
-            &format!("{LAKE}/vault/secret-renamed.txt"),
-            &[("x-ms-rename-source", "/lake/vault/secret.txt")],
-            b"",
-        );
-        assert_eq!(moved_file.status(), 201);
+        let moved_file = server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/vault/secret-renamed.txt"),
+                &[("x-ms-rename-source", "/lake/vault/secret.txt")],
+                b"",
+            )
+            .expect(201);
         assert_eq!(header(&moved_file, "x-ms-request-server-encrypted"), "true");
         assert_eq!(header(&moved_file, "x-ms-encryption-key-sha256"), sha_a);
 
         // Add a scoped sibling inside vault, then rename the whole directory and confirm preservation.
-        assert_eq!(
-            server
-                .dfs(
-                    "PUT",
-                    &format!("{LAKE}/vault/scoped-child.txt?resource=file"),
-                    &[("x-ms-encryption-scope", "child-scope")],
-                    b"",
-                )
-                .status(),
-            201
-        );
-        let moved_dir = server.dfs(
-            "PUT",
-            &format!("{LAKE}/vault-moved"),
-            &[("x-ms-rename-source", "/lake/vault")],
-            b"",
-        );
-        assert_eq!(moved_dir.status(), 201);
+        server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/vault/scoped-child.txt?resource=file"),
+                &[("x-ms-encryption-scope", "child-scope")],
+                b"",
+            )
+            .expect(201);
+        let moved_dir = server
+            .dfs(
+                "PUT",
+                &format!("{LAKE}/vault-moved"),
+                &[("x-ms-rename-source", "/lake/vault")],
+                b"",
+            )
+            .expect(201);
         assert_eq!(header(&moved_dir, "x-ms-encryption-key-sha256"), sha_a);
 
         // List Paths emits EncryptionScope only on non-default scopes.
@@ -621,23 +629,26 @@ fn path_cpk_and_scope_full_lifecycle_and_restart_durability() {
         409,
         "BlobUsesCustomerSpecifiedEncryption",
     );
-    let read_after = restarted.dfs(
-        "GET",
-        &format!("{LAKE}/vault-moved/secret-renamed.txt"),
-        &cpk_a,
-        b"",
-    );
-    assert_eq!(read_after.status(), 200);
+    let read_after = restarted
+        .dfs(
+            "GET",
+            &format!("{LAKE}/vault-moved/secret-renamed.txt"),
+            &cpk_a,
+            b"",
+        )
+        .expect(200);
     assert_eq!(read_after.bytes().unwrap().as_ref(), b"hello world");
-    let head_dir = restarted.dfs("HEAD", &format!("{LAKE}/vault-moved"), &cpk_a, b"");
-    assert_eq!(head_dir.status(), 200);
+    let head_dir = restarted
+        .dfs("HEAD", &format!("{LAKE}/vault-moved"), &cpk_a, b"")
+        .expect(200);
     assert_eq!(header(&head_dir, "x-ms-encryption-key-sha256"), sha_a);
-    let head_child = restarted.dfs(
-        "HEAD",
-        &format!("{LAKE}/vault-moved/scoped-child.txt"),
-        &[],
-        b"",
-    );
-    assert_eq!(head_child.status(), 200);
+    let head_child = restarted
+        .dfs(
+            "HEAD",
+            &format!("{LAKE}/vault-moved/scoped-child.txt"),
+            &[],
+            b"",
+        )
+        .expect(200);
     assert_eq!(header(&head_child, "x-ms-encryption-scope"), "child-scope");
 }

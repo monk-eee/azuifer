@@ -1,13 +1,10 @@
 use super::{SeedPlan, validate_metadata};
 use crate::blob;
-use crate::{
-    blob::tags::Tags,
-    files::{EntryPath, Protocol},
-    store::guard,
-};
+use crate::{blob::tags::Tags, store::guard};
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
+use azuifer_files::{EntryPath, Protocol, SeedFile};
 use azuifer_queue::NewMessage;
 use azuifer_table::SeedEntity;
 use serde::Deserialize;
@@ -77,8 +74,8 @@ pub(crate) struct FileSeed {
 }
 
 impl FileSeed {
-    pub(crate) fn as_seed_file(&self) -> crate::files::SeedFile<'_> {
-        crate::files::SeedFile {
+    pub(crate) fn as_seed_file(&self) -> SeedFile<'_> {
+        SeedFile {
             path: &self.path,
             bytes: &self.data.bytes,
             content_type: self.data.content_type.as_deref(),

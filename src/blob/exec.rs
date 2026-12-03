@@ -4,6 +4,7 @@
 use crate::blob;
 use crate::{
     acl,
+    blob::app::App,
     blob::auth::Credentials,
     blob::lifecycle::LifecycleOperation,
     blob::page::PageOperation,
@@ -11,7 +12,6 @@ use crate::{
     domain::{BlobInfo, BlobWrite},
     protocol::{self, ContainerView, Operation, SourceRequest, UploadOptions},
     respond::{self, empty, entity_response, set, write_response},
-    server::App,
     store::{LeaseResult, PathRead, SourceBytes, Upload, Uploaded},
     telemetry::CopyTrace,
 };

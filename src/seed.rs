@@ -13,7 +13,6 @@ use fixtures::{BlobSpec, EntitySpec, FileSpec, MessageSpec};
 use crate::{
     config::{Config, Service},
     domain::{BlobWrite, ContainerCreate},
-    files::{Protocol as ShareProtocol, ShareName},
     store::Store as NamespaceStore,
 };
 use anyhow::{Context as _, Result, bail, ensure};
@@ -22,6 +21,7 @@ use azuifer_core::domain::{
     AccountName, BlobKey, ContainerKey, ContainerName, ContentHeaders, ContentLength, Error,
     Metadata, PublicAccess, xml_safe,
 };
+use azuifer_files::{Protocol as ShareProtocol, ShareName};
 use azuifer_queue::QueueName;
 use azuifer_table::TableName;
 use serde::Deserialize;
@@ -614,6 +614,32 @@ pub(crate) async fn seed_tables(
         for seed in &seeds.tables {
             azuifer_table::seed_table(store, account.clone(), &seed.name, &seed.entities, now)
                 .await?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn seed_shares(
+    store: &azuifer_files::Store,
+    config: &crate::config::Config,
+) -> anyhow::Result<()> {
+    for (account, seeds) in config.seeds.accounts() {
+        if seeds.shares.is_empty() || !config.serves(Service::File, account) {
+            continue;
+        }
+        for seed in &seeds.shares {
+            let files: Vec<azuifer_files::SeedFile<'_>> =
+                seed.files.iter().map(|f| f.as_seed_file()).collect();
+            azuifer_files::seed_share(
+                store,
+                account.clone(),
+                &seed.name,
+                seed.protocol,
+                seed.quota_gib,
+                seed.metadata.clone(),
+                &files,
+            )
+            .await?;
         }
     }
     Ok(())

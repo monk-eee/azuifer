@@ -41,7 +41,7 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | API version policy | [versions.rs](crates/azuifer-core/src/versions.rs) and [specs/versions.json](specs/versions.json) ([ADR-0045](docs/adr.d/0045-data-driven-api-version-policy.md)) |
 | Per-account service limits | [account_guard.rs](src/account_guard.rs) (`services` on `[[accounts]]`, [ADR-0043](docs/adr.d/0043-per-account-toml-configuration.md)) |
 | Opt-in admin fault injection | [faults.rs](crates/azuifer-core/src/faults.rs) (`--fault-injection`, `/_admin/faults`, [ADR-0042](docs/adr.d/0042-opt-in-admin-fault-injection.md)) |
-| Queue, Table, Azure Files | [azuifer-queue/](crates/azuifer-queue/src), [azuifer-table/](crates/azuifer-table/src), [files/](src/files), [posix/](crates/azuifer-core/src/posix) |
+| Queue, Table, Azure Files | [azuifer-queue/](crates/azuifer-queue/src), [azuifer-table/](crates/azuifer-table/src), [azuifer-files/](crates/azuifer-files/src), [posix/](crates/azuifer-core/src/posix) |
 | Persistence safety | [store/schema.rs](src/store/schema.rs) and [store/guard.rs](src/store/guard.rs) refuse newer schemas and linked storage ([ADR-0034](docs/adr.d/0034-refuse-newer-schemas-and-linked-storage.md)) |
 | Telemetry and metrics | [telemetry.rs](src/telemetry.rs), [metrics.rs](crates/azuifer-core/src/metrics.rs), [runtime_metrics.rs](crates/azuifer-core/src/runtime_metrics.rs), [redact.rs](crates/azuifer-core/src/redact.rs) |
 | Test helpers | [hostile.rs](src/hostile.rs) for hostile-input parser tests, [prng.rs](crates/azuifer-core/src/prng.rs) for the seeded model tests |

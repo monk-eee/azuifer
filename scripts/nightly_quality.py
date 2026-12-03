@@ -37,13 +37,13 @@ MODULES = (
     "crates/azuifer-core/src/conditions.rs",
     "crates/azuifer-core/src/ranges.rs",
     "crates/azuifer-core/src/lease.rs",
-    "src/files/lease.rs",
+    "crates/azuifer-files/src/lease.rs",
     "crates/azuifer-core/src/sas.rs",
     "crates/azuifer-core/src/auth.rs",
     "crates/azuifer-core/src/posix.rs",
     "crates/azuifer-table/src/filter.rs",
     "src/blob/query/sql/eval.rs",
-    "src/files/sd.rs",
+    "crates/azuifer-files/src/sd.rs",
 )
 
 

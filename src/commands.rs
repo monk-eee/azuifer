@@ -389,7 +389,7 @@ fn check_storage(config: &Config, running: Option<&Status>, report: &mut Report)
 /// Looks inside each store's directory for what would stop it opening: links, a database from
 /// a newer release, or corruption.
 fn check_stores(location: &Path, report: &mut Report) {
-    for layout in crate::store::guard::layouts(location) {
+    for layout in crate::store::guard::layouts(location, crate::checkpoints::schema_versions()) {
         let name = format!("{} store", layout.store);
         match crate::store::guard::inspect(&layout) {
             Ok(None) => {}
