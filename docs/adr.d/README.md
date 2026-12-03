@@ -87,6 +87,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0077: Build a modular in-process test harness](0077-modular-in-process-test-harness.md) | Accepted |
 | [ADR-0078: Migrate Azuifer's runtime, observability, HTTP, and buffer platform to Microsoft Oxidizer](0078-full-oxidizer-platform-migration.md) | Proposed |
 | [ADR-0079: Automated SDK/CLI API-version drift watch and ceiling-bump playbook](0079-api-version-drift-watch-and-ceiling-bumps.md) | Accepted |
+| [ADR-0080: Concurrent Blob/DFS storage engine and parallel-load benchmarking](0080-concurrent-blob-dfs-storage-engine.md) | Proposed |
 
 ## Multi-PR delivery: Tracks & Dependencies
 

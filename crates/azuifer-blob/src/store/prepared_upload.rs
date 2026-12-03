@@ -49,7 +49,7 @@ impl Store {
             };
         }
         let owner = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        azuifer_core::exec::spawn_blocking(move || {
             let Mode::Disk {
                 extents, readers, ..
             } = &owner.mode
