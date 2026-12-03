@@ -241,7 +241,7 @@ pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
         }
     }
     tx.commit().map_err(db_error)?;
-    snapshots::release(db, mode, &released);
+    snapshots::release(db, mode, &released)?;
     Ok(())
 }
 

@@ -303,7 +303,7 @@ fn rename(
         }
     }
     tx.commit().map_err(db_error)?;
-    snapshots::release(db, mode, &released);
+    snapshots::release(db, mode, &released)?;
     Ok((entity, effective))
 }
 
@@ -518,7 +518,7 @@ fn delete_tree(
         }
     }
     tx.commit().map_err(db_error)?;
-    snapshots::release(db, mode, &released);
+    snapshots::release(db, mode, &released)?;
     Ok(DeleteOutcome {
         continuation: remaining.then(|| path.to_owned()),
         deletion_id,

@@ -97,7 +97,7 @@ impl Store {
         request: ListRequest,
         lease: Option<azuifer_core::lease::LeaseId>,
     ) -> Result<ExtendedListing> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let owner = crate::store::containers::require_container(db, &key, now)?;
             owner
                 .lease

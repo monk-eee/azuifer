@@ -159,7 +159,7 @@ impl Store {
     /// Get Page Ranges: the allocated ranges of the blob or one of its snapshots, or
     /// with `prevsnapshot` the ranges that changed (and were cleared) since it.
     pub(crate) async fn page_ranges(&self, key: BlobKey, query: RangeQuery) -> Result<PageRanges> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let (row, source) = match query.snapshot {
                 None => {
                     let row = require_blob(db, &key, now)?;
@@ -302,7 +302,7 @@ impl Store {
             set_kind(&tx, &dest, src.info.kind)?;
             let entity = snapshots::finish_write(&tx, &dest, entity, version, None)?;
             save_window(&tx, &dest, &RangeMap::new(length.0), &rows)?;
-            let time = snapshots::snapshot_current(&tx, mode, &dest, entity.id, now)?;
+            let time = snapshots::snapshot_current(&tx, mode, &dest, now)?;
             super::expiry::write_incremental(
                 &tx,
                 &dest,
@@ -315,9 +315,9 @@ impl Store {
             check_memory_quota(&tx, mode, 0, 0)?;
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                super::reclaim(mode, old.info.entity.id);
+                super::reclaim(db, mode, old.info.entity.id)?;
             }
-            discard(mode, &free);
+            discard(db, mode, &free)?;
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
             Ok(Copied {
                 entity,

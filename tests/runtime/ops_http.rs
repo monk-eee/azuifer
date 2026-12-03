@@ -46,6 +46,8 @@ mod seeding;
 mod traces;
 #[path = "ops_http/versions.rs"]
 mod versions;
+#[path = "ops_http/virtual_blocks.rs"]
+mod virtual_blocks;
 
 struct Server {
     _child: server::Process,

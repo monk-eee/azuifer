@@ -325,7 +325,7 @@ impl Store {
             if outcome.is_err()
                 && let Some(id) = persisted
             {
-                reclaim(mode, id);
+                reclaim(db, mode, id)?;
             }
             // Only unflushed chunks remain referenced by their incoming UUID.
             if outcome.is_ok()
@@ -431,7 +431,7 @@ fn append(
         )?;
         tx.commit().map_err(db_error)?;
         for id in published.released {
-            reclaim(mode, id);
+            reclaim(db, mode, id)?;
         }
         return Ok(AppendOutcome {
             lease: published.lease,
@@ -443,7 +443,7 @@ fn append(
     let free = free_extents(&tx, mode, candidates)?;
     tx.commit().map_err(db_error)?;
     for id in free {
-        reclaim(mode, id);
+        reclaim(db, mode, id)?;
     }
     Ok(AppendOutcome {
         lease: reported,
@@ -510,7 +510,7 @@ fn flush(
     )?;
     tx.commit().map_err(db_error)?;
     for id in published.released {
-        reclaim(mode, id);
+        reclaim(db, mode, id)?;
     }
     Ok((published.entity, position, effective))
 }

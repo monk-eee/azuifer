@@ -336,6 +336,15 @@ impl Store {
             .await?
     }
 
+    async fn read_path_action<T, F>(&self, action: F) -> PathResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection, &Mode, i64) -> PathResult<T> + Send + 'static,
+    {
+        self.read(move |db, mode, now| Ok(action(db, mode, now)))
+            .await?
+    }
+
     /// Checks a bearer caller's POSIX rights before an operation; callers that
     /// bypass ACLs return immediately.
     pub(crate) async fn authorize_path(
@@ -348,7 +357,7 @@ impl Store {
         if matches!(caller, Caller::Superuser) {
             return Ok(());
         }
-        self.run(move |db, _, _| {
+        self.read(move |db, _, _| {
             check_access(db, &caller, &key, path.as_ref().map(BlobPath::as_str), need)
         })
         .await
@@ -365,7 +374,7 @@ impl Store {
                     let (created, discard) = create_file(&tx, mode, request, now)?;
                     tx.commit().map_err(db_error)?;
                     for id in discard {
-                        super::reclaim(mode, id);
+                        super::reclaim(db, mode, id)?;
                     }
                     return Ok(created);
                 }
@@ -385,7 +394,7 @@ impl Store {
         options: BlobRead,
         enforce_cpk: bool,
     ) -> PathResult<PathView> {
-        self.run_path(move |db, mode, now| {
+        self.read_path_action(move |db, mode, now| {
             let name = key.path.as_str();
             let found = located(db, &key.container, name)?;
             if let Some(directory) = found.as_ref().filter(|l| l.kind == PathKind::Directory) {

@@ -184,7 +184,8 @@ def run_mode(binary, mode, data_root, parameters):
             parallel = None
             try:
                 client.setup()
-                parallel = workload.ParallelWorkloads(client, ports, key, parameters["parallel_workers"])
+                parallel = workload.ParallelWorkloads(
+                    client, ports, key, parameters["parallel_workers"], parameters["parallel_block_bytes"])
                 for measuring in (False, True):
                     client.measuring = measuring
                     warmup = parameters["warmup_iterations"]
@@ -246,12 +247,16 @@ def settings(args):
         raise ValueError("RSS limits must be positive")
     if not 2 <= args.parallel_workers <= 32:
         raise ValueError("parallel workers must be between 2 and 32")
+    if not 1 <= args.parallel_block_kib <= 8192:
+        raise ValueError("parallel block size must be between 1 and 8192 KiB")
+    parallel_bytes = args.parallel_block_kib * 1024
+    parallel_mib = math.ceil(parallel_bytes * args.parallel_workers / workload.MIB)
     return {
         "api_version": workload.API_VERSION, "server_threads": 2,
         "warmup_iterations": warmup, "measured_iterations": measured,
         "stream_iterations": streaming, "stream_bytes": size * workload.MIB,
-        "parallel_workers": args.parallel_workers, "parallel_block_bytes": len(workload.BLOCK),
-        "memory_limit_mib": max(64, 3 * size),
+        "parallel_workers": args.parallel_workers, "parallel_block_bytes": parallel_bytes,
+        "memory_limit_mib": max(64, 3 * size, 4 * parallel_mib),
         "peak_rss_limits_kib": {
             "persistent": args.max_persistent_rss_mib * 1024,
             "in_memory": memory_rss * 1024,
@@ -322,7 +327,9 @@ def validate(report):
                 ("server_threads", "measured_iterations", "stream_iterations", "stream_bytes", "memory_limit_mib"))
             and type(params["warmup_iterations"]) is int and params["warmup_iterations"] >= 0
             and type(params["parallel_workers"]) is int and 2 <= params["parallel_workers"] <= 32
-            and type(params["parallel_block_bytes"]) is int and params["parallel_block_bytes"] == len(workload.BLOCK),
+            and type(params["parallel_block_bytes"]) is int
+            and 1024 <= params["parallel_block_bytes"] <= 8 * workload.MIB
+            and params["parallel_block_bytes"] % 1024 == 0,
             "invalid iteration, payload, or memory settings")
     caps = params["peak_rss_limits_kib"]
     require(has_keys(caps, MODES) and all(type(cap) is int and cap > 0 for cap in caps.values()),
@@ -435,6 +442,8 @@ def main(argv=None):
     parser.add_argument("--stream-iterations", type=int, help="measured streaming pairs (default: 10)")
     parser.add_argument("--stream-mib", type=int, help="streaming blob size in MiB (default: 32)")
     parser.add_argument("--parallel-workers", type=int, default=8, help="concurrent Blob workers (2-32; default: 8)")
+    parser.add_argument("--parallel-block-kib", type=int, default=64,
+                        help="payload per concurrent Blob worker in KiB (1-8192; default: 64)")
     parser.add_argument("--max-persistent-rss-mib", type=int, default=128)
     parser.add_argument("--max-in-memory-rss-mib", type=int, help="default: 128 + 4 times --stream-mib")
     parser.add_argument("--throughput-tolerance-pct", type=percentage, default=10)

@@ -3,14 +3,12 @@
 use super::{Mode, Store, db_error, extent};
 use azuifer_core::domain::Result;
 use serde::Serialize;
-use std::{collections::HashSet, sync::PoisonError};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub const EXTENT_IDS: &str =
-    "SELECT id FROM blobs WHERE blob_type=0 UNION SELECT id FROM staged_blocks
-     UNION SELECT extent FROM blob_ranges UNION SELECT content_id FROM blob_history WHERE blob_type=0
-     UNION SELECT extent FROM history_ranges UNION SELECT extent FROM dfs_staged
-     UNION SELECT content_id FROM dfs_deleted_paths WHERE content_id IS NOT NULL AND blob_type=0";
+    "SELECT DISTINCT id FROM namespace_content_refs
+     WHERE NOT EXISTS (SELECT 1 FROM block_contents WHERE block_contents.id=namespace_content_refs.id)";
 
 /// Counts of rows cleared when resetting the shared Blob/DFS namespace.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -29,6 +27,10 @@ impl Store {
     /// stream still in flight completes safely before unlinking.
     pub async fn reset(&self) -> Result<NamespaceReset> {
         self.run(|db, mode, _now| {
+            let _readers = match mode {
+                Mode::Disk { read_pool, .. } => Some(read_pool.pause()?),
+                Mode::Memory { .. } => None,
+            };
             let mut extents = HashSet::<Uuid>::new();
             if matches!(mode, Mode::Disk { .. }) {
                 let mut query = db.prepare(EXTENT_IDS).map_err(db_error)?;
@@ -52,6 +54,7 @@ impl Store {
             };
             // `versioned_accounts` holds startup configuration, not user data, and stays intact.
             for sql in [
+                "DELETE FROM block_contents",
                 "DELETE FROM dfs_staged_bytes",
                 "DELETE FROM blob_extents",
                 "DELETE FROM deleted_containers",
@@ -65,17 +68,12 @@ impl Store {
 
             if let Mode::Disk {
                 extents: dir,
-                pinned,
-                readers,
+                read_pool,
                 ..
             } = mode
             {
-                pinned
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clear();
                 for id in extents {
-                    readers.reclaim(&extent(dir, id));
+                    read_pool.reclaim(&extent(dir, id));
                 }
             }
             Ok(cleared)

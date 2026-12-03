@@ -91,7 +91,7 @@ impl Store {
         lease: Option<LeaseId>,
     ) -> Result<BlobListing> {
         let directories = self.hierarchical(&key) && request.delimiter.is_none();
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let container = require_container(db, &key, now)?;
             container
                 .lease

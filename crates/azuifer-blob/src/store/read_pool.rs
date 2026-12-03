@@ -1,0 +1,308 @@
+//! Bounded WAL snapshots and the gap between a metadata read and its content pins.
+
+use super::{Inner, Mode, Store, db_error, internal};
+use azuifer_core::{domain::Result, extent_readers::Readers};
+use rusqlite::{Connection, OpenFlags};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, PoisonError},
+    time::Duration,
+};
+
+const CAPACITY: usize = 4;
+
+struct State {
+    idle: Vec<Connection>,
+    active: BTreeSet<u64>,
+    generation: u64,
+    paused: bool,
+    garbage: VecDeque<(u64, PathBuf)>,
+}
+
+pub(super) struct ReadPool {
+    state: Mutex<State>,
+    changed: Condvar,
+    readers: Arc<Readers>,
+}
+
+impl ReadPool {
+    pub(super) fn open(path: &Path, readers: Arc<Readers>) -> anyhow::Result<Self> {
+        let mut idle = Vec::with_capacity(CAPACITY);
+        for _ in 0..CAPACITY {
+            let db = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            db.pragma_update(None, "query_only", true)?;
+            db.busy_timeout(Duration::ZERO)?;
+            idle.push(db);
+        }
+        Ok(Self {
+            state: Mutex::new(State {
+                idle,
+                active: BTreeSet::new(),
+                generation: 0,
+                paused: false,
+                garbage: VecDeque::new(),
+            }),
+            changed: Condvar::new(),
+            readers,
+        })
+    }
+
+    fn acquire(&self) -> Result<Lease<'_>> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| internal("poisoned read pool"))?;
+        loop {
+            if !state.paused && !state.idle.is_empty() {
+                let generation = state
+                    .generation
+                    .checked_add(1)
+                    .ok_or_else(|| internal("read pool generation overflow"))?;
+                if let Some(connection) = state.idle.pop() {
+                    state.generation = generation;
+                    state.active.insert(generation);
+                    return Ok(Lease {
+                        pool: self,
+                        generation,
+                        connection: Some(connection),
+                    });
+                }
+            }
+            state = self
+                .changed
+                .wait(state)
+                .map_err(|_| internal("poisoned read pool"))?;
+        }
+    }
+
+    /// Called only after committed metadata no longer references this file.
+    pub(super) fn reclaim(&self, path: &Path) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.active.is_empty() {
+            let generation = state.generation;
+            state.garbage.push_back((generation, path.to_owned()));
+            return;
+        }
+        drop(state);
+        self.readers.reclaim(path);
+    }
+
+    /// The caller holds the writer connection before draining read transactions.
+    pub(super) fn pause(&self) -> Result<Paused<'_>> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| internal("poisoned read pool"))?;
+        while state.paused {
+            state = self
+                .changed
+                .wait(state)
+                .map_err(|_| internal("poisoned read pool"))?;
+        }
+        state.paused = true;
+        while !state.active.is_empty() {
+            state = self
+                .changed
+                .wait(state)
+                .map_err(|_| internal("poisoned read pool"))?;
+        }
+        Ok(Paused(self))
+    }
+}
+
+struct Lease<'a> {
+    pool: &'a ReadPool,
+    generation: u64,
+    connection: Option<Connection>,
+}
+
+impl Lease<'_> {
+    fn connection(&mut self) -> Result<&mut Connection> {
+        self.connection
+            .as_mut()
+            .ok_or_else(|| internal("missing read connection"))
+    }
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .pool
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(connection) = self.connection.take() {
+            state.idle.push(connection);
+            state.active.remove(&self.generation);
+        }
+        // Newer readers cannot see a retired reference and must not starve collection.
+        let oldest = state.active.first().copied();
+        while state
+            .garbage
+            .front()
+            .is_some_and(|(generation, _)| oldest.is_none_or(|oldest| *generation < oldest))
+        {
+            if let Some((_, path)) = state.garbage.pop_front() {
+                self.pool.readers.reclaim(&path);
+            }
+        }
+        self.pool.changed.notify_all();
+    }
+}
+
+pub(super) struct Paused<'a>(&'a ReadPool);
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .paused = false;
+        self.0.changed.notify_all();
+    }
+}
+
+fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
+    if super::pending_copy::has_due(&inner.pending_copies, now)? {
+        return Ok(true);
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM blob_lifecycle
+                       WHERE expires_at IS NOT NULL AND expires_at<=?1 AND instr(container, '~')=0)
+             OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
+             OR EXISTS(SELECT 1 FROM deleted_version_roots WHERE expires_at<=?1)",
+        [now],
+        |row| row.get(0),
+    )
+    .map_err(db_error)
+}
+
+impl Inner {
+    pub(super) fn run<T>(
+        &self,
+        action: impl FnOnce(&mut Connection, &Mode, i64) -> Result<T>,
+    ) -> Result<T> {
+        let mut db = azuifer_core::runtime_metrics::lock(
+            azuifer_core::runtime_metrics::Store::Namespace,
+            &self.db,
+        )
+        .map_err(|_| internal("poisoned metadata lock"))?;
+        let now = self.clock.now_millis();
+        super::expiry::sweep(&mut db, &self.mode, now)?;
+        super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;
+        action(&mut db, &self.mode, now)
+    }
+}
+
+impl Store {
+    pub(super) async fn read<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection, &Mode, i64) -> Result<T> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        azuifer_core::exec::spawn_blocking(move || {
+            let Mode::Disk { read_pool, .. } = &inner.mode else {
+                return inner.run(|db, mode, now| action(db, mode, now));
+            };
+            let mut lease = read_pool.acquire()?;
+            let tx = lease.connection()?.transaction().map_err(db_error)?;
+            let now = inner.clock.now_millis();
+            if maintenance_due(&tx, &inner, now)? {
+                drop(tx);
+                drop(lease);
+                return inner.run(|db, mode, now| action(db, mode, now));
+            }
+            let result = action(&tx, &inner.mode, now);
+            tx.rollback().map_err(db_error)?;
+            result
+        })
+        .await
+        .map_err(|_| internal("read operation did not complete"))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cached_read_connection_observes_a_restored_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("metadata.sqlite3");
+        let backup = directory.path().join("backup.sqlite3");
+        let mut db = Connection::open(&database).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        db.execute_batch("CREATE TABLE items (value INTEGER); INSERT INTO items VALUES (1);")
+            .unwrap();
+        db.backup(
+            rusqlite::MAIN_DB,
+            &backup,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+        .unwrap();
+        let pool = ReadPool::open(&database, Arc::default()).unwrap();
+        let mut leases: Vec<_> = (0..CAPACITY).map(|_| pool.acquire().unwrap()).collect();
+        for lease in &mut leases {
+            assert_eq!(
+                lease
+                    .connection()
+                    .unwrap()
+                    .prepare_cached("SELECT value FROM items")
+                    .unwrap()
+                    .query_row([], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+        }
+        drop(leases);
+        db.execute("UPDATE items SET value=2", []).unwrap();
+        let paused = pool.pause().unwrap();
+        db.restore(
+            rusqlite::MAIN_DB,
+            &backup,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
+        .unwrap();
+        drop(paused);
+        let mut leases: Vec<_> = (0..CAPACITY).map(|_| pool.acquire().unwrap()).collect();
+        for lease in &mut leases {
+            assert_eq!(
+                lease
+                    .connection()
+                    .unwrap()
+                    .prepare_cached("SELECT value FROM items")
+                    .unwrap()
+                    .query_row([], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn newer_read_plans_do_not_delay_collection_of_an_older_epoch() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("metadata.sqlite3");
+        let db = Connection::open(&database).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        let pool = ReadPool::open(&database, Arc::default()).unwrap();
+        let old = pool.acquire().unwrap();
+        let path = directory.path().join("retired");
+        std::fs::write(&path, b"old content").unwrap();
+        pool.reclaim(&path);
+        assert!(path.exists());
+        let newer = pool.acquire().unwrap();
+        drop(old);
+        assert!(
+            !path.exists(),
+            "later snapshots must not starve reclamation"
+        );
+        drop(newer);
+    }
+}

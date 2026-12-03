@@ -18,9 +18,10 @@ Blob and DFS must continue sharing object identity and content.
 
 ## Decision and scope
 
-Develop the engine in four separately verifiable steps. Phase A implements the
-parallel harness and ready-upload publication/quota changes; the remaining steps
-are proposals, not implemented capabilities or compatibility evidence.
+Develop the engine in four separately verifiable steps. Phase A delivered the
+parallel harness and ready-upload publication/quota changes. Steps 3 and 4 add
+virtual block commits and concurrent disk reads; acceptance still requires the
+validation and matched measurements below.
 
 | Step | Boundary and changes | Reuse / implementation | Effort |
 | --- | --- | --- | --- |
@@ -34,9 +35,9 @@ are proposals, not implemented capabilities or compatibility evidence.
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
-| A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented; the implementing PR records merge state |
-| B | Step 3: virtual block commit | Not opened | Track A, including its extent ownership and accounting invariants | Proposed; no implementation merged |
-| C | Step 4: concurrent metadata reads | Not opened | Track A; independent of Track B because read pooling also supports assembled immutable content | Proposed; no implementation merged |
+| A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented and merged |
+| B | Step 3: virtual block commit | Not opened | Track A, including its extent ownership and accounting invariants | Implemented locally; validation pending |
+| C | Step 4: concurrent metadata reads | Not opened | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented locally; validation pending |
 
 Tracks B and C may proceed in parallel after A merges. Each must preserve A's
 publication, reader protection, reset, restore and quota invariants. Update this
@@ -61,6 +62,56 @@ Content assembled from existing metadata, including `commit_blocks` and DFS flus
 remains serialized until its source-reference and revalidation boundary is changed
 in Step 3. Phase A must not introduce optimistic retries or alter conditions merely
 to move that assembly outside the mutex.
+
+### Steps 3 and 4 implementation boundary
+
+Disk block-list commits publish an immutable, ordered extent manifest under
+the new content UUID, in the same transaction as the blob and committed block
+list. A forward-only schema migration adds manifest tables; existing monolithic
+content needs no rewrite. Resolving a committed block flattens its source window
+to physical extent slices, never chains manifests. Empty manifests remain
+distinguishable from legacy empty extent files. In-memory commits retain their
+current byte representation and quota accounting.
+
+Reuse the existing pinned range body for streaming, ranged MD5/CRC64, copy
+sources and DFS flush input. Snapshots, versions and deleted DFS paths already
+retain content UUIDs, so manifests outlive names and renames without copying
+their payloads. Reclamation must check all metadata roots and manifest slices
+before unlinking a physical extent. Checkpoint extent enumeration includes only
+physical files, and recovery removes unreachable manifests before finding
+orphaned files. One indexed metadata-reference view replaces the former retained-ID
+cache, so current blobs, staging, history, deleted DFS paths and manifests share
+the same reclamation rule. Existing named checkpoints still require a matching
+schema version; upgrading a live store does not convert an older checkpoint image.
+
+Disk reads lease one of four read-only WAL connections and establish one
+SQLite read transaction for the complete metadata lookup and content plan.
+Writes retain the existing serialized connection. Track active read plans before
+establishing their SQLite snapshots: reclamation waits until these plans have
+opened or pinned their content, while downloads retain the existing file/pin
+lifetime. Retired extents wait only for read plans from their epoch or an older
+one, so a continuous stream of newer reads cannot starve collection. This permits
+reading the preceding committed state while a writer
+transaction is open, without a publication mutex around the entire write.
+Reset and checkpoint restore pause new read leases and drain existing read
+transactions before replacing state; idle connections must see restored schema
+and data on their next transaction.
+
+Read-only connections cannot perform lazy expiry or complete a due held copy.
+Check for due maintenance in the read snapshot and release the lease before
+falling back to the existing writer path. Preserve the same clock, lease,
+condition, expiry and pending-copy semantics; do not retry failed reads against
+another backend or hide a SQLite busy error. Memory mode keeps its single
+connection.
+
+Verification must include metadata-only commits, legacy committed-block reuse, repeated and
+empty blocks, range boundaries/checksums, retained content and reclamation,
+restart, checkpoint/reset races, and reads completing while the writer holds an
+uncommitted transaction. Run real-binary upgrade and seed-export workflows plus
+matched eight-worker ABBA measurements with distinct executable hashes, including
+large multi-block commits. `--parallel-block-kib` selects 1 through 8192 KiB per
+worker, retaining the existing 64 KiB default and recording the exact payload
+size in schema-v4 reports. Keep performance regressions and unrun checks visible.
 
 ### Accounting invariant
 

@@ -22,7 +22,7 @@ use uuid::Uuid;
 pub(crate) struct RangeBody(ReadBody);
 
 impl RangeBody {
-    fn open(
+    pub(in crate::store) fn open(
         db: &Connection,
         mode: &Mode,
         map: &RangeMap<Uuid>,
@@ -83,6 +83,13 @@ impl RangeBody {
         self.0.into_vec().map_err(io_error)
     }
 
+    pub(in crate::store) fn copy_into(
+        self,
+        sink: impl FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Result<()> {
+        self.0.copy_into(sink).map_err(io_error)
+    }
+
     pub(crate) fn into_stream(self) -> BoxStream<'static, std::io::Result<Bytes>> {
         self.0.into_stream()
     }
@@ -111,12 +118,21 @@ pub(in crate::store) fn source_bytes(
     window: Range<u64>,
 ) -> Result<SourceBytes> {
     let length = window.end - window.start;
+    let body = open_body(db, mode, key, source, info.length.0, window)?;
+    source_body_bytes(mode, info, length, body)
+}
+
+pub(in crate::store) fn source_body_bytes(
+    mode: &Mode,
+    info: BlobInfo,
+    length: u64,
+    body: RangeBody,
+) -> Result<SourceBytes> {
     if let Mode::Memory { limit } = mode
         && length > *limit
     {
         return Err(Error::QuotaExceeded);
     }
-    let body = open_body(db, mode, key, source, info.length.0, window)?;
     let mut hasher = Hasher::new();
     let data = match mode {
         Mode::Disk { extents, .. } => {

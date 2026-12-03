@@ -9,7 +9,7 @@ impl Store {
         &self,
         account: AccountName,
     ) -> Result<ServiceProperties> {
-        self.run(move |db, _, _| stored(db, &account)).await
+        self.read(move |db, _, _| stored(db, &account)).await
     }
 
     pub(crate) async fn set_service_properties(

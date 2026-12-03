@@ -134,6 +134,33 @@ class BenchmarkTests(unittest.TestCase):
         finally:
             parallel.close()
 
+    def test_large_parallel_payload_is_sent_and_recorded_without_changing_the_default(self):
+        parent = mock.Mock(measuring=False)
+        with mock.patch.object(workload, "Workloads", return_value=mock.Mock()):
+            parallel = workload.ParallelWorkloads(parent, {}, b"", 2, 8 * workload.MIB)
+        try:
+            for index in range(2):
+                payload = parallel.payload(index, 3)
+                self.assertEqual(len(payload), 8 * workload.MIB)
+                self.assertEqual(payload[:2], bytes((3, index)))
+                self.assertEqual(payload[2:], (workload.BLOCK * 128)[2:])
+                sent = parent.call.call_args_list[2 + index]
+                self.assertEqual(len(sent.kwargs["body"]), 8 * workload.MIB)
+        finally:
+            parallel.close()
+        args = mock.Mock(quick=True, warmup=None, iterations=None, stream_iterations=None,
+                         stream_mib=None, max_in_memory_rss_mib=None, max_persistent_rss_mib=128,
+                         parallel_workers=8)
+        for size in (0, 8193):
+            args.parallel_block_kib = size
+            with self.assertRaisesRegex(ValueError, "parallel block size"):
+                benchmark.settings(args)
+        args.parallel_block_kib = 8192
+        parameters = benchmark.settings(args)
+        self.assertEqual(parameters["parallel_block_bytes"], 8 * workload.MIB)
+        self.assertGreaterEqual(parameters["memory_limit_mib"], 4 * 8 * 8)
+        self.assertEqual(report()["parameters"]["parallel_block_bytes"], len(workload.BLOCK))
+
     def test_new_workloads_are_part_of_every_report(self):
         for name in ("blob.query_sql", "admin.reset_reseed", "admin.checkpoint_restore"):
             self.assertIn(name, benchmark.OPERATIONS)

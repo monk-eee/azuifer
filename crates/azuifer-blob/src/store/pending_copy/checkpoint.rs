@@ -74,6 +74,13 @@ impl Store {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("namespace lock poisoned"))?;
+        let _readers =
+            match &self.0.mode {
+                Mode::Disk { read_pool, .. } => Some(read_pool.pause().map_err(|error| {
+                    anyhow::anyhow!("could not pause namespace reads: {error:?}")
+                })?),
+                Mode::Memory { .. } => None,
+            };
         let mut copies = self
             .0
             .pending_copies
@@ -127,13 +134,6 @@ impl Store {
             .map_err(|error| anyhow::anyhow!("could not restore memory quota: {error:?}"))?;
         // The copied versioning table mirrors startup options, not client-written state.
         snapshots::set_versioned_accounts(&mut db, versioned.iter().map(AccountName::as_str))?;
-        if let Mode::Disk { pinned, .. } = &self.0.mode {
-            pinned
-                .lock()
-                .map_err(|_| anyhow::anyhow!("extent pin lock poisoned"))?
-                .clear();
-            snapshots::load_pins(&db, &self.0.mode)?;
-        }
         *copies = replacement;
         Ok(())
     }

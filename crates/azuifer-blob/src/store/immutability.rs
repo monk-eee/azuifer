@@ -407,7 +407,7 @@ impl Store {
         &self,
         key: ContainerKey,
     ) -> std::result::Result<ContainerImmutabilityPolicy, ContainerPolicyError> {
-        self.run(move |db, _, _| {
+        self.read(move |db, _, _| {
             let Some(policy) = container_policy(db, &key)? else {
                 return Ok(Err(ContainerPolicyError::NotFound));
             };

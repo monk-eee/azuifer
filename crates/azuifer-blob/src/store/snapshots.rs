@@ -27,7 +27,6 @@ use azuifer_core::{
     stamp::Ticks,
 };
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
-use std::{collections::HashSet, sync::Mutex};
 use uuid::Uuid;
 
 const DAY_MS: i64 = 86_400_000;
@@ -43,9 +42,6 @@ mod tests;
 pub(crate) use deletion::Deletion;
 pub(super) use deletion::{delete_current, expire, purge_at_open, purge_expired};
 pub(crate) use listing::{ExtendedListing, Listed};
-
-/// The ids of extents that history rows reference; the extent files stay until released.
-pub(super) type Pinned = Mutex<HashSet<Uuid>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
@@ -120,69 +116,13 @@ fn retained(row: &Row<'_>, now: i64) -> rusqlite::Result<Retained> {
     })
 }
 
-pub(super) fn pin(mode: &Mode, id: Uuid) {
-    if let Mode::Disk { pinned, .. } = mode {
-        pinned
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id);
-    }
-}
-
-fn unpin(mode: &Mode, id: Uuid) {
-    if let Mode::Disk { pinned, .. } = mode {
-        pinned
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&id);
-    }
-}
-
-pub(super) fn is_pinned(pinned: &Pinned, id: Uuid) -> bool {
-    pinned
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&id)
-}
-
-/// Pins every extent a history or soft-deleted DFS path row references, so startup
-/// recovery and later overwrites keep them (recovery itself also treats them as live).
-pub(super) fn load_pins(db: &Connection, mode: &Mode) -> anyhow::Result<()> {
-    if let Mode::Disk { .. } = mode {
-        let mut query = db.prepare(
-            "SELECT DISTINCT content_id FROM blob_history
-             UNION
-             SELECT DISTINCT content_id FROM dfs_deleted_paths WHERE content_id IS NOT NULL",
-        )?;
-        for id in query.query_map([], |row| row.get::<_, Uuid>(0))? {
-            pin(mode, id?);
-        }
+/// Frees extents after a commit dropped a reference to each: history or soft-deleted
+/// DFS rows and manifests retain content through the same metadata reference view.
+pub(super) fn release(db: &Connection, mode: &Mode, ids: &[Uuid]) -> Result<()> {
+    for id in ids {
+        super::reclaim(db, mode, *id)?;
     }
     Ok(())
-}
-
-/// Frees extents after a commit dropped a reference to each: history or soft-deleted
-/// DFS rows keep them pinned; otherwise they go once no blob or staged block uses them either.
-pub(super) fn release(db: &Connection, mode: &Mode, ids: &[Uuid]) {
-    for id in ids {
-        let used = |sql: &str| db.query_row(sql, [id], |row| row.get::<_, bool>(0));
-        match used(
-            "SELECT EXISTS(SELECT 1 FROM blob_history WHERE content_id=?1
-                           UNION ALL SELECT 1 FROM dfs_deleted_paths WHERE content_id=?1)",
-        ) {
-            Ok(true) => continue,
-            Ok(false) => unpin(mode, *id),
-            Err(_) => continue,
-        }
-        let live = used(
-            "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1 UNION ALL SELECT 1 FROM staged_blocks WHERE id=?1
-                           UNION ALL SELECT 1 FROM blob_ranges WHERE extent=?1
-                           UNION ALL SELECT 1 FROM history_ranges WHERE extent=?1)",
-        );
-        if matches!(live, Ok(false)) {
-            super::reclaim(mode, *id);
-        }
-    }
 }
 
 /// The extent ids a container's history and soft-deleted DFS rows hold, for Delete Container.
@@ -200,13 +140,6 @@ pub(super) fn history_ids(db: &Connection, account: &str, name: &str) -> Result<
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)
-}
-
-/// Forgets pins after a container's history rows were deleted by cascade.
-pub(super) fn unpin_all(mode: &Mode, ids: &[Uuid]) {
-    for id in ids {
-        unpin(mode, *id);
-    }
 }
 
 pub(super) fn is_versioned(db: &Connection, account: &str) -> Result<bool> {
@@ -271,7 +204,7 @@ struct Archived {
 
 /// Copies the current blob row (and its block list) into a history row. The row
 /// shares the blob's extent; the in-memory backend copies the bytes.
-fn archive(db: &Connection, mode: &Mode, key: &BlobKey, id: Uuid, entry: Archived) -> Result<()> {
+fn archive(db: &Connection, mode: &Mode, key: &BlobKey, entry: Archived) -> Result<()> {
     let [account, container, name] = blob_params(key);
     db.execute(
         "INSERT INTO blob_history
@@ -310,7 +243,6 @@ fn archive(db: &Connection, mode: &Mode, key: &BlobKey, id: Uuid, entry: Archive
     )
     .map_err(db_error)?;
     page_history::archive_ranges(db, key, entry.kind.code(), entry.state.0)?;
-    pin(mode, id);
     Ok(())
 }
 
@@ -319,7 +251,6 @@ pub(super) fn snapshot_current(
     db: &Connection,
     mode: &Mode,
     key: &BlobKey,
-    id: Uuid,
     now: i64,
 ) -> Result<Ticks> {
     let time = unique_ticks(db, key, Ticks::from_millis(now), None)?;
@@ -327,7 +258,6 @@ pub(super) fn snapshot_current(
         db,
         mode,
         key,
-        id,
         Archived {
             kind: Kind::Snapshot,
             state: time,
@@ -404,7 +334,6 @@ pub(super) fn begin_write(
             db,
             mode,
             key,
-            old.info.entity.id,
             Archived {
                 kind: Kind::Version,
                 state,
@@ -426,7 +355,6 @@ pub(super) fn begin_write(
             db,
             mode,
             key,
-            old.info.entity.id,
             Archived {
                 kind: Kind::Snapshot,
                 state,
@@ -653,7 +581,6 @@ impl Store {
                 &tx,
                 mode,
                 &key,
-                row.info.entity.id,
                 Archived {
                     kind: Kind::Snapshot,
                     state: time,
@@ -673,7 +600,7 @@ impl Store {
                 .map_err(db_error)?;
             }
             tx.commit().map_err(db_error)?;
-            release(db, mode, &released);
+            release(db, mode, &released)?;
             Ok(Snapshot {
                 entity: row.info.entity,
                 time,
@@ -689,7 +616,7 @@ impl Store {
         selector: Selector,
         options: BlobRead,
     ) -> Result<Selected> {
-        self.run(move |db, mode, now| {
+        self.read(move |db, mode, now| {
             let (row, source, current) = resolve(db, &key, selector, now)?;
             let download = read_row(db, mode, now, row, &key, &options, source)?;
             Ok(Selected { download, current })
@@ -705,7 +632,7 @@ impl Store {
         kind: BlockListKind,
         guard: Guard,
     ) -> Result<BlockList> {
-        self.run(move |db, _, now| {
+        self.read(move |db, _, now| {
             let (row, source, _) = resolve(db, &key, selector, now)?;
             row.lease
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
