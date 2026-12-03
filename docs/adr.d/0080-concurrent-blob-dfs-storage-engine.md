@@ -21,7 +21,9 @@ Blob and DFS must continue sharing object identity and content.
 Develop the engine in four separately verifiable steps. Phase A delivered the
 parallel harness and ready-upload publication/quota changes. Steps 3 and 4 add
 virtual block commits and concurrent disk reads; acceptance still requires the
-validation and matched measurements below.
+validation and matched measurements below. The implementation is available, but
+this record remains Proposed pending review of the measured performance
+regressions; functional checks alone do not establish a performance pass.
 
 | Step | Boundary and changes | Reuse / implementation | Effort |
 | --- | --- | --- | --- |
@@ -146,9 +148,9 @@ no dependency, crate, public configuration, endpoint or unsafe code. Phase A
 required no persistent schema change; Step 3 adds schema V13 for content manifests.
 Core authentication, application startup and Azure recordings are unchanged.
 
-Track a separate follow-up to verify repeated-query-parameter Shared Key
-canonicalization against the Azure specification and focused differential evidence.
-Do not change authentication as part of this storage work.
+The separate repeated-query-parameter Shared Key follow-up landed in
+[#242](https://github.com/monk-eee/azuifer/pull/242), with B-71 differential evidence.
+Authentication changes are not part of this storage work.
 
 ## Alternatives and consequences
 
@@ -180,9 +182,10 @@ the workspace DAG and documentation/conformance-record audits, all Python toolin
 tests, and the real-binary benchmark smoke test. The 166 existing ignored tests
 were not enabled; no Azure resources were used.
 
-Focused regressions first failed for assembled disk commits, reads blocked by an
-uncommitted writer, and missing main-database metadata after shutdown. The fixes
-pass those regressions and the existing customer-provided-key restart test.
+Focused regressions first failed for assembled disk commits and reads blocked by
+an uncommitted writer. The initial pool also introduced a shutdown checkpoint
+regression: committed metadata remained only in the WAL. Its failing regression
+now passes, along with the existing customer-provided-key restart test.
 Additional coverage exercises retained manifests and physical extent reclamation,
 legacy/repeated/empty block selection, all cached read connections after restore,
 and Blob/DFS checksums, soft delete, rename, checkpoint restore and seed export
@@ -191,6 +194,54 @@ through a running binary.
 Real-binary upgrades from published `v0.1.0`, `v0.2.0` and `v0.3.0` passed
 37, 40 and 40 checks respectively. These upgrade live stores to V13; they do not
 change the exact-schema requirement for older named checkpoint images.
+
+### Matched eight-worker measurements
+
+Release builds with no optional features and optimization level 3 were frozen
+before the integration rebase:
+
+| Build | Source | Executable SHA-256 |
+| --- | --- | --- |
+| Baseline | `caad2fb3d9c1b42eeab4c201545dec9bd296c732` | `e528664bc69a6717e71f20f68e441266d97fc72a5393beaab21650428bbbdf00` |
+| Candidate | `d2b2147803b9c6c56222bd7df2be76a9f6eedb95` | `ac65cab47cc555fdb88a7470e16bc4862be948861950b7fb3fe8d7b410d657ca` |
+
+Each profile ran baseline, candidate, candidate, baseline, serially on the same
+shared Windows 11 / AMD64 host (16 logical CPUs, Python 3.14.10), using two server
+threads and the same storage root. The 64 KiB profile used five warmups and
+100 measured waves per run; the 8 MiB profile used three warmups and 20 measured
+waves, committing eight blocks into a 64 MiB blob. Both used ten 32 MiB streaming
+pairs. Comparisons validated matching parameters, and executable hashes were
+verified distinct. The later upstream CLI/auth/wire fixes are outside this timing
+comparison.
+
+The following values are arithmetic means of the two run-level measurements,
+including the run-level p95s; they are not pooled percentiles. Mixed GET throughput
+counts GET operations only; PUT throughput has the same wave denominator.
+
+| Payload / mode | Put Block op/s | Commit p95 ms | Mixed GET op/s | Mixed GET p95 ms | Peak RSS MiB |
+| --- | --- | --- | --- | --- | --- |
+| 64 KiB / disk | 158.66 -> 198.98 | 29.71 -> 17.71 | 134.94 -> 155.63 | 24.57 -> 8.90 | 37.15 -> 37.40 |
+| 64 KiB / memory | 1541.64 -> 1602.01 | 3.98 -> 3.53 | 745.54 -> 916.29 | 5.64 -> 4.66 | 193.81 -> 188.34 |
+| 8 MiB / disk | 50.55 -> 43.34 | 280.45 -> 20.74 | 8.24 -> 10.43 | 667.83 -> 631.95 | 48.09 -> 49.17 |
+| 8 MiB / memory | 43.01 -> 42.55 | 143.30 -> 138.64 | 39.33 -> 40.05 | 113.88 -> 111.43 | 1047.33 -> 1046.57 |
+
+Disk commit p95 improved by 40.4% and 92.6% for the small and large profiles,
+respectively. This is not a blanket performance pass: all four pairwise
+comparisons returned 1 under the default 10% throughput / 15% latency / 15% RSS
+regression tolerances, flagging 10, 9, 18 and 22 operation rows. Large-profile
+disk staging throughput fell 14.3% on average; one large commit run's p99 rose
+from 364 to 676 ms despite its improved p95. Large-profile streaming GET p95
+increased 21.3% on disk and 16.0% in memory. Small reads, checkpoint restore and
+untouched FileREST/Queue/Table operations also had regressed rows. Shared-host
+variability limits attribution, but does not justify discarding those results.
+
+The disk RSS cap was 256 MiB throughout. Memory caps were 768 MiB for the small
+profile and 1536 MiB for the large profile, identically for both builds. A
+completed large baseline pilot exceeded 768 MiB at 1047.1 MiB; all four final
+large runs were measured again with the disclosed higher cap. Logical memory
+quota was 96 MiB and 256 MiB respectively, not a process-RSS promise. An initial
+100-wave large run was stopped to bound shared-host I/O before it produced a
+report; no incomplete timing data is included.
 
 ## Verification criteria
 
