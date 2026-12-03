@@ -392,6 +392,8 @@ def observe_dfs(server):
                                    "group", "permissions"])
         control = client.get_access_control()
         record["acl"] = {key: control.get(key) for key in ("acl", "owner", "group", "permissions")}
+        # Azure marks an extended ACL with a trailing "+"; builds before D-05 left it off.
+        record["acl"]["permissions"] = (record["acl"]["permissions"] or "").rstrip("+")
         record["metadata"] = client.get_file_properties().metadata if not path.is_directory else \
             client.get_directory_properties().metadata
         if not path.is_directory:

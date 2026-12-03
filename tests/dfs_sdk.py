@@ -212,7 +212,7 @@ def acl_flow(fs):
     directory.set_access_control(acl=acl)
     got = directory.get_access_control()
     check("acl round trip", got["acl"] == acl, got["acl"])
-    check("permissions follow the mask", got["permissions"] == "rwxr-x---", got["permissions"])
+    check("permissions follow the mask", got["permissions"] == "rwxr-x---+", got["permissions"])
     check("default owner", got["owner"] == "$superuser", got["owner"])
     directory.set_access_control(permissions="rwx-w-r--")
     check("chmod", directory.get_access_control()["permissions"] == "rwx-w-r--")
