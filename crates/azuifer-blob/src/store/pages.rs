@@ -426,6 +426,7 @@ impl Store {
                 &tx,
                 &key,
                 RowWrite {
+                    id: Uuid::new_v4(),
                     options: &options,
                     encryption: &encryption,
                     length,
@@ -612,6 +613,7 @@ impl Store {
                 &tx,
                 &dest,
                 RowWrite {
+                    id: Uuid::new_v4(),
                     options: &options,
                     encryption: &encryption,
                     length: src.info.length,

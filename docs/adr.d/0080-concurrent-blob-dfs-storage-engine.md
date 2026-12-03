@@ -1,0 +1,120 @@
+# ADR-0080: Concurrent Blob/DFS storage engine and parallel-load benchmarking
+
+- **Status:** Proposed
+
+## Context
+
+Blob and DFS share one SQLite connection behind the namespace metadata mutex.
+Uploads already stream into private staging files without that mutex, but publishing
+their immutable UUID extents currently renames and synchronizes files while holding
+it. A slow filesystem synchronization therefore delays unrelated reads and writes.
+In-memory writes also repeatedly sum six content tables to check their byte quota.
+The existing single-client benchmark does not expose either source of contention.
+
+[ADR-0004](0004-commit-durable-content-references.md) requires durable content before
+metadata publication. Moving work outside a transaction must not introduce missing
+content, stale conditional writes, early reclamation, or quota drift after rollback.
+Blob and DFS must continue sharing object identity and content.
+
+## Decision and scope
+
+Develop the engine in four separately verifiable steps. Phase A implements the
+parallel harness and ready-upload publication/quota changes; the remaining steps
+are proposals, not implemented capabilities or compatibility evidence.
+
+| Step | Boundary and changes | Reuse / implementation | Effort |
+| --- | --- | --- | --- |
+| 1: parallel baseline | Extend `scripts/benchmark_workloads.py` and `scripts/benchmark.py` with concurrent Put Block followed by Put Block List, and mixed GET/PUT across containers. Keep all existing sequential measurements. | Reuse the signed HTTP client, payload validation, report comparison and server lifecycle. Add per-worker connections, coordinated starts and aggregate wall-clock throughput. | Medium |
+| 2: ready-upload publication | Durably prepare incoming immutable extents before taking the metadata mutex; publish only their references in the transaction. Retain ownership until commit and unlink rejected or rolled-back uploads. | Reuse UUID extents, filesystem durability ordering and reader protection. Keep authorization, leases, conditions and namespace validation inside their existing transaction. | High |
+| 2: quota accounting | Replace per-write six-table scans with a connection-local in-memory byte counter. Apply deltas atomically with the metadata mutation, including cascades and rollback; initialize on open and rebuild after checkpoint restore. | Reuse the current six-table sum as the initialization and test oracle. A transactional SQLite TEMP counter avoids a second, manually synchronized Rust accounting state and requires no persisted schema migration. | High |
+| 3: virtual block commit | Replace assembled block-blob copies with references to immutable block extents, scatter/gather reads and reference-aware extent reclamation. | Extend the existing range/read-plan and snapshot retention boundaries only where block semantics agree. Not part of Phase A. | High |
+| 4: concurrent reads | Use read-only SQLite WAL connections for GET, HEAD and List while retaining one metadata writer. | Preserve transactional read snapshots, content pins, shutdown and checkpoint exclusion. Not part of Phase A. | High |
+
+### Publication and failure boundaries
+
+```text
+stream and validate -> durable private UUID extent (no metadata mutex)
+                    -> lock metadata -> validate current state -> commit reference
+                    -> release private ownership / preserve live extent
+failure or cancellation before commit -> remove private extent
+```
+
+The preparation owner must survive cancellation of the waiting async request while
+its blocking metadata operation finishes. A failed filesystem synchronization must
+not leave a publishable reference. Reset and checkpoint restore must not reclaim a
+prepared extent that can still be committed.
+
+Content assembled from existing metadata, including `commit_blocks` and DFS flush,
+remains serialized until its source-reference and revalidation boundary is changed
+in Step 3. Phase A must not introduce optimistic retries or alter conditions merely
+to move that assembly outside the mutex.
+
+### Accounting invariant
+
+The tracked bytes must equal the existing sum of block-blob lengths, staged block
+lengths, in-memory range extents, retained history bytes, DFS soft-deleted bytes and
+DFS staged bytes. A counter update belongs to the same transaction as its rows:
+rollback restores both, and deletion cascades subtract their actual contributions.
+Reset leaves zero tracked bytes; checkpoint restore reconstructs the counter from
+the restored database before another write can check its quota.
+
+### Measurement contract
+
+Each concurrent worker owns its HTTP connection. Worker failures must fail the run.
+Validate committed block order and bytes, and the final contents of mixed writes;
+HTTP success alone is insufficient. Report per-request latency and compute aggregate
+throughput from the entire concurrent wave's elapsed time, not summed overlapping
+request latencies. Record worker count and payload size in a new report schema so
+comparison rejects incompatible parameters and older sequential-only reports.
+
+Measure the unchanged engine and Phase A with the same harness, release profile,
+host, storage location and settings. Publish before/after numbers without treating
+a noisy local timing result as Azure compatibility evidence.
+
+### Dependencies and exclusions
+
+Phase A is confined to this record/index, benchmark scripts and their focused
+tests, and the Blob/DFS store implementation/tests. It adds no dependency, crate,
+public configuration, endpoint, unsafe code or persistent schema version.
+Core authentication, application startup and Azure recordings are unchanged.
+
+Track a separate follow-up to verify repeated-query-parameter Shared Key
+canonicalization against the Azure specification and focused differential evidence.
+Do not change authentication as part of this storage work.
+
+## Alternatives and consequences
+
+Keeping synchronization under the metadata mutex preserves a simple ordering but
+serializes unrelated workloads behind filesystem latency. Committing metadata
+before synchronization violates durable-reference ordering and is rejected.
+Preparing immutable uploads first preserves ordering at the cost of an explicit
+owner for rollback and cancellation cleanup.
+
+A manually updated atomic Rust counter would make reads cheap but duplicate
+transaction bookkeeping across overwrite, history, expiry, range writes, DFS
+staging, cascades and restore. Transaction-local delta accounting makes those
+changes commit together, with constant-time quota reads, but adds small per-row
+trigger work. The counter is temporary process state, never checkpoint payload.
+The quota still measures stored content, not in-flight upload reservations or
+total process RSS.
+
+Virtual block commit and WAL read pooling are larger semantic boundaries; combining
+them with Phase A would obscure durability and performance regressions. Deferring
+them means assembled content and metadata reads still contend on the writer.
+
+## Verification criteria
+
+- Benchmark tests distinguish aggregate wall time from overlapping request latency,
+  reject mismatched worker settings and propagate failed workers. A real-binary
+  smoke run exercises both disk and memory modes and verifies resulting content.
+- Storage tests prove ready-upload preparation can finish while the metadata mutex
+  is held elsewhere, and failed/rolled-back/idempotently skipped writes leave no
+  new extent or changed object. Committed content remains readable after restart.
+- Counter tests compare committed and rolled-back deltas with the exact six-table
+  SQL sum, including overwrite, staging, retained history, range extents, cascades,
+  reset and checkpoint restore. Ordinary tests need no Azure credentials.
+- Run formatting, strict workspace clippy, complete workspace tests, workspace DAG
+  and documentation audits, and the benchmark Python suite. Record matched
+  before/after parallel measurements in the implementing PR.
+- Steps 3 and 4 need separate implementation and evidence; this proposal alone
+  establishes neither zero-copy block commit nor a concurrent SQLite read pool.

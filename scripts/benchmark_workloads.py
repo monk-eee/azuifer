@@ -1,11 +1,13 @@
 """Loopback HTTP workloads shared by both benchmark storage modes."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import http.client
 import itertools
 import json
+import threading
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
@@ -18,7 +20,8 @@ SMALL_BLOB = BLOCK[:1024]
 DFS_BYTES = BLOCK[:4096]
 SERVICES = ("blob", "dfs", "file", "queue", "table")
 OPERATIONS = {
-    "blob": ("put_small", "get_small", "list", "query_sql", "put_stream", "get_stream"),
+    "blob": ("put_small", "get_small", "list", "query_sql", "put_stream", "get_stream",
+             "put_block_parallel", "commit_blocks_parallel", "put_mixed_parallel", "get_mixed_parallel"),
     "dfs": ("create", "append", "flush", "rename_directory"),
     "file": ("create", "put_range", "get_range", "list"),
     "queue": ("enqueue", "dequeue", "delete"),
@@ -26,6 +29,7 @@ OPERATIONS = {
     "admin": ("reset_reseed", "checkpoint_restore"),
 }
 STREAM_OPERATIONS = ("blob.put_stream", "blob.get_stream")
+PARALLEL_OPERATIONS = ("blob.put_block_parallel", "blob.put_mixed_parallel", "blob.get_mixed_parallel")
 ROWS = 2000
 QUERY_CSV = ("id,name,score\n" + "".join(f"{n},user{n},{n % 100}\n" for n in range(ROWS))).encode("ascii")
 QUERY_SQL = "SELECT id, name FROM BlobStorage WHERE CAST(score AS INT) >= 90 AND name LIKE 'user%'"
@@ -340,6 +344,99 @@ class Workloads:
         self.call("file", "DELETE", file, 202)
         self.call("blob", "DELETE", blob, 202)
         require(not any(root.rglob("extent-*")), "checkpoint cleanup left extent files")
+
+
+class ParallelWorkloads:
+    """Independent connections measure overlapping requests against the same server."""
+
+    def __init__(self, client, ports, key, workers):
+        self.client = client
+        self.generation = 0
+        self.wall_ns = {op: 0 for op in PARALLEL_OPERATIONS}
+        self.block_ids = [base64.b64encode(f"{i:06}".encode("ascii")).decode("ascii") for i in range(workers)]
+        self.block_list = ("<BlockList>" + "".join(f"<Latest>{id}</Latest>" for id in self.block_ids)
+                           + "</BlockList>").encode("ascii")
+        for side in range(2):
+            client.call("blob", "PUT", f"/parallel-{side}?restype=container", 201)
+        for i in range(workers):
+            client.call("blob", "PUT", self.path(i), 201, headers=BLOB_TYPE, body=self.payload(i, 0))
+        self.clients = [Workloads(ports, key, len(BLOCK)) for _ in range(workers)]
+        self.executor = ThreadPoolExecutor(max_workers=workers)
+
+    @staticmethod
+    def path(index):
+        return f"/parallel-{index % 2}/worker-{index}"
+
+    @staticmethod
+    def payload(index, generation):
+        return bytes((generation % 256, index)) + BLOCK[2:]
+
+    def close(self):
+        self.executor.shutdown(wait=True, cancel_futures=True)
+        for client in self.clients:
+            client.close()
+
+    def wave(self, operations, action):
+        barrier = threading.Barrier(len(self.clients))
+
+        def worker(index, client):
+            try:
+                barrier.wait(timeout=30)
+            except threading.BrokenBarrierError as error:
+                raise ValueError("parallel workers did not start within 30 seconds") from error
+            action(index, client)
+
+        for client in self.clients:
+            client.measuring = self.client.measuring
+        started = time.perf_counter_ns()
+        futures = [self.executor.submit(worker, i, client) for i, client in enumerate(self.clients)]
+        for future in futures:
+            future.result()
+        elapsed = time.perf_counter_ns() - started
+        if self.client.measuring:
+            for op in operations:
+                self.wall_ns[op] += elapsed
+                for client in self.clients:
+                    self.client.samples[op].extend(client.samples[op])
+                    client.samples[op].clear()
+
+    def run(self):
+        def put_block(index, client):
+            query = urlencode({"comp": "block", "blockid": self.block_ids[index]})
+            client.call("blob", "PUT", f"/parallel-0/blocks?{query}", 201,
+                        op="put_block_parallel", body=self.payload(index, 0))
+
+        self.wave(("blob.put_block_parallel",), put_block)
+        self.client.call("blob", "PUT", "/parallel-0/blocks?comp=blocklist", 201,
+                         op="commit_blocks_parallel", body=self.block_list,
+                         headers={"Content-Type": "application/xml"})
+        expected = b"".join(self.payload(i, 0) for i in range(len(self.clients)))
+        require(self.client.call("blob", "GET", "/parallel-0/blocks", 200, limit=len(expected)) == expected,
+                "parallel block commit did not preserve block order and bytes")
+
+        previous = self.generation
+        self.generation += 1
+
+        def mixed(index, client):
+            def put():
+                client.call("blob", "PUT", self.path(index), 201, op="put_mixed_parallel",
+                            headers=BLOB_TYPE, body=self.payload(index, self.generation))
+
+            def get(generation):
+                actual = client.call("blob", "GET", self.path(index), 200, op="get_mixed_parallel")
+                require(actual == self.payload(index, generation), "mixed GET returned incorrect bytes")
+
+            if index % 2:
+                get(previous)
+                put()
+            else:
+                put()
+                get(self.generation)
+
+        self.wave(("blob.put_mixed_parallel", "blob.get_mixed_parallel"), mixed)
+        for i in range(len(self.clients)):
+            require(self.client.call("blob", "GET", self.path(i), 200) == self.payload(i, self.generation),
+                    "mixed parallel write did not publish its bytes")
 
 
 BLOB_TYPE = {"x-ms-blob-type": "BlockBlob"}

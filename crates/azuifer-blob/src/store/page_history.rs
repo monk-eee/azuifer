@@ -290,6 +290,7 @@ impl Store {
                 &tx,
                 &dest,
                 super::RowWrite {
+                    id: uuid::Uuid::new_v4(),
                     options: &options,
                     encryption: &encryption,
                     length,

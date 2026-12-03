@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 if __package__:
     from . import benchmark, benchmark_workloads as workload
@@ -31,11 +32,16 @@ def run_cli(*args):
 
 def report():
     operations = {
-        op: benchmark.summarize([1_000_000] * 2, 2 * 1024 * 1024 if op.endswith("_stream") else 0)
+        op: benchmark.summarize(
+            [1_000_000] * (16 if op in workload.PARALLEL_OPERATIONS else 2),
+            2 * 1024 * 1024 if op.endswith("_stream")
+            else len(workload.BLOCK) if op in workload.PARALLEL_OPERATIONS else 0,
+            elapsed_ns=2_000_000,
+        )
         for op in benchmark.OPERATIONS
     }
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "commit_sha": COMMIT,
         "azuifer_version": "0.2.0",
         "binary_sha256": "b" * 64,
@@ -46,6 +52,7 @@ def report():
         "parameters": {
             "api_version": "2023-11-03", "server_threads": 2, "warmup_iterations": 1,
             "measured_iterations": 2, "stream_iterations": 2, "stream_bytes": 2 * 1024 * 1024,
+            "parallel_workers": 8, "parallel_block_bytes": len(workload.BLOCK),
             "memory_limit_mib": 64, "peak_rss_limits_kib": {"persistent": 12_500, "in_memory": 30_000},
         },
         "modes": {
@@ -66,6 +73,17 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result["latency_ms"], {"p50": 1.0, "p95": 2.0, "p99": 2.0})
         self.assertIsNone(result["mib_per_second"])
 
+    def test_parallel_throughput_uses_wave_time_without_changing_request_percentiles(self):
+        samples = [1_000_000_000] * 8
+        result = benchmark.summarize(samples, workload.MIB, elapsed_ns=1_250_000_000)
+        self.assertEqual(result["elapsed_ns"], 1_250_000_000)
+        self.assertEqual(result["ops_per_second"], 6.4)
+        self.assertEqual(result["mib_per_second"], 6.4)
+        self.assertEqual(result["latency_ms"], {"p50": 1000, "p95": 1000, "p99": 1000})
+        for elapsed in (0, -1, True):
+            with self.subTest(elapsed=elapsed), self.assertRaisesRegex(ValueError, "elapsed time"):
+                benchmark.summarize(samples, elapsed_ns=elapsed)
+
     def test_schema_rejects_bad_versions_missing_operations_and_invalid_data(self):
         benchmark.validate(json.loads(json.dumps(report(), allow_nan=False)))
         for name, modify, error in (
@@ -85,8 +103,8 @@ class BenchmarkTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     benchmark.validate(invalid)
 
-    def test_previous_reports_are_not_comparable_to_checkpoint_runs(self):
-        for version in (1, 2):
+    def test_previous_reports_are_not_comparable_to_parallel_runs(self):
+        for version in (1, 2, 3):
             old = report()
             old["schema_version"] = version
             for mode in old["modes"].values():
@@ -95,8 +113,26 @@ class BenchmarkTests(unittest.TestCase):
                     for name in ("blob.query_sql", "admin.reset_reseed"):
                         mode["operations"].pop(name)
             with self.subTest(version=version):
-                with self.assertRaisesRegex(ValueError, "baseline: expected benchmark schema_version 3"):
+                with self.assertRaisesRegex(ValueError, "baseline: expected benchmark schema_version 4"):
                     benchmark.compare(old, report(), 10, 15, 15)
+
+    def test_parallel_wave_propagates_worker_failure_without_publishing_partial_measurements(self):
+        parent = mock.Mock(measuring=True, samples={op: [] for op in workload.PARALLEL_OPERATIONS})
+        workers = [mock.Mock() for _ in range(2)]
+        with mock.patch.object(workload, "Workloads", side_effect=workers):
+            parallel = workload.ParallelWorkloads(parent, {}, b"", 2)
+
+        def action(index, client):
+            if index == 0:
+                raise ValueError("worker refused request")
+
+        try:
+            with self.assertRaisesRegex(ValueError, "worker refused request"):
+                parallel.wave(("blob.put_block_parallel",), action)
+            self.assertEqual(parent.samples["blob.put_block_parallel"], [])
+            self.assertEqual(parallel.wall_ns["blob.put_block_parallel"], 0)
+        finally:
+            parallel.close()
 
     def test_new_workloads_are_part_of_every_report(self):
         for name in ("blob.query_sql", "admin.reset_reseed", "admin.checkpoint_restore"):
@@ -135,7 +171,8 @@ class BenchmarkTests(unittest.TestCase):
         current = copy.deepcopy(baseline)
         current["commit_sha"] = "c" * 40
         data = current["modes"]["persistent"]
-        data["operations"]["blob.put_stream"].update(ops_per_second=800, mib_per_second=1600)
+        data["operations"]["blob.put_stream"].update(
+            ops_per_second=800, mib_per_second=1600, elapsed_ns=2_500_000)
         data["operations"]["table.batch"]["latency_ms"]["p99"] = 1.25
         data["peak_rss_kib"] = 12_000
         with tempfile.TemporaryDirectory() as directory:
@@ -161,6 +198,17 @@ class BenchmarkTests(unittest.TestCase):
             benchmark.compare(baseline, current, 10, 15, 15)
         current = copy.deepcopy(baseline)
         current["parameters"]["stream_bytes"] *= 2
+        for mode in current["modes"].values():
+            for op in workload.STREAM_OPERATIONS:
+                mode["operations"][op]["mib_per_second"] *= 2
+        with self.assertRaisesRegex(ValueError, "different parameters"):
+            benchmark.compare(baseline, current, 10, 15, 15)
+        current = copy.deepcopy(baseline)
+        current["parameters"]["parallel_workers"] = 4
+        for mode in current["modes"].values():
+            for op in workload.PARALLEL_OPERATIONS:
+                mode["operations"][op] = benchmark.summarize(
+                    [1_000_000] * 8, len(workload.BLOCK), elapsed_ns=2_000_000)
         with self.assertRaisesRegex(ValueError, "different parameters"):
             benchmark.compare(baseline, current, 10, 15, 15)
         with self.assertRaisesRegex(ValueError, "current: expected benchmark schema_version"):
@@ -194,12 +242,15 @@ class BenchmarkSmokeTest(unittest.TestCase):
             self.assertGreater(data["peak_rss_kib"], 0, mode)
             self.assertLessEqual(data["peak_rss_kib"], report["parameters"]["peak_rss_limits_kib"][mode], mode)
             operations = data["operations"]
-            self.assertEqual(len(operations), 22)
+            self.assertEqual(len(operations), 26)
             self.assertEqual({name.split(".")[0] for name in operations},
                              {"admin", "blob", "dfs", "file", "queue", "table"})
             for name in ("blob.query_sql", "admin.reset_reseed", "admin.checkpoint_restore"):
                 self.assertEqual(operations[name]["samples"], 2)
             self.assertEqual(operations["table.batch"]["samples"], 2)
+            for name in workload.PARALLEL_OPERATIONS:
+                self.assertEqual(operations[name]["samples"], 16)
+                self.assertGreater(operations[name]["mib_per_second"], 0)
             for name in ("blob.put_stream", "blob.get_stream"):
                 self.assertEqual(operations[name]["samples"], 1)
                 self.assertGreater(operations[name]["mib_per_second"], 0)

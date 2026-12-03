@@ -620,6 +620,7 @@ fn publish(
             tx,
             key,
             super::RowWrite {
+                id: Uuid::new_v4(),
                 options: &options,
                 encryption: &old.info.encryption,
                 length: ContentLength(position),
