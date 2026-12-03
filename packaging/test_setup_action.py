@@ -557,7 +557,7 @@ class ActionDefinitionTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^    - id: setup$")
 
 
-PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0", "0.3.1")
+PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0")
 PLATFORMS = [
     ("Linux", "x86_64"),
     ("Linux", "aarch64"),
@@ -580,7 +580,7 @@ class PublishedReleaseTests(unittest.TestCase):
                 digests = setup.parse_checksums(self.checksums(version).read_text(encoding="ascii"))
                 for target in release.TARGETS:
                     with self.subTest(target=target):
-                        # Releases up to v0.3.1 published static musl archives for Linux.
+                        # Releases up to v0.3.1 published static musl archives for Linux; v0.4.0 publishes glibc.
                         listed = setup.available_target(target, version, digests)
                         self.assertRegex(digests[release.archive_name(version, listed)], r"^[0-9a-f]{64}$")
                 self.assertEqual(len(digests), len(release.TARGETS) + 1, "six archives and the SBOM")
@@ -594,7 +594,9 @@ class PublishedReleaseTests(unittest.TestCase):
                     target = setup.available_target(setup.detect_target(system, machine), version, digests)
                     self.assertIn(setup.archive_name(version, target), digests)
                     if system == "Linux":
-                        self.assertTrue(target.endswith("-linux-musl"), "historical Linux releases are musl")
+                        # v0.4.0 moved the Linux archives from static musl to glibc (ADR-0078).
+                        libc = "-linux-gnu" if version == "0.4.0" else "-linux-musl"
+                        self.assertTrue(target.endswith(libc), f"v{version} Linux archives use {libc}")
 
     def test_a_forged_archive_cannot_pass_the_published_digest(self):
         for version in PUBLISHED_VERSIONS:
