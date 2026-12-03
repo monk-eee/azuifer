@@ -8,10 +8,7 @@ use super::{
     queue_keys::escape,
 };
 use anyhow::{Context as _, Result, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::Method;
-use sha2::Sha256;
 
 const PUT: Method = Method::PUT;
 const GET: Method = Method::GET;
@@ -45,13 +42,6 @@ pub(super) const KEYED: [Auth; 3] = [Auth::Key, Auth::Lite, Auth::Account];
 pub(super) const ALL: [Auth; 4] = [Auth::Key, Auth::Lite, Auth::Account, Auth::Service];
 
 impl Probe<'_> {
-    fn sign(&self, to_sign: &str) -> Result<String> {
-        let key = self.account_key().context("no account key to sign a SAS")?;
-        let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("key"))?;
-        mac.update(to_sign.as_bytes());
-        Ok(escape(&STANDARD.encode(mac.finalize().into_bytes())))
-    }
-
     /// An Account SAS for `services` with every permission and resource type, so the credential
     /// itself is never what an operation is refused for.
     pub(super) fn account_sas(&self, services: &str) -> Result<String> {

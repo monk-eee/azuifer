@@ -1,0 +1,344 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "files_grid_copy",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Put Range From URL with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range From URL with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range From URL with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range From URL with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Put Range From URL with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 201,
+      "headers": {
+        "content-length": {
+          "is": "0"
+        },
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-content-crc64": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-request-server-encrypted": {
+          "is": "true"
+        },
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Copy File with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Copy File with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Copy File with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Copy File with Service SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Copy File with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-copy-id": "present",
+        "x-ms-copy-status": {
+          "is": "success"
+        },
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Abort Copy File with Shared Key",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoPendingCopyOperation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoPendingCopyOperation",
+        "message": "There is currently no pending copy operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Abort Copy File with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoPendingCopyOperation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoPendingCopyOperation",
+        "message": "There is currently no pending copy operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Abort Copy File with Account SAS",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoPendingCopyOperation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoPendingCopyOperation",
+        "message": "There is currently no pending copy operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Abort Copy File with Service SAS",
+      "version": "2023-11-03",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoPendingCopyOperation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoPendingCopyOperation",
+        "message": "There is currently no pending copy operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Abort Copy File with User Delegation SAS",
+      "version": "2025-07-05",
+      "status": 409,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoPendingCopyOperation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "NoPendingCopyOperation",
+        "message": "There is currently no pending copy operation.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    }
+  ]
+}

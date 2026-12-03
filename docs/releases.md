@@ -12,6 +12,19 @@ The same Linux build stage supplies the executable for the [Azure Linux image](.
 
 Verify a downloaded archive from the public repo with `gh attestation verify <archive> --repo monk-eee/azuifer`. Attestations are not Windows Authenticode signatures or macOS notarization. Verify the checksum against `SHA256SUMS` before extracting.
 
+## Post-tag release verification checklist
+
+Right after pushing tag `vX.Y.Z`, complete these checks so `main` never keeps stale previous-version or local-build image pins:
+
+1. **Release pipeline and assets:** confirm [release.yml](../.github/workflows/release.yml) succeeds across `metadata`, `verify`, all six native `archives`, `bundle`, `publish`, `ghcr-build` (`linux/amd64` and `linux/arm64`), and `ghcr`, and confirm GitHub Release `Azuifer X.Y.Z` is marked **Latest** (stable for plain `0.x.y`) with all six archives, `SHA256SUMS`, `azuifer.rb`, `azuifer-X.Y.Z-cargo.spdx.json`, and signed build provenance.
+2. **Live provenance and cross-OS smoke:** run `gh attestation verify oci://ghcr.io/monk-eee/azuifer:X.Y.Z --repo monk-eee/azuifer` and trigger [release-smoke.yml](../.github/workflows/release-smoke.yml) with `version=vX.Y.Z` to confirm green setup, startup, and readiness on Linux, macOS, and Windows.
+3. **Post-release pin PR:** branch off `origin/main` and update:
+   - `packaging/fixtures/v<version>/SHA256SUMS` (downloaded from the published release) and `PUBLISHED_VERSIONS` in [packaging/test_setup_action.py](../packaging/test_setup_action.py), keeping historical checksum fixtures intact;
+   - [README.md](../README.md) — including the `## Run locally` quickstart so it runs `ghcr.io/monk-eee/azuifer:X.Y.Z` directly without requiring a repository clone or `docker build`;
+   - [docs/integrations.md](integrations.md), [docs/migrating-from-azurite.md](migrating-from-azurite.md), `docs/releases.md`, and [docs/testcontainers.md](testcontainers.md);
+   - [.github/workflows/release-smoke.yml](../.github/workflows/release-smoke.yml) (`default: vX.Y.Z`) and [.github/actions/setup/](../.github/actions/setup/action.yml) (`action.yml`, `setup_azuifer.py`).
+4. **Zero-stale-pin audit:** grep across `README.md`, `docs/`, `packaging/`, and `.github/` to confirm zero stale previous-version tags or `azuifer:local` / `azuifer:quickstart` placeholders remain in active recipes (keep historical changelog entries, checksum fixtures, upgrade-rehearsal descriptions, and ADR records intact), and run `python scripts/audit-docs.py` and `python -m unittest discover -s packaging`.
+
 ## Native package managers (`cargo-binstall` and Homebrew)
 
 Tagged releases (currently [`v0.3.1`](https://github.com/monk-eee/azuifer/releases/tag/v0.3.1)) publish all six native archives, `SHA256SUMS`, `azuifer.rb`, and signed build provenance:

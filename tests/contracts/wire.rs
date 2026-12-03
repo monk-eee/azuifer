@@ -29,6 +29,8 @@ mod delegated;
 mod dfs_deletes;
 mod dfs_encryption;
 mod files_cross;
+mod files_grid;
+mod files_grid_paths;
 mod files_keys;
 mod files_more;
 mod files_names_cors;
@@ -166,6 +168,16 @@ pub(super) enum Case {
     FilesEncodedNames,
     FilesServiceCors,
     FilesTrailingDotHeaders,
+    FilesGridService,
+    FilesGridShareRead,
+    FilesGridShareWrite,
+    FilesGridDirectoryRead,
+    FilesGridDirectoryWrite,
+    FilesGridRenameLease,
+    FilesGridFileRead,
+    FilesGridFileWrite,
+    FilesGridCopy,
+    FilesGridNfsLinks,
 }
 
 impl Case {
@@ -220,6 +232,7 @@ impl Case {
                 | Self::FilesNfsProtocolGate
                 | Self::FilesNfsVersionGate
                 | Self::FilesNfsLinkOperations
+                | Self::FilesGridNfsLinks
         )
     }
 
@@ -489,6 +502,16 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::FilesCrossAccountCopy => probe.cross_account_copy()?,
         Case::FilesSnapshotCopies => probe.snapshot_copies()?,
         Case::FilesTrailingDotHeaders => probe.trailing_dot_headers()?,
+        Case::FilesGridService => probe.files_grid_service()?,
+        Case::FilesGridShareRead => probe.files_grid_share_read()?,
+        Case::FilesGridShareWrite => probe.files_grid_share_write()?,
+        Case::FilesGridDirectoryRead => probe.files_grid_directory_read()?,
+        Case::FilesGridDirectoryWrite => probe.files_grid_directory_write()?,
+        Case::FilesGridRenameLease => probe.files_grid_rename_lease()?,
+        Case::FilesGridFileRead => probe.files_grid_file_read()?,
+        Case::FilesGridFileWrite => probe.files_grid_file_write()?,
+        Case::FilesGridCopy => probe.files_grid_copy()?,
+        Case::FilesGridNfsLinks => probe.files_grid_nfs_links()?,
     }
     Ok(())
 }
@@ -534,6 +557,16 @@ pub(super) fn observe(
                 | Case::FilesEncodedNames
                 | Case::FilesServiceCors
                 | Case::FilesTrailingDotHeaders
+                | Case::FilesGridService
+                | Case::FilesGridShareRead
+                | Case::FilesGridShareWrite
+                | Case::FilesGridDirectoryRead
+                | Case::FilesGridDirectoryWrite
+                | Case::FilesGridRenameLease
+                | Case::FilesGridFileRead
+                | Case::FilesGridFileWrite
+                | Case::FilesGridCopy
+                | Case::FilesGridNfsLinks
         ) {
             probe = probe.with_key(files_keys::key_for(source)?);
         }
@@ -581,6 +614,16 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
         .collect();
     if case == Case::BlobPendingCopyVersioning || case == Case::BlobPendingCopyAbort {
         return blob_pending::local(case, &env, observe);
+    }
+    if case == Case::FilesGridService {
+        // Restore Share needs the share retention that Azure keeps on the account.
+        return super::replay::local_case_args(
+            case.service(),
+            &["--share-retention-days", "7"],
+            &env,
+            case,
+            observe,
+        );
     }
     super::replay::local_case(case.service(), &env, case, observe)
 }
@@ -673,6 +716,16 @@ macro_rules! wire_case_tests {
             FilesServiceCors: replay_files_service_cors, check_live_files_service_cors;
             FilesTrailingDotHeaders: replay_files_trailing_dot_headers, check_live_files_trailing_dot_headers;
             BlobTags: replay_blob_tags, check_live_blob_tags;
+            FilesGridService: replay_files_grid_service, check_live_files_grid_service;
+            FilesGridShareRead: replay_files_grid_share_read, check_live_files_grid_share_read;
+            FilesGridShareWrite: replay_files_grid_share_write, check_live_files_grid_share_write;
+            FilesGridDirectoryRead: replay_files_grid_directory_read, check_live_files_grid_directory_read;
+            FilesGridDirectoryWrite: replay_files_grid_directory_write, check_live_files_grid_directory_write;
+            FilesGridRenameLease: replay_files_grid_rename_lease, check_live_files_grid_rename_lease;
+            FilesGridFileRead: replay_files_grid_file_read, check_live_files_grid_file_read;
+            FilesGridFileWrite: replay_files_grid_file_write, check_live_files_grid_file_write;
+            FilesGridCopy: replay_files_grid_copy, check_live_files_grid_copy;
+            FilesGridNfsLinks: replay_files_grid_nfs_links, check_live_files_grid_nfs_links;
         }
         $register! { $hns, "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account";
             DfsPathEncryption: replay_dfs_path_encryption, check_live_dfs_path_encryption;

@@ -75,6 +75,16 @@ impl Case {
             Self::FilesEncodedNames => "files-encoded-names",
             Self::FilesServiceCors => "files-service-cors",
             Self::FilesTrailingDotHeaders => "files-trailing-dot-headers",
+            Self::FilesGridService => "files-grid-service",
+            Self::FilesGridShareRead => "files-grid-share-read",
+            Self::FilesGridShareWrite => "files-grid-share-write",
+            Self::FilesGridDirectoryRead => "files-grid-directory-read",
+            Self::FilesGridDirectoryWrite => "files-grid-directory-write",
+            Self::FilesGridRenameLease => "files-grid-rename-lease",
+            Self::FilesGridFileRead => "files-grid-file-read",
+            Self::FilesGridFileWrite => "files-grid-file-write",
+            Self::FilesGridCopy => "files-grid-copy",
+            Self::FilesGridNfsLinks => "files-grid-nfs-links",
         }
     }
 }

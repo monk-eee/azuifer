@@ -17,12 +17,12 @@ const PUT: Method = Method::PUT;
 const GET: Method = Method::GET;
 const POST: Method = Method::POST;
 const DELETE: Method = Method::DELETE;
-const VERSION: &str = "2025-07-05";
+pub(super) const VERSION: &str = "2025-07-05";
 const FORMAT: &str = "application/json;odata=nometadata";
 const MESSAGE: &str = "<QueueMessage><MessageText>AZUIFER-</MessageText></QueueMessage>";
 
 /// The parts of a user delegation key a SAS needs.
-struct Key {
+pub(super) struct Key {
     oid: String,
     tid: String,
     start: String,
@@ -58,7 +58,7 @@ fn escape(text: &str) -> String {
 }
 
 /// What differs between the services' signatures.
-enum Scope {
+pub(super) enum Scope {
     Queue {
         canonical: String,
     },
@@ -76,7 +76,7 @@ enum Scope {
 
 /// Signs a user-delegation SAS with `key`. `service` is the `sks` the token claims, which a
 /// mismatch journey sets to another service.
-fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> Result<String> {
+pub(super) fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> Result<String> {
     let mut fields = vec![permission.to_owned(), String::new(), key.expiry.clone()];
     let canonical = match scope {
         Scope::Queue { canonical }
@@ -144,24 +144,31 @@ fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> Result<Stri
 }
 
 impl Probe<'_> {
+    fn key_request() -> Call {
+        Call::blob(POST, "?restype=service&comp=userdelegationkey")
+            .account()
+            .version(VERSION)
+            .header("content-type", "application/xml")
+            .body(
+                format!(
+                    "<KeyInfo><Start>{}</Start><Expiry>{}</Expiry></KeyInfo>",
+                    crate::iso(-120),
+                    crate::iso(1800)
+                )
+                .as_bytes(),
+            )
+    }
+
     /// Reads a delegation key for the service this probe's endpoint serves.
     fn delegation_key(&mut self, step: &str) -> Result<Key> {
-        let reply = self.step(
-            step,
-            Call::blob(POST, "?restype=service&comp=userdelegationkey")
-                .account()
-                .version(VERSION)
-                .header("content-type", "application/xml")
-                .body(
-                    format!(
-                        "<KeyInfo><Start>{}</Start><Expiry>{}</Expiry></KeyInfo>",
-                        crate::iso(-120),
-                        crate::iso(1800)
-                    )
-                    .as_bytes(),
-                ),
-            Show::XML_LEAVES,
-        )?;
+        let reply = self.step(step, Self::key_request(), Show::XML_LEAVES)?;
+        parse_key(&reply)
+    }
+
+    /// Reads a delegation key without recording the request, for a grid that signs many SAS.
+    pub(super) fn quiet_delegation_key(&self) -> Result<Key> {
+        let reply = self.fetch(Self::key_request())?;
+        anyhow::ensure!(reply.status == 200, "delegation key: HTTP {}", reply.status);
         parse_key(&reply)
     }
 

@@ -352,6 +352,31 @@ fn account_sas_needs_the_file_service_and_resource_type() {
 }
 
 #[test]
+fn an_account_sas_never_covers_a_share_access_policy() {
+    use crate::request::Operation;
+    let grant = SasGrant {
+        kind: Kind::Account {
+            services: "f".into(),
+            types: "sco".into(),
+        },
+        permissions: "rwdlc".into(),
+        overrides: Overrides::default(),
+    };
+    for operation in [Operation::GetShareAcl, Operation::SetShareAcl] {
+        assert_eq!(
+            grant.authorize(&operation.needs()),
+            Err(Error::AuthorizationFailure),
+            "{operation:?}"
+        );
+    }
+    assert!(
+        grant
+            .authorize(&Operation::GetShareProperties.needs())
+            .is_ok()
+    );
+}
+
+#[test]
 fn stored_access_policy_supplies_missing_fields() {
     let account = AccountName::parse("myaccount").unwrap();
     let delegation = delegation::Keys::default();
