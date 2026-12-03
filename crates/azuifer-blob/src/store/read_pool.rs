@@ -199,6 +199,20 @@ impl Inner {
     }
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Mode::Disk { read_pool, .. } = &mut self.mode {
+            // Close the writer last so it checkpoints the WAL before releasing the directory lock.
+            read_pool
+                .state
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .idle
+                .clear();
+        }
+    }
+}
+
 impl Store {
     pub(super) async fn read<T, F>(&self, action: F) -> Result<T>
     where
