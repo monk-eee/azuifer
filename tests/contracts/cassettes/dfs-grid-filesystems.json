@@ -1,0 +1,481 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_grid_filesystems",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "List File Systems with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "List File Systems with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "List File Systems with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set File System Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File System Properties with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-properties": {
+          "is": "grid=b25l"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set File System Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get File System Properties with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-properties": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set File System Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get File System Properties with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-properties": {
+          "is": "grid=b25l"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set File System Properties with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get File System Properties with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-properties": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set File System Properties with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get File System Properties with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-properties": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create File System with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete File System with Shared Key",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create File System with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Delete File System with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create File System with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Delete File System with Account SAS",
+      "version": "2023-11-03",
+      "status": 202,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Create File System with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Delete File System with Service SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Create File System with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Delete File System with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get File System Properties anonymously",
+      "version": "2023-11-03",
+      "status": 401,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoAuthenticationInformation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

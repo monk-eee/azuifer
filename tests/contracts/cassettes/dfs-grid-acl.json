@@ -1,0 +1,551 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_grid_acl",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get Access Control with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-acl": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-group": "present",
+        "x-ms-owner": "present",
+        "x-ms-permissions": {
+          "is": "rw-r-----"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control Recursive with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "0"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Lease Path with Shared Key",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Access Control with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-acl": "missing",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-group": "missing",
+        "x-ms-owner": "missing",
+        "x-ms-permissions": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Access Control Recursive with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Lease Path with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthenticationFailed"
+        },
+        "x-ms-lease-id": "missing",
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthenticationFailed",
+        "message": "Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Access Control with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-acl": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-group": "present",
+        "x-ms-owner": "present",
+        "x-ms-permissions": {
+          "is": "rw-r-----"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control with Account SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "etag": "missing",
+        "last-modified": "missing",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Access Control Recursive with Account SAS",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Lease Path with Account SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Access Control with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-acl": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-group": "present",
+        "x-ms-owner": "present",
+        "x-ms-permissions": {
+          "is": "rw-r-----"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control Recursive with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "0"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Lease Path with Service SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Access Control with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-acl": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-group": "present",
+        "x-ms-owner": "present",
+        "x-ms-permissions": {
+          "is": "rw-r-----"
+        },
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "etag": "present",
+        "last-modified": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Set Access Control Recursive with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "value",
+            "0"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Lease Path with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-lease-id": "present",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with Shared Key",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with Shared Key Lite",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with Account SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with Service SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with User Delegation SAS",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Undelete Path with Bearer",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-resource-type": {
+          "is": "file"
+        },
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Access Control anonymously",
+      "version": "2023-11-03",
+      "status": 401,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "NoAuthenticationInformation"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    }
+  ]
+}

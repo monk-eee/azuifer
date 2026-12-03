@@ -521,7 +521,9 @@ fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<S
         resource.push_str(&format!("\n{name}:{}", values.join(",")));
     }
     let field = |name: &str| plain.get(name).cloned().unwrap_or_default();
-    let length = if matches!(call.method, Method::PUT | Method::POST) && !call.body.is_empty() {
+    let length = if matches!(call.method, Method::PUT | Method::POST | Method::PATCH)
+        && !call.body.is_empty()
+    {
         call.body.len().to_string()
     } else {
         String::new()
