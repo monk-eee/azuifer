@@ -3516,6 +3516,72 @@
         }
       ],
       "status": "observed"
+    },
+    {
+      "id": "WD-121",
+      "service": "file",
+      "operation": "List Handles and Force Close Handles (directory path)",
+      "category": "undocumented_live",
+      "summary": "List Handles and Force Close Handles take a directory path with no restype; Azuifer required restype=directory and answered 409 ResourceTypeMismatch without it.",
+      "expected_by_docs_or_sdk": "The pages give one URL form for the file or directory and name no restype.",
+      "observed_behavior": "At 2023-11-03 Azure answered 200 for comp=listhandles and comp=forceclosehandles on a directory path with every credential, and refused restype=directory with 400 InvalidQueryParameterValue (observed once, outside the recorded cassettes). Azuifer now serves the path alone and still accepts restype=directory.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/list-handles",
+          "detail": "Gives one request URL for a file or directory and no restype."
+        },
+        {
+          "kind": "live",
+          "reference": "9f156b54dcebd873f3d0061e7976ffbf058523e7:tests/contracts/cassettes/files-grid-directory-read.json#List%20Handles%20with%20Shared%20Key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 on the directory path with comp=listhandles."
+        },
+        {
+          "kind": "live",
+          "reference": "9f156b54dcebd873f3d0061e7976ffbf058523e7:tests/contracts/cassettes/files-grid-directory-write.json#Force%20Close%20Handles%20with%20Shared%20Key",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "shared_key",
+          "detail": "status=200 on the directory path with comp=forceclosehandles."
+        }
+      ],
+      "status": "observed"
+    },
+    {
+      "id": "WD-122",
+      "service": "file",
+      "operation": "Get Share ACL and Set Share ACL (Account SAS)",
+      "category": "live_vs_docs",
+      "summary": "Azure refuses an Account SAS for Get Share ACL and Set Share ACL; Azuifer accepted it and the manifest advertised the pair.",
+      "expected_by_docs_or_sdk": "The pages do not list SAS as an authorization for these operations, and Azuifer treated an Account SAS with the c resource type and r or w permission as enough.",
+      "observed_behavior": "With an Account SAS that held every file permission and the service, container and object resource types, Azure answered 403 AuthorizationFailure for both operations. Azuifer now answers the same and no longer advertises AccountSAS for them.",
+      "evidence": [
+        {
+          "kind": "docs",
+          "reference": "https://learn.microsoft.com/rest/api/storageservices/get-share-acl",
+          "detail": "Lists Shared Key and Microsoft Entra ID authorization only."
+        },
+        {
+          "kind": "live",
+          "reference": "9f156b54dcebd873f3d0061e7976ffbf058523e7:tests/contracts/cassettes/files-grid-share-read.json#Get%20Share%20ACL%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403 AuthorizationFailure."
+        },
+        {
+          "kind": "live",
+          "reference": "9f156b54dcebd873f3d0061e7976ffbf058523e7:tests/contracts/cassettes/files-grid-share-write.json#Set%20Share%20ACL%20with%20Account%20SAS",
+          "source": "azure",
+          "api_version": "2023-11-03",
+          "auth_mode": "account_sas",
+          "detail": "status=403 AuthorizationFailure."
+        }
+      ],
+      "status": "observed"
     }
   ],
   "observations": [

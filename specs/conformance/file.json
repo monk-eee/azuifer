@@ -144,7 +144,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Requires x-ms-handle-id and reports zero handles closed and zero failed. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Requires x-ms-handle-id and reports zero handles closed and zero failed. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The path alone, with no restype, closes the handles of a file or a directory (live, F-50). Azure refuses restype=directory here with 400 InvalidQueryParameterValue (observed once, not recorded); Azuifer still accepts it."
     },
     {
       "name": "Get Directory Metadata",
@@ -239,10 +239,9 @@
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
-        "AccountSAS",
         "Bearer"
       ],
-      "notes": "Returns up to five stored access policies. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Returns up to five stored access policies. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). Azure refuses an Account SAS for this operation with 403 AuthorizationFailure, so only Shared Key, Shared Key Lite and Bearer are advertised (live, F-47)."
     },
     {
       "name": "Get Share Metadata",
@@ -333,7 +332,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Always returns an empty Entries list for existing directories and files because there is no SMB session to hold handles. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Always returns an empty Entries list for existing directories and files because there is no SMB session to hold handles. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The path alone, with no restype, lists the handles of a file or a directory (live, F-49). Azure refuses restype=directory here with 400 InvalidQueryParameterValue (observed once, not recorded); Azuifer still accepts it."
     },
     {
       "name": "List Ranges",
@@ -414,7 +413,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "One row update moves the whole subtree. The source is the URL of a same-share entry, and a bare path is 400 InvalidHeaderValue naming x-ms-copy-source as Azure answers (recording-plan row F-06); other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
+      "notes": "One row update moves the whole subtree. The source is the URL of a same-share entry, and a bare path is 400 InvalidHeaderValue naming x-ms-copy-source as Azure answers (recording-plan row F-06); other shares or accounts return RenameAcrossAccountsAndSharesNotSupported, a destination inside the source returns RenameCycle, and an existing destination returns ResourceAlreadyExists. Open-file conflicts do not occur because handles are not modeled. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded). With a SAS Azure also needs a SAS on the source URL; a plain source is 403 AuthorizationFailure (observed once, not recorded), which Azuifer accepts. A user delegation SAS needs none (live, F-51)."
     },
     {
       "name": "Rename File",
@@ -427,7 +426,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "The source must be a URL, not a bare path (400 InvalidHeaderValue naming x-ms-copy-source, recorded from Azure in row F-06). Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded)."
+      "notes": "The source must be a URL, not a bare path (400 InvalidHeaderValue naming x-ms-copy-source, recorded from Azure in row F-06). Honors x-ms-file-rename-replace-if-exists, -ignore-readonly, source and destination lease IDs, content type, metadata and SMB property overrides. Cross-share renames and share snapshots are rejected. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). The source path keeps its trailing dots only with `x-ms-source-allow-trailing-dot: true`, and the destination only with `x-ms-allow-trailing-dot: true`; neither header affects the other (ADR-0057; unverified until F-34 is recorded). With a SAS Azure also needs a SAS on the source URL: a plain source is 403 AuthorizationFailure and a path-only source is 400 InvalidHeaderValue (observed once, not recorded); Azuifer accepts both. A user delegation SAS needs none (live, F-51)."
     },
     {
       "name": "Restore Share",
@@ -438,7 +437,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "PUT /{share}?restype=share&comp=undelete with x-ms-deleted-share-name and x-ms-deleted-share-version restores a soft-deleted share, with its snapshots, under the name in the path, which must be free (409 ShareAlreadyExists); an unknown name or version is 404 ShareNotFound. Soft delete is off unless the operator sets --share-retention-days (Azure keeps this setting in the management plane), and the version is the deletion time in milliseconds rather than Azure's opaque string."
+      "notes": "PUT /{share}?restype=share&comp=undelete with x-ms-deleted-share-name and x-ms-deleted-share-version restores a soft-deleted share, with its snapshots, under the name in the path, which must be free (409 ShareAlreadyExists); an unknown name or version is 404 ShareNotFound. Soft delete is off unless the operator sets --share-retention-days (Azure keeps this setting in the management plane), and the version is the deletion time in milliseconds rather than Azure's opaque string. Azure restores only under the deleted share's own name and answers 409 ShareBeingDeleted for about half a minute after the delete (live, F-46); asking for another name is 400 InvalidHeaderValue (observed once, not recorded), which Azuifer allows."
     },
     {
       "name": "Set Directory Metadata",
@@ -509,10 +508,9 @@
       "authorization": [
         "SharedKey",
         "SharedKeyLite",
-        "AccountSAS",
         "Bearer"
       ],
-      "notes": "Validates the SignedIdentifiers document (five policies, unique IDs of 64 characters or fewer, rcwdl permissions, ISO times). Policies are honored by service SAS tokens that name them with si. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029)."
+      "notes": "Validates the SignedIdentifiers document (five policies, unique IDs of 64 characters or fewer, rcwdl permissions, ISO times). Policies are honored by service SAS tokens that name them with si. NFS: SMB-only: answers 403 XNfs4ShareDeniedException on an NFS share (ADR-0029; the status and code for this case are unverified). Nothing about the NFS behavior is recorded from Azure (ADR-0029). Azure refuses an Account SAS for this operation with 403 AuthorizationFailure, so only Shared Key, Shared Key Lite and Bearer are advertised (live, F-48)."
     },
     {
       "name": "Set Share Metadata",
@@ -523,7 +521,7 @@
         "AccountSAS",
         "Bearer"
       ],
-      "notes": "Replaces all metadata; requires the lease ID when leased. Not recorded: F-01 is pending."
+      "notes": "Replaces all metadata; requires the lease ID when leased. Recorded with Shared Key, Shared Key Lite and Account SAS (F-48)."
     },
     {
       "name": "Set Share Properties",
@@ -549,153 +547,324 @@
     }
   ],
   "live_azure_evidence": {
-    "cassettes": 40,
+    "cassettes": 50,
     "target_exchanges": 434,
-    "recorded_exchanges": 260,
-    "matched_exchanges": 260,
+    "recorded_exchanges": 429,
+    "matched_exchanges": 429,
     "matched_operation_auth": {
       "Create Share": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-46",
+        "SharedKeyLite": "F-46",
+        "AccountSAS": "F-46"
       },
       "Set Share Metadata": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-48",
+        "SharedKeyLite": "F-48",
+        "AccountSAS": "F-48"
       },
       "Get Share Metadata": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-47",
+        "SharedKeyLite": "F-47",
+        "AccountSAS": "F-47"
       },
       "Set Share Properties": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-48",
+        "SharedKeyLite": "F-48",
+        "AccountSAS": "F-48"
       },
       "Get Share Properties": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-47",
+        "SharedKeyLite": "F-47",
+        "AccountSAS": "F-47"
       },
       "List Shares": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-46",
+        "SharedKeyLite": "F-46",
+        "AccountSAS": "F-46"
       },
       "Delete Share": {
-        "Bearer": "F-01"
+        "Bearer": "F-01",
+        "SharedKey": "F-46",
+        "SharedKeyLite": "F-46",
+        "AccountSAS": "F-46"
       },
       "Set Share ACL": {
-        "SharedKey": "F-02"
+        "SharedKey": "F-02",
+        "Bearer": "F-48",
+        "SharedKeyLite": "F-48"
       },
       "Get Share ACL": {
-        "SharedKey": "F-02"
+        "SharedKey": "F-02",
+        "Bearer": "F-47",
+        "SharedKeyLite": "F-47"
       },
       "Get File Service Properties": {
-        "SharedKey": "F-03"
+        "SharedKey": "F-03",
+        "AccountSAS": "F-46",
+        "SharedKeyLite": "F-46",
+        "Bearer": "F-46"
       },
       "Set File Service Properties": {
         "SharedKey": "F-03",
-        "Bearer": "F-32"
+        "Bearer": "F-32",
+        "AccountSAS": "F-46",
+        "SharedKeyLite": "F-46"
       },
       "Create Directory": {
         "Bearer": "F-04",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-50",
+        "SharedKeyLite": "F-50",
+        "AccountSAS": "F-50",
+        "ServiceSAS": "F-50"
       },
       "Set Directory Metadata": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "SharedKey": "F-50",
+        "SharedKeyLite": "F-50",
+        "AccountSAS": "F-50",
+        "ServiceSAS": "F-50",
+        "UserDelegationSAS": "F-50"
       },
       "Get Directory Metadata": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "SharedKey": "F-49",
+        "SharedKeyLite": "F-49",
+        "AccountSAS": "F-49",
+        "ServiceSAS": "F-49",
+        "UserDelegationSAS": "F-49"
       },
       "Set Directory Properties": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "SharedKey": "F-50",
+        "SharedKeyLite": "F-50",
+        "AccountSAS": "F-50",
+        "ServiceSAS": "F-50",
+        "UserDelegationSAS": "F-50"
       },
       "Get Directory Properties": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "SharedKey": "F-49",
+        "SharedKeyLite": "F-49",
+        "AccountSAS": "F-49",
+        "ServiceSAS": "F-49",
+        "UserDelegationSAS": "F-49"
       },
       "Rename Directory": {
-        "Bearer": "F-04"
+        "Bearer": "F-04",
+        "SharedKey": "F-51",
+        "SharedKeyLite": "F-51",
+        "AccountSAS": "F-51",
+        "ServiceSAS": "F-51",
+        "UserDelegationSAS": "F-51"
       },
       "Delete Directory": {
         "Bearer": "F-04",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-50",
+        "SharedKeyLite": "F-50",
+        "AccountSAS": "F-50",
+        "ServiceSAS": "F-50"
       },
       "Create File": {
         "Bearer": "F-05",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-53",
+        "SharedKeyLite": "F-53",
+        "AccountSAS": "F-53",
+        "ServiceSAS": "F-53"
       },
       "Put Range": {
         "Bearer": "F-05",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-53",
+        "SharedKeyLite": "F-53",
+        "AccountSAS": "F-53",
+        "ServiceSAS": "F-53"
       },
       "Get File": {
         "Bearer": "F-05",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-52",
+        "SharedKeyLite": "F-52",
+        "AccountSAS": "F-52",
+        "ServiceSAS": "F-52"
       },
       "List Ranges": {
-        "Bearer": "F-05"
+        "Bearer": "F-05",
+        "SharedKey": "F-52",
+        "SharedKeyLite": "F-52",
+        "AccountSAS": "F-52",
+        "ServiceSAS": "F-52",
+        "UserDelegationSAS": "F-52"
       },
       "Set File Properties": {
-        "Bearer": "F-05"
+        "Bearer": "F-05",
+        "SharedKey": "F-53",
+        "SharedKeyLite": "F-53",
+        "AccountSAS": "F-53",
+        "ServiceSAS": "F-53",
+        "UserDelegationSAS": "F-53"
       },
       "Get File Properties": {
-        "Bearer": "F-05"
+        "Bearer": "F-05",
+        "SharedKey": "F-52",
+        "SharedKeyLite": "F-52",
+        "AccountSAS": "F-52",
+        "ServiceSAS": "F-52",
+        "UserDelegationSAS": "F-52"
       },
       "Set File Metadata": {
-        "Bearer": "F-06"
+        "Bearer": "F-06",
+        "SharedKey": "F-53",
+        "SharedKeyLite": "F-53",
+        "AccountSAS": "F-53",
+        "ServiceSAS": "F-53",
+        "UserDelegationSAS": "F-53"
       },
       "Get File Metadata": {
-        "Bearer": "F-06"
+        "Bearer": "F-06",
+        "SharedKey": "F-52",
+        "SharedKeyLite": "F-52",
+        "AccountSAS": "F-52",
+        "ServiceSAS": "F-52",
+        "UserDelegationSAS": "F-52"
       },
       "Rename File": {
-        "Bearer": "F-06"
+        "Bearer": "F-06",
+        "SharedKey": "F-51",
+        "SharedKeyLite": "F-51",
+        "AccountSAS": "F-51",
+        "ServiceSAS": "F-51",
+        "UserDelegationSAS": "F-51"
       },
       "Delete File": {
         "Bearer": "F-06",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-53",
+        "SharedKeyLite": "F-53",
+        "AccountSAS": "F-53",
+        "ServiceSAS": "F-53"
       },
       "Create Permission": {
-        "Bearer": "F-07"
+        "Bearer": "F-07",
+        "SharedKey": "F-47",
+        "SharedKeyLite": "F-47",
+        "AccountSAS": "F-47"
       },
       "Get Permission": {
-        "Bearer": "F-07"
+        "Bearer": "F-07",
+        "SharedKey": "F-47",
+        "SharedKeyLite": "F-47",
+        "AccountSAS": "F-47"
       },
       "Get Share Stats": {
-        "Bearer": "F-07"
+        "Bearer": "F-07",
+        "SharedKey": "F-47",
+        "SharedKeyLite": "F-47",
+        "AccountSAS": "F-47"
       },
       "Lease File": {
-        "Bearer": "F-08"
+        "Bearer": "F-08",
+        "SharedKey": "F-51",
+        "SharedKeyLite": "F-51",
+        "AccountSAS": "F-51",
+        "ServiceSAS": "F-51",
+        "UserDelegationSAS": "F-51"
       },
       "Lease Share": {
-        "Bearer": "F-08"
+        "Bearer": "F-08",
+        "SharedKey": "F-48",
+        "SharedKeyLite": "F-48",
+        "AccountSAS": "F-48"
       },
       "List Directories and Files": {
         "Bearer": "F-09",
-        "UserDelegationSAS": "F-40"
+        "UserDelegationSAS": "F-40",
+        "SharedKey": "F-49",
+        "SharedKeyLite": "F-49",
+        "AccountSAS": "F-49",
+        "ServiceSAS": "F-49"
       },
       "Copy File": {
-        "Bearer": "F-10"
+        "Bearer": "F-10",
+        "SharedKey": "F-54",
+        "SharedKeyLite": "F-54",
+        "AccountSAS": "F-54",
+        "ServiceSAS": "F-54",
+        "UserDelegationSAS": "F-54"
       },
       "Put Range From URL": {
-        "Bearer": "F-10"
+        "Bearer": "F-10",
+        "SharedKey": "F-54",
+        "SharedKeyLite": "F-54",
+        "AccountSAS": "F-54",
+        "ServiceSAS": "F-54",
+        "UserDelegationSAS": "F-54"
       },
       "Abort Copy File": {
-        "Bearer": "F-10"
+        "Bearer": "F-10",
+        "SharedKey": "F-54",
+        "SharedKeyLite": "F-54",
+        "AccountSAS": "F-54",
+        "ServiceSAS": "F-54",
+        "UserDelegationSAS": "F-54"
       },
       "Snapshot Share": {
-        "Bearer": "F-11"
+        "Bearer": "F-11",
+        "SharedKey": "F-48",
+        "SharedKeyLite": "F-48",
+        "AccountSAS": "F-48"
       },
       "Restore Share": {
-        "Bearer": "F-11"
+        "Bearer": "F-11",
+        "SharedKey": "F-46",
+        "SharedKeyLite": "F-46",
+        "AccountSAS": "F-46"
       },
       "Create Hard Link": {
-        "Bearer": "F-13"
+        "Bearer": "F-13",
+        "SharedKey": "F-55",
+        "SharedKeyLite": "F-55"
       },
       "Create Symbolic Link": {
-        "Bearer": "F-13"
+        "Bearer": "F-13",
+        "SharedKey": "F-55",
+        "SharedKeyLite": "F-55"
       },
       "Read Symbolic Link": {
-        "Bearer": "F-13"
+        "Bearer": "F-13",
+        "SharedKey": "F-55",
+        "SharedKeyLite": "F-55"
       },
       "Preflight File Request": {
         "Anonymous": "F-32"
       },
       "Get User Delegation Key": {
         "Bearer": "F-40"
+      },
+      "List Handles": {
+        "SharedKey": "F-49",
+        "SharedKeyLite": "F-49",
+        "AccountSAS": "F-49",
+        "ServiceSAS": "F-49",
+        "UserDelegationSAS": "F-49"
+      },
+      "Force Close Handles": {
+        "SharedKey": "F-50",
+        "SharedKeyLite": "F-50",
+        "AccountSAS": "F-50",
+        "ServiceSAS": "F-50",
+        "UserDelegationSAS": "F-50"
       }
     },
     "matched_unsupported_boundaries": {},
-    "wire_discrepancies": 38
+    "wire_discrepancies": 40
   }
 }
