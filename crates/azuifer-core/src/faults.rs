@@ -503,22 +503,20 @@ async fn inject(
         );
     }
     if let Some(fault) = &action.fault {
-        tracing::warn!(
-            service = service.name(),
-            rule_id = action.rule_id,
-            status = fault.status.as_u16(),
-            code = %fault.code,
-            delay_ms = action.delay_ms,
-            "injected fault"
-        );
+        crate::observability::record(crate::observability::FaultInjectedEvent {
+            service: service.name(),
+            rule_id: action.rule_id,
+            status: u64::from(fault.status.as_u16()),
+            code: fault.code.as_str(),
+            delay_ms: action.delay_ms,
+        });
         return faults.render(service, head, client_request_id.as_ref(), fault);
     }
-    tracing::info!(
-        service = service.name(),
-        rule_id = action.rule_id,
-        delay_ms = action.delay_ms,
-        "injected delay"
-    );
+    crate::observability::record(crate::observability::FaultDelayEvent {
+        service: service.name(),
+        rule_id: action.rule_id,
+        delay_ms: action.delay_ms,
+    });
     next.run(request).await
 }
 

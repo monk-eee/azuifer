@@ -467,11 +467,10 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
             && config.serves(Service::Dfs, account)
             && config.hns_accounts.contains(account);
         if !blob_active && !dfs_active {
-            tracing::debug!(
-                account = account.as_str(),
-                count = seeds.containers.len(),
-                "skipping container seeds for account with neither blob nor dfs active"
-            );
+            azuifer_core::observability::record(azuifer_core::observability::SeedSkippedEvent {
+                account: account.as_str(),
+                count: seeds.containers.len() as u64,
+            });
             continue;
         }
         for seed in &seeds.containers {
@@ -492,16 +491,20 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
                             .await
                             .map_err(|error| ohno::app_err!("{error:?}"))?;
                     }
-                    tracing::info!(
-                        account = account.as_str(),
-                        container = seed.name.as_str(),
-                        "seeded container"
+                    azuifer_core::observability::record(
+                        azuifer_core::observability::SeedCreatedEvent {
+                            kind: "container",
+                            account: account.as_str(),
+                            name: seed.name.as_str(),
+                        },
                     );
                 }
-                Err(Error::ContainerExists) => tracing::debug!(
-                    account = account.as_str(),
-                    container = seed.name.as_str(),
-                    "seeded container already exists; preserving state"
+                Err(Error::ContainerExists) => azuifer_core::observability::record(
+                    azuifer_core::observability::SeedPreservedEvent {
+                        kind: "container",
+                        account: account.as_str(),
+                        name: seed.name.as_str(),
+                    },
                 ),
                 Err(error) => {
                     return Err(ohno::app_err!("{error:?}")).into_app_err_with(|| {
@@ -579,17 +582,23 @@ pub(crate) async fn seed_queues(
                 )
                 .await
             {
-                Ok(azuifer_queue::Created::New) => tracing::info!(
-                    account = account.as_str(),
-                    queue = seed.name.as_str(),
-                    "seeded queue"
+                Ok(azuifer_queue::Created::New) => azuifer_core::observability::record(
+                    azuifer_core::observability::SeedCreatedEvent {
+                        kind: "queue",
+                        account: account.as_str(),
+                        name: seed.name.as_str(),
+                    },
                 ),
                 Ok(azuifer_queue::Created::Existing)
-                | Err(azuifer_queue::QueueError::QueueAlreadyExists) => tracing::debug!(
-                    account = account.as_str(),
-                    queue = seed.name.as_str(),
-                    "seeded queue already exists; preserving state"
-                ),
+                | Err(azuifer_queue::QueueError::QueueAlreadyExists) => {
+                    azuifer_core::observability::record(
+                        azuifer_core::observability::SeedPreservedEvent {
+                            kind: "queue",
+                            account: account.as_str(),
+                            name: seed.name.as_str(),
+                        },
+                    )
+                }
                 Err(error) => {
                     return Err(ohno::app_err!("{}", error.code())).into_app_err_with(|| {
                         format!(

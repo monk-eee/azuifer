@@ -233,7 +233,7 @@ impl OAuth {
         let token = crate::privacy::Credential::new(token);
         let outcome = self.check(token.expose(), request).await;
         if let Err(Rejected(reason)) = &outcome {
-            tracing::info!(reason, "bearer token rejected");
+            crate::observability::record(crate::observability::OAuthRejectedEvent { reason });
         }
         outcome
     }
@@ -252,7 +252,11 @@ impl OAuth {
             let verified = jwt.verify(&keys);
             if let (Err(JwtError::UnknownKey), Some(Source::Url(url))) = (&verified, &self.source) {
                 if let Err(error) = self.refresh_remote(url, true, keys).await {
-                    tracing::warn!(%error, "could not refresh the JWKS after a key miss; keeping the previous keys");
+                    crate::observability::record(
+                        crate::observability::OAuthJwksMissRefreshFailedEvent {
+                            error: error.to_string(),
+                        },
+                    );
                 }
                 let refreshed = self
                     .keys
@@ -346,7 +350,9 @@ pub async fn refresh_keys(oauth: &OAuth, stop: CancellationToken) {
             () = tokio::time::sleep(REFRESH_INTERVAL) => {}
         }
         if let Err(error) = oauth.load_keys().await {
-            tracing::warn!(%error, "could not refresh the JWKS; keeping the previous keys");
+            crate::observability::record(crate::observability::OAuthJwksRefreshFailedEvent {
+                error: error.to_string(),
+            });
         }
     }
 }

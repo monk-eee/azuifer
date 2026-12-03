@@ -247,7 +247,12 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
         if request.reseed
             && let Err(error) = seed::seed_containers(store, &handles.config).await
         {
-            tracing::error!(%error, "failed to reseed Blob/DFS containers after reset");
+            azuifer_core::observability::record(
+                azuifer_core::observability::AdminResetReseedFailedEvent {
+                    service: "blob",
+                    error: error.to_string(),
+                },
+            );
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "failed to reseed Blob/DFS containers",
@@ -274,7 +279,12 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
         if request.reseed
             && let Err(error) = crate::seed::seed_queues(store, &handles.config).await
         {
-            tracing::error!(%error, "failed to reseed queues after reset");
+            azuifer_core::observability::record(
+                azuifer_core::observability::AdminResetReseedFailedEvent {
+                    service: "queue",
+                    error: error.to_string(),
+                },
+            );
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "failed to reseed Queue store",
@@ -302,7 +312,12 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             && let Err(error) =
                 crate::seed::seed_tables(store, &handles.config, handles.clock.now()).await
         {
-            tracing::error!(%error, "failed to reseed tables after reset");
+            azuifer_core::observability::record(
+                azuifer_core::observability::AdminResetReseedFailedEvent {
+                    service: "table",
+                    error: error.to_string(),
+                },
+            );
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "failed to reseed Table store",
@@ -329,7 +344,12 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
         if request.reseed
             && let Err(error) = crate::seed::seed_shares(store, &handles.config).await
         {
-            tracing::error!(%error, "failed to reseed shares after reset");
+            azuifer_core::observability::record(
+                azuifer_core::observability::AdminResetReseedFailedEvent {
+                    service: "file",
+                    error: error.to_string(),
+                },
+            );
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "failed to reseed FileREST store",
@@ -350,13 +370,12 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
         .filter(|service| request.services.contains(service))
         .map(Service::name)
         .collect();
-    tracing::info!(
-        ?services,
-        reseeded = request.reseed,
-        faults_cleared = request.faults,
-        clock_reset = request.clock,
-        "admin live reset completed"
-    );
+    azuifer_core::observability::record(azuifer_core::observability::AdminResetCompletedEvent {
+        services: services.join(","),
+        reseeded: request.reseed,
+        faults_cleared: request.faults,
+        clock_reset: request.clock,
+    });
     (
         StatusCode::OK,
         Json(ResetResponse {

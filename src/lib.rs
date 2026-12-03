@@ -10,6 +10,7 @@ mod commands;
 mod config;
 mod conformance;
 mod error;
+mod health;
 #[cfg(test)]
 mod hostile;
 mod platform;

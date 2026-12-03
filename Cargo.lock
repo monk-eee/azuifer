@@ -164,6 +164,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "arty"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -419,6 +425,7 @@ dependencies = [
  "p12-keystore",
  "percent-encoding",
  "quick-xml",
+ "rallocator",
  "rcgen",
  "reqwest 0.12.28",
  "ring",
@@ -484,6 +491,12 @@ dependencies = [
  "hyper-util",
  "layered",
  "md-5",
+ "observed",
+ "observed_destination_core",
+ "observed_destination_memory",
+ "observed_destination_stdout",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "p12-keystore",
  "percent-encoding",
  "quick-xml",
@@ -496,6 +509,7 @@ dependencies = [
  "rustls-native-certs",
  "seatbelt",
  "seatbelt_http",
+ "seismograph",
  "serde",
  "serde_json",
  "sha2",
@@ -745,6 +759,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "bon"
+version = "3.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a05442cd7005532d0cfedec676b5b9333d2b4c7c3afabe2b1a9ce2742fbe2ee6"
+dependencies = [
+ "bon-macros",
+]
+
+[[package]]
+name = "bon-macros"
+version = "3.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93833e97ac7c46ba97045afcf247238c27057538fcf2f06344662ddd5f567be6"
+dependencies = [
+ "darling",
+ "ident_case",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -901,6 +938,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "const-hex"
+version = "1.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dec64a10a1f3012c9950a1759c99e09444a61087441a9b1ced0039c21365f859"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1024,6 +1071,7 @@ dependencies = [
  "ident_case",
  "proc-macro2",
  "quote",
+ "strsim",
  "syn 3.0.10",
 ]
 
@@ -2290,6 +2338,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "observed_destination_core"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02b729cd524ea18b5a98ee4a92e4d34625263c36b75b003140842a6c653246fe"
+dependencies = [
+ "jiff",
+ "log",
+ "observed_utils",
+ "opentelemetry",
+ "opentelemetry_sdk",
+]
+
+[[package]]
+name = "observed_destination_memory"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdfa5d4bfa27a8bfd1de689a0199510f435d6ab633ff2d77ab612683592ddf63"
+dependencies = [
+ "bon",
+ "derive_more",
+ "log",
+ "observed_destination_core",
+ "opentelemetry",
+ "opentelemetry_sdk",
+]
+
+[[package]]
+name = "observed_destination_stdout"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2604346c646740b64c8b65ce8d9a20bb4c19967dbce6abf53f5327b3e5080a7"
+dependencies = [
+ "bon",
+ "derive_more",
+ "log",
+ "observed_destination_core",
+ "opentelemetry",
+ "opentelemetry_sdk",
+]
+
+[[package]]
 name = "observed_macros"
 version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2308,6 +2397,19 @@ dependencies = [
  "quote",
  "smallvec",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "observed_utils"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc312fbd3c96e27759f38931696c88d465473bbc13d0186b9f00f8656af2f1cf"
+dependencies = [
+ "arrayvec",
+ "const-hex",
+ "data_privacy",
+ "observed",
+ "opentelemetry",
 ]
 
 [[package]]
@@ -2446,6 +2548,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -2671,6 +2774,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4f0ef5907a6369b0ab657be63621a651e2c2c9d2eb4f0ea43b4b91bab4c9c58"
 
 [[package]]
+name = "prettyplease"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2816,6 +2929,18 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rallocator"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4601156373b973a4aac7822435c07b31cfd4899d3076214f6245b96678e76411"
+dependencies = [
+ "libc",
+ "seismograph",
+ "seismograph_rallocator",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "rand"
@@ -3301,6 +3426,15 @@ dependencies = [
  "libc",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "seismograph_rallocator"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48cc13d0df57bd5c444dbcae1e295385d542f301ffde737ef431c7a844b81e9e"
+dependencies = [
+ "seismograph",
 ]
 
 [[package]]

@@ -135,11 +135,11 @@ The ADR remains **Proposed**; maintainers record acceptance after review.
 - Not adopted: `thread_aware` and `performables`. Nothing in Azuifer needs thread-aware relocation or their synchronization types yet, and an unused dependency would fail the dependency-hygiene check. `arty` already depends on both.
 - The lockfile grows by 77 crates, almost all from `arty` and Seismograph.
 
-### Phase 2 — Allocator, observability, and health
+### Phase 2 — Allocator, observability, and health (implemented)
 
-- Adopt `rallocator` (`rallocator::rallocator!(backend = dynamic, default = system)`), `seismograph`, `observed`, `observed_destination_stdout`, and `observed_destination_memory`.
-- Replace ad-hoc `tracing::` calls (61 production sites) with default-redacting typed `observed` events backed by [ADR-0075](0075-adopt-microsoft-oxidizer-crates.md)'s `data_privacy` redaction boundary, bridged to Azuifer's existing `--log-format json|text`, `--log-file`, `--prometheus` (`/metrics`), and `--otlp-endpoint` contracts without breaking log or metric redaction tests.
-- Keep `/healthz`, `/readyz`, and `/status` behind a small health-report abstraction in `azuifer`; adopt `process_health` once Microsoft publishes it to crates.io (no git dependency in `Cargo.toml`).
+- Adopted `rallocator` `0.5` in `src/main.rs` via `rallocator::rallocator!(backend = dynamic, default = system)` under `#![forbid(unsafe_code)]` (safe on all six release targets including non-4-KiB ARM64 Linux kernels, supporting opt-in `RALLOCATOR_DYNAMIC_PERSONALITY=snmalloc|mimalloc`), paired with `seismograph` `0.6` kept disabled by default (`MonitorPolicy::disabled()` in `src/boot.rs` and `disable_seismograph_recording()` in `src/telemetry.rs`).
+- Adopted `observed` `0.31`, `observed_destination_core` `0.29`, `observed_destination_stdout` `0.2`, and dev-only `observed_destination_memory` `0.1` in `crates/azuifer-core/src/observability.rs`, migrating production `tracing::` event sites across `azuifer-core` and root `azuifer` to default-redacting typed `#[observed::event(...)]` structs bridged through `TracingBridgeProcessor` and `OtelLogBridgeProcessor` while keeping `--log-format json|text`, `--log-file`, `--prometheus` `/metrics`, `--otlp-endpoint`, and every credential-redaction contract green.
+- Introduced a `process_health`-shaped component health boundary in `src/health.rs` (`HealthRegistry`, `HealthProbe`, `HealthStatus`, `ComponentReport`, `HealthReport`) backing `/healthz` and `/readyz` in `src/admin.rs`, ready for a drop-in swap once Microsoft publishes `process_health` to crates.io (no git dependency in `Cargo.toml`).
 
 ### Phase 3 — Outbound HTTP client (implemented)
 

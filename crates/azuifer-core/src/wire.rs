@@ -30,7 +30,7 @@ pub fn empty(status: StatusCode) -> Response {
 
 pub fn set(headers: &mut HeaderMap, name: &'static str, value: &str) -> Result<()> {
     let value = HeaderValue::from_str(value).map_err(|_| {
-        tracing::error!(header = name, "could not encode response header");
+        crate::observability::record(crate::observability::HeaderEncodeErrorEvent { header: name });
         Error::Internal
     })?;
     headers.insert(name, value);
@@ -44,7 +44,7 @@ pub fn request_headers(headers: &mut HeaderMap, request_id: &str, now: SystemTim
 
 pub fn http_date(seconds: u64) -> Result<String> {
     if seconds >= 253_402_300_800 {
-        tracing::error!("metadata timestamp is outside the HTTP date range");
+        crate::observability::record(crate::observability::TimestampRangeErrorEvent);
         return Err(Error::Internal);
     }
     Ok(httpdate::fmt_http_date(

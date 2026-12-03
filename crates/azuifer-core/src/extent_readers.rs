@@ -120,7 +120,9 @@ fn remove(path: &Path) {
         Ok(()) => runtime_metrics::removed(Removal::Reclaimed, bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
-            tracing::warn!(kind = ?error.kind(), "content cleanup deferred until recovery");
+            crate::observability::record(crate::observability::ExtentCleanupDeferredEvent {
+                kind: format!("{:?}", error.kind()),
+            });
             runtime_metrics::failure(runtime_metrics::Store::Content, Failure::Io);
         }
     }

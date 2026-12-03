@@ -309,14 +309,13 @@ impl<'a> Relax<'a> {
     /// The log record names the service, request, and name, never a value: a value may be
     /// a credential, and a name that is not on the list is never logged at all.
     fn log(&self, kind: Kind, name: &str) {
-        tracing::warn!(
-            service = self.service,
-            request_id = self.request_id,
-            kind = kind.label(),
+        crate::observability::record(crate::observability::CompatIgnoredEvent {
+            service: self.service,
+            request_id: self.request_id,
+            kind: kind.label(),
             name,
-            compatibility_mode = self.policy.mode.name(),
-            "compatibility mode ignored an unknown request name"
-        );
+            compatibility_mode: self.policy.mode.name(),
+        });
     }
 }
 

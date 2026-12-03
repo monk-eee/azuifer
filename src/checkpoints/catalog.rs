@@ -200,7 +200,9 @@ impl Disk {
             )?;
         }
         self.journal(None)?;
-        tracing::warn!("recovered interrupted checkpoint restore");
+        azuifer_core::observability::record(
+            azuifer_core::observability::CheckpointRecoveredRestoreEvent,
+        );
         Ok(())
     }
 }

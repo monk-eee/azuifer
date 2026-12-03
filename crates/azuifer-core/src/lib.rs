@@ -20,6 +20,7 @@ pub mod jwt;
 pub mod lease;
 pub mod metrics;
 pub mod oauth;
+pub mod observability;
 pub mod posix;
 pub mod privacy;
 #[cfg(any(test, feature = "test-util"))]

@@ -1,6 +1,6 @@
 //! The admin listener: health, readiness, instance status, and optional Prometheus metrics.
 
-use crate::{config::Config, telemetry::Telemetry};
+use crate::{config::Config, health::HealthRegistry, telemetry::Telemetry};
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -75,6 +75,7 @@ pub(crate) struct Admin {
     pub(crate) started: Instant,
     pub(crate) status: Arc<Status>,
     pub(crate) metrics: Option<Arc<Metrics>>,
+    pub(crate) health: HealthRegistry,
 }
 
 impl Admin {
@@ -84,6 +85,11 @@ impl Admin {
         admin_url: String,
         telemetry: &Telemetry,
     ) -> crate::error::Result<Self> {
+        let health = HealthRegistry::new();
+        health.register_bound("admin");
+        for service in &config.services {
+            health.register_bound(service.name());
+        }
         let location = config
             .location
             .as_ref()
@@ -115,6 +121,7 @@ impl Admin {
                 accounts: account_statuses(config),
             }),
             metrics: telemetry.prometheus(),
+            health,
         })
     }
 }
@@ -140,8 +147,8 @@ fn account_statuses(config: &Config) -> Vec<AccountStatus> {
 
 pub(crate) fn router(admin: Admin) -> Router {
     let router = Router::new()
-        .route("/healthz", get(|| async { "ok\n" }))
-        .route("/readyz", get(|| async { "ready\n" }))
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
         .route("/status", get(status));
     let router = if admin.metrics.is_some() {
         router.route("/metrics", get(metrics))
@@ -149,6 +156,22 @@ pub(crate) fn router(admin: Admin) -> Router {
         router
     };
     router.with_state(admin)
+}
+
+async fn healthz(State(admin): State<Admin>) -> Response {
+    if admin.health.liveness().status.is_serving() {
+        (StatusCode::OK, "ok\n").into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "unhealthy\n").into_response()
+    }
+}
+
+async fn readyz(State(admin): State<Admin>) -> Response {
+    if admin.health.readiness().status.is_serving() {
+        (StatusCode::OK, "ready\n").into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "not ready\n").into_response()
+    }
 }
 
 async fn status(State(admin): State<Admin>) -> Json<Status> {

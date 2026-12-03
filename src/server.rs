@@ -44,26 +44,28 @@ pub(crate) async fn serve_until(
     // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
     let checkpoints = crate::checkpoints::Setup::open(&config).await?;
     if checkpoints.is_some() && !config.admin.ip().is_loopback() {
-        tracing::warn!(admin = %config.admin, "admin checkpoints enabled on a non-loopback listener; publish the admin port on loopback only");
+        azuifer_core::observability::record(azuifer_core::observability::AdminNonLoopbackEvent {
+            control: "admin_checkpoints",
+            admin: config.admin.to_string(),
+        });
     }
     let telemetry = Telemetry::start(&config).app()?;
     if config.dev_key_on_non_loopback {
-        tracing::warn!(
-            account = "devstoreaccount1",
-            "serving the well-known public development Shared Key on a non-loopback interface; use only inside an isolated container or private development network"
-        );
+        azuifer_core::observability::record(azuifer_core::observability::DevKeyNonLoopbackEvent {
+            account: "devstoreaccount1",
+        });
     }
     if config.admin_reset && !config.admin.ip().is_loopback() {
-        tracing::warn!(
-            admin = %config.admin,
-            "opt-in POST /_admin/reset is enabled on a non-loopback admin listener; publish the admin port on 127.0.0.1 only"
-        );
+        azuifer_core::observability::record(azuifer_core::observability::AdminNonLoopbackEvent {
+            control: "admin_reset",
+            admin: config.admin.to_string(),
+        });
     }
     if config.request_log_size > 0 && !config.admin.ip().is_loopback() {
-        tracing::warn!(
-            admin = %config.admin,
-            "the request inspector at GET /_admin/requests is enabled on a non-loopback admin listener; it shows request paths and client IDs, so publish the admin port on 127.0.0.1 only"
-        );
+        azuifer_core::observability::record(azuifer_core::observability::AdminNonLoopbackEvent {
+            control: "request_log",
+            admin: config.admin.to_string(),
+        });
     }
     config
         .oauth
@@ -81,7 +83,11 @@ pub(crate) async fn serve_until(
         None => None,
     };
     if let Some(certificate) = tls.as_ref().and_then(|tls| tls.generated.as_ref()) {
-        tracing::info!(certificate = %certificate.display(), "using the generated development certificate");
+        azuifer_core::observability::record(
+            azuifer_core::observability::GeneratedCertificateEvent {
+                certificate: certificate.display().to_string(),
+            },
+        );
         announce("tls_cert", &certificate.display().to_string());
     }
     let admin = TcpListener::bind(config.admin)
@@ -89,7 +95,7 @@ pub(crate) async fn serve_until(
         .into_app_err("could not bind the admin listener")?;
     let admin_address = admin.local_addr()?;
     if config.external_copy_sources.is_enabled() {
-        tracing::info!("copies from allowlisted external hosts are enabled");
+        azuifer_core::observability::record(azuifer_core::observability::ExternalCopyEnabledEvent);
     }
     let platform = Platform::start(config.clone()).await?;
     let clock: &Clock = platform.as_ref();
@@ -191,7 +197,10 @@ pub(crate) async fn serve_until(
             azuifer_core::wire::drain_unread_body,
         ));
         let router = telemetry::instrument(router, &telemetry, service);
-        tracing::info!(service = service.name(), %address, "listening");
+        azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
+            service: service.name(),
+            address: address.to_string(),
+        });
         announce(
             &format!("{}_url", service.name()),
             &format!("{}://{address}", config.scheme()),
@@ -246,7 +255,10 @@ pub(crate) async fn serve_until(
             admin_router = cp.gate.attach(admin_router).merge(cp.router(handles));
         }
     }
-    tracing::info!(admin = %admin_address, "listening");
+    azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
+        service: "admin",
+        address: admin_address.to_string(),
+    });
     announce("admin_url", &format!("http://{admin_address}"));
     services.push((admin, admin_router, None));
     azuifer_core::exec::spawn({
