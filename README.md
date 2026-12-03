@@ -67,19 +67,18 @@ For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker C
 
 ### 1. Start the container
 
-Run these Bash commands from this checkout with Docker, OpenSSL and Azure CLI (`az`). Docker builds the current version; no Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
+Run these Bash commands with Docker, OpenSSL and Azure CLI (`az`). No repository clone, Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
 
 ```sh
 export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
-docker build -t azuifer:quickstart .
 docker run --detach --rm --name azuifer-quickstart --read-only \
   -p 127.0.0.1:10000:10000 -p 127.0.0.1:10005:10005 \
-  -e AZUIFER_ACCOUNT_KEY azuifer:quickstart \
+  -e AZUIFER_ACCOUNT_KEY ghcr.io/monk-eee/azuifer:0.3.1 \
   serve --bind 0.0.0.0 --in-memory
 curl --noproxy 127.0.0.1 --fail --retry 5 --retry-connrefused http://127.0.0.1:10005/readyz
 ```
 
-To run the published image without building locally, substitute `ghcr.io/monk-eee/azuifer:0.3.1` in place of `azuifer:quickstart`.
+To test an unreleased checkout instead, run `docker build -t azuifer:local .` from the repository root and substitute `azuifer:local` for `ghcr.io/monk-eee/azuifer:0.3.1`.
 
 The readiness endpoint returns `ready`. Blob listens on port `10000`; health, readiness, and status are on `10005`. Both ports are published only on localhost. To reach Queue, Table, DFS, or Azure Files from the host, publish `10001` through `10004` the same way. Check the running instance with `docker exec azuifer-quickstart /azuifer status`.
 
