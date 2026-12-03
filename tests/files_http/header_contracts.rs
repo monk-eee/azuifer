@@ -40,8 +40,8 @@ fn with_flags<'a>(
 }
 
 fn create(emulator: &Emulator, share: &str, path: &str, data: &[u8]) {
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}"),
             &[
@@ -50,12 +50,11 @@ fn create(emulator: &Emulator, share: &str, path: &str, data: &[u8]) {
                 (TRAILING, "true"),
             ],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     if !data.is_empty() {
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/{share}/{path}?comp=range"),
                 &[
@@ -64,22 +63,20 @@ fn create(emulator: &Emulator, share: &str, path: &str, data: &[u8]) {
                     (TRAILING, "true"),
                 ],
                 data,
-            ),
-            201,
-        );
+            )
+            .expect(201);
     }
 }
 
 fn make_directory(emulator: &Emulator, share: &str, path: &str) {
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}?restype=directory"),
             &[(TRAILING, "true")],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
 }
 
 fn read(emulator: &Emulator, share: &str, path: &str, dots: bool) -> Reply {
@@ -130,7 +127,7 @@ fn copy_file_reads_its_source_and_writes_its_destination_by_separate_headers() {
     let emulator = Emulator::start(None, &[]);
     share(&emulator, "dots");
     pair(&emulator, "dots", "src");
-    let source = format!("{}/{ACCOUNT}/dots/src.", emulator.base);
+    let source = format!("{}/{ACCOUNT}/dots/src.", emulator.base());
     for (index, flags) in CASES.into_iter().enumerate() {
         let headers = with_flags(vec![("x-ms-copy-source", &source)], flags);
         let copied = emulator.send(
@@ -139,7 +136,7 @@ fn copy_file_reads_its_source_and_writes_its_destination_by_separate_headers() {
             &headers,
             b"",
         );
-        expect(copied, 202);
+        copied.expect(202);
         assert_at(
             &emulator,
             "dots",
@@ -156,7 +153,7 @@ fn put_range_from_url_reads_its_source_and_writes_its_destination_by_separate_he
     let emulator = Emulator::start(None, &[]);
     share(&emulator, "dots");
     pair(&emulator, "dots", "src");
-    let source = format!("{}/{ACCOUNT}/dots/src.", emulator.base);
+    let source = format!("{}/{ACCOUNT}/dots/src.", emulator.base());
     for (index, flags) in CASES.into_iter().enumerate() {
         let stem = format!("dst{index}");
         pair(&emulator, "dots", &stem);
@@ -175,7 +172,7 @@ fn put_range_from_url_reads_its_source_and_writes_its_destination_by_separate_he
             &headers,
             b"",
         );
-        expect(written, 201);
+        written.expect(201);
         let label = format!("{flags:?}");
         // The destination the request names took the source's bytes ...
         let target = if kept(flags.0) {
@@ -199,7 +196,7 @@ fn rename_file_moves_its_source_to_its_destination_by_separate_headers() {
     for (index, flags) in CASES.into_iter().enumerate() {
         let stem = format!("from{index}");
         pair(&emulator, "dots", &stem);
-        let source = format!("{}/{ACCOUNT}/dots/{stem}.", emulator.base);
+        let source = format!("{}/{ACCOUNT}/dots/{stem}.", emulator.base());
         let headers = with_flags(vec![("x-ms-file-rename-source", &source)], flags);
         let renamed = emulator.send(
             "PUT",
@@ -207,7 +204,7 @@ fn rename_file_moves_its_source_to_its_destination_by_separate_headers() {
             &headers,
             b"",
         );
-        expect(renamed, 200);
+        renamed.expect(200);
         let label = format!("{flags:?}");
         assert_at(
             &emulator,
@@ -234,7 +231,7 @@ fn rename_directory_moves_its_source_to_its_destination_by_separate_headers() {
         make_directory(&emulator, "dots", &format!("{stem}."));
         create(&emulator, "dots", &format!("{stem}/f"), PLAIN);
         create(&emulator, "dots", &format!("{stem}./f"), DOTTED);
-        let source = format!("{}/{ACCOUNT}/dots/{stem}.", emulator.base);
+        let source = format!("{}/{ACCOUNT}/dots/{stem}.", emulator.base());
         let headers = with_flags(vec![("x-ms-file-rename-source", &source)], flags);
         let renamed = emulator.send(
             "PUT",
@@ -242,7 +239,7 @@ fn rename_directory_moves_its_source_to_its_destination_by_separate_headers() {
             &headers,
             b"",
         );
-        expect(renamed, 200);
+        renamed.expect(200);
         assert_at(
             &emulator,
             "dots",
@@ -258,46 +255,42 @@ fn rename_directory_moves_its_source_to_its_destination_by_separate_headers() {
 fn the_intent_header_is_ignored_with_shared_key() {
     let emulator = Emulator::start(None, &[]);
     for (name, value) in [("accepted", "backup"), ("also-accepted", "Backup")] {
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/{name}?restype=share"),
                 &[(INTENT, value)],
                 b"",
-            ),
-            201,
-        );
+            )
+            .expect(201);
     }
     // An empty value counts as absent, so Shared Key needs no intent and accepts it.
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/empty?restype=share"),
             &[(INTENT, "")],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     // Azure ignores the header on a Shared Key request, whatever its value (live, F-35).
     for (index, value) in ["bogus", "backup,backup", "restore"].iter().enumerate() {
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/ignored{index}?restype=share"),
                 &[(INTENT, value)],
                 b"",
-            ),
-            201,
-        );
+            )
+            .expect(201);
     }
     // Before 2022-11-02 the service does not know the header, so it is not read.
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/legacy?restype=share"),
             &[(INTENT, "bogus"), ("x-ms-version", "2021-10-04")],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
 }

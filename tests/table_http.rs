@@ -1,13 +1,16 @@
 mod common;
 
 use crate::common::{
-    sas, server,
-    signing::{KeyScheme, SharedKey, sign},
+    clients::{
+        ACCOUNT, KEY, Node,
+        table::{Auth, Call, JSON, Reply},
+    },
+    sas,
+    signing::sign,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::{Method, blocking::Client};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -18,31 +21,26 @@ use std::{
 #[path = "table_http/boundary.rs"]
 mod boundary;
 
-const ACCOUNT: &str = "testaccount";
-const KEY: [u8; 32] = [41; 32];
-const JSON: &str = "application/json";
+struct Server(Node);
 
-struct Server {
-    child: server::Process,
-    url: String,
-    client: Client,
+impl std::ops::Deref for Server {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.0
+    }
 }
 
 impl Server {
     fn start(location: Option<&Path>) -> Self {
-        let mut command = server::serve(server::account(ACCOUNT, &KEY), Some("table"), location);
-        let (child, listeners) = server::spawn(&mut command);
-        Self {
-            child,
-            url: listeners.url("table").into(),
-            client: server::client(10),
-        }
+        Self(Node::start("table", location, &[], 10))
     }
 
     /// Stops the process by closing stdin and waits for a clean exit.
     fn stop(mut self) {
         assert!(
-            self.child
+            self.0
+                .process
                 .shutdown()
                 .expect("server exit")
                 .expect("timely shutdown")
@@ -50,84 +48,20 @@ impl Server {
         );
     }
 
+    fn url(&self) -> &str {
+        self.table_client().endpoint()
+    }
+
     fn send(&self, call: Call) -> Reply {
-        let (path, query) = call.target.split_once('?').unwrap_or((call.target, ""));
-        let full = format!("/{ACCOUNT}{path}");
-        self.send_full(call, &full, query)
+        self.table_client().send(call)
     }
 
     fn send_raw(&self, call: Call) -> Reply {
-        let (full, query) = call.target.split_once('?').unwrap_or((call.target, ""));
-        let full = full.to_owned();
-        self.send_full(call, &full, query)
-    }
-
-    fn send_full(&self, call: Call, full: &str, query: &str) -> Reply {
-        let url = if query.is_empty() {
-            format!("{}{full}", self.url)
-        } else {
-            format!("{}{full}?{query}", self.url)
-        };
-        let date = httpdate::fmt_http_date(call.date.unwrap_or_else(SystemTime::now));
-        let comp = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("comp="))
-            .map(|value| format!("?comp={value}"))
-            .unwrap_or_default();
-        let content_type = call
-            .headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map_or("", |(_, value)| *value);
-        let resource = format!("/{ACCOUNT}{full}{comp}");
-        let mut request = self
-            .client
-            .request(Method::from_bytes(call.method.as_bytes()).unwrap(), url)
-            .header("x-ms-date", &date);
-        if !call
-            .headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("x-ms-version"))
-        {
-            request = request.header("x-ms-version", "2023-11-03");
-        }
-        let credentials = match call.auth {
-            Auth::SharedKey => Some((KeyScheme::Full, &KEY)),
-            Auth::Lite => Some((KeyScheme::Lite, &KEY)),
-            Auth::WrongKey => Some((KeyScheme::Full, &[1; 32])),
-            Auth::None => None,
-        };
-        if let Some((scheme, key)) = credentials {
-            request = request.header(
-                "authorization",
-                SharedKey(ACCOUNT, key).table(scheme, call.method, content_type, &date, &resource),
-            );
-        }
-        for (name, value) in call.headers {
-            request = request.header(name, value);
-        }
-        if !call.body.is_empty() {
-            request = request.body(call.body);
-        }
-        let response = request.send().expect("HTTP request completed");
-        Reply {
-            status: response.status().as_u16(),
-            headers: response
-                .headers()
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        name.as_str().to_owned(),
-                        value.to_str().unwrap_or_default().to_owned(),
-                    )
-                })
-                .collect(),
-            text: response.text().unwrap_or_default(),
-        }
+        self.table_client().send_raw(call)
     }
 
     fn get(&self, target: &str) -> Reply {
-        self.send(Call::new("GET", target))
+        self.table_client().get(target)
     }
 
     fn post_json(
@@ -136,103 +70,17 @@ impl Server {
         body: &Value,
         extra: &[(&'static str, &'static str)],
     ) -> Reply {
-        let mut call = Call::new("POST", target).json(body);
-        call.headers.extend_from_slice(extra);
-        self.send(call)
+        self.table_client().post_json(target, body, extra)
     }
 
     fn create_table(&self, name: &str) {
-        let reply = self.post_json(
-            "/Tables",
-            &json!({ "TableName": name }),
-            &[("prefer", "return-no-content")],
-        );
-        assert_eq!(reply.status, 204, "{}", reply.text);
+        self.table_client().create_table(name);
     }
 
     fn insert(&self, table: &str, entity: &Value) -> Reply {
-        self.post_json(
-            &format!("/{table}"),
-            entity,
-            &[("prefer", "return-no-content")],
-        )
+        self.table_client().insert(table, entity)
     }
 }
-
-enum Auth {
-    SharedKey,
-    Lite,
-    WrongKey,
-    None,
-}
-
-struct Call<'a> {
-    method: &'a str,
-    target: &'a str,
-    headers: Vec<(&'a str, &'a str)>,
-    body: Vec<u8>,
-    auth: Auth,
-    date: Option<SystemTime>,
-}
-
-impl<'a> Call<'a> {
-    fn new(method: &'a str, target: &'a str) -> Self {
-        Self {
-            method,
-            target,
-            headers: Vec::new(),
-            body: Vec::new(),
-            auth: Auth::SharedKey,
-            date: None,
-        }
-    }
-
-    fn json(mut self, body: &Value) -> Self {
-        self.headers.push(("content-type", JSON));
-        self.body = body.to_string().into_bytes();
-        self
-    }
-
-    fn header(mut self, name: &'a str, value: &'a str) -> Self {
-        self.headers.push((name, value));
-        self
-    }
-
-    fn auth(mut self, auth: Auth) -> Self {
-        self.auth = auth;
-        self
-    }
-}
-
-struct Reply {
-    status: u16,
-    headers: Vec<(String, String)>,
-    text: String,
-}
-
-impl Reply {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.as_str())
-    }
-
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("JSON body: {}", self.text))
-    }
-
-    fn error_code(&self) -> String {
-        if let Some(code) = self.header("x-ms-error-code") {
-            return code.to_owned();
-        }
-        self.json()["odata.error"]["code"]
-            .as_str()
-            .expect("OData error code")
-            .to_owned()
-    }
-}
-
 fn row(table: &str, partition: &str, row: &str) -> String {
     format!("/{table}(PartitionKey='{partition}',RowKey='{row}')")
 }
@@ -244,8 +92,7 @@ fn encode(text: &str) -> String {
 #[test]
 fn table_catalog_responses_and_auth_errors_carry_standard_azure_headers() {
     let server = Server::start(None);
-    let reply = server.get("/Tables");
-    assert_eq!(reply.status, 200);
+    let reply = server.get("/Tables").expect(200);
     assert_eq!(reply.header("x-ms-version"), Some("2023-11-03"));
     assert_eq!(reply.header("dataserviceversion"), None);
     assert_eq!(reply.header("x-ms-request-id").map(str::len), Some(36));
@@ -260,8 +107,9 @@ fn table_catalog_responses_and_auth_errors_carry_standard_azure_headers() {
             .unwrap()
             .starts_with("application/json;odata=minimalmetadata")
     );
-    let error = server.send(Call::new("GET", "/Tables").auth(Auth::None));
-    assert_eq!(error.status, 403);
+    let error = server
+        .send(Call::new("GET", "/Tables").auth(Auth::None))
+        .expect(403);
     assert_eq!(error.error_code(), "AuthenticationFailed");
     assert_eq!(error.header("x-ms-version"), Some("2023-11-03"));
     assert_eq!(error.header("dataserviceversion"), Some("3.0;"));
@@ -279,8 +127,9 @@ fn table_catalog_responses_and_auth_errors_carry_standard_azure_headers() {
 #[test]
 fn table_lifecycle_naming_prefer_and_paging() {
     let server = Server::start(None);
-    let created = server.post_json("/Tables", &json!({ "TableName": "MyTable" }), &[]);
-    assert_eq!(created.status, 201);
+    let created = server
+        .post_json("/Tables", &json!({ "TableName": "MyTable" }), &[])
+        .expect(201);
     assert_eq!(created.json()["TableName"], "MyTable");
     assert_eq!(created.header("preference-applied"), Some("return-content"));
     let none = server.post_json(
@@ -305,8 +154,7 @@ fn table_lifecycle_naming_prefer_and_paging() {
             "{bad}"
         );
     }
-    let missing = server.post_json("/Tables", &json!({}), &[]);
-    assert_eq!(missing.status, 400);
+    server.post_json("/Tables", &json!({}), &[]).expect(400);
 
     for name in ["alpha1", "alpha2", "alpha3", "beta"] {
         server.create_table(name);
@@ -375,8 +223,9 @@ fn table_lifecycle_naming_prefer_and_paging() {
         (404, "ResourceNotFound")
     );
     assert_eq!(server.get("/Tables('beta')").status, 404);
-    let atom = server.send(Call::new("GET", "/Tables").header("accept", "application/atom+xml"));
-    assert_eq!(atom.status, 415);
+    let atom = server
+        .send(Call::new("GET", "/Tables").header("accept", "application/atom+xml"))
+        .expect(415);
     assert!(atom.text.contains("<code>AtomFormatNotSupported</code>"));
     server.stop();
 }
@@ -385,12 +234,13 @@ fn table_lifecycle_naming_prefer_and_paging() {
 fn entity_operations_and_etag_concurrency() {
     let server = Server::start(None);
     server.create_table("people");
-    let inserted = server.post_json(
-        "/people",
-        &json!({ "PartitionKey": "p", "RowKey": "r", "Name": "one", "Age": 30 }),
-        &[],
-    );
-    assert_eq!(inserted.status, 201);
+    let inserted = server
+        .post_json(
+            "/people",
+            &json!({ "PartitionKey": "p", "RowKey": "r", "Name": "one", "Age": 30 }),
+            &[],
+        )
+        .expect(201);
     assert_eq!(
         inserted.header("preference-applied"),
         Some("return-content")
@@ -415,8 +265,7 @@ fn entity_operations_and_etag_concurrency() {
         (duplicate.status, duplicate.error_code().as_str()),
         (409, "EntityAlreadyExists")
     );
-    let found = server.get(&row("people", "p", "r"));
-    assert_eq!(found.status, 200);
+    let found = server.get(&row("people", "p", "r")).expect(200);
     assert_eq!(found.header("etag"), Some(etag.as_str()));
     assert_eq!(found.json()["Age"], 30);
     let missing = server.get(&row("people", "p", "nope"));
@@ -431,12 +280,13 @@ fn entity_operations_and_etag_concurrency() {
     );
 
     // Merge keeps properties; the new ETag differs.
-    let merge = server.send(
-        Call::new("MERGE", &row("people", "p", "r"))
-            .json(&json!({ "City": "Oslo" }))
-            .header("if-match", &etag),
-    );
-    assert_eq!(merge.status, 204);
+    let merge = server
+        .send(
+            Call::new("MERGE", &row("people", "p", "r"))
+                .json(&json!({ "City": "Oslo" }))
+                .header("if-match", &etag),
+        )
+        .expect(204);
     let merged_etag = merge.header("etag").unwrap().to_owned();
     assert_ne!(merged_etag, etag);
     let current = server.get(&row("people", "p", "r")).json();
@@ -464,29 +314,32 @@ fn entity_operations_and_etag_concurrency() {
 
     // Replace removes unspecified properties; a strong form of the ETag also matches.
     let strong = merged_etag.trim_start_matches("W/").to_owned();
-    let replace = server.send(
-        Call::new("PUT", &row("people", "p", "r"))
-            .json(&json!({ "Only": true }))
-            .header("if-match", &strong),
-    );
-    assert_eq!(replace.status, 204);
+    server
+        .send(
+            Call::new("PUT", &row("people", "p", "r"))
+                .json(&json!({ "Only": true }))
+                .header("if-match", &strong),
+        )
+        .expect(204);
     let current = server.get(&row("people", "p", "r")).json();
     assert!(current.get("Name").is_none() && current["Only"] == true);
 
     // PATCH merges and the X-HTTP-Method override works on POST.
-    let patch = server.send(
-        Call::new("PATCH", &row("people", "p", "r"))
-            .json(&json!({ "P": 1 }))
-            .header("if-match", "*"),
-    );
-    assert_eq!(patch.status, 204);
-    let overridden = server.send(
-        Call::new("POST", &row("people", "p", "r"))
-            .json(&json!({ "Q": 2 }))
-            .header("if-match", "*")
-            .header("x-http-method", "MERGE"),
-    );
-    assert_eq!(overridden.status, 204);
+    server
+        .send(
+            Call::new("PATCH", &row("people", "p", "r"))
+                .json(&json!({ "P": 1 }))
+                .header("if-match", "*"),
+        )
+        .expect(204);
+    server
+        .send(
+            Call::new("POST", &row("people", "p", "r"))
+                .json(&json!({ "Q": 2 }))
+                .header("if-match", "*")
+                .header("x-http-method", "MERGE"),
+        )
+        .expect(204);
     let current = server.get(&row("people", "p", "r")).json();
     assert_eq!(
         (
@@ -551,18 +404,20 @@ fn entity_operations_and_etag_concurrency() {
         (none_match.status, none_match.error_code().as_str()),
         (400, "InvalidInput")
     );
-    let bad_etag = server.send(
-        Call::new("PUT", &row("people", "p", "r"))
-            .json(&json!({}))
-            .header("if-match", "garbage"),
-    );
-    assert_eq!(bad_etag.status, 400);
-    let mismatch = server.send(
-        Call::new("PUT", &row("people", "p", "r"))
-            .json(&json!({ "PartitionKey": "other" }))
-            .header("if-match", "*"),
-    );
-    assert_eq!(mismatch.status, 400);
+    server
+        .send(
+            Call::new("PUT", &row("people", "p", "r"))
+                .json(&json!({}))
+                .header("if-match", "garbage"),
+        )
+        .expect(400);
+    server
+        .send(
+            Call::new("PUT", &row("people", "p", "r"))
+                .json(&json!({ "PartitionKey": "other" }))
+                .header("if-match", "*"),
+        )
+        .expect(400);
     let no_condition = server.send(Call::new("DELETE", &row("people", "p", "r")));
     assert_eq!(
         (no_condition.status, no_condition.error_code().as_str()),
@@ -783,12 +638,13 @@ fn entity_validation_limits_and_error_codes() {
         large.insert(format!("S{i}"), json!("x".repeat(32 * 1024)));
     }
     assert_eq!(kind(Value::Object(large)), (400, "EntityTooLarge".into()));
-    let raw = server.send(
-        Call::new("POST", "/limits")
-            .header("content-type", JSON)
-            .header("accept", JSON),
-    );
-    assert_eq!(raw.status, 400);
+    server
+        .send(
+            Call::new("POST", "/limits")
+                .header("content-type", JSON)
+                .header("accept", JSON),
+        )
+        .expect(400);
     let mut malformed = Call::new("POST", "/limits").header("content-type", JSON);
     malformed.body = b"{not json".to_vec();
     assert_eq!(server.send(malformed).status, 400);
@@ -924,8 +780,7 @@ fn queries_filter_select_and_continue_across_partitions() {
     let mut paged = Vec::new();
     let mut next = String::new();
     loop {
-        let reply = query(&format!("$top=7{next}"));
-        assert_eq!(reply.status, 200);
+        let reply = query(&format!("$top=7{next}")).expect(200);
         paged.extend(keys(&reply));
         match (
             reply.header("x-ms-continuation-nextpartitionkey"),
@@ -1064,8 +919,8 @@ fn batches_are_atomic_and_report_the_failing_index() {
             ),
             ("DELETE", row("batch", "p", "doomed"), "If-Match: *\r\n", ""),
         ],
-    );
-    assert_eq!(ok.status, 202, "{}", ok.text);
+    )
+    .expect(202);
     assert!(
         ok.header("content-type")
             .unwrap()
@@ -1114,8 +969,8 @@ fn batches_are_atomic_and_report_the_failing_index() {
             insert_op("batch", "p", "a"),
             insert_op("batch", "p", "n3"),
         ],
-    );
-    assert_eq!(failed.status, 202);
+    )
+    .expect(202);
     assert_eq!(status_lines(&failed), ["HTTP/1.1 409 Conflict"]);
     let error: Value = serde_json::from_str(
         failed
@@ -1221,8 +1076,7 @@ fn batches_are_atomic_and_report_the_failing_index() {
     let mut call =
         Call::new("POST", "/$batch").header("content-type", "multipart/mixed; boundary=batch_1");
     call.body = query.into_bytes();
-    let reply = server.send(call);
-    assert_eq!(reply.status, 202);
+    let reply = server.send(call).expect(202);
     assert_eq!(status_lines(&reply), ["HTTP/1.1 200 OK"]);
     assert!(reply.text.contains(r#""RowKey":"a""#));
     let mut call = Call::new("POST", "/$batch").header("content-type", "text/plain");
@@ -1235,8 +1089,7 @@ fn batches_are_atomic_and_report_the_failing_index() {
 fn acl_and_service_properties_round_trip() {
     let server = Server::start(None);
     server.create_table("acl");
-    let empty = server.get("/acl?comp=acl");
-    assert_eq!(empty.status, 200);
+    let empty = server.get("/acl?comp=acl").expect(200);
     assert!(empty.text.contains("<SignedIdentifiers"));
     let policy = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>reader</Id><AccessPolicy><Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry><Permission>r</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
     let mut put = Call::new("PUT", "/acl?comp=acl").header("content-type", "application/xml");
@@ -1262,8 +1115,7 @@ fn acl_and_service_properties_round_trip() {
     assert_eq!(server.send(clear).status, 204);
     assert!(!server.get("/acl?comp=acl").text.contains("reader"));
 
-    let defaults = server.get("/?restype=service&comp=properties");
-    assert_eq!(defaults.status, 200);
+    let defaults = server.get("/?restype=service&comp=properties").expect(200);
     assert!(defaults.text.contains("<HourMetrics>") && defaults.text.contains("<Cors />"));
     let update = "<StorageServiceProperties><Logging><Version>1.0</Version><Read>true</Read><Write>true</Write><Delete>false</Delete><RetentionPolicy><Enabled>true</Enabled><Days>3</Days></RetentionPolicy></Logging></StorageServiceProperties>";
     let mut set = Call::new("PUT", "/?restype=service&comp=properties")
@@ -1280,14 +1132,14 @@ fn acl_and_service_properties_round_trip() {
         .header("content-type", "application/xml");
     invalid.body = b"<StorageServiceProperties><Bogus/></StorageServiceProperties>".to_vec();
     assert_eq!(server.send(invalid).status, 400);
-    let primary_stats = server.get("/?restype=service&comp=stats");
-    assert_eq!(primary_stats.status, 400, "{}", primary_stats.text);
+    let primary_stats = server.get("/?restype=service&comp=stats").expect(400);
     assert_eq!(primary_stats.error_code(), "InvalidQueryParameterValue");
-    let secondary_stats = server.send_raw(Call::new(
-        "GET",
-        &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
-    ));
-    assert_eq!(secondary_stats.status, 200, "{}", secondary_stats.text);
+    let secondary_stats = server
+        .send_raw(Call::new(
+            "GET",
+            &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
+        ))
+        .expect(200);
     assert!(secondary_stats.text.contains("<Status>live</Status>"));
     server.stop();
 }
@@ -1322,8 +1174,7 @@ fn cors_rules_answer_preflights_and_decorate_responses() {
         }
         server.send(call)
     };
-    let allowed = preflight("http://app.example", "GET", "x-ms-date");
-    assert_eq!(allowed.status, 200);
+    let allowed = preflight("http://app.example", "GET", "x-ms-date").expect(200);
     assert_eq!(
         allowed.header("access-control-allow-origin"),
         Some("http://app.example")
@@ -1338,8 +1189,9 @@ fn cors_rules_answer_preflights_and_decorate_responses() {
         preflight("http://app.example", "GET", "x-secret").status,
         403
     );
-    let missing = server.send(Call::new("OPTIONS", "/Tables").auth(Auth::None));
-    assert_eq!(missing.status, 400);
+    let missing = server
+        .send(Call::new("OPTIONS", "/Tables").auth(Auth::None))
+        .expect(400);
     assert_eq!(missing.error_code(), "InvalidHeaderValue");
 
     let with_origin =
@@ -1439,24 +1291,27 @@ fn authentication_modes_and_failures() {
     let mut stale = Call::new("GET", "/Tables");
     stale.date = Some(old);
     assert_eq!(server.send(stale).status, 403);
-    let forged = server.send(
-        Call::new("GET", "/Tables")
-            .auth(Auth::None)
-            .header("authorization", "SharedKey testaccount:AAAA"),
-    );
-    assert_eq!(forged.status, 403);
-    let wrong_account = server.send(
-        Call::new("GET", "/Tables")
-            .auth(Auth::None)
-            .header("authorization", "SharedKey otheraccount:AAAA"),
-    );
-    assert_eq!(wrong_account.status, 403);
-    let bearer = server.send(
-        Call::new("GET", "/Tables")
-            .auth(Auth::None)
-            .header("authorization", "Bearer token"),
-    );
-    assert_eq!(bearer.status, 401);
+    server
+        .send(
+            Call::new("GET", "/Tables")
+                .auth(Auth::None)
+                .header("authorization", "SharedKey testaccount:AAAA"),
+        )
+        .expect(403);
+    server
+        .send(
+            Call::new("GET", "/Tables")
+                .auth(Auth::None)
+                .header("authorization", "SharedKey otheraccount:AAAA"),
+        )
+        .expect(403);
+    let bearer = server
+        .send(
+            Call::new("GET", "/Tables")
+                .auth(Auth::None)
+                .header("authorization", "Bearer token"),
+        )
+        .expect(401);
     assert_eq!(bearer.error_code(), "InvalidAuthenticationInfo");
 
     // Versions: older and equal are echoed; unknown newer ones are rejected by default.
@@ -1470,8 +1325,9 @@ fn authentication_modes_and_failures() {
         (newer.status, newer.error_code().as_str()),
         (400, "InvalidHeaderValue")
     );
-    let garbage = server.send(Call::new("GET", "/Tables").header("x-ms-version", "latest"));
-    assert_eq!(garbage.status, 400);
+    server
+        .send(Call::new("GET", "/Tables").header("x-ms-version", "latest"))
+        .expect(400);
 
     // Account SAS.
     let expiry = "2099-01-01T00:00:00Z";
@@ -1637,12 +1493,13 @@ fn authentication_modes_and_failures() {
         403
     );
     let read_only = service_sas("auth", "r", &[], expiry);
-    let ro_upsert = server.send(
-        Call::new("PUT", &format!("{}?{read_only}", row("auth", "a", "1")))
-            .json(&json!({ "V": 9 }))
-            .auth(Auth::None),
-    );
-    assert_eq!(ro_upsert.status, 403);
+    server
+        .send(
+            Call::new("PUT", &format!("{}?{read_only}", row("auth", "a", "1")))
+                .json(&json!({ "V": 9 }))
+                .auth(Auth::None),
+        )
+        .expect(403);
     let row_range = service_sas(
         "auth",
         "r",
@@ -1685,13 +1542,13 @@ fn authentication_modes_and_failures() {
         .status,
         200
     );
-    let write = anonymous(
+    anonymous(
         &server,
         "POST",
         &format!("/auth?{by_policy}"),
         Some(&json!({ "PartitionKey": "b", "RowKey": "9" })),
-    );
-    assert_eq!(write.status, 403);
+    )
+    .expect(403);
     let unknown = by_policy.replace("si=p1", "si=nope");
     assert_eq!(
         anonymous(
@@ -1750,8 +1607,7 @@ fn state_survives_restart_with_a_location() {
             .exists()
     );
     let second = Server::start(Some(directory.path()));
-    let entity = second.get(&row("durable", "p", "r"));
-    assert_eq!(entity.status, 200);
+    let entity = second.get(&row("durable", "p", "r")).expect(200);
     assert_eq!(
         entity.header("etag"),
         Some(etag.as_str()),
@@ -1771,12 +1627,13 @@ fn state_survives_restart_with_a_location() {
             .contains("<AllowedOrigins>*</AllowedOrigins>")
     );
     // Writes after the restart advance the ETag.
-    let merged = second.send(
-        Call::new("MERGE", &row("durable", "p", "r"))
-            .json(&json!({ "M": 1 }))
-            .header("if-match", &etag),
-    );
-    assert_eq!(merged.status, 204);
+    let merged = second
+        .send(
+            Call::new("MERGE", &row("durable", "p", "r"))
+                .json(&json!({ "M": 1 }))
+                .header("if-match", &etag),
+        )
+        .expect(204);
     assert_ne!(merged.header("etag"), Some(etag.as_str()));
 
     // A second process cannot open the same directory.
@@ -1854,8 +1711,7 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
         );
     }
     for sip in ["203.0.113.10", "10.0.0.1-10.0.0.5"] {
-        let a = anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None);
-        assert_eq!(a.status, 403);
+        let a = anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None).expect(403);
         assert_eq!(
             a.header("x-ms-error-code"),
             Some("AuthorizationSourceIPMismatch")
@@ -1865,24 +1721,23 @@ fn sas_enforces_signed_ip_range_for_account_and_service_tokens() {
             "GET",
             &format!("/iptable()?{}", svc_sip(sip)),
             None,
-        );
-        assert_eq!(s.status, 403);
+        )
+        .expect(403);
         assert_eq!(
             s.header("x-ms-error-code"),
             Some("AuthorizationSourceIPMismatch")
         );
     }
     for sip in ["not-an-ip", "127.0.0.10-127.0.0.1"] {
-        let a = anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None);
-        assert_eq!(a.status, 403);
+        let a = anonymous(&server, "GET", &format!("/Tables?{}", acct_sip(sip)), None).expect(403);
         assert_eq!(a.header("x-ms-error-code"), Some("AuthenticationFailed"));
         let s = anonymous(
             &server,
             "GET",
             &format!("/iptable()?{}", svc_sip(sip)),
             None,
-        );
-        assert_eq!(s.status, 403);
+        )
+        .expect(403);
         assert_eq!(s.header("x-ms-error-code"), Some("AuthenticationFailed"));
     }
     server.stop();
@@ -1947,8 +1802,7 @@ fn batch_enforces_4mib_payload_limit_and_content_id_rules() {
     let mut call =
         Call::new("POST", "/$batch").header("content-type", "multipart/mixed; boundary=batch_1");
     call.body = mime_only.into_bytes();
-    let reply = server.send(call);
-    assert_eq!(reply.status, 202, "{}", reply.text);
+    let reply = server.send(call).expect(202);
     assert_eq!(status_lines(&reply), ["HTTP/1.1 204 No Content"]);
     assert!(
         !reply.text.contains("Content-ID:"),
@@ -2004,8 +1858,7 @@ fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
     };
 
     // 1. Full Query Entities order.
-    let full = server.get("/u16()");
-    assert_eq!(full.status, 200);
+    let full = server.get("/u16()").expect(200);
     assert_eq!(
         pairs(&full),
         expected,
@@ -2028,12 +1881,13 @@ fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
     let server = Server::start(Some(dir.path()));
     let mut paged = vec![expected[0].clone()];
     loop {
-        let page = server.get(&format!(
-            "/u16()?$top=1&NextPartitionKey={}&NextRowKey={}",
-            encode(&next_pk),
-            encode(&next_rk)
-        ));
-        assert_eq!(page.status, 200, "{}", page.text);
+        let page = server
+            .get(&format!(
+                "/u16()?$top=1&NextPartitionKey={}&NextRowKey={}",
+                encode(&next_pk),
+                encode(&next_rk)
+            ))
+            .expect(200);
         paged.extend(pairs(&page));
         match (
             page.header("x-ms-continuation-nextpartitionkey"),
@@ -2094,8 +1948,7 @@ fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
             ("epk", pua),
         ],
     ));
-    let sas_query = anonymous(&server, "GET", &format!("/u16()?{sas}"), None);
-    assert_eq!(sas_query.status, 200, "{}", sas_query.text);
+    let sas_query = anonymous(&server, "GET", &format!("/u16()?{sas}"), None).expect(200);
     assert_eq!(pairs(&sas_query), expected[1..]);
     assert_eq!(
         anonymous(
@@ -2138,25 +1991,25 @@ fn utf16_ordering_governs_queries_continuation_filters_and_sas_ranges() {
 #[test]
 fn secondary_stats_require_secondary_and_cors_preflight_works_on_secondary() {
     let server = Server::start(None);
-    let port = server.url.rsplit(':').next().unwrap().to_owned();
+    let port = server.url().rsplit(':').next().unwrap().to_owned();
     let secondary_host = format!("{ACCOUNT}-secondary.table.localhost:{port}");
 
     // Primary endpoint refuses Get Table Service Stats with 400 InvalidQueryParameterValue (live Azure T-17).
-    let primary = server.get("/?restype=service&comp=stats");
-    assert_eq!(primary.status, 400, "{}", primary.text);
+    let primary = server.get("/?restype=service&comp=stats").expect(400);
     assert_eq!(primary.error_code(), "InvalidQueryParameterValue");
 
     // Path-style and host-style -secondary serve Get Table Service Stats.
-    let path_stats = server.send_raw(Call::new(
-        "GET",
-        &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
-    ));
-    assert_eq!(path_stats.status, 200, "{}", path_stats.text);
+    let path_stats = server
+        .send_raw(Call::new(
+            "GET",
+            &format!("/{ACCOUNT}-secondary/?restype=service&comp=stats"),
+        ))
+        .expect(200);
     assert!(path_stats.text.contains("<Status>live</Status>"));
 
     let host_stats = server
-        .send_raw(Call::new("GET", "/?restype=service&comp=stats").header("host", &secondary_host));
-    assert_eq!(host_stats.status, 200, "{}", host_stats.text);
+        .send_raw(Call::new("GET", "/?restype=service&comp=stats").header("host", &secondary_host))
+        .expect(200);
     assert!(host_stats.text.contains("<Status>live</Status>"));
 
     // Configure CORS and verify OPTIONS preflight succeeds on both host-style and path-style -secondary.
@@ -2170,26 +2023,28 @@ fn secondary_stats_require_secondary_and_cors_preflight_works_on_secondary() {
     set.body = rules.as_bytes().to_vec();
     assert_eq!(server.send(set).status, 202);
 
-    let path_preflight = server.send_raw(
-        Call::new("OPTIONS", &format!("/{ACCOUNT}-secondary/Tables"))
-            .header("origin", "http://app.example")
-            .header("access-control-request-method", "GET")
-            .auth(Auth::None),
-    );
-    assert_eq!(path_preflight.status, 200, "{}", path_preflight.text);
+    let path_preflight = server
+        .send_raw(
+            Call::new("OPTIONS", &format!("/{ACCOUNT}-secondary/Tables"))
+                .header("origin", "http://app.example")
+                .header("access-control-request-method", "GET")
+                .auth(Auth::None),
+        )
+        .expect(200);
     assert_eq!(
         path_preflight.header("access-control-allow-origin"),
         Some("http://app.example")
     );
 
-    let host_preflight = server.send_raw(
-        Call::new("OPTIONS", "/Tables")
-            .header("host", &secondary_host)
-            .header("origin", "http://app.example")
-            .header("access-control-request-method", "GET")
-            .auth(Auth::None),
-    );
-    assert_eq!(host_preflight.status, 200, "{}", host_preflight.text);
+    let host_preflight = server
+        .send_raw(
+            Call::new("OPTIONS", "/Tables")
+                .header("host", &secondary_host)
+                .header("origin", "http://app.example")
+                .header("access-control-request-method", "GET")
+                .auth(Auth::None),
+        )
+        .expect(200);
     assert_eq!(
         host_preflight.header("access-control-allow-origin"),
         Some("http://app.example")

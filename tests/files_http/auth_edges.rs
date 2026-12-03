@@ -10,7 +10,7 @@ fn refused(emulator: &Emulator, target: &str, headers: &[(&str, &str)]) {
     all.extend_from_slice(headers);
     let reply = emulator.send_raw("GET", target, &all);
     assert_eq!(reply.status, 403, "{target} {headers:?}: {}", reply.text());
-    expect_error(reply, 403, "AuthenticationFailed");
+    reply.expect_error(403, "AuthenticationFailed");
 }
 
 #[test]
@@ -24,10 +24,9 @@ fn malformed_or_contradictory_sas_credentials_are_refused() {
     // because `sduoid` and `skdutid` only mean something to a delegated SAS.
     let sas = service_sas("rl", EXPIRY, "docs", "");
     let valid = format!("/{ACCOUNT}/docs?restype=directory&comp=list&{sas}");
-    expect(
-        emulator.send_raw("GET", &valid, &[("x-ms-version", VERSION)]),
-        200,
-    );
+    emulator
+        .send_raw("GET", &valid, &[("x-ms-version", VERSION)])
+        .expect(200);
     for stray in ["sduoid=u", "skdutid=t"] {
         refused(&emulator, &format!("{valid}&{stray}"), &[]);
     }

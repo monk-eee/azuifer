@@ -50,6 +50,29 @@ impl Reply {
     pub fn text(&self) -> String {
         String::from_utf8(self.body.clone()).unwrap()
     }
+
+    /// Asserts the status and returns the reply for further checks.
+    #[track_caller]
+    pub fn expect(self, status: u16) -> Self {
+        assert_eq!(self.status, status, "body: {}", self.text());
+        self
+    }
+
+    /// Asserts an Azure error: the status and the `x-ms-error-code` header, plus the XML code
+    /// when there is a body (HEAD responses carry none).
+    #[track_caller]
+    pub fn expect_error(self, status: u16, code: &str) {
+        self.expect(status).assert_code(code);
+    }
+
+    #[track_caller]
+    fn assert_code(&self, code: &str) {
+        assert_eq!(self.header("x-ms-error-code"), code);
+        assert!(
+            self.body.is_empty() || self.text().contains(&format!("<Code>{code}</Code>")),
+            "HEAD responses carry no body"
+        );
+    }
 }
 
 pub fn header_text(response: &Response, name: &str) -> String {

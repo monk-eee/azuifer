@@ -6,5 +6,4 @@
 
 mod bolero;
 mod corpus;
-pub(crate) use azuifer_core::hostile_sweep::{on_small_stack, sweep};
-pub(crate) use corpus::replay;
+pub(crate) use azuifer_core::hostile_sweep::on_small_stack;

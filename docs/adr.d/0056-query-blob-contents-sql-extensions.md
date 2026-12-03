@@ -15,7 +15,7 @@ Only constructs documented in the Learn reference are added; unverified extensio
 
 ## Decision and scope
 
-Extend `src/blob/query/` with zero new Cargo dependencies while preserving `MAX_DEPTH` recursion bounds against hostile queries:
+Extend `crates/azuifer-blob/src/blob/query/` with zero new Cargo dependencies while preserving `MAX_DEPTH` recursion bounds against hostile queries:
 
 - **Absent vs. explicit `null` (`Value::Missing`).** Looking up an absent JSON object key, out-of-bounds JSON array index, or absent CSV column yields `Value::Missing`, whereas an explicit JSON `null` yields `Value::Null`. `IS MISSING` returns `true` only for `Value::Missing` (and `false` for `Value::Null` and concrete values); `IS NOT MISSING` negates it. `IS [NOT] NULL`, comparisons, operators, `COALESCE`, aggregates, and CSV/JSON projection continue to treat `Missing` as null-like so existing sparse-row queries stay compatible.
 - **`CASE` expressions.** Support both searched and simple `CASE` expressions with SQL short-circuit evaluation (unselected `THEN`/`ELSE` branches are not evaluated) and standard SQL `NULL` matching (a `NULL` simple-case operand never equals `WHEN NULL` and falls through to `ELSE` or `NULL`). Every `CASE` expression and every `WHEN` branch charges the parser's existing `MAX_DEPTH` budget (`NESTED` per `CASE`, `CHAIN` per `WHEN`) so deep nesting or long branch chains fail with `ParseError` well before exhausting a 1 MiB stack.
@@ -23,7 +23,7 @@ Extend `src/blob/query/` with zero new Cargo dependencies while preserving `MAX_
   - `TRIM([[LEADING | TRAILING | BOTH] [chars] FROM] str)` strips the specified character set (or whitespace when omitted) from the chosen end(s), while preserving one-argument `TRIM(str)`.
   - `SUBSTRING(str FROM start [FOR len])` lowers to the existing 1-based `SUBSTRING(str, start[, len])` evaluator.
   - `LIKE pattern [ESCAPE expr]` validates a single-character escape string (rejecting empty, multi-character, or trailing-escape inputs with a row-level `InvalidInput` error) and honors escaped `%`, `_`, and escape characters in the iterative matcher.
-- **`TIMESTAMP` type and Learn date/time functions (`src/blob/query/sql/datetime.rs`).**
+- **`TIMESTAMP` type and Learn date/time functions (`crates/azuifer-blob/src/blob/query/sql/datetime.rs`).**
   - Parse ISO-8601 timestamps (`YYYYT`, `YYYY-MM`, `YYYY-MM-DD[T]`, `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH[:MM]]`) using pure-Rust civil calendar arithmetic, retaining both UTC milliseconds and any explicit offset minutes.
   - `UTCNOW()` reads `app.clock.now_millis()` snapshotted once per query execution through `sql::Scope`, making `--test-clock` queries deterministic.
   - `TO_TIMESTAMP(str)` and `CAST(expr AS TIMESTAMP)` parse ISO-8601 strings into `Value::Timestamp` (emitting row-level `InvalidTypeConversion` on bad strings).
@@ -36,7 +36,7 @@ Unreserved contextual keywords (`missing`, `leading`, `trailing`, `both`, `for`,
 
 ## Alternatives and consequences
 
-- **External chrono/time crate vs. pure Rust civil arithmetic.** Adding a date crate would expand the dependency tree for a single query module; Howard Hinnant's civil-date equations fit in a small self-contained submodule (`src/blob/query/sql/datetime.rs`) with full leap-year and overflow handling.
+- **External chrono/time crate vs. pure Rust civil arithmetic.** Adding a date crate would expand the dependency tree for a single query module; Howard Hinnant's civil-date equations fit in a small self-contained submodule (`crates/azuifer-blob/src/blob/query/sql/datetime.rs`) with full leap-year and overflow handling.
 - **Unverified wire details.** `Query Blob Contents` remains `known-difference` in `specs/conformance/blob.json` until live Azure recording row `B-57` in `docs/compatibility/azure-recording-plan.md` verifies:
   - Whether Azure evaluates `missing_field IS NULL` as `true` or `false` on JSON objects, and whether projecting a missing JSON field omits the key or emits `null`.
   - Exact `SUBSTRING` 0-based vs. 1-based indexing (the Learn example shows `SUBSTRING('123456789', 1, 5) -> 23456`, while Azuifer preserves SQL 1-based indexing from ADR-0027).
@@ -44,7 +44,7 @@ Unreserved contextual keywords (`missing`, `leading`, `trailing`, `both`, `for`,
 
 ## Verification criteria
 
-- Unit tests in `src/blob/query/sql/` cover `CASE` (searched, simple, short-circuit, `NULL`), `IS [NOT] MISSING` vs. `IS [NOT] NULL` on JSON and CSV, `TRIM(... FROM ...)`, `SUBSTRING(... FROM ... FOR ...)`, `LIKE ... ESCAPE`, `TIMESTAMP` parsing/casts/arithmetic, all six date functions, error cases, and 1 MiB stack recursion limits on deep `CASE` / `TRIM` / `DATE_ADD` inputs.
+- Unit tests in `crates/azuifer-blob/src/blob/query/sql/` cover `CASE` (searched, simple, short-circuit, `NULL`), `IS [NOT] MISSING` vs. `IS [NOT] NULL` on JSON and CSV, `TRIM(... FROM ...)`, `SUBSTRING(... FROM ... FOR ...)`, `LIKE ... ESCAPE`, `TIMESTAMP` parsing/casts/arithmetic, all six date functions, error cases, and 1 MiB stack recursion limits on deep `CASE` / `TRIM` / `DATE_ADD` inputs.
 - Fuzz corpus seeds in `fuzz/corpus/blob_query_sql/` exercise the new valid and malformed forms on every CI run.
 - HTTP tests in `tests/blob_versions_http/query_sql.rs` verify end-to-end Avro output over CSV and JSON, including `--test-clock` advancement for deterministic `UTCNOW()`.
 - The Python SDK check in `tests/blob3_sdk.py` runs `query_blob` with `CASE`, `TRIM`, `IS MISSING`, and `TO_TIMESTAMP` / `EXTRACT` against the built binary.

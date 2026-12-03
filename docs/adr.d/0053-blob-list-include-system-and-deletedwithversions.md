@@ -13,26 +13,26 @@ Two standard Azure Blob Storage listing `include=` options (introduced in REST A
 1. **`List Containers` `include=system` (`GET /{account}?comp=list&include=system`):**
    - Microsoft Learn's [List Containers](https://learn.microsoft.com/en-us/rest/api/storageservices/list-containers2) documents `include={metadata,deleted,system}`, noting that `system` includes system containers such as `$logs` and `$changefeed`.
    - Azuifer's `ContainerName::parse` currently recognizes three `$`-prefixed containers: `$root` (ADR-0028), `$web` (ADR-0025), and `$logs`. In Azure Storage, `$root` and `$web` are returned by plain `List Containers`, whereas `$logs` is a system container excluded unless `include=system` is requested.
-   - Previously, `src/protocol/service.rs` rejected `include=system` with `501 NotImplemented` and listed `$logs` unconditionally in plain `List Containers`.
+   - Previously, `crates/azuifer-blob/src/protocol/service.rs` rejected `include=system` with `501 NotImplemented` and listed `$logs` unconditionally in plain `List Containers`.
 2. **`List Blobs` `include=deletedwithversions` (`GET /{account}/{container}?restype=container&comp=list&include=deletedwithversions`):**
    - Microsoft Learn's [List Blobs](https://learn.microsoft.com/en-us/rest/api/storageservices/list-blobs) documents `include=deletedwithversions`, which includes deleted root blobs that still have at least one retained (active or unexpired soft-deleted) version, marking each such `<Blob>` entry with `<HasVersionsOnly>true</HasVersionsOnly>`.
    - Both the official `.NET` (`BlobItemInternal.Serialization.cs`) and `Python` (`azure-storage-blob` `BlobItemInternal`) SDKs deserialize `<HasVersionsOnly>` as a direct child of `<Blob>` alongside `<Name>`, `<Properties>`, `<Metadata>`, and `<Tags>`, and require `<Properties>` to contain `<Last-Modified>`, `<Etag>`, and `<BlobType>`.
-   - Previously, `src/protocol/headers.rs` rejected `include=deletedwithversions` with `501 NotImplemented`.
+   - Previously, `crates/azuifer-blob/src/protocol/headers.rs` rejected `include=deletedwithversions` with `501 NotImplemented`.
 
 ## Decision and scope
 
-### 1. Support `include=system` on `List Containers` (`src/domain.rs`, `src/protocol/service.rs`, `src/protocol.rs`, `src/blob/exec.rs`, `src/store/containers.rs`, `src/store/deleted_containers.rs`)
+### 1. Support `include=system` on `List Containers` (`crates/azuifer-blob/src/domain.rs`, `crates/azuifer-blob/src/protocol/service.rs`, `crates/azuifer-blob/src/protocol.rs`, `crates/azuifer-blob/src/blob/exec.rs`, `crates/azuifer-blob/src/store/containers.rs`, `crates/azuifer-blob/src/store/deleted_containers.rs`)
 
 - Add `ContainerListOptions { metadata: bool, deleted: bool, system: bool }` (used by `Operation::ListContainers(AccountName, PageRequest, ContainerListOptions)`), accepting `metadata`, `deleted`, and `system` case-insensitively in any comma-separated combination.
 - Filter `$logs` out of both `Store::list_containers_filtered` (with `Store::list_containers` forwarding `include_system = false`, which also keeps `$logs` out of DFS `List Filesystems`) and `Store::list_containers_with_deleted` (both live and soft-deleted halves) unless `options.system` is true, so `prefix`, `marker`, and `maxresults` paging never count or emit system containers unless requested.
 - Replace the control-character `char(1)` version separator in `Store::list_containers_with_deleted`'s continuation key with XML-safe `'!'` (ASCII `0x21`, strictly below `$`, `-`, `0-9`, `a-z`) so `NextMarker` tokens produced after a soft-deleted container pass `PageRequest::parse`'s `xml_safe` check when resuming a paged `include=deleted` or `include=deleted,system` listing.
 
-### 2. Support `include=deletedwithversions` on `List Blobs` (`src/domain.rs`, `src/protocol/headers.rs`, `src/blob/snapshot.rs`, `src/store/snapshots/listing.rs`)
+### 2. Support `include=deletedwithversions` on `List Blobs` (`crates/azuifer-blob/src/domain.rs`, `crates/azuifer-blob/src/protocol/headers.rs`, `crates/azuifer-blob/src/blob/snapshot.rs`, `crates/azuifer-blob/src/store/snapshots/listing.rs`)
 
-- Add `Include::DeletedWithVersions` to `src/domain.rs`, parse `"deletedwithversions"` in `src/protocol/headers.rs`, and route it through `blob_snapshot::is_extended` -> `Store::list_extended`.
+- Add `Include::DeletedWithVersions` to `crates/azuifer-blob/src/domain.rs`, parse `"deletedwithversions"` in `crates/azuifer-blob/src/protocol/headers.rs`, and route it through `blob_snapshot::is_extended` -> `Store::list_extended`.
 - In `Store::list_extended`, when `Include::DeletedWithVersions` is present, add a `UNION ALL` branch (`kind = 4`, `sort = i64::MAX`) selecting the newest active (`h.kind = 2 AND h.deleted_at IS NULL`) `blob_history` row for every blob name that has no live row in `blobs`. Soft-deleting or permanently deleting all active versions removes the `<HasVersionsOnly>true</HasVersionsOnly>` root entry.
 - Because `kind = 4` participates in the same ordered query as live blobs and history rows, `prefix`, `delimiter` (`<BlobPrefix>` collapsing), `maxresults` / `NextMarker` pagination, and combinations with `versions`, `deleted`, `snapshots`, and `metadata` all work uniformly with zero SQLite schema changes (`SCHEMA_VERSION` unchanged).
-- Emit `<HasVersionsOnly>true</HasVersionsOnly>` as a direct child of `<Blob>` in `src/blob/snapshot.rs` when `blob.has_versions_only` is true, omitting `<VersionId>`, `<IsCurrentVersion>`, and `<Deleted>` on the synthetic root entry while keeping valid `<Properties>` from the newest retained version.
+- Emit `<HasVersionsOnly>true</HasVersionsOnly>` as a direct child of `<Blob>` in `crates/azuifer-blob/src/blob/snapshot.rs` when `blob.has_versions_only` is true, omitting `<VersionId>`, `<IsCurrentVersion>`, and `<Deleted>` on the synthetic root entry while keeping valid `<Properties>` from the newest retained version.
 
 ## Unverified until live Azure recording
 

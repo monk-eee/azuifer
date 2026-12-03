@@ -1,9 +1,9 @@
 use super::{SeedPlan, validate_metadata};
-use crate::blob;
-use crate::{blob::tags::Tags, store::guard};
+use crate::store_guard as guard;
 use anyhow::{Context as _, Result, bail, ensure};
 use axum::http::HeaderValue;
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
+use azuifer_core::tags::{self, Tags};
 use azuifer_files::{EntryPath, Protocol, SeedFile};
 use azuifer_queue::NewMessage;
 use azuifer_table::SeedEntity;
@@ -237,7 +237,7 @@ impl<'a> FixtureInputs<'a> {
                     "duplicate fixture blob name"
                 );
                 let metadata = validate_metadata(account, "blob", name.as_str(), spec.metadata)?;
-                blob::tags::validate(&spec.tags)
+                tags::validate(&spec.tags)
                     .map_err(|_| anyhow::anyhow!("invalid blob fixture tags"))?;
                 Ok(BlobSeed {
                     name,

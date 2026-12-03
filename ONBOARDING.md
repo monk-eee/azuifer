@@ -21,7 +21,7 @@ Run `azuifer conformance export --format markdown` to see which of the 159 recog
 
 ## First contribution
 
-Follow the [quick start](README.md#run-locally), then run the [merge checks](AGENTS.md#ci-and-completion). Azuifer is one Rust executable. [Protocol parsing](src/protocol) hands typed operations to the [server](src/server.rs); [storage](src/store.rs) applies domain conditions and commits metadata and content without depending on HTTP types.
+Follow the [quick start](README.md#run-locally), then run the [merge checks](AGENTS.md#ci-and-completion). Azuifer is one Rust executable. [Protocol parsing](crates/azuifer-blob/src/protocol) hands typed operations to the [server](src/server.rs); [storage](crates/azuifer-blob/src/store.rs) applies domain conditions and commits metadata and content without depending on HTTP types.
 
 - If you're new to the project, review one proposed ADR. Check that its scope is bounded, its trade-off is clear, and its verification criteria could actually fail if the invariant is broken.
 - If you want to extend an implementation, start with the [service guides](README.md#what-works), then look for the matching protocol, store, and test code. Review the [Rust baseline proposal](docs/adr.d/0002-build-an-independent-rust-binary.md) before splitting modules into crates. Keep the workflow usable on macOS, Linux, and Windows.
@@ -32,9 +32,9 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | Area | Where to look |
 | --- | --- |
 | Startup, flags, `doctor`, `conformance export` | [main.rs](src/main.rs), [config.rs](src/config.rs), [commands.rs](src/commands.rs), [conformance.rs](src/conformance.rs), [compat.rs](crates/azuifer-core/src/compat.rs) (the named compatibility mode) |
-| HTTP edge, wire parsing, addressing | [server.rs](src/server.rs), [protocol/](src/protocol), [respond/](src/respond), [address.rs](crates/azuifer-core/src/address.rs), [wire.rs](crates/azuifer-core/src/wire.rs), [xml_tree.rs](crates/azuifer-core/src/xml_tree.rs) |
+| HTTP edge, wire parsing, addressing | [server.rs](src/server.rs), [protocol/](crates/azuifer-blob/src/protocol), [respond/](crates/azuifer-blob/src/respond), [address.rs](crates/azuifer-core/src/address.rs), [wire.rs](crates/azuifer-core/src/wire.rs), [xml_tree.rs](crates/azuifer-core/src/xml_tree.rs) |
 | Authentication | [auth.rs](crates/azuifer-core/src/auth.rs), [sas.rs](crates/azuifer-core/src/sas.rs), [delegation.rs](crates/azuifer-core/src/delegation.rs), [oauth.rs](crates/azuifer-core/src/oauth.rs), [jwt.rs](crates/azuifer-core/src/jwt.rs), [tls.rs](crates/azuifer-core/src/tls.rs) |
-| Blob and DFS (one shared namespace) | [store/](src/store), [dfs/](src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](src/blob/copy.rs) and [blob_lifecycle.rs](src/blob/lifecycle.rs), [blob_query/](src/blob/query) |
+| Blob and DFS (one shared namespace) | [store/](crates/azuifer-blob/src/store), [dfs/](crates/azuifer-blob/src/dfs), the `blob_*.rs` modules such as [blob_copy.rs](crates/azuifer-blob/src/blob/copy.rs) and [blob_lifecycle.rs](crates/azuifer-blob/src/blob/lifecycle.rs), [blob_query/](crates/azuifer-blob/src/blob/query) |
 | Content and ranges | [ranges/](crates/azuifer-core/src/ranges), [extent_readers.rs](crates/azuifer-core/src/extent_readers.rs), [checksum.rs](crates/azuifer-core/src/checksum.rs) |
 | Leases and time | [lease/](crates/azuifer-core/src/lease), [clock.rs](crates/azuifer-core/src/clock.rs), [stamp.rs](crates/azuifer-core/src/stamp.rs) |
 | CORS (all five services) | [cors.rs](crates/azuifer-core/src/cors.rs) ([ADR-0048](docs/adr.d/0048-enforce-cors-across-all-five-services.md)); each service's own `cors.rs` or dispatch adds its error shapes |
@@ -42,7 +42,7 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | Per-account service limits | [account_guard.rs](src/account_guard.rs) (`services` on `[[accounts]]`, [ADR-0043](docs/adr.d/0043-per-account-toml-configuration.md)) |
 | Opt-in admin fault injection | [faults.rs](crates/azuifer-core/src/faults.rs) (`--fault-injection`, `/_admin/faults`, [ADR-0042](docs/adr.d/0042-opt-in-admin-fault-injection.md)) |
 | Queue, Table, Azure Files | [azuifer-queue/](crates/azuifer-queue/src), [azuifer-table/](crates/azuifer-table/src), [azuifer-files/](crates/azuifer-files/src), [posix/](crates/azuifer-core/src/posix) |
-| Persistence safety | [store/schema.rs](src/store/schema.rs) and [store/guard.rs](src/store/guard.rs) refuse newer schemas and linked storage ([ADR-0034](docs/adr.d/0034-refuse-newer-schemas-and-linked-storage.md)) |
+| Persistence safety | [store/schema.rs](crates/azuifer-blob/src/store/schema.rs) and [store_guard.rs](src/store_guard.rs) refuse newer schemas and linked storage ([ADR-0034](docs/adr.d/0034-refuse-newer-schemas-and-linked-storage.md)) |
 | Telemetry and metrics | [telemetry.rs](src/telemetry.rs), [metrics.rs](crates/azuifer-core/src/metrics.rs), [runtime_metrics.rs](crates/azuifer-core/src/runtime_metrics.rs), [redact.rs](crates/azuifer-core/src/redact.rs) |
 | Test helpers | [hostile.rs](src/hostile.rs) for hostile-input parser tests, [prng.rs](crates/azuifer-core/src/prng.rs) for the seeded model tests |
 

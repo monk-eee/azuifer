@@ -11,9 +11,9 @@
 
 ## Decision and scope
 
-### 1. DFS encryption scopes and CPK (reusing `src/blob/encryption.rs`)
+### 1. DFS encryption scopes and CPK (reusing `crates/azuifer-blob/src/blob/encryption.rs`)
 
-- **Single shared implementation:** All header parsing, scope-name validation, container override policy checks, CPK key-length/SHA-256/algorithm validation, and response header formatting reuse `src/blob/encryption.rs` without duplicating validation logic.
+- **Single shared implementation:** All header parsing, scope-name validation, container override policy checks, CPK key-length/SHA-256/algorithm validation, and response header formatting reuse `crates/azuifer-blob/src/blob/encryption.rs` without duplicating validation logic.
 - **Security invariant:** Raw AES-256 key material in `x-ms-encryption-key` is validated, hashed with SHA-256, checked against `x-ms-encryption-key-sha256`, and dropped immediately at the HTTP edge. Only the Base64-encoded SHA-256 digest (`cpk_sha256`) is stored in SQLite or passed beyond request parsing; raw keys are never logged, persisted, or echoed.
 - **Filesystem operations:**
   - `Create File System` (`PUT /{account}/{fs}?resource=filesystem`) accepts `x-ms-default-encryption-scope` and `x-ms-deny-encryption-scope-override`, persists them in the shared `containers` table, and emits them on `201 Created`.
@@ -62,11 +62,11 @@
 ## Alternatives and consequences
 
 - **Overloading `blob_history` (`kind = 3`, `state_id = 0`) for DFS soft delete:** Rejected. Flat-namespace Blob soft delete keeps at most one soft-deleted row per blob name without a `deletion_id` and has no directory or subtree grouping. A dedicated `dfs_deleted_paths` table keeps multiple deletions of the same path distinct by `deletion_id`, supports directory subtree restore cleanly, and leaves existing flat-namespace Blob soft-delete invariants untouched.
-- **Re-implementing CPK and scope header validation inside `src/dfs/`:** Rejected. Reusing `src/blob/encryption.rs` guarantees identical scope syntax, CPK digest verification, constant-time comparison, and zero raw-key persistence across Blob and DFS.
+- **Re-implementing CPK and scope header validation inside `crates/azuifer-blob/src/dfs/`:** Rejected. Reusing `crates/azuifer-blob/src/blob/encryption.rs` guarantees identical scope syntax, CPK digest verification, constant-time comparison, and zero raw-key persistence across Blob and DFS.
 
 ## Verification criteria
 
-- Schema migration test in `src/store/schema.rs` verifies upgrading from `BASE` through `V10` creates `directories.encryption_scope`, `directories.cpk_sha256`, and `dfs_deleted_paths` with safe defaults.
+- Schema migration test in `crates/azuifer-blob/src/store/schema.rs` verifies upgrading from `BASE` through `V10` creates `directories.encryption_scope`, `directories.cpk_sha256`, and `dfs_deleted_paths` with safe defaults.
 - DFS HTTP protocol tests in `tests/dfs_http.rs` (and submodules under `tests/dfs_http/`) verify:
   - Filesystem encryption scope creation, `HEAD`, `List File Systems`, and `DenyEncryptionScopeOverride` enforcement (`403 RequestForbiddenByContainerEncryptionPolicy`).
   - Path encryption scope inheritance/override and CPK lifecycle across `Create Path`, `Append Data`, `Flush Data`, `Read File`, `Get Path Properties`, `Set Path Properties`, `Rename Path`, and `List Paths`, including validation errors (`400`), missing/wrong/unexpected CPK errors (`409`), restart durability, and confirming raw CPK keys never appear in `metadata.sqlite3`.
