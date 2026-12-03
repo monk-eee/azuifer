@@ -13,9 +13,14 @@ pub(super) const JSON: &str = "application/json;charset=utf-8";
 
 pub(super) enum DfsError {
     AuthorizationFailure,
+    SharedKeyLite,
+    UnsupportedSas,
+    NoAuthenticationInformation,
     MissingRecursive,
     MissingParameter(&'static str),
     UnsupportedHeader,
+    /// A malformed `x-ms-acl`.
+    InvalidAcl,
     Request(Error),
     Path(PathError),
 }
@@ -342,6 +347,13 @@ fn request_error(error: Error) -> Described {
 pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime) -> Response {
     use StatusCode as S;
     let (status, code, message) = match &error {
+        DfsError::SharedKeyLite => request_error(Error::AuthenticationFailed),
+        DfsError::UnsupportedSas => request_error(Error::PermissionMismatch),
+        DfsError::NoAuthenticationInformation => (
+            S::UNAUTHORIZED,
+            "NoAuthenticationInformation",
+            "Server failed to authenticate the request. Please refer to the information in the www-authenticate header.",
+        ),
         DfsError::AuthorizationFailure => (
             S::FORBIDDEN,
             "AuthorizationFailure",
@@ -356,6 +368,12 @@ pub(super) fn error_response(error: DfsError, request_id: &str, now: SystemTime)
             S::BAD_REQUEST,
             "UnsupportedHeader",
             "One of the headers specified in the request is not supported.",
+        ),
+        // Azure spells this code without its second `i`.
+        DfsError::InvalidAcl => (
+            S::BAD_REQUEST,
+            "InvaldAccessControlList",
+            "The access control list value is invalid.",
         ),
         DfsError::MissingParameter(name) => {
             let message = format!("The {name} query parameter is required for this operation.");

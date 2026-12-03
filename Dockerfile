@@ -1,4 +1,4 @@
-FROM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
+FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ crates/
@@ -9,7 +9,7 @@ RUN cargo build --locked --release && mkdir /data
 FROM scratch AS linux-binary
 COPY --from=build /build/target/release/azuifer /azuifer
 
-FROM mcr.microsoft.com/azurelinux/distroless/minimal:3.0@sha256:acf5853dc3651b91bdbf3aee1e5383e689452f6637bd9bf74c9537771cafa6c2
+FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:84b96d08965f8a5ecd638076e9dc2e3e11ba306b980a6ab8882dd8110b08170a
 COPY --from=linux-binary /azuifer /azuifer
 COPY --from=build --chown=65532:65532 /data /data
 COPY LICENSE-MIT LICENSE-APACHE /licenses/

@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "source": "azure",
+  "case": "dfs_access_control",
+  "api_version": "2023-11-03",
+  "exchanges": [
+    {
+      "step": "Get Access Control of a new directory",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{me}"
+          ],
+          [
+            "group",
+            "{me}"
+          ],
+          [
+            "permissions",
+            "rwxr-x---"
+          ],
+          [
+            "acl",
+            "user::rwx"
+          ],
+          [
+            "acl",
+            "group::r-x"
+          ],
+          [
+            "acl",
+            "other::---"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Set Access Control with an owner, a group and a named entry",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Access Control after the change",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{me}"
+          ],
+          [
+            "group",
+            "{other}"
+          ],
+          [
+            "permissions",
+            "rwxr-x---+"
+          ],
+          [
+            "acl",
+            "user::rwx"
+          ],
+          [
+            "acl",
+            "user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "group::r-x"
+          ],
+          [
+            "acl",
+            "mask::r-x"
+          ],
+          [
+            "acl",
+            "other::---"
+          ],
+          [
+            "acl",
+            "default:user::rwx"
+          ],
+          [
+            "acl",
+            "default:user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "default:group::r-x"
+          ],
+          [
+            "acl",
+            "default:mask::r-x"
+          ],
+          [
+            "acl",
+            "default:other::---"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Create Directory under one with a default ACL",
+      "version": "2023-11-03",
+      "status": 201,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "empty",
+        "matches": true
+      }
+    },
+    {
+      "step": "Get Access Control of the new child",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{me}"
+          ],
+          [
+            "group",
+            "{other}"
+          ],
+          [
+            "permissions",
+            "rwxr-x---+"
+          ],
+          [
+            "acl",
+            "user::rwx"
+          ],
+          [
+            "acl",
+            "user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "group::r-x"
+          ],
+          [
+            "acl",
+            "mask::r-x"
+          ],
+          [
+            "acl",
+            "other::---"
+          ],
+          [
+            "acl",
+            "default:user::rwx"
+          ],
+          [
+            "acl",
+            "default:user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "default:group::r-x"
+          ],
+          [
+            "acl",
+            "default:mask::r-x"
+          ],
+          [
+            "acl",
+            "default:other::---"
+          ]
+        ]
+      }
+    },
+    {
+      "step": "Create File in a directory the second identity may only read",
+      "version": "2023-11-03",
+      "status": 403,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "AuthorizationPermissionMismatch"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "AuthorizationPermissionMismatch",
+        "message": "This request is not authorized to perform this operation using this permission.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Set Access Control with an invalid ACL",
+      "version": "2023-11-03",
+      "status": 400,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": {
+          "is": "InvaldAccessControlList"
+        },
+        "x-ms-request-id": "present"
+      },
+      "body": {
+        "kind": "error",
+        "code": "InvaldAccessControlList",
+        "message": "The access control list value is invalid.",
+        "correlation": "matches",
+        "extras": {}
+      }
+    },
+    {
+      "step": "Get Access Control after the rejection",
+      "version": "2023-11-03",
+      "status": 200,
+      "headers": {
+        "date": "present",
+        "x-ms-error-code": "missing",
+        "x-ms-request-id": "present",
+        "x-ms-version": {
+          "is": "2023-11-03"
+        }
+      },
+      "body": {
+        "kind": "leaves",
+        "leaves": [
+          [
+            "owner",
+            "{me}"
+          ],
+          [
+            "group",
+            "{other}"
+          ],
+          [
+            "permissions",
+            "rwxr-x---+"
+          ],
+          [
+            "acl",
+            "user::rwx"
+          ],
+          [
+            "acl",
+            "user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "group::r-x"
+          ],
+          [
+            "acl",
+            "mask::r-x"
+          ],
+          [
+            "acl",
+            "other::---"
+          ],
+          [
+            "acl",
+            "default:user::rwx"
+          ],
+          [
+            "acl",
+            "default:user:{other}:r-x"
+          ],
+          [
+            "acl",
+            "default:group::r-x"
+          ],
+          [
+            "acl",
+            "default:mask::r-x"
+          ],
+          [
+            "acl",
+            "default:other::---"
+          ]
+        ]
+      }
+    }
+  ]
+}

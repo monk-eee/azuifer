@@ -3,6 +3,7 @@
 use super::{Env, Mode, Store, db_error, from_sql, internal, io_error, to_sql};
 use crate::error::{Error, Result};
 use axum::body::Bytes;
+use azuifer_core::exec::AsyncWriteExt as _;
 use azuifer_core::{
     checksum::{Checksum, Checksums, Hasher},
     extent_readers::{ExtentSlice, Piece, ReadBody},
@@ -16,7 +17,6 @@ use std::{
     sync::Arc,
 };
 use tempfile::NamedTempFile;
-use tokio::io::AsyncWriteExt as _;
 use uuid::Uuid;
 
 /// A request body being streamed into staging.
@@ -28,7 +28,7 @@ pub(crate) struct Upload {
 }
 
 enum Sink {
-    Disk(NamedTempFile, tokio::fs::File),
+    Disk(NamedTempFile, azuifer_core::exec::File),
     Memory(Vec<u8>),
 }
 
@@ -49,7 +49,7 @@ impl Store {
         let sink = match &self.0.env.mode {
             Mode::Disk { extents, .. } => {
                 let dir = extents.clone();
-                let (temp, file) = tokio::task::spawn_blocking(move || {
+                let (temp, file) = azuifer_core::exec::spawn_blocking(move || {
                     let temp = tempfile::Builder::new()
                         .prefix("incoming-")
                         .tempfile_in(dir)?;
@@ -59,7 +59,7 @@ impl Store {
                 .await
                 .map_err(|_| internal("could not start upload"))?
                 .map_err(io_error)?;
-                Sink::Disk(temp, tokio::fs::File::from_std(file))
+                Sink::Disk(temp, azuifer_core::exec::File::from_std(file))
             }
             Mode::Memory { limit } => {
                 if length > *limit {

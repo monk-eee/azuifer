@@ -44,7 +44,7 @@ async fn admit(State(gate): State<Gate>, req: Request, next: Next) -> Response {
     }
     // Dropping the request future cannot cancel a spawn_blocking database transaction.
     // Keep ownership of admission through the end of the actual handler instead.
-    match tokio::spawn(async move {
+    match azuifer_core::exec::spawn(async move {
         let _admission = guard;
         next.run(req).await
     })
@@ -68,9 +68,10 @@ impl Setup {
         if !enabled && location.is_none() {
             return Ok(None);
         }
-        let catalog =
-            tokio::task::spawn_blocking(move || Catalog::open(location.as_deref(), enabled, max))
-                .await??;
+        let catalog = azuifer_core::exec::spawn_blocking(move || {
+            Catalog::open(location.as_deref(), enabled, max)
+        })
+        .await??;
         Ok(enabled.then(|| Self {
             gate: Gate(Arc::new(RwLock::new(true))),
             catalog,
@@ -168,7 +169,7 @@ impl Admin {
         if !*guard {
             return Err(ApiError::Offline);
         }
-        tokio::task::spawn_blocking(move || {
+        azuifer_core::exec::spawn_blocking(move || {
             let mut catalog = self
                 .catalog
                 .lock()

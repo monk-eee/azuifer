@@ -33,7 +33,7 @@ Measure test strength against mechanical AST mutations using the external `cargo
 ### 3. Deterministic exact-tick and interrupted-upload testing without `turmoil`
 
 - Add a `#[cfg(test)] Clock::fixed(SystemTime)` constructor in `crates/azuifer-core/src/clock.rs` whose `advance()` moves by exact milliseconds and `reset()` returns to the initial frozen instant, enabling flake-free `-1 ms` / `0 ms` boundary tests for SAS validity, queue visibility, queue TTL, and leases.
-- Verify interrupted/truncated client uploads via direct raw `TcpStream` disconnects against the running HTTP server (`tests/concurrency_durability_http/durability.rs`), asserting that partial uploads never commit, existing blobs keep their bytes and ETag, and no staging extent leaks.
+- Verify interrupted/truncated client uploads via direct raw `TcpStream` disconnects against the running HTTP server (`tests/runtime/concurrency_durability_http/durability.rs`), asserting that partial uploads never commit, existing blobs keep their bytes and ETag, and no staging extent leaks.
 
 ### Phased rollout
 

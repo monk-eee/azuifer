@@ -18,7 +18,7 @@ use reqwest::{
     header::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs::File, path::Path};
+use std::{collections::BTreeMap, fs::File};
 
 mod blob;
 mod blob_config;
@@ -29,6 +29,9 @@ mod blob_pending;
 mod delegated;
 mod dfs_deletes;
 mod dfs_encryption;
+mod dfs_grid;
+#[cfg(test)]
+mod dump;
 mod files_cross;
 mod files_grid;
 mod files_grid_paths;
@@ -38,6 +41,7 @@ mod files_names_cors;
 mod files_nfs;
 mod files_sas_copy;
 mod files_smb;
+mod final_journeys;
 mod journeys;
 mod key_sas_blob;
 mod probe;
@@ -88,6 +92,8 @@ const EXACT: &[&str] = &[
     "x-ms-server-encrypted",
     "x-ms-type",
     "x-ms-version",
+    "x-ms-properties",
+    "x-ms-permissions",
     "access-control-allow-origin",
     "access-control-allow-methods",
     "access-control-allow-headers",
@@ -133,6 +139,10 @@ pub(super) enum Case {
     DfsPathDelete,
     DfsPathExpiry,
     DfsPathEncryption,
+    DfsGridFilesystems,
+    DfsGridWrites,
+    DfsGridReads,
+    DfsGridAcl,
     FilesNfsLinks,
     FilesNfsSymlinkDefaults,
     FilesNfsMissingParent,
@@ -174,6 +184,9 @@ pub(super) enum Case {
     FilesEncodedNames,
     FilesServiceCors,
     FilesTrailingDotHeaders,
+    DfsAccessControl,
+    DfsRecursiveAcl,
+    TableBearerRoles,
     FilesGridService,
     FilesGridShareRead,
     FilesGridShareWrite,
@@ -201,6 +214,7 @@ impl Case {
             | Self::TableGridModify
             | Self::TableGridRead
             | Self::TableDelegation
+            | Self::TableBearerRoles
             | Self::TableKeyOrder => Service::Table,
             Self::BlobCreateOnlySas
             | Self::BlobGridService
@@ -218,7 +232,13 @@ impl Case {
             Self::DfsPathSoftDelete
             | Self::DfsPathDelete
             | Self::DfsPathExpiry
-            | Self::DfsPathEncryption => Service::Blob,
+            | Self::DfsPathEncryption
+            | Self::DfsAccessControl
+            | Self::DfsRecursiveAcl => Service::Blob,
+            Self::DfsGridFilesystems
+            | Self::DfsGridWrites
+            | Self::DfsGridReads
+            | Self::DfsGridAcl => Service::Blob,
             Self::BlobSealedCopy
             | Self::BlobTags
             | Self::BlobSourceChecksums
@@ -471,10 +491,16 @@ fn run_case(probe: &mut probe::Probe<'_>, case: Case) -> Result<()> {
         Case::TableGridUpsert => probe.table_grid_upsert()?,
         Case::TableGridModify => probe.table_grid_modify()?,
         Case::TableGridRead => probe.table_grid_read()?,
+        Case::TableBearerRoles => probe.table_bearer_roles()?,
         Case::DfsPathSoftDelete
         | Case::DfsPathDelete
         | Case::DfsPathExpiry
-        | Case::DfsPathEncryption => {
+        | Case::DfsPathEncryption
+        | Case::DfsAccessControl
+        | Case::DfsRecursiveAcl => {
+            anyhow::bail!("HNS cases run through observe_hns")
+        }
+        Case::DfsGridFilesystems | Case::DfsGridWrites | Case::DfsGridReads | Case::DfsGridAcl => {
             anyhow::bail!("HNS cases run through observe_hns")
         }
         Case::FilesNfsLinks => probe.nfs_links()?,
@@ -602,6 +628,9 @@ pub(super) fn observe(
             let key = probe.quiet_delegation_key()?;
             probe = probe.with_delegation(key);
         }
+        if let Some(token) = final_journeys::other_token(case, source)? {
+            probe = probe.with_other(token);
+        }
         if let Some(second) = blob_pending::second(case, endpoint, source)? {
             probe = probe.with_second(second);
         }
@@ -629,7 +658,12 @@ pub(super) fn observe_hns(
     source: Source,
     case: Case,
 ) -> Result<Cassette> {
-    dfs_deletes::observe_hns(client, blob, dfs, bearer, source, case)
+    match case {
+        Case::DfsGridFilesystems | Case::DfsGridWrites | Case::DfsGridReads | Case::DfsGridAcl => {
+            dfs_grid::observe(client, blob, dfs, bearer, source, case)
+        }
+        _ => dfs_deletes::observe_hns(client, blob, dfs, bearer, source, case),
+    }
 }
 
 pub(super) fn local_hns(case: Case) -> Result<Cassette> {
@@ -646,6 +680,9 @@ pub(super) fn local(case: Case) -> Result<Cassette> {
         .collect();
     if case == Case::BlobPendingCopyVersioning || case == Case::BlobPendingCopyAbort {
         return blob_pending::local(case, &env, observe);
+    }
+    if case == Case::TableBearerRoles {
+        return final_journeys::local_table_roles(case);
     }
     if case == Case::FilesGridService {
         // Restore Share needs the share retention that Azure keeps on the account.
@@ -753,6 +790,7 @@ macro_rules! wire_case_tests {
             FilesServiceCors: replay_files_service_cors, check_live_files_service_cors;
             FilesTrailingDotHeaders: replay_files_trailing_dot_headers, check_live_files_trailing_dot_headers;
             BlobTags: replay_blob_tags, check_live_blob_tags;
+            TableBearerRoles: replay_table_bearer_roles, check_live_table_bearer_roles;
             FilesGridService: replay_files_grid_service, check_live_files_grid_service;
             FilesGridShareRead: replay_files_grid_share_read, check_live_files_grid_share_read;
             FilesGridShareWrite: replay_files_grid_share_write, check_live_files_grid_share_write;
@@ -765,6 +803,12 @@ macro_rules! wire_case_tests {
             FilesGridNfsLinks: replay_files_grid_nfs_links, check_live_files_grid_nfs_links;
         }
         $register! { $hns, "live Azure HNS access: requires a signed-in Azure CLI and a tagged HNS test account";
+            DfsAccessControl: replay_dfs_access_control, check_live_dfs_access_control;
+            DfsRecursiveAcl: replay_dfs_recursive_acl, check_live_dfs_recursive_acl;
+            DfsGridFilesystems: replay_dfs_grid_filesystems, check_live_dfs_grid_filesystems;
+            DfsGridWrites: replay_dfs_grid_writes, check_live_dfs_grid_writes;
+            DfsGridReads: replay_dfs_grid_reads, check_live_dfs_grid_reads;
+            DfsGridAcl: replay_dfs_grid_acl, check_live_dfs_grid_acl;
             DfsPathEncryption: replay_dfs_path_encryption, check_live_dfs_path_encryption;
             DfsPathExpiry: replay_dfs_path_expiry, check_live_dfs_path_expiry;
             DfsPathDelete: replay_dfs_path_delete, check_live_dfs_path_delete;
@@ -787,79 +831,3 @@ macro_rules! register_replays {
 }
 
 wire_case_tests!(register_replays, local, local_hns);
-
-#[test]
-#[ignore = "writes Azuifer's observation of each case to dist/azuifer-contracts for review"]
-fn dump_local_files_observations() -> Result<()> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/azuifer-contracts");
-    std::fs::create_dir_all(&directory)?;
-    for case in [
-        Case::Directories,
-        Case::Files,
-        Case::Metadata,
-        Case::Listing,
-        Case::Intent,
-        Case::ManagementApis,
-        Case::Leases,
-        Case::Permissions,
-        Case::Copies,
-        Case::TrailingDots,
-        Case::RangeAllocation,
-        Case::ManagementVersions,
-        Case::BlobSealedCopy,
-        Case::BlobTags,
-        Case::BlobSourceChecksums,
-        Case::BlobQuerySql,
-        Case::BlobPublicAccess,
-        Case::BlobEncryption,
-        Case::FilesSharedKeyIntent,
-        Case::FilesShareAcl,
-        Case::QueueAclAndSas,
-        Case::QueueGridService,
-        Case::QueueGridMetadataAcl,
-        Case::QueueGridRead,
-        Case::QueueGridWrite,
-        Case::TableAclAndSas,
-        Case::TableGridService,
-        Case::TableGridUpsert,
-        Case::TableGridModify,
-        Case::TableGridRead,
-        Case::FilesNfsLinks,
-        Case::FilesNfsSymlinkDefaults,
-        Case::FilesNfsMissingParent,
-        Case::FilesNfsListLink,
-        Case::FilesNfsRecreateLinked,
-        Case::FilesNfsShareProperties,
-        Case::FilesNfsHeaderModels,
-        Case::FilesNfsCopyPosix,
-        Case::FilesNfsProtocolGate,
-        Case::FilesNfsVersionGate,
-        Case::FilesNfsLinkOperations,
-        Case::QueueDelegation,
-        Case::TableDelegation,
-        Case::FilesDelegation,
-        Case::BlobCreateOnlySas,
-        Case::BlobGridService,
-        Case::BlobGridContainerRead,
-        Case::BlobGridContainerWrite,
-        Case::BlobGridBlobRead,
-        Case::BlobGridBlobWrite,
-        Case::BlobGridDelegation,
-        Case::BlobGridPages,
-        Case::BlobGridBlocks,
-        Case::BlobGridCopies,
-        Case::BlobGridLeaseQuery,
-        Case::BlobPendingCopyAbort,
-        Case::BlobPendingCopyVersioning,
-        Case::TableKeyOrder,
-        Case::FilesShareLifecycle,
-        Case::FilesCopySourceSas,
-        Case::FilesRangeChecksums,
-    ] {
-        std::fs::write(
-            directory.join(format!("{}.json", case.file_stem())),
-            serde_json::to_vec_pretty(&local(case)?)?,
-        )?;
-    }
-    Ok(())
-}

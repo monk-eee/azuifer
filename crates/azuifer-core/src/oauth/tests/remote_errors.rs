@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::task::JoinHandle;
 
 struct Fixed {
-    url: reqwest::Url,
+    url: crate::http_client::Uri,
     calls: Arc<AtomicUsize>,
     task: JoinHandle<()>,
 }
@@ -27,8 +27,11 @@ impl Fixed {
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = reqwest::Url::parse(&format!("http://{}/keys", listener.local_addr().unwrap()))
-            .unwrap();
+        let url = crate::http_client::Uri::try_from(format!(
+            "http://{}/keys",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -59,8 +62,11 @@ fn fetch_errors_describe_themselves_and_only_transport_errors_have_a_source() {
 async fn an_unreachable_server_is_a_retried_transport_error_with_a_source() {
     use std::error::Error as _;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url =
-        reqwest::Url::parse(&format!("http://{}/keys", listener.local_addr().unwrap())).unwrap();
+    let url = crate::http_client::Uri::try_from(format!(
+        "http://{}/keys",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
     drop(listener);
     let error = jwks::fetch(&url).await.err().expect("fetch fails");
     assert!(matches!(error, jwks::FetchError::Transport(_)), "{error}");

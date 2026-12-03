@@ -136,7 +136,7 @@ pub struct Tls {
 /// `None` for an in-memory run, which generates into a temporary directory.
 pub async fn prepare(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
     let (settings, location) = (settings.clone(), location.map(Path::to_owned));
-    tokio::task::spawn_blocking(move || build(&settings, location.as_deref()))
+    crate::exec::spawn_blocking(move || build(&settings, location.as_deref()))
         .await
         .context("TLS initialization did not complete")?
 }
@@ -286,7 +286,7 @@ impl TlsListener {
     pub fn new(listener: TcpListener, acceptor: TlsAcceptor) -> std::io::Result<Self> {
         let address = listener.local_addr()?;
         let (sender, accepted) = mpsc::channel(64);
-        tokio::spawn(accept_loop(listener, acceptor, sender));
+        crate::exec::spawn(accept_loop(listener, acceptor, sender));
         Ok(Self { address, accepted })
     }
 }
@@ -334,7 +334,7 @@ async fn accept_loop(
         };
         let _ = stream.set_nodelay(true);
         let (acceptor, sender) = (acceptor.clone(), sender.clone());
-        tokio::spawn(async move {
+        crate::exec::spawn(async move {
             let _permit = permit;
             match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                 Ok(Ok(stream)) => {

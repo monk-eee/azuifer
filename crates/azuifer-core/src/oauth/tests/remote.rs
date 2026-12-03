@@ -288,8 +288,8 @@ async fn an_attempt_timeout_retries_within_the_total_budget() {
     let upstream = Upstream::start(vec![(StatusCode::OK, jwks("k1"))], true).await;
     let control = tick::ClockControl::new();
     let clock = control.to_clock();
-    let client = reqwest::Client::new();
-    let url = reqwest::Url::parse(&upstream.url).unwrap();
+    let client = crate::http_client::client(&clock);
+    let url = crate::http_client::Uri::try_from(upstream.url.as_str()).unwrap();
     let mut fetch = Box::pin(async {
         super::super::jwks::fetch_with_clock(&client, &url, &clock)
             .await
@@ -317,8 +317,8 @@ async fn the_entire_fetch_budget_expires_without_a_wall_clock_sleep() {
     let upstream = Upstream::start(vec![(StatusCode::OK, jwks("k1"))], true).await;
     let control = tick::ClockControl::new();
     let clock = control.to_clock();
-    let client = reqwest::Client::new();
-    let url = reqwest::Url::parse(&upstream.url).unwrap();
+    let client = crate::http_client::client(&clock);
+    let url = crate::http_client::Uri::try_from(upstream.url.as_str()).unwrap();
     let mut fetch = Box::pin(async {
         super::super::jwks::fetch_with_clock(&client, &url, &clock)
             .await

@@ -80,6 +80,7 @@ pub(crate) struct Token {
     pub(crate) overrides: Overrides,
     /// The lifetime of the user delegation key that signed the token, if any.
     key_window: Option<(SystemTime, SystemTime)>,
+    delegator: Option<Principal>,
     /// Lowercased decoded query parameter names explicitly signed via `srq`.
     signed_query: Vec<String>,
     /// Whether the authorized permissions (`sp` or stored access policy) include `w`.
@@ -284,13 +285,13 @@ impl Token {
                 )
             }
         };
-        let key_window = if delegated {
-            let (key, window) = delegation.find(resource.account, &sas)?;
-            sas.verify(&[key], &string_to_sign)?;
-            Some(window)
+        let (key_window, delegator) = if delegated {
+            let key = delegation.find(resource.account, &sas)?;
+            sas.verify(&[key.value.to_vec()], &string_to_sign)?;
+            (Some((key.start, key.expiry)), Some(key.principal))
         } else {
             sas.verify(keys, &string_to_sign)?;
-            None
+            (None, None)
         };
         let overrides = if matches!(kind, Kind::Service { .. }) {
             let field = |name| sas.has(name).then(|| sas.field(name).to_owned());
@@ -309,6 +310,7 @@ impl Token {
             sas,
             overrides,
             key_window,
+            delegator,
             signed_query,
             can_overwrite: AtomicBool::new(false),
         }))
@@ -343,6 +345,15 @@ impl Token {
                 self.sas.field("skoid")
             }
         })
+    }
+
+    pub(crate) fn bypasses_acl(&self, write: bool) -> bool {
+        !self.sas.has("sduoid")
+            && !self.sas.has("suoid")
+            && self.delegator.as_ref().is_some_and(|principal| {
+                principal.has_roles()
+                    && principal.permits(azuifer_core::service::Service::Blob, write)
+            })
     }
 
     /// Checks window, permissions, resource scope/type, source address, and protocol.

@@ -119,10 +119,17 @@ impl Credential {
         }
         match self {
             Self::SharedKey => Ok(()),
-            Self::Bearer(principal) => principal
-                .permits(Service::Table, !access.reads())
-                .then_some(())
-                .ok_or_else(denied),
+            Self::Bearer(principal) => {
+                let write = !access.reads();
+                if principal.permits(Service::Table, write) {
+                    Ok(())
+                } else if write && principal.permits(Service::Table, false) {
+                    // A reader role may read and is refused a write (live, T-07).
+                    Err(TableError::new(Kind::AuthorizationPermissionMismatch))
+                } else {
+                    Err(denied())
+                }
+            }
             Self::AccountSas {
                 services,
                 resource_types,

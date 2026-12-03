@@ -52,9 +52,9 @@ def serve_from(directory, calls=None):
 class TargetTests(unittest.TestCase):
     def test_every_platform_the_release_builds_is_detected(self):
         expected = {
-            ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
-            ("Linux", "aarch64"): "aarch64-unknown-linux-musl",
-            ("Linux", "arm64"): "aarch64-unknown-linux-musl",
+            ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+            ("Linux", "aarch64"): "aarch64-unknown-linux-gnu",
+            ("Linux", "arm64"): "aarch64-unknown-linux-gnu",
             ("Darwin", "x86_64"): "x86_64-apple-darwin",
             ("Darwin", "arm64"): "aarch64-apple-darwin",
             ("Windows", "AMD64"): "x86_64-pc-windows-msvc",
@@ -233,7 +233,7 @@ class DownloadTests(unittest.TestCase):
 
 class ExtractionTests(unittest.TestCase):
     def test_extracts_the_executable_from_every_archive_kind(self):
-        for target in ("x86_64-unknown-linux-musl", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+        for target in ("x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
                 directory = Path(directory)
                 archive = write_release(directory, "0.1.0", target, b"the executable")
@@ -285,7 +285,7 @@ class ExtractionTests(unittest.TestCase):
 
 class InstallTests(unittest.TestCase):
     def test_installs_a_verified_release(self):
-        target = "x86_64-unknown-linux-musl"
+        target = "x86_64-unknown-linux-gnu"
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             served = directory / "served"
@@ -331,14 +331,23 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(setup.SetupError, "checksum mismatch"):
                 setup.install("0.1.0", "monk-eee/azuifer", directory / "t", "Darwin", "arm64", serve_from(served))
 
+    def test_linux_prefers_a_glibc_archive_and_falls_back_to_musl_for_older_releases(self):
+        for listed, expected in (
+            (["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"], "x86_64-unknown-linux-gnu"),
+            (["x86_64-unknown-linux-musl"], "x86_64-unknown-linux-musl"),
+            (["aarch64-apple-darwin"], "x86_64-unknown-linux-gnu"),
+        ):
+            digests = {setup.archive_name("0.3.1", target): "0" * 64 for target in listed}
+            self.assertEqual(setup.available_target("x86_64-unknown-linux-gnu", "0.3.1", digests), expected)
+
     def test_a_release_without_this_platforms_archive_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             served = directory / "served"
             served.mkdir()
             write_release(served, "0.1.0", "aarch64-apple-darwin")
-            (served / "azuifer-0.1.0-x86_64-unknown-linux-musl.tar.gz").write_bytes(b"x")
-            with self.assertRaisesRegex(setup.SetupError, "no entry for azuifer-0.1.0-x86_64-unknown-linux-musl"):
+            (served / "azuifer-0.1.0-x86_64-unknown-linux-gnu.tar.gz").write_bytes(b"x")
+            with self.assertRaisesRegex(setup.SetupError, "no entry for azuifer-0.1.0-x86_64-unknown-linux-gnu"):
                 setup.install("0.1.0", "monk-eee/azuifer", directory / "t", "Linux", "x86_64", serve_from(served))
 
 
@@ -571,7 +580,9 @@ class PublishedReleaseTests(unittest.TestCase):
                 digests = setup.parse_checksums(self.checksums(version).read_text(encoding="ascii"))
                 for target in release.TARGETS:
                     with self.subTest(target=target):
-                        self.assertRegex(digests[release.archive_name(version, target)], r"^[0-9a-f]{64}$")
+                        # Releases up to v0.3.1 published static musl archives for Linux.
+                        listed = setup.available_target(target, version, digests)
+                        self.assertRegex(digests[release.archive_name(version, listed)], r"^[0-9a-f]{64}$")
                 self.assertEqual(len(digests), len(release.TARGETS) + 1, "six archives and the SBOM")
                 self.assertIn(f"azuifer-{version}-cargo.spdx.json", digests)
 
@@ -580,8 +591,10 @@ class PublishedReleaseTests(unittest.TestCase):
             digests = setup.parse_checksums(self.checksums(version).read_text(encoding="ascii"))
             for system, machine in PLATFORMS:
                 with self.subTest(version=version, system=system, machine=machine):
-                    target = setup.detect_target(system, machine)
+                    target = setup.available_target(setup.detect_target(system, machine), version, digests)
                     self.assertIn(setup.archive_name(version, target), digests)
+                    if system == "Linux":
+                        self.assertTrue(target.endswith("-linux-musl"), "historical Linux releases are musl")
 
     def test_a_forged_archive_cannot_pass_the_published_digest(self):
         for version in PUBLISHED_VERSIONS:

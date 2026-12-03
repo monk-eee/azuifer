@@ -48,7 +48,7 @@ Three Table Storage wire behaviors needed alignment with Microsoft Learn and the
 ## Verification criteria
 
 - Unit tests in `crates/azuifer-table/src/batch.rs`, `crates/azuifer-table/src/model.rs`, and `crates/azuifer-table/src/filter.rs` verify the 4 MiB limit, parse-time embedded `Content-ID` preservation vs ignored MIME-only `Content-ID`, `cmp_utf16` (`U+1F600 < U+E000`), `KeyValue` ordering, `KeyRange` bounds, and `$filter` / `KeyBounds` evaluation.
-- Failing-first HTTP integration tests in `tests/table_http.rs` verify:
+- Failing-first HTTP integration tests in `tests/protocol/table_http.rs` verify:
   - `$batch` `> 4 MiB` returns `413 RequestBodyTooLarge` while a batch within 4 MiB succeeds; embedded HTTP `Content-ID` is echoed on both committed operations and parse-time failures while MIME-only `Content-ID` is not echoed on changesets.
   - Entities with `U+1F600` (`😀`) and `U+E000` in `PartitionKey`, `RowKey`, and user `Edm.String` properties sort `U+1F600 < U+E000` in `Query Entities`, `$top=1` continuation paging across server restart, `$filter` `lt`/`le`/`gt`/`ge` range queries, and Table Service SAS `spk`/`epk` bounds.
 - Existing live cassette replay `tests/contracts/cassettes/table-entity-transactions.json` remains green.

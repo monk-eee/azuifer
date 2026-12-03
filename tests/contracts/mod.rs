@@ -44,6 +44,23 @@ const RANGE_END: usize = 8;
 const SAS_CASSETTE: &[u8] = include_bytes!("cassettes/blob-user-delegation-sas-read-only.json");
 const SAS_RESPONSE_FIELDS: [&str; 5] = ["rscc", "rscd", "rsce", "rscl", "rsct"];
 
+// Short captures can reuse credentials already acquired by their provisioning process.
+// The live target still verifies its opt-in tag and public endpoints through Azure CLI.
+fn capture_credential(name: &str) -> Result<Option<String>> {
+    match std::env::var(name) {
+        Ok(value) => {
+            ensure!(
+                std::env::var("AZUIFER_CONTRACT_CAPTURE").as_deref() == Ok("1"),
+                "{name} may only be supplied for an explicit live capture"
+            );
+            ensure!(!value.is_empty(), "{name} must not be empty");
+            Ok(Some(value))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(anyhow!("{name} must be UTF-8")),
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Service {
     Blob,

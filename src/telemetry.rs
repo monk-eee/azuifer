@@ -293,7 +293,7 @@ impl Telemetry {
         let Some(providers) = self.providers else {
             return;
         };
-        let flushed = tokio::task::spawn_blocking(move || {
+        let flushed = azuifer_core::exec::spawn_blocking(move || {
             providers.tracer.shutdown()?;
             providers.meter.shutdown()
         })

@@ -351,8 +351,11 @@ fn an_issued_key_is_found_only_by_its_exact_identity_and_expired_keys_are_droppe
         .collect();
         Sas::from_query(&query).unwrap().unwrap()
     };
-    let found = keys.find(&account, &named(ZERO_GUID, "2029-01-01T00:00:00Z"));
-    assert_eq!(found, Ok((issued.value.to_vec(), (start, expiry))));
+    let found = keys
+        .find(&account, &named(ZERO_GUID, "2029-01-01T00:00:00Z"))
+        .unwrap();
+    assert_eq!(found.value, issued.value);
+    assert_eq!((found.start, found.expiry), (start, expiry));
     assert!(
         keys.find_for(
             &account,
@@ -464,10 +467,9 @@ fn delegated_user_tid_and_srh_srq_canonicalization_follow_sdk_rules() {
         }
         Sas::from_query(&query).unwrap().unwrap()
     };
-    assert_eq!(
-        keys.find(&account, &make_sas(Some("tenant-2"))),
-        Ok((issued.value.to_vec(), (start, expiry)))
-    );
+    let found = keys.find(&account, &make_sas(Some("tenant-2"))).unwrap();
+    assert_eq!(found.value, issued.value);
+    assert_eq!((found.start, found.expiry), (start, expiry));
     assert!(keys.find(&account, &make_sas(None)).is_err());
     assert!(keys.find(&account, &make_sas(Some("other"))).is_err());
 

@@ -1,7 +1,10 @@
-use super::{Exchange, Reply, Show, project};
+use super::{Body, Exchange, Expect, Reply, Show, project};
 use crate::contracts::{cassette::Source, finish_cleanup, live};
 use anyhow::{Context as _, Result, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::{
     Method, Url,
@@ -31,6 +34,7 @@ pub(super) struct Call {
     table_key: bool,
     dfs: bool,
     second: bool,
+    other: bool,
 }
 
 /// A share of another account (or another share of this one) that a journey also uses.
@@ -76,6 +80,7 @@ impl Call {
             table_key: false,
             dfs: false,
             second: false,
+            other: false,
         }
     }
 
@@ -148,6 +153,12 @@ impl Call {
         self
     }
 
+    /// Sent with the token of the journey's second identity instead of the first.
+    pub(super) fn by_other(mut self) -> Self {
+        self.other = true;
+        self
+    }
+
     /// Addressed to the second share of the journey.
     pub(super) fn on_second(mut self) -> Self {
         self.second = true;
@@ -176,6 +187,7 @@ pub(super) struct Probe<'a> {
     dfs: Option<Url>,
     second: Option<Second>,
     delegation: Option<super::delegated::Key>,
+    other: Option<String>,
     exchanges: Vec<Exchange>,
 }
 
@@ -195,6 +207,7 @@ impl<'a> Probe<'a> {
             dfs: None,
             second: None,
             delegation: None,
+            other: None,
             exchanges: Vec::new(),
         }
     }
@@ -209,6 +222,49 @@ impl<'a> Probe<'a> {
     pub(super) fn with_second(mut self, second: Second) -> Self {
         self.second = Some(second);
         self
+    }
+
+    /// The token of a second identity, for calls marked `by_other`. It is never recorded.
+    pub(super) fn with_other(mut self, token: String) -> Self {
+        self.other = Some(token);
+        self
+    }
+
+    /// The object IDs of the two identities, read from their tokens.
+    pub(super) fn identities(&self) -> Result<(String, String)> {
+        let other = self.other.as_deref().context("no second identity")?;
+        Ok((token_oid(self.bearer)?, token_oid(other)?))
+    }
+
+    /// An Access Control answer as leaves, with the two identities named instead of numbered.
+    fn access_body(&self, reply: &Reply) -> Result<Body> {
+        let (me, other) = self.identities()?;
+        let named = |text: &str| -> Result<String> {
+            let text = text.replace(&me, "{me}").replace(&other, "{other}");
+            ensure!(
+                !text
+                    .split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+                    .any(|part| Uuid::parse_str(part).is_ok()),
+                "an unknown principal in an access control answer"
+            );
+            Ok(text)
+        };
+        let field = |name| reply.field(name).unwrap_or_default().to_owned();
+        let mut leaves = Vec::new();
+        for (leaf, header) in [
+            ("owner", "x-ms-owner"),
+            ("group", "x-ms-group"),
+            ("permissions", "x-ms-permissions"),
+        ] {
+            leaves.push((leaf.to_owned(), named(&field(header))?));
+        }
+        for entry in field("x-ms-acl")
+            .split(',')
+            .filter(|entry| !entry.is_empty())
+        {
+            leaves.push(("acl".to_owned(), named(entry)?));
+        }
+        Ok(Body::Leaves { leaves })
     }
 
     pub(super) fn second(&self) -> Option<&Second> {
@@ -293,7 +349,11 @@ impl<'a> Probe<'a> {
                 shared_key_lite_header(call, &url, &date, key)?,
             );
         } else if !call.anonymous {
-            builder = builder.bearer_auth(self.bearer);
+            builder = builder.bearer_auth(if call.other {
+                self.other.as_deref().context("no second identity")?
+            } else {
+                self.bearer
+            });
         }
         if let Some(intent) = call.intent {
             builder = builder.header("x-ms-file-request-intent", intent);
@@ -311,7 +371,11 @@ impl<'a> Probe<'a> {
     pub(super) fn step(&mut self, name: &str, call: Call, show: Show<'_>) -> Result<Reply> {
         let version = call.version;
         let reply = self.fetch(call)?;
-        self.exchanges.push(project(name, version, &reply, &show)?);
+        let mut exchange = project(name, version, &reply, &show)?;
+        if matches!(show.body, Expect::Access) && reply.status < 400 {
+            exchange.body = self.access_body(&reply)?;
+        }
+        self.exchanges.push(exchange);
         Ok(reply)
     }
 
@@ -533,7 +597,9 @@ fn shared_key_header(call: &Call, url: &Url, date: &str, key: &[u8]) -> Result<S
         resource.push_str(&format!("\n{name}:{}", values.join(",")));
     }
     let field = |name: &str| plain.get(name).cloned().unwrap_or_default();
-    let length = if matches!(call.method, Method::PUT | Method::POST) && !call.body.is_empty() {
+    let length = if matches!(call.method, Method::PUT | Method::POST | Method::PATCH)
+        && !call.body.is_empty()
+    {
         call.body.len().to_string()
     } else {
         String::new()
@@ -644,4 +710,14 @@ fn table_key_header(
         "SharedKey {account}:{}",
         STANDARD.encode(mac.finalize().into_bytes())
     ))
+}
+
+/// The `oid` claim of a bearer token, which names the identity an ACL entry refers to.
+fn token_oid(token: &str) -> Result<String> {
+    let payload = token.split('.').nth(1).context("not a JWT")?;
+    let claims: serde_json::Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?;
+    claims["oid"]
+        .as_str()
+        .map(str::to_owned)
+        .context("the token has no oid claim")
 }

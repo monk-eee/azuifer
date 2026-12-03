@@ -456,7 +456,7 @@ async fn read_small(ctx: &Context<'_>, body: Body) -> Result<Bytes> {
     if length > MAX_XML_BYTES {
         return Err(Error::RequestBodyTooLarge);
     }
-    let bytes = tokio::time::timeout(
+    let bytes = azuifer_core::exec::timeout(
         ctx.app.config.upload_timeout,
         to_bytes(body, MAX_XML_BYTES as usize),
     )

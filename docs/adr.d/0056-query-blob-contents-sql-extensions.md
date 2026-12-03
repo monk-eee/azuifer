@@ -46,7 +46,7 @@ Unreserved contextual keywords (`missing`, `leading`, `trailing`, `both`, `for`,
 
 - Unit tests in `crates/azuifer-blob/src/blob/query/sql/` cover `CASE` (searched, simple, short-circuit, `NULL`), `IS [NOT] MISSING` vs. `IS [NOT] NULL` on JSON and CSV, `TRIM(... FROM ...)`, `SUBSTRING(... FROM ... FOR ...)`, `LIKE ... ESCAPE`, `TIMESTAMP` parsing/casts/arithmetic, all six date functions, error cases, and 1 MiB stack recursion limits on deep `CASE` / `TRIM` / `DATE_ADD` inputs.
 - Fuzz corpus seeds in `fuzz/corpus/blob_query_sql/` exercise the new valid and malformed forms on every CI run.
-- HTTP tests in `tests/blob_versions_http/query_sql.rs` verify end-to-end Avro output over CSV and JSON, including `--test-clock` advancement for deterministic `UTCNOW()`.
+- HTTP tests in `tests/protocol/blob_versions_http/query_sql.rs` verify end-to-end Avro output over CSV and JSON, including `--test-clock` advancement for deterministic `UTCNOW()`.
 - The Python SDK check in `tests/blob3_sdk.py` runs `query_blob` with `CASE`, `TRIM`, `IS MISSING`, and `TO_TIMESTAMP` / `EXTRACT` against the built binary.
 - Live Azure verification is tracked in pending row `B-57` of `docs/compatibility/azure-recording-plan.md`.
 

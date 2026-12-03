@@ -135,7 +135,7 @@ async fn write_range(
         }
         Ok::<_, Error>(())
     };
-    tokio::time::timeout(ctx.app.config.upload_timeout, receive)
+    azuifer_core::exec::timeout(ctx.app.config.upload_timeout, receive)
         .await
         .map_err(|_| Error::OperationTimedOut)??;
     // Put Range From URL reports the CRC64 it calculated when a source check fails.

@@ -95,7 +95,7 @@ class ReleaseTests(unittest.TestCase):
             root = Path(folder)
             binary = root / "test-executable"
             binary.write_bytes(b"fixture")
-            tar_path = release.make_archive(binary, "aarch64-unknown-linux-musl", release.version(), root)
+            tar_path = release.make_archive(binary, "aarch64-unknown-linux-gnu", release.version(), root)
             zip_path = release.make_archive(binary, "x86_64-pc-windows-msvc", release.version(), root)
             with tarfile.open(tar_path) as archive:
                 self.assertEqual(set(archive.getnames()), {"azuifer", "LICENSE-APACHE", "LICENSE-MIT"})
@@ -170,7 +170,7 @@ class ReleaseTests(unittest.TestCase):
             root = Path(folder)
             binary = root / "azuifer-bin"
             binary.write_bytes(b"reproducible-binary")
-            for target in ("x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"):
+            for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
                 first = release.make_archive(binary, target, value, root / "a")
                 second = release.make_archive(binary, target, value, root / "b")
                 self.assertEqual(
@@ -196,7 +196,7 @@ class ReleaseTests(unittest.TestCase):
                         str(script),
                         "archive",
                         "--target",
-                        "x86_64-unknown-linux-musl",
+                        "x86_64-unknown-linux-gnu",
                         "--binary",
                         str(binary),
                         "--output",
@@ -206,8 +206,8 @@ class ReleaseTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as stdout,
             ):
                 release.main()
-            self.assertIn(release.archive_name(value, "x86_64-unknown-linux-musl"), stdout.getvalue())
-            self.assertTrue((root / "out-ok" / release.archive_name(value, "x86_64-unknown-linux-musl")).is_file())
+            self.assertIn(release.archive_name(value, "x86_64-unknown-linux-gnu"), stdout.getvalue())
+            self.assertTrue((root / "out-ok" / release.archive_name(value, "x86_64-unknown-linux-gnu")).is_file())
 
             with (
                 patch.object(subprocess, "check_output", return_value="azuifer 9.9.9\n"),
@@ -218,7 +218,7 @@ class ReleaseTests(unittest.TestCase):
                         str(script),
                         "archive",
                         "--target",
-                        "x86_64-unknown-linux-musl",
+                        "x86_64-unknown-linux-gnu",
                         "--binary",
                         str(binary),
                         "--output",

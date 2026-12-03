@@ -165,6 +165,7 @@ struct Input<'a> {
     headers: &'a HeaderMap,
     config: &'a Config,
     caller: &'a Caller,
+    creator: Option<String>,
     relax: Relax<'a>,
 }
 
@@ -195,6 +196,7 @@ pub(super) fn parse(
         headers: &headers,
         config,
         caller,
+        creator: auth.credentials.creator_oid(),
         relax: Relax::new(&config.compat, "dfs", request_id),
     };
     match &auth.target {
@@ -314,22 +316,20 @@ impl Input<'_> {
                 let guard = Guard::parse(self.headers)?;
                 Ok(self.filesystem_parsed(
                     Operation::SetFilesystemProperties(key, metadata, guard),
-                    sas(Some("w"), ('c', "w")),
+                    sas(None, ('c', "w")),
                 ))
             }
             (&Method::HEAD, Some("filesystem")) => {
                 self.check(&["resource"], &[])?;
-                Ok(self.filesystem_parsed(
-                    Operation::FilesystemProperties(key),
-                    sas(Some("r"), ('c', "r")),
-                ))
+                Ok(self
+                    .filesystem_parsed(Operation::FilesystemProperties(key), sas(None, ('c', "r"))))
             }
             (&Method::DELETE, Some("filesystem")) => {
                 self.check(&["resource"], &[DATES])?;
                 let guard = Guard::parse(self.headers)?;
                 Ok(self.filesystem_parsed(
                     Operation::DeleteFilesystem(key, guard),
-                    sas(Some("d"), ('c', "d")),
+                    sas(None, ('c', "d")),
                 ))
             }
             _ => Err(Error::Unsupported.into()),
@@ -371,7 +371,7 @@ impl Input<'_> {
                         need: Need::TRAVERSE,
                     }],
                     operation: Operation::SetAccess(key, None, update, guard),
-                    sas: sas(Some("op"), ('c', "w")),
+                    sas: acl_sas("op"),
                 })
             }
             (&Method::PATCH, "setAccessControlRecursive") => self.recursive_acl(key, None),
@@ -379,12 +379,12 @@ impl Input<'_> {
         }
     }
 
-    fn access_update(&self) -> Result<(AccessUpdate, Guard)> {
+    fn access_update(&self) -> std::result::Result<(AccessUpdate, Guard), DfsError> {
         self.check(&["action", "upn"], &[CONDITIONS, LEASE, POSIX])?;
         let permissions = posix_mode(self.headers, "x-ms-permissions")?;
         let acl = acl_entries(self.headers, Form::Full)?;
         if permissions.is_some() && acl.is_some() {
-            return Err(Error::InvalidHeader);
+            return Err(Error::InvalidHeader.into());
         }
         Ok((
             AccessUpdate {
@@ -455,7 +455,16 @@ impl Input<'_> {
                 force: boolean(self.param("forceflag"))?.unwrap_or(false),
                 caller: self.caller.clone(),
             })),
-            sas: sas(Some("p"), ('c', "w")),
+            sas: acl_sas("p"),
         })
+    }
+}
+
+fn acl_sas(permission: &'static str) -> SasNeed {
+    SasNeed {
+        service: Some(permission),
+        account: None,
+        public: Public::Never,
+        scope: Default::default(),
     }
 }

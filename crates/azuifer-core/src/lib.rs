@@ -10,10 +10,12 @@ pub mod copy_state;
 pub mod cors;
 pub mod delegation;
 pub mod domain;
+pub mod exec;
 pub mod extent_readers;
 pub mod faults;
 #[cfg(any(test, feature = "test-util"))]
 pub mod hostile_sweep;
+pub mod http_client;
 pub mod jwt;
 pub mod lease;
 pub mod metrics;

@@ -41,13 +41,13 @@ Two standard Azure Blob Storage listing `include=` options (introduced in REST A
 
 ## Alternatives and consequences
 
-- **Treating `$root` or `$web` as system containers hidden without `include=system`** was rejected because Azure lists `$root` and `$web` on normal `List Containers` calls and existing Azuifer tests (`tests/blob_http.rs`) expect `$root` in plain listings.
+- **Treating `$root` or `$web` as system containers hidden without `include=system`** was rejected because Azure lists `$root` and `$web` on normal `List Containers` calls and existing Azuifer tests (`tests/protocol/blob_http.rs`) expect `$root` in plain listings.
 - **Placing `<HasVersionsOnly>` inside `<Properties>`** was rejected because both `.NET` (`BlobItemInternal.Serialization.cs`) and `Python` (`BlobItemInternal._attribute_map`) deserialize `<HasVersionsOnly>` as a direct child of `<Blob>`.
 - Callers that previously expected `$logs` in plain `GET /{account}?comp=list` without `include=system` now pass `include=system`, matching Azure Blob Storage.
 
 ## Verification criteria
 
-- Failing-first HTTP integration tests in `tests/blob_http.rs` and `tests/blob_versions_http/list_includes.rs` verify:
+- Failing-first HTTP integration tests in `tests/protocol/blob_http.rs` and `tests/protocol/blob_versions_http/list_includes.rs` verify:
   - Plain `List Containers` lists `$root`, `$web`, and user containers while omitting `$logs`; `include=system`, `include=metadata,system`, and `include=deleted,system` include `$logs` (with metadata / soft-deleted state) and paginate cleanly across `prefix`, `maxresults`, and `marker` on both disk and in-memory stores.
   - `List Blobs` `include=deletedwithversions` omits live-deleted blobs on non-versioned accounts, returns deleted versioned blobs with `<HasVersionsOnly>true</HasVersionsOnly>` (and no `<VersionId>` / `<IsCurrentVersion>`), stops returning them once all versions are deleted or a new live blob replaces them, and works with `delimiter`, `prefix`, `include=versions`, `maxresults=1` paging, and restart persistence.
 - Official Python SDK checks in `tests/blob_snapshots_sdk.py` verify `list_containers(include_system=True)` and `list_blobs(include=["deletedwithversions"])` (reading `blob.has_versions_only is True`).

@@ -45,6 +45,6 @@ From live Azure recording `D-19` (`tests/contracts/cassettes/dfs-worm-immutabili
 ## Verification criteria
 
 - `tests/contracts/dfs_live.rs::replay_dfs_worm_immutability` replays all 15 live Azure exchanges in `tests/contracts/cassettes/dfs-worm-immutability.json` against Azuifer using the admin policy endpoint and passes with 0 differences (`D-19` promoted from `gap` to matched, bringing DFS to `132 / 132` matched recorded exchanges).
-- `tests/dfs_cross_http/worm.rs` covers container-level policy admin lifecycle (create, get, lock, extend, refuse unlock/shorten/delete-locked, `If-Match` check, delete unlocked), all 11 DFS mutations + `Set Access Control` ETag preservation + `Set Path Expiry` `409 BlobImmutableDueToPolicy`, and `--test-clock` expiry past `retention_days`.
+- `tests/protocol/dfs_cross_http/worm.rs` covers container-level policy admin lifecycle (create, get, lock, extend, refuse unlock/shorten/delete-locked, `If-Match` check, delete unlocked), all 11 DFS mutations + `Set Access Control` ETag preservation + `Set Path Expiry` `409 BlobImmutableDueToPolicy`, and `--test-clock` expiry past `retention_days`.
 - `crates/azuifer-blob/src/store/schema.rs` unit test verifies forward-only V7→V8 migration defaults cleanly.
 - All existing ADR-0054 per-blob WORM HTTP and state-machine model tests continue to pass unchanged.

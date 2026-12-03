@@ -39,20 +39,18 @@ impl TestServer {
             .spawn({
                 let stop = stop.clone();
                 move || {
-                    let runtime = tokio::runtime::Builder::new_multi_thread()
-                        .worker_threads(2)
-                        .enable_all()
-                        .build()?;
-                    runtime.block_on(server::serve_until(
-                        config,
-                        async move {
-                            stop.cancelled().await;
-                            Ok(())
-                        },
-                        move |name, value| {
-                            let _ = announced.send((name.to_owned(), value.to_owned()));
-                        },
-                    ))
+                    crate::boot::block_on(move |_| {
+                        server::serve_until(
+                            config,
+                            async move {
+                                stop.cancelled().await;
+                                Ok(())
+                            },
+                            move |name, value| {
+                                let _ = announced.send((name.to_owned(), value.to_owned()));
+                            },
+                        )
+                    })?
                 }
             })
             .context("could not start the test server thread")?;

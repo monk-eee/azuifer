@@ -76,7 +76,7 @@ pub struct FileSettings {
 
 enum Source {
     File(PathBuf),
-    Url(reqwest::Url),
+    Url(crate::http_client::Uri),
 }
 
 #[derive(Default)]
@@ -184,7 +184,7 @@ impl OAuth {
 
     async fn refresh_remote(
         &self,
-        url: &reqwest::Url,
+        url: &crate::http_client::Uri,
         on_miss: bool,
         observed: Arc<KeySet>,
     ) -> Result<()> {
@@ -377,17 +377,25 @@ fn source(value: &str) -> Result<Source> {
     if !value.starts_with("http://") && !value.starts_with("https://") {
         return Ok(Source::File(value.into()));
     }
-    let url = reqwest::Url::parse(value).context("--oauth-jwks is not a valid URL")?;
-    let host = url.host_str().unwrap_or_default();
+    let parsed: axum::http::Uri = value.parse().context("--oauth-jwks is not a valid URL")?;
+    let scheme = parsed
+        .scheme_str()
+        .ok_or_else(|| anyhow!("--oauth-jwks is not a valid URL"))?;
+    let host = parsed
+        .host()
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| anyhow!("--oauth-jwks is not a valid URL"))?;
     let local = host.eq_ignore_ascii_case("localhost")
         || host
             .trim_matches(['[', ']'])
             .parse::<std::net::IpAddr>()
             .is_ok_and(|address| address.is_loopback());
     ensure!(
-        url.scheme() == "https" || local,
+        scheme.eq_ignore_ascii_case("https") || local,
         "--oauth-jwks must use https unless it points at the local machine"
     );
+    let url =
+        crate::http_client::Uri::try_from(parsed).context("--oauth-jwks is not a valid URL")?;
     Ok(Source::Url(url))
 }
 

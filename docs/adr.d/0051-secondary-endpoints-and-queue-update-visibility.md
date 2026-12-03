@@ -56,8 +56,8 @@ Three Queue and Blob wire behaviors differed from Azure Storage's documented con
 ## Verification criteria
 
 - Unit tests in `crates/azuifer-core/src/address.rs` cover host-style and path-style `-secondary` resolution, `account_of_or_secondary`, and `primary_signing_path`.
-- Failing-first HTTP integration tests in `tests/queue_http.rs` and `tests/blob3_http.rs` verify:
+- Failing-first HTTP integration tests in `tests/protocol/queue_http.rs` and `tests/protocol/blob3_http.rs` verify:
   - Queue host-style and path-style `-secondary` reads (`Get Queue Service Stats`, `Get Queue Service Properties`, `List Queues`, `Get Queue Metadata`, `Get Queue ACL`, `Peek Messages`) with Shared Key, Shared Key Lite, and SAS; refusal of primary `Get Queue Service Stats` and refusal of mutating operations (including `Get Messages`, `Put Message`, `Create Queue`, `Delete Queue`, `Update Message`) on `-secondary` with `403 InsufficientAccountPermissions`.
   - Blob host-style and path-style `-secondary` reads (`Get Blob Service Stats`, `Get Blob`, `HEAD`, `List Blobs`, `List Containers`) with Shared Key and SAS; refusal of primary `Get Blob Service Stats` and refusal of mutating operations (`Put Blob`, `Delete Blob`, `Create Container`, `Set Blob Metadata`) on `-secondary` with `403 InsufficientAccountPermissions`.
   - Queue `Update Message` with `--test-clock`: finite-TTL message caps `x-ms-time-next-visible` at `ExpirationTime`, preserves delete/update with rotated receipt before expiry, expires cleanly at deadline, and leaves infinite-TTL (`messagettl=-1`) messages uncapped.
-- All 5 official SDK suites and `tests/addressing_http.rs` / `tests/addressing_sdk.py` remain green.
+- All 5 official SDK suites and `tests/protocol/addressing_http.rs` / `tests/addressing_sdk.py` remain green.

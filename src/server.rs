@@ -91,7 +91,7 @@ pub(crate) async fn serve_until(
             let memory_limit = config.memory_limit;
             let store_clock = clock.clone();
             let hns_accounts = config.hns_accounts.clone();
-            let store = tokio::task::spawn_blocking(move || {
+            let store = azuifer_core::exec::spawn_blocking(move || {
                 Store::open(location.as_deref(), memory_limit, store_clock, hns_accounts)
             })
             .await
@@ -261,7 +261,7 @@ pub(crate) async fn serve_until(
     tracing::info!(admin = %admin_address, "listening");
     announce("admin_url", &format!("http://{admin_address}"));
     services.push((admin, admin_router, None));
-    tokio::spawn({
+    azuifer_core::exec::spawn({
         let config = config.clone();
         let stop = stop.clone();
         async move { azuifer_core::oauth::refresh_keys(&config.oauth, stop).await }

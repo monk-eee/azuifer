@@ -7,13 +7,14 @@
 //! and recursive ACL batches, time-driven expiry, disk restarts, and exact extent
 //! accounting on disk.
 
+mod acl_recursive;
 mod edge_cases;
 mod run;
 mod verify;
 mod worm;
 
 use super::{Caller, PathError, PathResult};
-use crate::{blob::snapshot::DeleteSnapshots, store::dfs_acl::AclMode};
+use crate::blob::snapshot::DeleteSnapshots;
 use azuifer_core::{
     domain::Error,
     posix::{Attributes, Creation, Entry, Mode as Permissions, PathKind, Perms, Subject},
@@ -646,104 +647,6 @@ impl World {
             }
         }
         Ok(())
-    }
-
-    /// Mirrors recursive ACL changes in bounded `max_records` batches with ADR-0031 reach checks.
-    fn change_access_recursive(
-        &mut self,
-        root: Option<&str>,
-        mode: AclMode,
-        entries: &[Entry],
-        force: bool,
-        caller: &Caller,
-    ) -> PathResult<usize> {
-        self.sweep();
-        let top = root.unwrap_or("");
-        let top_kind = if top.is_empty() {
-            PathKind::Directory
-        } else {
-            self.nodes.get(top).ok_or(Error::BlobMissing)?.kind()
-        };
-        let mut names = vec![(top.to_owned(), top_kind)];
-        if top_kind == PathKind::Directory {
-            let prefix = if top.is_empty() {
-                String::new()
-            } else {
-                format!("{top}/")
-            };
-            for (name, node) in &self.nodes {
-                if prefix.is_empty() || name.starts_with(&prefix) {
-                    names.push((name.clone(), node.kind()));
-                }
-            }
-        }
-        let subject = Subject {
-            oid: caller.oid(),
-            groups: &[],
-        };
-        let mut failures = 0usize;
-        // Process in batches of 2 just like the runner does; each batch snapshots pre-change reach.
-        for chunk in names.chunks(2) {
-            let mut searchable: BTreeMap<String, bool> = BTreeMap::new();
-            for (name, kind) in chunk {
-                let attrs = if name.is_empty() {
-                    self.root.clone()
-                } else {
-                    self.nodes[name].attrs().clone()
-                };
-                let owned = match caller {
-                    Caller::Superuser => true,
-                    Caller::Principal(oid) => attrs.owned_by(oid.as_deref()),
-                };
-                let reachable = if matches!(caller, Caller::Superuser) || name == top {
-                    true
-                } else {
-                    let mut ok = true;
-                    for dir in std::iter::once("").chain(Self::ancestors(name)) {
-                        let inside =
-                            top.is_empty() || dir == top || dir.starts_with(&format!("{top}/"));
-                        if !inside {
-                            continue;
-                        }
-                        let allowed = *searchable.entry(dir.to_owned()).or_insert_with(|| {
-                            let dir_attrs = if dir.is_empty() {
-                                &self.root
-                            } else {
-                                self.nodes[dir].attrs()
-                            };
-                            dir_attrs.permits(&subject, Perms::EXECUTE)
-                        });
-                        if !allowed {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    ok
-                };
-                if *kind == PathKind::Directory {
-                    searchable.insert(name.clone(), attrs.permits(&subject, Perms::EXECUTE));
-                }
-                if owned && reachable {
-                    let mut updated = attrs;
-                    match mode {
-                        AclMode::Set => updated.replace_acl(entries, *kind),
-                        AclMode::Modify => updated.modify_acl(entries, *kind),
-                        AclMode::Remove => updated.remove_acl(entries),
-                    }
-                    if name.is_empty() {
-                        self.root = updated;
-                    } else {
-                        *self.nodes.get_mut(name).unwrap().attrs_mut() = updated;
-                    }
-                } else {
-                    failures += 1;
-                    if !force {
-                        return Ok(failures);
-                    }
-                }
-            }
-        }
-        Ok(failures)
     }
 
     /// Exact set of distinct extent ids that must exist on disk after the last operation.

@@ -1,8 +1,13 @@
-use crate::jwt::KeySet;
+use crate::{
+    http_client::{HttpClient, HttpError, Uri, content_length},
+    jwt::KeySet,
+};
+use axum::http::StatusCode;
+use futures_util::TryStreamExt as _;
 use layered::{Execute, Service, Stack};
 use recoverable::{Recovery, RecoveryInfo};
 use seatbelt::{ResilienceContext, retry::Retry, timeout::Timeout};
-use std::{fmt, time::Duration};
+use std::{fmt, pin::pin, time::Duration};
 
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -10,7 +15,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub(super) enum FetchError {
-    Transport(reqwest::Error),
+    Transport(HttpError),
     Timeout,
     TooLarge,
     InvalidDocument(&'static str),
@@ -40,31 +45,21 @@ impl Recovery for FetchError {
     fn recovery(&self) -> RecoveryInfo {
         match self {
             Self::Timeout => RecoveryInfo::retry(),
-            Self::Transport(error)
-                if error.is_timeout()
-                    || error.is_connect()
-                    || error.status().is_some_and(|status| {
-                        status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
-                    }) =>
-            {
-                RecoveryInfo::retry()
-            }
+            Self::Transport(error) => error.recovery(),
             _ => RecoveryInfo::never(),
         }
     }
 }
 
-pub(super) async fn fetch(url: &reqwest::Url) -> Result<KeySet, FetchError> {
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(FetchError::Transport)?;
+pub(super) async fn fetch(url: &Uri) -> Result<KeySet, FetchError> {
     let clock = tick::Clock::new_tokio();
+    let client = crate::http_client::client(&clock);
     fetch_with_clock(&client, url, &clock).await
 }
 
 pub(super) async fn fetch_with_clock(
-    client: &reqwest::Client,
-    url: &reqwest::Url,
+    client: &HttpClient,
+    url: &Uri,
     clock: &tick::Clock,
 ) -> Result<KeySet, FetchError> {
     let context = ResilienceContext::new(clock);
@@ -85,9 +80,7 @@ pub(super) async fn fetch_with_clock(
             .timeout(ATTEMPT_TIMEOUT)
             .timeout_error(|_| FetchError::Timeout),
         Execute::new(
-            |(client, url): (reqwest::Client, reqwest::Url)| async move {
-                fetch_once(&client, &url).await
-            },
+            |(client, url): (HttpClient, Uri)| async move { fetch_once(&client, &url).await },
         ),
     )
         .into_service();
@@ -95,30 +88,40 @@ pub(super) async fn fetch_with_clock(
     KeySet::parse(&document).map_err(FetchError::InvalidDocument)
 }
 
-async fn fetch_once(client: &reqwest::Client, url: &reqwest::Url) -> Result<Vec<u8>, FetchError> {
-    let mut response = client
+async fn fetch_once(client: &HttpClient, url: &Uri) -> Result<Vec<u8>, FetchError> {
+    let response = client
         .get(url.clone())
-        .send()
+        .fetch()
         .await
-        .and_then(reqwest::Response::error_for_status)
         .map_err(FetchError::Transport)?;
-    if !response.status().is_success() {
+    let status = response.status();
+    if status.is_client_error() || status.is_server_error() {
+        let recovery = if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+            RecoveryInfo::retry()
+        } else {
+            RecoveryInfo::never()
+        };
+        return Err(FetchError::Transport(HttpError::invalid_status_code(
+            status, recovery,
+        )));
+    }
+    if !status.is_success() {
         return Err(FetchError::InvalidDocument(
             "the JWKS response is not successful",
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_BYTES as u64)
-    {
+    if content_length(&response).is_some_and(|length| length > MAX_BYTES as u64) {
         return Err(FetchError::TooLarge);
     }
     let mut document = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(FetchError::Transport)? {
+    let mut stream = pin!(response.into_body().into_stream());
+    while let Some(chunk) = stream.try_next().await.map_err(FetchError::Transport)? {
         if chunk.len() > MAX_BYTES - document.len() {
             return Err(FetchError::TooLarge);
         }
-        document.extend_from_slice(&chunk);
+        for (slice, _) in chunk.slices() {
+            document.extend_from_slice(slice);
+        }
     }
     Ok(document)
 }

@@ -2,10 +2,13 @@
 //! `--oauth basic` instance of this binary, so every read goes through the services' own handlers.
 
 use anyhow::{Context as _, Result, bail};
-use azuifer_core::xml_tree::{self, Node};
+use axum::http::HeaderMap;
+use azuifer_core::{
+    http_client::{HttpClient, HttpResponse, Uri, client_tokio, encode_query},
+    xml_tree::{self, Node},
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::{Response, header::HeaderMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The first version at which bearer tokens may list shares (ADR-0059); the reader skips the
@@ -30,7 +33,7 @@ pub(super) enum Service {
 }
 
 pub(super) struct Client {
-    http: reqwest::Client,
+    http: HttpClient,
     token: String,
     blob: String,
     queue: String,
@@ -68,11 +71,7 @@ fn token() -> Result<String> {
 impl Client {
     pub(super) fn new(blob: String, queue: String, table: String, file: String) -> Result<Self> {
         Ok(Self {
-            http: reqwest::Client::builder()
-                .no_proxy()
-                .timeout(Duration::from_secs(60))
-                .build()
-                .context("could not build the HTTP client")?,
+            http: client_tokio(),
             token: token()?,
             blob,
             queue,
@@ -97,19 +96,25 @@ impl Client {
         resource: &str,
         query: &[(&str, &str)],
         accept: Option<&str>,
-    ) -> Result<Response> {
+    ) -> Result<HttpResponse> {
         let base = self.base(service);
-        let url = if resource.is_empty() {
+        let mut url = if resource.is_empty() {
             format!("{base}/{account}")
         } else {
             format!("{base}/{account}/{resource}")
         };
+        if !query.is_empty() {
+            url.push('?');
+            url.push_str(&encode_query(query));
+        }
+        let uri = Uri::try_from(url.as_str())
+            .with_context(|| format!("invalid request URI for {resource} on {account}"))?;
         let mut request = self
             .http
-            .get(&url)
-            .query(query)
-            .bearer_auth(&self.token)
-            .header("x-ms-version", API_VERSION);
+            .get(uri)
+            .header("authorization", format!("Bearer {}", self.token))
+            .header("x-ms-version", API_VERSION)
+            .timeout(Duration::from_secs(60));
         if matches!(service, Service::File) {
             request = request.header("x-ms-file-request-intent", "backup");
         }
@@ -117,7 +122,7 @@ impl Client {
             request = request.header("accept", accept);
         }
         let response = request
-            .send()
+            .fetch()
             .await
             .with_context(|| format!("GET {resource} on {account} failed"))?;
         let status = response.status();
@@ -141,7 +146,11 @@ impl Client {
     ) -> Result<(Vec<u8>, HeaderMap)> {
         let response = self.get(service, account, resource, query, None).await?;
         let headers = response.headers().clone();
-        let body = response.bytes().await.context("could not read a body")?;
+        let body = response
+            .into_body()
+            .into_bytes()
+            .await
+            .context("could not read a body")?;
         Ok((body.to_vec(), headers))
     }
 

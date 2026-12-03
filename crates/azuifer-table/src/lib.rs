@@ -51,7 +51,7 @@ struct App {
 struct NoDataServiceVersion;
 
 pub async fn open_store(location: Option<PathBuf>) -> anyhow::Result<Store> {
-    tokio::task::spawn_blocking(move || Store::open(location.as_deref()))
+    azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref()))
         .await
         .context("Table storage initialization did not complete")?
 }
@@ -215,7 +215,7 @@ async fn read_body(app: &App, parts: &Parts, body: Body) -> Result<Bytes> {
     if declared.is_some_and(|length| length > MAX_BODY_BYTES as u64) {
         return Err(too_large());
     }
-    tokio::time::timeout(app.config.upload_timeout, to_bytes(body, MAX_BODY_BYTES))
+    azuifer_core::exec::timeout(app.config.upload_timeout, to_bytes(body, MAX_BODY_BYTES))
         .await
         .map_err(|_| TableError::new(Kind::Internal))?
         .map_err(|_| too_large())
