@@ -95,27 +95,21 @@ azuifer-queue.workspace = true
 azuifer-table.workspace = true
 base64.workspace = true
 clap.workspace = true
-crc.workspace = true
 fs4 = "1"
 futures-util.workspace = true
-hmac.workspace = true
 httpdate.workspace = true
 md-5.workspace = true
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "http-proto", "metrics", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 percent-encoding.workspace = true
-quick-xml.workspace = true
 reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
-tokio-rustls.workspace = true
 tokio-util.workspace = true
 toml = "1.2"
 tracing.workspace = true
@@ -129,14 +123,16 @@ azuifer-core = { path = "crates/azuifer-core", features = ["test-util"] }
 azuifer-files = { path = "crates/azuifer-files", features = ["test-util"] }
 azuifer-table = { path = "crates/azuifer-table", features = ["test-util"] }
 bolero = "0.13"
-future_assert.workspace = true
+crc.workspace = true
+hmac.workspace = true
 hyper = { version = "1", features = ["http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 p12-keystore.workspace = true
 quick-xml = { version = "0.42", features = ["serialize"] }
 rcgen.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking"] }
-tick = { version = "0.10", default-features = false, features = ["test-util"] }
+rustls.workspace = true
+sha2.workspace = true
 
 [profile.fuzz]
 inherits = "dev"
