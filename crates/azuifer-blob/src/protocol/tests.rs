@@ -1,4 +1,4 @@
-//! Tests of request parsing: includes, queries, headers, and refused parameters.
+﻿//! Tests of request parsing: includes, queries, headers, and refused parameters.
 
 use super::{
     headers::{content_headers, includes},
@@ -222,4 +222,80 @@ fn hostile_block_lists_and_batch_boundaries_are_answered_without_panic() {
         "<Latest>QUFBQQ==</Latest>".repeat(100_000)
     );
     assert!(parse_block_list(many.as_bytes()).is_err());
+}
+
+/// What `parse_target` makes of `path`, as text, so a hostile path's answer is pinned exactly.
+fn target_text(path: &str) -> String {
+    match parse_target(path) {
+        Ok(Target::Account(account)) => format!("account {}", account.as_str()),
+        Ok(Target::Container(key)) => {
+            format!("container {} {}", key.account.as_str(), key.name.as_str())
+        }
+        Ok(Target::Blob(key)) => format!(
+            "blob {} {} {}",
+            key.container.account.as_str(),
+            key.container.name.as_str(),
+            key.path.as_str()
+        ),
+        Err(error) => format!("{error:?}"),
+    }
+}
+
+#[test]
+fn hostile_blob_paths_keep_every_wire_significant_byte() {
+    for (path, expected) in [
+        ("/acct1", "account acct1"),
+        ("/acct1/", "account acct1"),
+        ("/acct1/cont1", "container acct1 cont1"),
+        ("/acct1/cont1/", "InvalidName"),
+        ("/acct1/cont1/b", "blob acct1 cont1 b"),
+        ("/acct1/cont1/a/b/c", "blob acct1 cont1 a/b/c"),
+        ("/acct1/cont1//b", "blob acct1 cont1 /b"),
+        ("/acct1/cont1/a//b", "blob acct1 cont1 a//b"),
+        ("/acct1/cont1/a/", "blob acct1 cont1 a/"),
+        ("/acct1/cont1/dir/file.", "blob acct1 cont1 dir/file."),
+        ("/acct1/cont1/a%2Fb", "blob acct1 cont1 a/b"),
+        ("/acct1/cont1/a%20b", "blob acct1 cont1 a b"),
+        ("/acct1/cont1/a%2", "InvalidName"),
+        ("/acct1/%24web/b", "blob acct1 $web b"),
+        ("/acct1/%24root/b", "blob acct1 $root b"),
+        ("/acct1//b", "InvalidName"),
+        ("/acct1//", "InvalidName"),
+        ("//cont1/b", "InvalidName"),
+        ("/", "InvalidName"),
+        ("", "InvalidName"),
+        ("acct1/cont1", "InvalidName"),
+        ("/acct1/cont1/b?x=y", "blob acct1 cont1 b?x=y"),
+        ("/ACCT1/cont1/b", "InvalidName"),
+        ("/acct1/CONT1/b", "InvalidName"),
+        ("/acct1/cont1/%E2%82%AC", "blob acct1 cont1 \u{20ac}"),
+        ("/acct1/cont1/%FF", "InvalidName"),
+    ] {
+        assert_eq!(target_text(path), expected, "{path:?}");
+    }
+}
+
+#[test]
+fn a_single_segment_names_a_blob_in_the_root_container() {
+    let query = |pairs: &[(&str, &str)]| -> Query {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    for (path, pairs, expected) in [
+        ("/acct1/b", &[][..], "/acct1/$root/b"),
+        ("/acct1/b", &[("restype", "container")][..], "/acct1/b"),
+        ("/acct1/$web", &[][..], "/acct1/$web"),
+        ("/acct1/", &[][..], "/acct1/"),
+        ("/acct1", &[][..], "/acct1"),
+        ("/acct1/b/c", &[][..], "/acct1/b/c"),
+        ("/acct1/b/", &[][..], "/acct1/b/"),
+    ] {
+        assert_eq!(
+            root_container_path(path.to_owned(), &query(pairs)),
+            expected,
+            "{path:?}"
+        );
+    }
 }

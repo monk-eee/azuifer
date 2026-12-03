@@ -71,6 +71,7 @@ md-5 = "0.11"
 ohno = { version = "0.5", default-features = false, features = ["app-err"] }
 p12-keystore = "0.4.1"
 percent-encoding = "2"
+routerama = { version = "0.3.2", features = ["query"] }
 quick-xml = "0.42"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 recoverable = "0.3"

@@ -9,6 +9,7 @@ pub mod domain;
 pub mod protocol;
 pub mod respond;
 pub mod store;
+mod transport;
 
 pub use blob::app::{App, dispatch};
 pub use blob::external::Allowlist;
