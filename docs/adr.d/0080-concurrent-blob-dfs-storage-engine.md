@@ -42,7 +42,8 @@ regressions; functional checks alone do not establish a performance pass.
 | C | Step 4: concurrent metadata reads | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented and merged |
 
 Tracks B and C landed together. Their merge did not close the performance
-findings below.
+findings below; [#249](https://github.com/monk-eee/azuifer/pull/249) follows
+up on staging, commit and download costs.
 
 ### Publication and failure boundaries
 
@@ -274,13 +275,15 @@ epochs and stream pins. No change to SQLite synchronization or checkpoint policy
 | Measured build | Source | Release executable SHA-256 |
 | --- | --- | --- |
 | A: `origin/main` at freeze | `50c873c82b95432bc7d24f5323f54ca3b3259294` | `9d270f6d95b7224ec9235af920d9db4e3bc1cccaa6af1a99f385140f87be106c` |
-| B: follow-up before docs-only integration | `be75851f4c721670c730ad25b948d1931c80a4db` | `028f90f9b2b13e9150b586eb1c10371328d7e2b89e07f1c2fddd9cecb937070e` |
+| B: follow-up before integration | `be75851f4c721670c730ad25b948d1931c80a4db` | `028f90f9b2b13e9150b586eb1c10371328d7e2b89e07f1c2fddd9cecb937070e` |
 
 Both binaries used `cargo build --locked --release --bin azuifer`. The serial
 A/B/B/A runs used the original worker, payload, warmup, sample and cap settings
 above, with fresh stores on the same C: volume on the shared Windows host.
 These are means of the two run-level measurements, not pooled percentiles.
 Compare A with B within each row, not with the earlier host timings.
+Subsequent integration of #247 and #248 changed neither the Blob/DFS crate
+nor the benchmark harness; the final integrated binary was not timed.
 
 | Block / mode | Staging op/s | Commit p95 ms | Commit p99 ms | 32 MiB GET p95 ms | Mixed GET op/s | Peak RSS MiB |
 | --- | --- | --- | --- | --- | --- | --- |
