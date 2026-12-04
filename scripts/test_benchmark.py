@@ -64,6 +64,18 @@ def report():
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_retirement_probe_distinguishes_live_and_leftover_extents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            content = Path(tmp)
+            for name in ("extent-worker", "extent-block", "extent-old", "incoming-private"):
+                (content / name).touch()
+            self.assertEqual(benchmark_commit_tail.retired_extents(content, 1), 1)
+            (content / "extent-old").unlink()
+            self.assertEqual(benchmark_commit_tail.retired_extents(content, 1), 0)
+            (content / "extent-block").unlink()
+            with self.assertRaisesRegex(ValueError, "missing live extents"):
+                benchmark_commit_tail.retired_extents(content, 1)
+
     def test_commit_attribution_follows_http_order_not_independent_stage_percentiles(self):
         events = []
 

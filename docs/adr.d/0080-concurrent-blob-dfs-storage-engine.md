@@ -406,6 +406,69 @@ Python tooling tests including the disk/memory real-binary smoke test. Upgrade
 rehearsals from v0.1.0, v0.2.0 and v0.3.0 passed 38, 41 and 41 checks,
 respectively. All workloads used local storage; no Azure resources were used.
 
+### Does reclamation overlap the next 64 KiB staging wave?
+
+**No retired files were visible at the start of any of 512 measured waves.**
+The focused workload does not start the next Put Block immediately after Put
+Block List: it first GETs the replacement and checks every byte. In a separate
+diagnostic run of `a2dd68f`, `--probe-retirement` enumerated the content
+directory after this readback, just before dispatching the next wave. All 512
+counts were 16: eight permanent worker blobs and eight live manifest slices.
+A second run observed the same result. This argues against delayed physical
+unlinks directly competing with the next wave **in this workload**. It does
+not measure outstanding kernel I/O or workloads that stage without a GET.
+The store directory lock is taken at open, not per Put Block.
+
+The trial candidate (B, **not shipped**) kept the collector unchanged. Disk
+writers used the existing `maintenance_due` check, with a cached SQL statement,
+before running expiry sweeps and completing pending copies. This avoided a
+no-op `DELETE` and other maintenance on each stage when nothing was due. A was
+`a2dd68f43636275293ffe7c24ad7ef0f99d95ee1`; both used `cargo build --locked
+--release --bin azuifer`. Executable SHA-256:
+
+- A: `f42c812a7ef429b2596bafb1584f528534482209a6d658c15a656aa3df4bbd7c`
+- B: `0eb721d98dbd550de9178c85ab6acb981bfed859d3ffc1382927732ad852b073`
+
+Serial, untraced A1 / B1 / B2 / A2 on fresh C: stores on the same shared
+Windows host, with no builds or tests started by this worker during timing.
+The focused harness used the same eight workers, eight warmups and 512 small
+or 400 large measured commits per leg as above. After each leg a fresh server
+ran the benchmark's plain 32 MiB streaming PUT/GET pair twice for warmup and
+ten times for measurement, including GET digest verification. The streaming
+p95 is therefore the slowest of ten GETs, not a manifest read.
+
+| Disk profile | 64 KiB: A1 / B1 / B2 / A2 | 8 MiB: A1 / B1 / B2 / A2 |
+| --- | --- | --- |
+| Put Block op/s | 243.93 / 236.14 / 259.66 / 272.36 | 38.88 / 29.30 / 56.50 / 35.62 |
+| Commit p95 ms | 15.73 / 13.58 / 13.65 / 13.70 | 15.95 / 17.89 / 14.92 / 14.86 |
+| Commit p99 ms | 24.74 / 17.43 / 17.05 / 18.97 | 19.34 / 22.82 / 19.92 / 24.80 |
+| Plain streaming GET p95 ms | 244.01 / 158.98 / 203.04 / 130.94 | 342.18 / 623.23 / 315.30 / 121.56 |
+
+Two additional 64 KiB legs with the frozen pre-collector `52bef35` executable
+(hash above) bracketed the small series: **219.52 and 247.43 op/s**.
+The current collector baseline averaged **258.15**, versus **233.48** for
+synchronous cleanup (+10.6%). The historical -10.65% did not reproduce;
+absolute rates also changed, so comparing today's candidate to yesterday's
+371.95 op/s is not a matched comparison.
+
+Separate DEBUG profiles at 64 KiB measured A -> B staging writer wait at
+0.89 -> 0.34 ms median but 3.18 -> 3.46 ms p99. Rename, file sync and SQLite
+stage commit p99 were 3.75 -> 3.93, 1.98 -> 4.01 and 1.49 -> 3.35 ms,
+respectively. These intervals include filesystem work; they do not isolate
+directory-internal contention or blocking-pool dispatch. Neither the probe
+nor these independent percentiles identify a cause for the historical loss.
+
+**Decision: keep Proposed; do not change the writer or collector.** B's small
+staging averaged **247.90 op/s (-4.0%)**, slower in both pairs, not a recovery
+over current main. Mean commit p99 fell 21.1% for small blocks and 3.2% for
+large blocks against A (already including #254), but the large-profile
+streaming GET p95 rose **231.87 -> 469.27 ms (+102.4%)**. The spread does
+not establish that B caused the streaming regression or that it preserves
+the win. There is no evidence here for pacing unlinks, a payload-size cutoff
+or weakening durability. To qualify graduation, repeat the synchronous and
+collector controls on an idle host; instrument enqueue-to-start separately
+from create/rename/sync if the small staging loss recurs.
+
 ## Verification criteria
 
 - Benchmark tests distinguish aggregate wall time from overlapping request latency,

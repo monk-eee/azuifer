@@ -17,6 +17,13 @@ else:
 w = bench.workload
 
 
+def retired_extents(content, workers):
+    # One permanent worker blob and one current manifest slice per worker.
+    remaining = sum(path.name.startswith("extent-") for path in content.iterdir()) - 2 * workers
+    w.require(remaining >= 0, "missing live extents before the next staging wave")
+    return remaining
+
+
 def stages(lines, commit_ns, warmup, workers):
     samples = defaultdict(list)
     wait = None
@@ -67,7 +74,10 @@ def main():
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--block-bytes", type=int, required=True)
     parser.add_argument("--commits", type=int, default=512)
-    parser.add_argument("--profile", action="store_true")
+    diagnostic = parser.add_mutually_exclusive_group()
+    diagnostic.add_argument("--profile", action="store_true")
+    diagnostic.add_argument("--probe-retirement", action="store_true",
+                            help="count leftover retired files after readback, before the next wave")
     args = parser.parse_args()
     w.require(args.commits >= 100 and args.block_bytes >= 2, "need >=100 commits and >=2 bytes/block")
     binary = args.binary.resolve(strict=True)
@@ -82,8 +92,11 @@ def main():
             with closing(w.Workloads(ports, key, len(w.BLOCK))) as client, closing(
                 w.ParallelWorkloads(client, ports, key, workers, args.block_bytes)
             ) as parallel:
+                leftovers = []
                 for i in range(warmup + args.commits):
                     client.measuring = i >= warmup
+                    if args.probe_retirement and client.measuring:
+                        leftovers.append(retired_extents(root / "data" / "content", workers))
                     parallel.commit_wave()
                 stage = "blob.put_block_parallel"
                 staging = bench.summarize(client.samples[stage], elapsed_ns=parallel.wall_ns[stage])
@@ -91,6 +104,9 @@ def main():
                 commits = bench.summarize(commit_ns)
         result = dict(sha256=digest, commits=commits, staging=staging, block_bytes=args.block_bytes,
                       workers=workers, warmup=warmup)
+        if args.probe_retirement:
+            result["retirement_probe"] = dict(waves=len(leftovers), nonempty=sum(n > 0 for n in leftovers),
+                                              max_remaining=max(leftovers))
         if log is not None:
             with log.open(encoding="utf-8") as lines:
                 result["stages"] = stages(lines, commit_ns, warmup, workers)
