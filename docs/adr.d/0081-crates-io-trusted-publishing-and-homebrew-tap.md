@@ -65,7 +65,7 @@ Hold publication on `v0.4.0` and execute crates.io publication and shared Homebr
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
 | A | Publish extracted `Azuniverse` foundation crates (`azuniverse-*`) to crates.io and adopt exact `=x.y.z` registry pins in Azuifer | External (`monk-eee/azuniverse`) + follow-up Azuifer PR (TBD) | None | Planned (held for `Azuniverse` extraction) |
-| B | Azuifer crates.io packaging metadata, tarball exclusions, `cargo package --workspace --locked` CI check, and OIDC publish job in `.github/workflows/release.yml` | PR TBD | None for the current dependency set; Track A pins only once `azuniverse-*` crates are adopted | Packaging gate and publish workflow implemented; bootstrap, Trusted Publisher registration, and live publication not yet done |
+| B | Azuifer crates.io packaging metadata, tarball exclusions, `cargo package --workspace --locked` CI check, and OIDC publish job in `.github/workflows/release.yml` | #253 | None for the current dependency set; Track A pins only once `azuniverse-*` crates are adopted | Packaging gate and publish workflow implemented; bootstrap, Trusted Publisher registration, and live publication not yet done |
 | C | Create `monk-eee/homebrew-tap` (with `brew audit --strict` + macOS/Linux smoke CI) and add post-publish tap sync job to `.github/workflows/release.yml` | External (`monk-eee/homebrew-tap`) + Azuifer PR (TBD) | Independent of Tracks A and B technically; planned to bundle with Track B | Planned |
 
 If Track C merges before Track A or Track B, declare **Independent track — no dependency on #NNN** in both its PR description and this table per the ADR index rules.
