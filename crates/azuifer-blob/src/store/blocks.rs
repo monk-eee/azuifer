@@ -110,7 +110,9 @@ impl Store {
                         effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
             upload.data.persist(mode, id)?;
+            let commit = super::commit_tail::Timer::start(mode);
             tx.commit().map_err(db_error)?;
+            commit.finish("stage_commit");
             if let Some(pending) = pending {
                 pending.commit();
             }
@@ -130,6 +132,7 @@ impl Store {
     ) -> Result<(Entity, BlobEncryption)> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
+            let metadata = super::commit_tail::Timer::start(mode);
             let tx = db.transaction().map_err(db_error)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let encryption = resolve_create(&container_enc, &options.encryption)?;
@@ -275,8 +278,13 @@ impl Store {
             for id in discard {
                 super::readers::retire(&tx, mode, id, &mut files)?;
             }
+            metadata.finish("list_metadata");
+            let commit = super::commit_tail::Timer::start(mode);
             tx.commit().map_err(db_error)?;
+            commit.finish("list_commit");
+            let unlink = super::commit_tail::Timer::start(mode);
             super::readers::unlink(mode, files);
+            unlink.finish("list_unlink");
             Ok((entity, encryption))
         })
         .await

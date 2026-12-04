@@ -187,11 +187,13 @@ impl Inner {
         &self,
         action: impl FnOnce(&mut Connection, &Mode, i64) -> Result<T>,
     ) -> Result<T> {
+        let wait = super::commit_tail::Timer::start(&self.mode);
         let mut db = azuifer_core::runtime_metrics::lock(
             azuifer_core::runtime_metrics::Store::Namespace,
             &self.db,
         )
         .map_err(|_| internal("poisoned metadata lock"))?;
+        wait.finish("writer_wait");
         let now = self.clock.now_millis();
         super::expiry::sweep(&mut db, &self.mode, now)?;
         super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;

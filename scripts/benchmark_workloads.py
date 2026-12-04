@@ -400,7 +400,7 @@ class ParallelWorkloads:
                     self.client.samples[op].extend(client.samples[op])
                     client.samples[op].clear()
 
-    def run(self):
+    def commit_wave(self):
         def put_block(index, client):
             query = urlencode({"comp": "block", "blockid": self.block_ids[index]})
             client.call("blob", "PUT", f"/parallel-0/blocks?{query}", 201,
@@ -414,6 +414,8 @@ class ParallelWorkloads:
         require(self.client.call("blob", "GET", "/parallel-0/blocks", 200, limit=len(expected)) == expected,
                 "parallel block commit did not preserve block order and bytes")
 
+    def run(self):
+        self.commit_wave()
         previous = self.generation
         self.generation += 1
 

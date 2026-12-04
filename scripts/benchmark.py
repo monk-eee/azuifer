@@ -136,7 +136,7 @@ def ready_ports(process, output):
 
 
 @contextlib.contextmanager
-def server(binary, mode, root, key, memory_limit_mib):
+def server(binary, mode, root, key, memory_limit_mib, *, stage_log=None):
     seeded = workload.SEEDED
     config = root / "benchmark.toml"
     config.write_text(
@@ -152,6 +152,12 @@ def server(binary, mode, root, key, memory_limit_mib):
     ]
     command += ["--location", str(root / "data")] if mode == "persistent" else ["--in-memory"]
     env = dict(server_environment(), TOKIO_WORKER_THREADS="2")
+    if stage_log is not None:
+        workload.require(mode == "persistent", "commit profiling needs a disk store")
+        command = [str(binary), "azurite", "--blobPort", "0", "--queuePort", "0", "--tablePort", "0",
+                   "--with-dfs", "--with-files", "--location", str(root / "data"),
+                   "--shutdown-on-stdin-eof", "--debug", str(stage_log)]
+        env["AZUIFER_CONFIG"] = str(config)
     output = root / "listeners.txt"
     with output.open("wb") as listeners:
         process = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,

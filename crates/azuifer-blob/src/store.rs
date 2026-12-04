@@ -2,6 +2,7 @@ mod append;
 mod blobs;
 mod block_content;
 mod blocks;
+mod commit_tail;
 mod containers;
 mod copy;
 mod deleted_containers;

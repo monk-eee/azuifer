@@ -74,6 +74,7 @@ impl Store {
                 })],
                 Some(readers),
             );
+            let rename = super::commit_tail::Timer::start(&owner.mode);
             let file = temp
                 .persist_noclobber(&path)
                 .map_err(|error| io_error(error.error))?;
@@ -83,6 +84,8 @@ impl Store {
                 _pins: pins,
                 committed: false,
             };
+            rename.finish("upload_rename");
+            let sync = super::commit_tail::Timer::start(&owner.mode);
             let synced = file.sync_all().map_err(io_error);
             drop(file);
             synced?;
@@ -90,6 +93,7 @@ impl Store {
             File::open(extents)
                 .and_then(|directory| directory.sync_all())
                 .map_err(io_error)?;
+            sync.finish("upload_sync");
             Ok((
                 Uploaded {
                     length,
