@@ -371,249 +371,98 @@ mod tests {
         lease
     }
 
+    fn change(current: LeaseId, proposed: LeaseId) -> LeaseAction {
+        LeaseAction::Change { current, proposed }
+    }
+
+    fn brk(period: Option<u32>) -> LeaseAction {
+        LeaseAction::Break { period }
+    }
+
     /// A state-by-action table covering every transition and conflict.
     #[test]
     fn transitions_follow_the_azure_state_table() {
+        use LeaseAction::{Release, Renew};
+        use LeaseState::{Available, Breaking, Broken, Leased};
         let now = 20_000;
-        let a = id(1);
-        let b = id(2);
-        let none = StoredLease::default();
-        let held = leased(now, Some(30));
-        type Case = (
-            &'static str,
-            StoredLease,
-            LeaseAction,
-            std::result::Result<LeaseState, Error>,
-        );
-        let cases: Vec<Case> = vec![
+        let (a, b) = (id(1), id(2));
+        type Row = (LeaseAction, std::result::Result<LeaseState, Error>);
+        let table: [(&str, StoredLease, Vec<Row>); 5] = [
             (
-                "available acquire",
-                none,
-                acquire(Some(15), Some(a)),
-                Ok(LeaseState::Leased),
+                "available",
+                StoredLease::default(),
+                vec![
+                    (acquire(Some(15), Some(a)), Ok(Leased)),
+                    (Renew(a), Err(Error::LeaseNotPresentLease)),
+                    (Release(a), Err(Error::LeaseNotPresentLease)),
+                    (change(a, b), Err(Error::LeaseNotPresentLease)),
+                    (brk(None), Err(Error::LeaseNotPresentLease)),
+                ],
             ),
             (
-                "available renew",
-                none,
-                LeaseAction::Renew(a),
-                Err(Error::LeaseNotPresentLease),
+                "leased",
+                leased(now, Some(30)),
+                vec![
+                    (acquire(Some(60), Some(a)), Ok(Leased)),
+                    (acquire(Some(15), Some(b)), Err(Error::LeaseAlreadyPresent)),
+                    (acquire(Some(15), None), Err(Error::LeaseAlreadyPresent)),
+                    (Renew(a), Ok(Leased)),
+                    (Renew(b), Err(Error::LeaseMismatchLease)),
+                    (change(a, b), Ok(Leased)),
+                    (change(b, a), Err(Error::LeaseMismatchLease)),
+                    (Release(a), Ok(Available)),
+                    (Release(b), Err(Error::LeaseMismatchLease)),
+                    (brk(Some(5)), Ok(Breaking)),
+                    (brk(Some(0)), Ok(Broken)),
+                ],
             ),
             (
-                "available release",
-                none,
-                LeaseAction::Release(a),
-                Err(Error::LeaseNotPresentLease),
-            ),
-            (
-                "available change",
-                none,
-                LeaseAction::Change {
-                    current: a,
-                    proposed: b,
-                },
-                Err(Error::LeaseNotPresentLease),
-            ),
-            (
-                "available break",
-                none,
-                LeaseAction::Break { period: None },
-                Err(Error::LeaseNotPresentLease),
-            ),
-            (
-                "leased acquire same id",
-                held,
-                acquire(Some(60), Some(a)),
-                Ok(LeaseState::Leased),
-            ),
-            (
-                "leased acquire other id",
-                held,
-                acquire(Some(15), Some(b)),
-                Err(Error::LeaseAlreadyPresent),
-            ),
-            (
-                "leased acquire no id",
-                held,
-                acquire(Some(15), None),
-                Err(Error::LeaseAlreadyPresent),
-            ),
-            (
-                "leased renew",
-                held,
-                LeaseAction::Renew(a),
-                Ok(LeaseState::Leased),
-            ),
-            (
-                "leased renew mismatch",
-                held,
-                LeaseAction::Renew(b),
-                Err(Error::LeaseMismatchLease),
-            ),
-            (
-                "leased change",
-                held,
-                LeaseAction::Change {
-                    current: a,
-                    proposed: b,
-                },
-                Ok(LeaseState::Leased),
-            ),
-            (
-                "leased change mismatch",
-                held,
-                LeaseAction::Change {
-                    current: b,
-                    proposed: a,
-                },
-                Err(Error::LeaseMismatchLease),
-            ),
-            (
-                "leased release",
-                held,
-                LeaseAction::Release(a),
-                Ok(LeaseState::Available),
-            ),
-            (
-                "leased release mismatch",
-                held,
-                LeaseAction::Release(b),
-                Err(Error::LeaseMismatchLease),
-            ),
-            (
-                "leased break",
-                held,
-                LeaseAction::Break { period: Some(5) },
-                Ok(LeaseState::Breaking),
-            ),
-            (
-                "leased break now",
-                held,
-                LeaseAction::Break { period: Some(0) },
-                Ok(LeaseState::Broken),
-            ),
-            (
-                "expired acquire other id",
+                "expired",
                 expired(),
-                acquire(Some(15), Some(b)),
-                Ok(LeaseState::Leased),
+                vec![
+                    (acquire(Some(15), Some(b)), Ok(Leased)),
+                    (Renew(a), Ok(Leased)),
+                    (Renew(b), Err(Error::LeaseMismatchLease)),
+                    (change(a, b), Err(Error::LeaseNotPresentLease)),
+                    (Release(a), Ok(Available)),
+                    (brk(None), Ok(Broken)),
+                ],
             ),
             (
-                "expired renew",
-                expired(),
-                LeaseAction::Renew(a),
-                Ok(LeaseState::Leased),
-            ),
-            (
-                "expired renew mismatch",
-                expired(),
-                LeaseAction::Renew(b),
-                Err(Error::LeaseMismatchLease),
-            ),
-            (
-                "expired change",
-                expired(),
-                LeaseAction::Change {
-                    current: a,
-                    proposed: b,
-                },
-                Err(Error::LeaseNotPresentLease),
-            ),
-            (
-                "expired release",
-                expired(),
-                LeaseAction::Release(a),
-                Ok(LeaseState::Available),
-            ),
-            (
-                "expired break",
-                expired(),
-                LeaseAction::Break { period: None },
-                Ok(LeaseState::Broken),
-            ),
-            (
-                "breaking acquire same id",
+                "breaking",
                 breaking(now),
-                acquire(Some(15), Some(a)),
-                Err(Error::LeaseBreakingNoAcquire),
+                vec![
+                    (
+                        acquire(Some(15), Some(a)),
+                        Err(Error::LeaseBreakingNoAcquire),
+                    ),
+                    (acquire(Some(15), Some(b)), Err(Error::LeaseAlreadyPresent)),
+                    (Renew(a), Err(Error::LeaseBrokenNoRenew)),
+                    (change(a, b), Err(Error::LeaseBreakingNoChange)),
+                    (Release(a), Ok(Available)),
+                    (brk(Some(0)), Ok(Broken)),
+                ],
             ),
             (
-                "breaking acquire other id",
-                breaking(now),
-                acquire(Some(15), Some(b)),
-                Err(Error::LeaseAlreadyPresent),
-            ),
-            (
-                "breaking renew",
-                breaking(now),
-                LeaseAction::Renew(a),
-                Err(Error::LeaseBrokenNoRenew),
-            ),
-            (
-                "breaking change",
-                breaking(now),
-                LeaseAction::Change {
-                    current: a,
-                    proposed: b,
-                },
-                Err(Error::LeaseBreakingNoChange),
-            ),
-            (
-                "breaking release",
-                breaking(now),
-                LeaseAction::Release(a),
-                Ok(LeaseState::Available),
-            ),
-            (
-                "breaking break",
-                breaking(now),
-                LeaseAction::Break { period: Some(0) },
-                Ok(LeaseState::Broken),
-            ),
-            (
-                "broken acquire",
+                "broken",
                 broken(now),
-                acquire(Some(15), Some(b)),
-                Ok(LeaseState::Leased),
-            ),
-            (
-                "broken renew",
-                broken(now),
-                LeaseAction::Renew(a),
-                Err(Error::LeaseBrokenNoRenew),
-            ),
-            (
-                "broken change",
-                broken(now),
-                LeaseAction::Change {
-                    current: a,
-                    proposed: b,
-                },
-                Err(Error::LeaseNotPresentLease),
-            ),
-            (
-                "broken release",
-                broken(now),
-                LeaseAction::Release(a),
-                Ok(LeaseState::Available),
-            ),
-            (
-                "broken release mismatch",
-                broken(now),
-                LeaseAction::Release(b),
-                Err(Error::LeaseMismatchLease),
-            ),
-            (
-                "broken break",
-                broken(now),
-                LeaseAction::Break { period: None },
-                Ok(LeaseState::Broken),
+                vec![
+                    (acquire(Some(15), Some(b)), Ok(Leased)),
+                    (Renew(a), Err(Error::LeaseBrokenNoRenew)),
+                    (change(a, b), Err(Error::LeaseNotPresentLease)),
+                    (Release(a), Ok(Available)),
+                    (Release(b), Err(Error::LeaseMismatchLease)),
+                    (brk(None), Ok(Broken)),
+                ],
             ),
         ];
-        for (name, lease, action, expected) in cases {
-            let actual = lease
-                .apply(action, now)
-                .map(|outcome| outcome.lease.state(now));
-            assert_eq!(actual, expected, "{name}");
+        for (state, lease, rows) in table {
+            for (action, expected) in rows {
+                let actual = lease
+                    .apply(action, now)
+                    .map(|outcome| outcome.lease.state(now));
+                assert_eq!(actual, expected, "{state} {action:?}");
+            }
         }
     }
 

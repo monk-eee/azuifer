@@ -385,16 +385,13 @@ pub fn canonicalize_request_bindings(
     raw_query: Option<&str>,
     headers: &HeaderMap,
 ) -> Result<RequestBindings> {
-    let srh_keys = if sas.has("srh") {
-        parse_key_list(raw_param(raw_query, "srh").unwrap_or_else(|| sas.field("srh")))?
-    } else {
-        Vec::new()
+    let signed_keys = |name: &str| {
+        if !sas.has(name) {
+            return Ok(Vec::new());
+        }
+        parse_key_list(raw_param(raw_query, name).unwrap_or_else(|| sas.field(name)))
     };
-    let srq_keys = if sas.has("srq") {
-        parse_key_list(raw_param(raw_query, "srq").unwrap_or_else(|| sas.field("srq")))?
-    } else {
-        Vec::new()
-    };
+    let (srh_keys, srq_keys) = (signed_keys("srh")?, signed_keys("srq")?);
 
     let mut canonical_headers = String::new();
     for key in &srh_keys {
@@ -411,10 +408,7 @@ pub fn canonicalize_request_bindings(
         if values.is_empty() {
             return Err(Error::AuthenticationFailed);
         }
-        canonical_headers.push_str(key);
-        canonical_headers.push(':');
-        canonical_headers.push_str(&values.join(","));
-        canonical_headers.push('\n');
+        canonical_headers.push_str(&format!("{key}:{}\n", values.join(",")));
     }
 
     let raw_pairs = raw_query.map(decode_raw_pairs).transpose()?;
@@ -437,10 +431,7 @@ pub fn canonicalize_request_bindings(
         {
             return Err(Error::AuthenticationFailed);
         }
-        canonical_query.push('\n');
-        canonical_query.push_str(key);
-        canonical_query.push(':');
-        canonical_query.push_str(&values.join(","));
+        canonical_query.push_str(&format!("\n{key}:{}", values.join(",")));
         signed_query_names.push(lower);
     }
 
@@ -597,80 +588,31 @@ pub fn verify_delegated_user(
     Ok(())
 }
 
+/// The 15 leading fields every Queue, Table, and FileREST user-delegation string-to-sign
+/// shares (Learn `2025-07-05`), followed by the service-specific `tail` fields.
+fn service_string_to_sign(sas: &Sas, canonical: &str, tail: &[&str]) -> String {
+    const KEY_FIELDS: [&str; 11] = [
+        "skoid", "sktid", "skt", "ske", "sks", "skv", "skdutid", "sduoid", "sip", "spr", "sv",
+    ];
+    let mut fields = vec![sas.field("sp"), sas.field("st"), sas.field("se"), canonical];
+    fields.extend(KEY_FIELDS.iter().chain(tail).map(|name| sas.field(name)));
+    fields.join("\n")
+}
+
 /// User-delegation SAS string-to-sign for Queue Storage (Learn `2025-07-05`, 15 fields).
 pub fn queue_string_to_sign(sas: &Sas, canonical: &str) -> String {
-    [
-        sas.field("sp"),
-        sas.field("st"),
-        sas.field("se"),
-        canonical,
-        sas.field("skoid"),
-        sas.field("sktid"),
-        sas.field("skt"),
-        sas.field("ske"),
-        sas.field("sks"),
-        sas.field("skv"),
-        sas.field("skdutid"),
-        sas.field("sduoid"),
-        sas.field("sip"),
-        sas.field("spr"),
-        sas.field("sv"),
-    ]
-    .join("\n")
+    service_string_to_sign(sas, canonical, &[])
 }
 
 /// User-delegation SAS string-to-sign for Table Storage (Learn `2025-07-05`, 19 fields).
 pub fn table_string_to_sign(sas: &Sas, canonical: &str) -> String {
-    [
-        sas.field("sp"),
-        sas.field("st"),
-        sas.field("se"),
-        canonical,
-        sas.field("skoid"),
-        sas.field("sktid"),
-        sas.field("skt"),
-        sas.field("ske"),
-        sas.field("sks"),
-        sas.field("skv"),
-        sas.field("skdutid"),
-        sas.field("sduoid"),
-        sas.field("sip"),
-        sas.field("spr"),
-        sas.field("sv"),
-        sas.field("spk"),
-        sas.field("srk"),
-        sas.field("epk"),
-        sas.field("erk"),
-    ]
-    .join("\n")
+    service_string_to_sign(sas, canonical, &["spk", "srk", "epk", "erk"])
 }
 
 /// User-delegation SAS string-to-sign for Azure Files (Learn `2025-07-05`, 20 fields).
 /// Note: `sr` (`s` or `f`) is required in the query string and omitted from the string-to-sign.
 pub fn file_string_to_sign(sas: &Sas, canonical: &str) -> String {
-    [
-        sas.field("sp"),
-        sas.field("st"),
-        sas.field("se"),
-        canonical,
-        sas.field("skoid"),
-        sas.field("sktid"),
-        sas.field("skt"),
-        sas.field("ske"),
-        sas.field("sks"),
-        sas.field("skv"),
-        sas.field("skdutid"),
-        sas.field("sduoid"),
-        sas.field("sip"),
-        sas.field("spr"),
-        sas.field("sv"),
-        sas.field("rscc"),
-        sas.field("rscd"),
-        sas.field("rsce"),
-        sas.field("rscl"),
-        sas.field("rsct"),
-    ]
-    .join("\n")
+    service_string_to_sign(sas, canonical, &["rscc", "rscd", "rsce", "rscl", "rsct"])
 }
 
 /// Verification inputs shared by Queue, Table, and FileREST user-delegation SAS checks.

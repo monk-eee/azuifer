@@ -76,6 +76,15 @@ struct Node {
     kind: NodeKind,
 }
 
+impl NodeKind {
+    fn file(length: u64) -> Self {
+        Self::File {
+            data: vec![0; length as usize],
+            extents: vec![None; length as usize],
+        }
+    }
+}
+
 impl Node {
     fn is_dir(&self) -> bool {
         matches!(self.kind, NodeKind::Dir)
@@ -88,41 +97,30 @@ impl Node {
         }
     }
 
-    fn allocated_bytes(&self) -> u64 {
+    /// Per-byte extent tokens; a directory has none.
+    fn extents(&self) -> &[Option<u32>] {
         match &self.kind {
-            NodeKind::Dir => 0,
-            NodeKind::File { extents, .. } => extents.iter().flatten().count() as u64,
+            NodeKind::Dir => &[],
+            NodeKind::File { extents, .. } => extents,
         }
     }
 
+    fn allocated_bytes(&self) -> u64 {
+        self.extents().iter().flatten().count() as u64
+    }
+
     fn allocated_ranges(&self) -> Vec<Range<u64>> {
-        let NodeKind::File { extents, .. } = &self.kind else {
-            return Vec::new();
-        };
-        coalesce_indices(
-            extents
-                .iter()
-                .enumerate()
-                .filter_map(|(i, e)| e.map(|_| i as u64)),
-        )
+        let allocated = self.extents().iter().enumerate();
+        coalesce_indices(allocated.filter_map(|(i, e)| e.map(|_| i as u64)))
     }
 
     /// Exact `(changed, cleared)` range diff against an earlier snapshot's file state,
     /// clipped to the current file length (`0..self.length()`).
     fn diff_against(&self, previous: Option<&Node>) -> (Vec<Range<u64>>, Vec<Range<u64>>) {
-        let NodeKind::File { extents: cur, .. } = &self.kind else {
-            return (Vec::new(), Vec::new());
-        };
-        let prev = match previous {
-            Some(Node {
-                kind: NodeKind::File { extents, .. },
-                ..
-            }) => extents.as_slice(),
-            _ => &[],
-        };
+        let prev = previous.map_or(&[][..], Node::extents);
         let mut changed = Vec::new();
         let mut cleared = Vec::new();
-        for (i, &now_tok) in cur.iter().enumerate() {
+        for (i, &now_tok) in self.extents().iter().enumerate() {
             let old_tok = prev.get(i).copied().flatten();
             if now_tok != old_tok {
                 match now_tok {
@@ -199,6 +197,62 @@ impl TreeState {
         (self.child_id(current, &fold(last)), Some(current))
     }
 
+    fn insert(
+        &mut self,
+        parent: u64,
+        name: &str,
+        attrs: Attributes,
+        perm_key: String,
+        kind: NodeKind,
+    ) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let parent = Some(parent);
+        let name = name.to_owned();
+        let node = Node {
+            id,
+            parent,
+            name,
+            attrs,
+            perm_key,
+            kind,
+        };
+        self.nodes.insert(id, node);
+    }
+
+    /// The id and extents of the writable file at `path` when `..end` lies inside it.
+    fn writable_extents(&self, path: &EntryPath, end: u64) -> Outcome<(u64, Vec<Option<u32>>)> {
+        let id = self.find(path, Some(false))?;
+        let node = &self.nodes[&id];
+        if node.attrs.contains(Attributes::READ_ONLY) {
+            return Err(Error::ReadOnlyAttribute);
+        }
+        match &node.kind {
+            NodeKind::File { extents, .. } if end <= node.length() => Ok((id, extents.clone())),
+            _ => Err(Error::InvalidRange),
+        }
+    }
+
+    /// Replaces a file's extents within quota and applies `write` to its bytes.
+    fn commit_extents(
+        &mut self,
+        id: u64,
+        new: Vec<Option<u32>>,
+        write: impl FnOnce(&mut [u8]),
+    ) -> Outcome<()> {
+        let old_alloc = self.nodes[&id].allocated_bytes();
+        self.check_quota(new.iter().flatten().count() as u64, old_alloc)?;
+        if let Some(Node {
+            kind: NodeKind::File { data, extents },
+            ..
+        }) = self.nodes.get_mut(&id)
+        {
+            write(data);
+            *extents = new;
+        }
+        Ok(())
+    }
+
     fn has_children(&self, dir_id: u64) -> bool {
         self.nodes.values().any(|n| n.parent == Some(dir_id))
     }
@@ -208,13 +262,8 @@ impl TreeState {
     }
 
     fn tokens(&self) -> BTreeSet<u32> {
-        let mut out = BTreeSet::new();
-        for node in self.nodes.values() {
-            if let NodeKind::File { extents, .. } = &node.kind {
-                out.extend(extents.iter().flatten().copied());
-            }
-        }
-        out
+        let extents = self.nodes.values().flat_map(Node::extents);
+        extents.flatten().copied().collect()
     }
 
     fn check_quota(&self, added: u64, removed: u64) -> Outcome<()> {
@@ -273,11 +322,8 @@ impl ShareBundle {
     }
 
     fn tokens(&self) -> BTreeSet<u32> {
-        let mut out = self.live.tokens();
-        for snap in self.snapshots.values() {
-            out.extend(snap.tokens());
-        }
-        out
+        let trees = std::iter::once(&self.live).chain(self.snapshots.values());
+        trees.flat_map(TreeState::tokens).collect()
     }
 
     fn resolve_perm(
@@ -380,19 +426,10 @@ impl World {
         }
         let inherited = share.live.nodes[&parent_id].perm_key.clone();
         let perm_key = share.resolve_perm(perm, &inherited, &inherited)?;
-        let id = share.live.next_id;
-        share.live.next_id += 1;
-        share.live.nodes.insert(
-            id,
-            Node {
-                id,
-                parent: Some(parent_id),
-                name: name.to_owned(),
-                attrs: attrs.unwrap_or_default().normalized(true),
-                perm_key,
-                kind: NodeKind::Dir,
-            },
-        );
+        let attrs = attrs.unwrap_or_default().normalized(true);
+        share
+            .live
+            .insert(parent_id, name, attrs, perm_key, NodeKind::Dir);
         Ok(())
     }
 
@@ -418,30 +455,15 @@ impl World {
                 let node = share.live.nodes.get_mut(&id).unwrap();
                 node.attrs = attrs.unwrap_or_default().normalized(false);
                 node.perm_key = perm_key;
-                node.kind = NodeKind::File {
-                    data: vec![0; length as usize],
-                    extents: vec![None; length as usize],
-                };
+                node.kind = NodeKind::file(length);
                 Ok(())
             }
             None => {
                 let perm_key = share.resolve_perm(perm, &inherited, &inherited)?;
-                let id = share.live.next_id;
-                share.live.next_id += 1;
-                share.live.nodes.insert(
-                    id,
-                    Node {
-                        id,
-                        parent: Some(parent_id),
-                        name: name.to_owned(),
-                        attrs: attrs.unwrap_or_default().normalized(false),
-                        perm_key,
-                        kind: NodeKind::File {
-                            data: vec![0; length as usize],
-                            extents: vec![None; length as usize],
-                        },
-                    },
-                );
+                let attrs = attrs.unwrap_or_default().normalized(false);
+                share
+                    .live
+                    .insert(parent_id, name, attrs, perm_key, NodeKind::file(length));
                 Ok(())
             }
         }
@@ -454,49 +476,19 @@ impl World {
         bytes: &[u8],
         token: u32,
     ) -> Outcome<()> {
-        let share = self.share_mut()?;
-        let id = share.live.find(path, Some(false))?;
-        let node = &share.live.nodes[&id];
-        if node.attrs.contains(Attributes::READ_ONLY) {
-            return Err(Error::ReadOnlyAttribute);
-        }
-        let end = offset + bytes.len() as u64;
-        if end > node.length() {
-            return Err(Error::InvalidRange);
-        }
-        let old_alloc = node.allocated_bytes();
-        let mut new_extents = match &node.kind {
-            NodeKind::File { extents, .. } => extents.clone(),
-            NodeKind::Dir => unreachable!(),
-        };
-        new_extents[offset as usize..end as usize].fill(Some(token));
-        let new_alloc = new_extents.iter().flatten().count() as u64;
-        share.live.check_quota(new_alloc, old_alloc)?;
-        if let NodeKind::File { data, extents } = &mut share.live.nodes.get_mut(&id).unwrap().kind {
-            data[offset as usize..end as usize].copy_from_slice(bytes);
-            *extents = new_extents;
-        }
-        Ok(())
+        let tree = &mut self.share_mut()?.live;
+        let range = offset as usize..offset as usize + bytes.len();
+        let (id, mut new_extents) = tree.writable_extents(path, range.end as u64)?;
+        new_extents[range.clone()].fill(Some(token));
+        tree.commit_extents(id, new_extents, |data| data[range].copy_from_slice(bytes))
     }
 
     fn clear_range(&mut self, path: &EntryPath, offset: u64, len: u64, token: u32) -> Outcome<()> {
         const SECTOR: u64 = 512;
-        let share = self.share_mut()?;
-        let id = share.live.find(path, Some(false))?;
-        let node = &share.live.nodes[&id];
-        if node.attrs.contains(Attributes::READ_ONLY) {
-            return Err(Error::ReadOnlyAttribute);
-        }
-        let file_len = node.length();
+        let tree = &mut self.share_mut()?.live;
         let end = offset + len;
-        if end > file_len {
-            return Err(Error::InvalidRange);
-        }
-        let old_alloc = node.allocated_bytes();
-        let mut new_extents = match &node.kind {
-            NodeKind::File { extents, .. } => extents.clone(),
-            NodeKind::Dir => unreachable!(),
-        };
+        let (id, mut new_extents) = tree.writable_extents(path, end)?;
+        let file_len = new_extents.len() as u64;
         if len > 0 {
             let full_start = offset.div_ceil(SECTOR).saturating_mul(SECTOR);
             let full_end = if end == file_len {
@@ -516,13 +508,9 @@ impl World {
                 new_extents[offset as usize..end as usize].fill(Some(token));
             }
         }
-        let new_alloc = new_extents.iter().flatten().count() as u64;
-        share.live.check_quota(new_alloc, old_alloc)?;
-        if let NodeKind::File { data, extents } = &mut share.live.nodes.get_mut(&id).unwrap().kind {
+        tree.commit_extents(id, new_extents, |data| {
             data[offset as usize..end as usize].fill(0);
-            *extents = new_extents;
-        }
-        Ok(())
+        })
     }
 
     fn set_file_properties(
@@ -669,19 +657,9 @@ impl World {
             }
             None => {
                 share.live.check_quota(src_alloc, 0)?;
-                let id = share.live.next_id;
-                share.live.next_id += 1;
-                share.live.nodes.insert(
-                    id,
-                    Node {
-                        id,
-                        parent: Some(parent_id),
-                        name: name.to_owned(),
-                        attrs: src.attrs,
-                        perm_key: src.perm_key,
-                        kind: src.kind,
-                    },
-                );
+                share
+                    .live
+                    .insert(parent_id, name, src.attrs, src.perm_key, src.kind);
             }
         }
         Ok(())
@@ -745,13 +723,8 @@ impl World {
     /// Exact set of distinct extent tokens that must exist on disk (live + snapshots +
     /// unexpired soft-deleted shares and their snapshots).
     fn retained_tokens(&self) -> BTreeSet<u32> {
-        let mut out = BTreeSet::new();
-        if let Some(share) = &self.live {
-            out.extend(share.tokens());
-        }
-        for entry in &self.deleted {
-            out.extend(entry.bundle.tokens());
-        }
-        out
+        let deleted = self.deleted.iter().map(|entry| &entry.bundle);
+        let bundles = self.live.iter().chain(deleted);
+        bundles.flat_map(ShareBundle::tokens).collect()
     }
 }
