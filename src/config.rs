@@ -122,6 +122,11 @@ pub struct Options {
     /// binds (intended for isolated Aspire/Testcontainers containers; ADR-0061).
     #[arg(long, env = "AZUIFER_ALLOW_DEV_KEY_ON_BIND", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub(crate) allow_dev_key_on_bind: Option<bool>,
+    /// Open the Seismograph runtime monitor so the `seismograph` CLI can inspect per-worker task
+    /// polls, stalls and blocking work (ADR-0082). Off by default; read before the runtime starts,
+    /// so it is a flag or environment variable only, not an `azuifer.toml` key.
+    #[arg(long, env = "AZUIFER_SEISMOGRAPH_MONITOR", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub(crate) seismograph_monitor: Option<bool>,
     #[arg(skip)]
     pub(crate) disable_product_style_url: bool,
     #[arg(skip)]

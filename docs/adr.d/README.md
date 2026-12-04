@@ -89,6 +89,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0079: Automated SDK/CLI API-version drift watch and ceiling-bump playbook](0079-api-version-drift-watch-and-ceiling-bumps.md) | Accepted |
 | [ADR-0080: Concurrent Blob/DFS storage engine and parallel-load benchmarking](0080-concurrent-blob-dfs-storage-engine.md) | Proposed |
 | [ADR-0081: crates.io Trusted Publishing and shared `az*` family Homebrew tap (`monk-eee/homebrew-tap`)](0081-crates-io-trusted-publishing-and-homebrew-tap.md) | Proposed |
+| [ADR-0082: Run Azuifer thread-per-core on `arty` with opt-in Seismograph runtime telemetry](0082-thread-per-core-arty-execution.md) | Accepted |
 
 ## Multi-PR delivery: Tracks & Dependencies
 

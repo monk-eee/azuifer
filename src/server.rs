@@ -270,25 +270,14 @@ pub(crate) async fn serve_until(
         |(listener, router, acceptor)| {
             let stop = stop.clone();
             async move {
-                let shutdown = stop.cancelled_owned();
                 match acceptor {
                     Some(acceptor) => {
-                        axum::serve(
-                            TlsListener::new(listener, acceptor)?,
-                            router.into_make_service_with_connect_info::<azuifer_core::sas::Peer>(),
-                        )
-                        .with_graceful_shutdown(shutdown)
-                        .await
+                        let listener = TlsListener::new(listener, acceptor)?;
+                        crate::serve_arty::serve(listener, router, stop).await;
                     }
-                    None => {
-                        axum::serve(
-                            listener,
-                            router.into_make_service_with_connect_info::<azuifer_core::sas::Peer>(),
-                        )
-                        .with_graceful_shutdown(shutdown)
-                        .await
-                    }
+                    None => crate::serve_arty::serve(listener, router, stop).await,
                 }
+                Ok::<_, std::io::Error>(())
             }
         },
     ));

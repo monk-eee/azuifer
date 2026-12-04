@@ -336,7 +336,7 @@ async fn accept_loop(
         };
         let _ = stream.set_nodelay(true);
         let (acceptor, sender) = (acceptor.clone(), sender.clone());
-        crate::exec::spawn(async move {
+        crate::exec::spawn_balanced(async move {
             let _permit = permit;
             match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                 Ok(Ok(stream)) => {

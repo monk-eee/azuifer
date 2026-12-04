@@ -43,7 +43,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/monk-eee/azuifer"
 
 [workspace.dependencies]
-anyspawn = { version = "0.12", default-features = false, features = ["tokio"] }
+anyspawn = { version = "0.12", default-features = false, features = ["arty", "observed", "tokio"] }
 anyhow = "1"
 axum = "0.8"
 azuifer-blob = { path = "crates/azuifer-blob" }
@@ -122,6 +122,8 @@ fs4 = "1"
 fundle.workspace = true
 futures-util.workspace = true
 httpdate.workspace = true
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { workspace = true, features = ["http1", "http2", "server-auto", "service"] }
 md-5.workspace = true
 ohno.workspace = true
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
@@ -137,6 +139,7 @@ tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 toml = "1.2"
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing.workspace = true
 tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["json"] }
@@ -150,8 +153,6 @@ azuifer-table = { path = "crates/azuifer-table", features = ["test-util"] }
 bolero = "0.13"
 crc.workspace = true
 hmac.workspace = true
-hyper = { version = "1", features = ["http2", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
 p12-keystore.workspace = true
 quick-xml = { version = "0.42", features = ["serialize"] }
 rcgen.workspace = true
