@@ -268,13 +268,15 @@ impl Store {
                         .map_err(db_error)?;
                 }
             }
-            tx.commit().map_err(db_error)?;
+            let mut files = Vec::new();
             if let Some(old) = old {
-                reclaim(db, mode, old.info.entity.id)?;
+                super::readers::retire(&tx, mode, old.info.entity.id, &mut files)?;
             }
             for id in discard {
-                reclaim(db, mode, id)?;
+                super::readers::retire(&tx, mode, id, &mut files)?;
             }
+            tx.commit().map_err(db_error)?;
+            super::readers::unlink(mode, files);
             Ok((entity, encryption))
         })
         .await
