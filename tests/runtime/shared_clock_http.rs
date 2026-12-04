@@ -100,16 +100,6 @@ impl Emulator {
     }
 }
 
-#[track_caller]
-fn expect(reply: Reply, status: u16) -> Reply {
-    reply.expect(status)
-}
-
-#[track_caller]
-fn expect_error(reply: Reply, status: u16, code: &str) {
-    reply.assert_error(status, code);
-}
-
 const MESSAGE: &str = "<QueueMessage><MessageText>hello</MessageText></QueueMessage>";
 const LEASE_15: [(&str, &str); 3] = [
     ("x-ms-lease-action", "acquire"),
@@ -186,149 +176,135 @@ fn one_admin_advance_moves_queue_blob_and_file_time_without_sleeping() {
     let server = Emulator::clocked();
 
     // Queue: a message hidden for 30 seconds that expires after 100.
-    expect(server.send("queue", "PUT", "/clocked", &[], ""), 201);
-    expect(
-        server.send(
+    server.send("queue", "PUT", "/clocked", &[], "").expect(201);
+    server
+        .send(
             "queue",
             "POST",
             "/clocked/messages?messagettl=100",
             &[],
             MESSAGE,
-        ),
-        201,
-    );
-    let got = expect(
-        server.send(
+        )
+        .expect(201);
+    let got = server
+        .send(
             "queue",
             "GET",
             "/clocked/messages?visibilitytimeout=30",
             &[],
             "",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert!(got.text().contains("<MessageText>hello</MessageText>"));
     let hidden = server.send("queue", "GET", "/clocked/messages?peekonly=true", &[], "");
-    assert!(!expect(hidden, 200).text().contains("<QueueMessage>"));
+    assert!(!hidden.expect(200).text().contains("<QueueMessage>"));
 
     // Blob: a 15 second lease guards writes until it expires.
-    expect(
-        server.send("blob", "PUT", "/clocked?restype=container", &[], ""),
-        201,
-    );
-    expect(
-        server.send(
+    server
+        .send("blob", "PUT", "/clocked?restype=container", &[], "")
+        .expect(201);
+    server
+        .send(
             "blob",
             "PUT",
             "/clocked/b",
             &[("x-ms-blob-type", "BlockBlob")],
             "one",
-        ),
-        201,
-    );
-    expect(
-        server.send("blob", "PUT", "/clocked/b?comp=lease", &LEASE_15, ""),
-        201,
-    );
-    expect_error(
-        server.send(
+        )
+        .expect(201);
+    server
+        .send("blob", "PUT", "/clocked/b?comp=lease", &LEASE_15, "")
+        .expect(201);
+    server
+        .send(
             "blob",
             "PUT",
             "/clocked/b",
             &[("x-ms-blob-type", "BlockBlob")],
             "two",
-        ),
-        412,
-        "LeaseIdMissing",
-    );
+        )
+        .assert_error(412, "LeaseIdMissing");
     assert_eq!(
-        expect(server.send("blob", "HEAD", "/clocked/b", &[], ""), 200).header("x-ms-lease-state"),
+        server
+            .send("blob", "HEAD", "/clocked/b", &[], "")
+            .expect(200)
+            .header("x-ms-lease-state"),
         "leased"
     );
 
     // Files: a 15 second share lease guards the share until it expires.
-    expect(
-        server.send("file", "PUT", "/clocked?restype=share", &[], ""),
-        201,
-    );
-    expect(
-        server.send(
+    server
+        .send("file", "PUT", "/clocked?restype=share", &[], "")
+        .expect(201);
+    server
+        .send(
             "file",
             "PUT",
             "/clocked?restype=share&comp=lease",
             &LEASE_15,
             "",
-        ),
-        201,
-    );
-    expect_error(
-        server.send("file", "DELETE", "/clocked?restype=share", &[], ""),
-        412,
-        "LeaseIdMissing",
-    );
+        )
+        .expect(201);
+    server
+        .send("file", "DELETE", "/clocked?restype=share", &[], "")
+        .assert_error(412, "LeaseIdMissing");
 
     server.advance(31);
 
-    let visible = expect(
-        server.send("queue", "GET", "/clocked/messages?peekonly=true", &[], ""),
-        200,
-    );
+    let visible = server
+        .send("queue", "GET", "/clocked/messages?peekonly=true", &[], "")
+        .expect(200);
     assert!(visible.text().contains("<DequeueCount>1</DequeueCount>"));
-    let blob = expect(server.send("blob", "HEAD", "/clocked/b", &[], ""), 200);
+    let blob = server
+        .send("blob", "HEAD", "/clocked/b", &[], "")
+        .expect(200);
     assert_eq!(blob.header("x-ms-lease-state"), "expired");
-    expect(
-        server.send(
+    server
+        .send(
             "blob",
             "PUT",
             "/clocked/b",
             &[("x-ms-blob-type", "BlockBlob")],
             "two",
-        ),
-        201,
-    );
-    let share = expect(
-        server.send("file", "HEAD", "/clocked?restype=share", &[], ""),
-        200,
-    );
+        )
+        .expect(201);
+    let share = server
+        .send("file", "HEAD", "/clocked?restype=share", &[], "")
+        .expect(200);
     assert_eq!(share.header("x-ms-lease-state"), "expired");
-    expect(
-        server.send("file", "DELETE", "/clocked?restype=share", &[], ""),
-        202,
-    );
+    server
+        .send("file", "DELETE", "/clocked?restype=share", &[], "")
+        .expect(202);
 
     server.advance(100);
 
-    let expired = expect(
-        server.send("queue", "GET", "/clocked/messages?peekonly=true", &[], ""),
-        200,
-    );
+    let expired = server
+        .send("queue", "GET", "/clocked/messages?peekonly=true", &[], "")
+        .expect(200);
     assert!(!expired.text().contains("<QueueMessage>"));
-    let metadata = expect(
-        server.send("queue", "HEAD", "/clocked?comp=metadata", &[], ""),
-        200,
-    );
+    let metadata = server
+        .send("queue", "HEAD", "/clocked?comp=metadata", &[], "")
+        .expect(200);
     assert_eq!(metadata.header("x-ms-approximate-messages-count"), "0");
 }
 
 #[test]
 fn a_file_lease_never_expires_but_a_share_lease_does() {
     let server = Emulator::clocked();
-    expect(
-        server.send("file", "PUT", "/clocked?restype=share", &[], ""),
-        201,
-    );
-    expect(
-        server.send(
+    server
+        .send("file", "PUT", "/clocked?restype=share", &[], "")
+        .expect(201);
+    server
+        .send(
             "file",
             "PUT",
             "/clocked/f.txt",
             &[("x-ms-type", "file"), ("x-ms-content-length", "3")],
             "",
-        ),
-        201,
-    );
-    expect(
-        server.send(
+        )
+        .expect(201);
+    server
+        .send(
             "file",
             "PUT",
             "/clocked/f.txt?comp=lease",
@@ -338,16 +314,15 @@ fn a_file_lease_never_expires_but_a_share_lease_does() {
                 ("x-ms-proposed-lease-id", LEASE_ID),
             ],
             "",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     server.advance(3600);
-    let head = expect(server.send("file", "HEAD", "/clocked/f.txt", &[], ""), 200);
+    let head = server
+        .send("file", "HEAD", "/clocked/f.txt", &[], "")
+        .expect(200);
     assert_eq!(head.header("x-ms-lease-state"), "leased");
     assert_eq!(head.header("x-ms-lease-duration"), "infinite");
-    expect_error(
-        server.send("file", "DELETE", "/clocked/f.txt", &[], ""),
-        412,
-        "LeaseIdMissing",
-    );
+    server
+        .send("file", "DELETE", "/clocked/f.txt", &[], "")
+        .assert_error(412, "LeaseIdMissing");
 }

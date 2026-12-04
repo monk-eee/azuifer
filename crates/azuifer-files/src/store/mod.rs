@@ -355,6 +355,11 @@ pub(super) fn db_error(error: rusqlite::Error) -> Error {
     Error::Internal
 }
 
+/// Runs one statement, mapping a failure as every metadata operation does.
+pub(super) fn exec(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<usize> {
+    db.execute(sql, params).map_err(db_error)
+}
+
 pub(super) fn io_error(error: std::io::Error) -> Error {
     tracing::error!(kind = ?error.kind(), "file content operation failed");
     runtime_metrics::failure(runtime_metrics::Store::Files, runtime_metrics::Failure::Io);

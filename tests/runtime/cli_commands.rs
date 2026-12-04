@@ -1,4 +1,5 @@
 use crate::common::server;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use std::{
     io::{BufReader, Read as _, Write as _},
@@ -38,6 +39,11 @@ fn stdout(output: &Output) -> String {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// A base64 account key of 32 copies of `byte`.
+fn key(byte: u8) -> String {
+    STANDARD.encode([byte; 32])
 }
 
 struct Server {

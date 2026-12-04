@@ -9,7 +9,7 @@ use crate::{
     name::EntryPath,
     store::{
         FilePatch, ListSharesRequest, NewFile, ReadOptions, RenameFlags, ShareOptions, ShareRef,
-        tests::{path, stage},
+        tests::{blank_file, path, stage},
     },
 };
 use azuifer_core::clock::Clock;
@@ -267,13 +267,7 @@ async fn set_file_properties_refuses_resizing_a_read_only_file_unless_clearing_r
         .create_file(
             live_share(),
             path("Report.txt"),
-            NewFile {
-                length: 16,
-                http: HttpProperties::default(),
-                smb: SmbProperties::for_create(),
-                metadata: Metadata::new(),
-                posix: Posix::default(),
-            },
+            blank_file(16, SmbProperties::for_create()),
             None,
         )
         .await
@@ -380,13 +374,7 @@ async fn rename_directory_replaces_existing_file_with_replace_and_ignore_readonl
         .create_file(
             live_share(),
             path("SrcDir/Child.txt"),
-            NewFile {
-                length: 5,
-                http: HttpProperties::default(),
-                smb: SmbProperties::for_create(),
-                metadata: Metadata::new(),
-                posix: Posix::default(),
-            },
+            blank_file(5, SmbProperties::for_create()),
             None,
         )
         .await

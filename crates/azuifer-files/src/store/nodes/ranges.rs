@@ -2,16 +2,17 @@
 //! allocated-range listing.
 
 use super::{
-    Env, ShareRow, Store, Want, check_file_lease, check_not_read_only, check_quota, content,
+    Env, ShareRow, Store, Want, begin, check_file_lease, check_not_read_only, check_quota, content,
     db_error, find, is_nfs, resolve, save_node,
     shares::{self, ShareRef, load_share},
-    stamp_write, writable,
+    touch,
 };
 use crate::{
     error::{Error, Result},
-    lease::Use,
+    lease::{Kind, Use, after_write},
     model::{NodeInfo, TimeSpec},
     name::EntryPath,
+    time::TICKS_PER_MILLI,
 };
 use azuifer_core::ranges::RangeMap;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -107,8 +108,7 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             let mut node = find(&tx, &share, &path, Want::Regular)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
             check_not_read_only(&node)?;
@@ -117,6 +117,13 @@ impl Store {
         })
         .await
     }
+}
+
+fn stamp_write(node: &mut NodeInfo, last_write: TimeSpec, now: i64) {
+    node.last_write = last_write.resolve(now, node.last_write);
+    node.change = now * TICKS_PER_MILLI;
+    after_write(Kind::File, &mut node.lease, now);
+    touch(node, now);
 }
 
 pub(super) fn publish_range(
@@ -182,8 +189,7 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             let mut node = find(&tx, &share, &path, Want::Regular)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
             check_not_read_only(&node)?;

@@ -69,7 +69,7 @@ struct Db {
     last: Ticks,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum WriteKind {
     Insert,
     Replace,

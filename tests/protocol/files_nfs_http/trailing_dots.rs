@@ -7,17 +7,16 @@ const TRAILING: &str = "x-ms-allow-trailing-dot";
 
 fn create_file(emulator: &Emulator, path: &str, data: &[u8]) {
     let length = data.len().to_string();
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/dots/{path}"),
             &[("x-ms-type", "file"), ("x-ms-content-length", &length)],
             b"",
-        ),
-        201,
-    );
-    expect(
-        emulator.send(
+        )
+        .expect(201);
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/dots/{path}?comp=range"),
             &[
@@ -25,24 +24,22 @@ fn create_file(emulator: &Emulator, path: &str, data: &[u8]) {
                 ("x-ms-write", "update"),
             ],
             data,
-        ),
-        201,
-    );
+        )
+        .expect(201);
 }
 
 #[test]
 fn nfs_hard_links_and_symlinks_preserve_trailing_dots_without_header() {
     let emulator = Emulator::start(None);
     nfs_share(&emulator, "dots");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/dots/dir.?restype=directory"),
             &[],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     create_file(&emulator, "dir./tgt", b"plain!");
     create_file(&emulator, "dir./tgt.", b"dotted");
 
@@ -60,62 +57,54 @@ fn nfs_hard_links_and_symlinks_preserve_trailing_dots_without_header() {
         if let Some(value) = header {
             headers.push((TRAILING, value));
         }
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/dots/{link}?restype=hardlink"),
                 &headers,
                 b"",
-            ),
-            201,
-        );
-        assert_eq!(
-            expect(
-                emulator.send("GET", &format!("/{ACCOUNT}/dots/{link}"), &[], b""),
-                200,
             )
-            .body,
+            .expect(201);
+        assert_eq!(
+            emulator
+                .send("GET", &format!("/{ACCOUNT}/dots/{link}"), &[], b"")
+                .expect(200)
+                .body,
             b"dotted",
             "{link}"
         );
         // The trimmed name does not exist because the link name kept its trailing dot.
         let trimmed = link.trim_end_matches('.');
-        expect_error(
-            emulator.send("GET", &format!("/{ACCOUNT}/dots/{trimmed}"), &[], b""),
-            404,
-            "ResourceNotFound",
-        );
+        emulator
+            .send("GET", &format!("/{ACCOUNT}/dots/{trimmed}"), &[], b"")
+            .assert_error(404, "ResourceNotFound");
     }
 
     // Symbolic link create and read preserve trailing dots on both link path and target text
     // without x-ms-allow-trailing-dot (and with x-ms-allow-trailing-dot: false).
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/dots/dir./sym.?restype=symboliclink"),
             &[("x-ms-link-text", "../dir./tgt."), (TRAILING, "false")],
             b"",
-        ),
-        201,
-    );
-    let sym = expect(
-        emulator.send(
+        )
+        .expect(201);
+    let sym = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/dots/dir./sym.?restype=symboliclink"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(sym.header("x-ms-link-text"), "../dir./tgt.");
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/dots/dir./sym?restype=symboliclink"),
             &[],
             b"",
-        ),
-        404,
-        "ResourceNotFound",
-    );
+        )
+        .assert_error(404, "ResourceNotFound");
 }

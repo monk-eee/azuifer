@@ -5,8 +5,7 @@
 use super::{
     Show,
     delegated::{VERSION as DELEGATION, blob_sas as delegation_blob_sas},
-    probe::{BASELINE, Call, Probe},
-    queue_keys::escape,
+    probe::{BASELINE, Call, Probe, escape},
 };
 use anyhow::{Context as _, Result, ensure};
 use reqwest::Method;

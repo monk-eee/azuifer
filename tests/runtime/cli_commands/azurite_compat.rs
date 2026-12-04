@@ -7,7 +7,6 @@ use crate::common::{
     server,
     signing::{KeyScheme, SharedKey},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Method, blocking::Client};
 use std::{
     collections::BTreeMap,
@@ -18,10 +17,6 @@ use std::{
 const DEV_ACCOUNT: &str = "devstoreaccount1";
 const PUBLIC_DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
-
-fn key(byte: u8) -> String {
-    STANDARD.encode([byte; 32])
-}
 
 struct AzuriteServer {
     child: server::Process,

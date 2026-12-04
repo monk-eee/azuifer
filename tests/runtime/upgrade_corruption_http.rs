@@ -186,11 +186,6 @@ fn call(
         .into()
 }
 
-#[track_caller]
-fn expect(reply: Reply, status: u16) -> Reply {
-    reply.expect(status)
-}
-
 /// Starts the store's service on a new data directory and stops it, leaving the files a
 /// release would leave.
 fn initialized(store: &Store) -> tempfile::TempDir {
@@ -293,10 +288,7 @@ fn a_database_cut_short_stops_startup_with_a_message() {
                 _ => ("table", String::new(), 0),
             };
             if created.2 != 0 {
-                expect(
-                    call(&server, created.0, "PUT", &created.1, &[], b""),
-                    created.2,
-                );
+                call(&server, created.0, "PUT", &created.1, &[], b"").expect(created.2);
             }
         }
         let database = store.database(data.path());
@@ -443,57 +435,49 @@ fn the_first_release_s_blob_database_is_upgraded_in_place_and_keeps_its_data() {
         assert_eq!(user_version_of(&db), 0);
     }
     let mut server = Server::start(data.path(), "blob", &[]);
-    let read = expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/old/kept.txt"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    let read = call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/old/kept.txt"),
+        &[],
+        b"",
+    )
+    .expect(200);
     assert_eq!(read.text(), "first release");
-    let listing = expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/old?restype=container&comp=list"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    let listing = call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/old?restype=container&comp=list"),
+        &[],
+        b"",
+    )
+    .expect(200);
     let listing_text = listing.text();
     assert!(
         listing_text.contains("<Name>kept.txt</Name>"),
         "{listing_text}"
     );
     let put = [("x-ms-blob-type", "BlockBlob")];
-    expect(
-        call(
-            &server,
-            "blob",
-            "PUT",
-            &format!("/{ACCOUNT}/old/new.txt"),
-            &put,
-            b"written after",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/old/new.txt"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    call(
+        &server,
+        "blob",
+        "PUT",
+        &format!("/{ACCOUNT}/old/new.txt"),
+        &put,
+        b"written after",
+    )
+    .expect(201);
+    call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/old/new.txt"),
+        &[],
+        b"",
+    )
+    .expect(200);
     assert!(server.alive());
     drop(server);
     assert!(
@@ -502,17 +486,15 @@ fn the_first_release_s_blob_database_is_upgraded_in_place_and_keeps_its_data() {
     );
 
     let server = Server::start(data.path(), "blob", &[]);
-    let read = expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/old/kept.txt"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    let read = call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/old/kept.txt"),
+        &[],
+        b"",
+    )
+    .expect(200);
     assert_eq!(
         read.text(),
         "first release",
@@ -559,30 +541,26 @@ fn a_blob_whose_content_file_is_missing_answers_500_counts_the_failure_and_leave
     let data = tempfile::tempdir().unwrap();
     {
         let server = Server::start(data.path(), "blob", &[]);
-        expect(
+        call(
+            &server,
+            "blob",
+            "PUT",
+            &format!("/{ACCOUNT}/gone?restype=container"),
+            &[],
+            b"",
+        )
+        .expect(201);
+        let put = [("x-ms-blob-type", "BlockBlob")];
+        for name in ["a", "b"] {
             call(
                 &server,
                 "blob",
                 "PUT",
-                &format!("/{ACCOUNT}/gone?restype=container"),
-                &[],
-                b"",
-            ),
-            201,
-        );
-        let put = [("x-ms-blob-type", "BlockBlob")];
-        for name in ["a", "b"] {
-            expect(
-                call(
-                    &server,
-                    "blob",
-                    "PUT",
-                    &format!("/{ACCOUNT}/gone/{name}"),
-                    &put,
-                    name.as_bytes(),
-                ),
-                201,
-            );
+                &format!("/{ACCOUNT}/gone/{name}"),
+                &put,
+                name.as_bytes(),
+            )
+            .expect(201);
         }
     }
     let content = data.path().join("content");
@@ -617,17 +595,15 @@ fn a_blob_whose_content_file_is_missing_answers_500_counts_the_failure_and_leave
     );
     let text = scrape(&server);
     assert_eq!(failures(&text, "namespace", "io"), Some(1.0), "{text}");
-    expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/gone?restype=container&comp=list"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/gone?restype=container&comp=list"),
+        &[],
+        b"",
+    )
+    .expect(200);
     assert!(server.alive());
 }
 
@@ -637,17 +613,15 @@ fn a_file_whose_content_file_is_missing_does_not_stop_the_server_and_is_counted(
     let file = format!("/{ACCOUNT}/lost/f.bin");
     {
         let server = Server::start(data.path(), "file", &[]);
-        expect(
-            call(
-                &server,
-                "file",
-                "PUT",
-                &format!("/{ACCOUNT}/lost?restype=share"),
-                &[],
-                b"",
-            ),
-            201,
-        );
+        call(
+            &server,
+            "file",
+            "PUT",
+            &format!("/{ACCOUNT}/lost?restype=share"),
+            &[],
+            b"",
+        )
+        .expect(201);
         let create = [
             ("x-ms-type", "file"),
             ("x-ms-content-length", "8"),
@@ -656,19 +630,17 @@ fn a_file_whose_content_file_is_missing_does_not_stop_the_server_and_is_counted(
             ("x-ms-file-last-write-time", "now"),
             ("x-ms-file-permission", "inherit"),
         ];
-        expect(call(&server, "file", "PUT", &file, &create, b""), 201);
+        call(&server, "file", "PUT", &file, &create, b"").expect(201);
         let range = [("x-ms-write", "update"), ("x-ms-range", "bytes=0-7")];
-        expect(
-            call(
-                &server,
-                "file",
-                "PUT",
-                &format!("{file}?comp=range"),
-                &range,
-                b"12345678",
-            ),
-            201,
-        );
+        call(
+            &server,
+            "file",
+            "PUT",
+            &format!("{file}?comp=range"),
+            &range,
+            b"12345678",
+        )
+        .expect(201);
     }
     let content = data.path().join("file").join("content");
     for extent in extent_files(&content) {
@@ -683,7 +655,7 @@ fn a_file_whose_content_file_is_missing_does_not_stop_the_server_and_is_counted(
         download_text.contains("<Code>InternalError</Code>"),
         "{download_text}"
     );
-    expect(call(&server, "file", "HEAD", &file, &[], b""), 200);
+    call(&server, "file", "HEAD", &file, &[], b"").expect(200);
     assert!(server.alive());
     let text = scrape(&server);
     assert_eq!(failures(&text, "files", "io"), Some(1.0), "{text}");

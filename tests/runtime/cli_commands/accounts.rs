@@ -2,11 +2,6 @@
 //! accepts and refuses, and what `azuifer status` shows of each account.
 
 use super::*;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-fn key(byte: u8) -> String {
-    STANDARD.encode([byte; 32])
-}
 
 fn config(dir: &Path, name: &str, accounts: &str) -> String {
     let path = dir.join(name);

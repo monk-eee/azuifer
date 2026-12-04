@@ -46,11 +46,10 @@ pub(super) async fn put_range(ctx: &Context<'_>, body: Body) -> Result<Response>
                 return Err(Error::InvalidHeaderValue);
             }
             let node = ctx
-                .app
-                .store
+                .store()
                 .clear_range(
                     ctx.live()?,
-                    ctx.target.path.clone(),
+                    ctx.path(),
                     ctx.lease_id()?,
                     offset,
                     length,
@@ -125,7 +124,7 @@ async fn write_range(
     source: Option<&SourceConditions>,
     body: Body,
 ) -> Result<Response> {
-    let mut upload = ctx.app.store.begin_upload(length).await?;
+    let mut upload = ctx.store().begin_upload(length).await?;
     let receive = async {
         let mut data = body.into_data_stream();
         while let Some(chunk) = data.next().await {
@@ -156,11 +155,10 @@ async fn write_range(
         ));
     }
     let node = ctx
-        .app
-        .store
+        .store()
         .put_range(
             ctx.live()?,
-            ctx.target.path.clone(),
+            ctx.path(),
             ctx.lease_id()?,
             offset,
             staged,
@@ -345,8 +343,7 @@ pub(super) async fn put_range_from_url(ctx: &Context<'_>) -> Result<Response> {
     let (source, from) =
         authorized_source(ctx, ctx.headers.required("x-ms-copy-source")?, true).await?;
     let read = ctx
-        .app
-        .store
+        .store()
         .read_file(
             from,
             source.path,
@@ -406,15 +403,8 @@ pub(super) async fn list_ranges(ctx: &Context<'_>) -> Result<Response> {
     });
     let previous = ctx.query.snapshot("prevsharesnapshot")?;
     let listing = ctx
-        .app
-        .store
-        .list_ranges(
-            ctx.share()?,
-            ctx.target.path.clone(),
-            ctx.lease_id()?,
-            window,
-            previous,
-        )
+        .store()
+        .list_ranges(ctx.share()?, ctx.path(), ctx.lease_id()?, window, previous)
         .await?;
     let mut reply = response::ranges(&listing.ranges, &listing.cleared);
     etag_headers(
@@ -456,8 +446,7 @@ pub(super) async fn copy_file(ctx: &Context<'_>) -> Result<Response> {
     };
     let clean_url = url.split('?').next().unwrap_or(url).to_owned();
     let (node, copy_id) = ctx
-        .app
-        .store
+        .store()
         .copy_file(
             CopySource {
                 target: from,
@@ -465,7 +454,7 @@ pub(super) async fn copy_file(ctx: &Context<'_>) -> Result<Response> {
                 url: clean_url,
             },
             ctx.live()?,
-            ctx.target.path.clone(),
+            ctx.path(),
             request,
         )
         .await?;
@@ -487,7 +476,7 @@ pub(super) async fn create_file(ctx: &Context<'_>) -> Result<Response> {
     }
     let length =
         file_length(&ctx.headers, "x-ms-content-length")?.ok_or(Error::MissingRequiredHeader)?;
-    let protocol = ctx.app.store.share(ctx.share()?).await?.protocol;
+    let protocol = ctx.store().share(ctx.share()?).await?.protocol;
     if protocol == Protocol::Nfs && ctx.headers.get("x-ms-file-permission")?.is_some() {
         return Err(Error::PermissionHeaderOnNfs);
     }
@@ -495,11 +484,10 @@ pub(super) async fn create_file(ctx: &Context<'_>) -> Result<Response> {
         return Err(Error::PosixHeaderOnSmb);
     }
     let node = ctx
-        .app
-        .store
+        .store()
         .create_file(
             ctx.live()?,
-            ctx.target.path.clone(),
+            ctx.path(),
             NewFile {
                 length,
                 http: ctx.headers.http_properties()?.unwrap_or_default(),

@@ -1,8 +1,8 @@
 //! NFS hard links and symbolic links (ADR-0029).
 
 use super::{
-    Store, Want, apply_smb, blank, db_error, file_http, find, for_share, insert_node, is_nfs,
-    is_symlink, resolve, save_node, shares, shares::ShareRef, touch, writable,
+    Store, Want, apply_smb, begin, blank, db_error, exec, file_http, find, for_share, insert_node,
+    is_nfs, is_symlink, save_node, shares, shares::ShareRef, touch, vacant,
 };
 use crate::{
     error::{Error, Result},
@@ -25,17 +25,11 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             if !is_nfs(&share) {
                 return Err(Error::InvalidQueryParameterValue);
             }
-            let resolved = resolve(&tx, share.id, &path)?;
-            let name = path.name().ok_or(Error::ResourceAlreadyExists)?;
-            let parent = resolved.parent.ok_or(Error::ParentNotFound)?;
-            if resolved.node.is_some() {
-                return Err(Error::ResourceAlreadyExists);
-            }
+            let (parent, name) = vacant(&tx, &share, &path)?;
             let mut inode = find(&tx, &share, &source, Want::Any)?;
             if inode.directory {
                 return Err(Error::XNfs4OperationNotSupportedForDirectoryException);
@@ -47,7 +41,8 @@ impl Store {
                     |row| row.get(0),
                 )
                 .map_err(db_error)?;
-            tx.execute(
+            exec(
+                &tx,
                 "INSERT INTO links (share_id, entry_id, file_id, parent_id, name, key)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
@@ -58,8 +53,7 @@ impl Store {
                     name,
                     fold(name)
                 ],
-            )
-            .map_err(db_error)?;
+            )?;
             inode.change = now * TICKS_PER_MILLI;
             touch(&mut inode, now);
             save_node(&tx, share.id, &inode)?;
@@ -85,20 +79,14 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             if !is_nfs(&share) {
                 return Err(Error::InvalidQueryParameterValue);
             }
             if link_text.is_empty() || link_text.len() > MAX_LINK_TEXT_BYTES {
                 return Err(Error::InvalidHeaderValue);
             }
-            let resolved = resolve(&tx, share.id, &path)?;
-            let name = path.name().ok_or(Error::ResourceAlreadyExists)?;
-            let parent = resolved.parent.ok_or(Error::ParentNotFound)?;
-            if resolved.node.is_some() {
-                return Err(Error::ResourceAlreadyExists);
-            }
+            let (parent, name) = vacant(&tx, &share, &path)?;
             let mut node = blank(&parent, name, false, now);
             node.length = link_text.len() as u64;
             node.http = file_http(HttpProperties::default());

@@ -6,7 +6,7 @@
 use super::{
     Expect, Reply, Show,
     delegated::{Key, Scope, VERSION as DELEGATION, sas as delegation_sas},
-    probe::{BASELINE, Call, Probe, signing_account},
+    probe::{BASELINE, Call, Probe, escape_colons, signing_account},
 };
 use anyhow::{Context as _, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -97,13 +97,6 @@ pub(super) fn nothing(_: &Probe<'_>, _: Auth, _: &Reply) -> Result<()> {
     Ok(())
 }
 
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-        .replace(':', "%3A")
-}
-
 /// Properties a request leaves as they are.
 pub(super) fn preserved(call: Call) -> Call {
     call.header("x-ms-file-attributes", "preserve")
@@ -117,7 +110,7 @@ impl Probe<'_> {
         let key = self.account_key().context("no account key to sign a SAS")?;
         let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("key"))?;
         mac.update(to_sign.as_bytes());
-        Ok(escape(&STANDARD.encode(mac.finalize().into_bytes())))
+        Ok(escape_colons(&STANDARD.encode(mac.finalize().into_bytes())))
     }
 
     /// An Account SAS for the File service with every permission and resource type.
@@ -129,7 +122,7 @@ impl Probe<'_> {
         ))?;
         Ok(format!(
             "sv={BASELINE}&ss=f&srt=sco&sp={sp}&se={}&sig={sig}",
-            escape(FAR)
+            escape_colons(FAR)
         ))
     }
 
@@ -143,7 +136,7 @@ impl Probe<'_> {
         ))?;
         Ok(format!(
             "sv={BASELINE}&sr=s&sp={sp}&se={}&sig={sig}",
-            escape(FAR)
+            escape_colons(FAR)
         ))
     }
 

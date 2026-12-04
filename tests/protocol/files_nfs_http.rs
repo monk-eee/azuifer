@@ -92,45 +92,32 @@ fn signed(
     SharedKey(ACCOUNT, &KEY).headers(method.as_str(), url, extra, length, None, SystemTime::now())
 }
 
-#[track_caller]
-fn expect(reply: Reply, status: u16) -> Reply {
-    reply.expect(status)
-}
-
-#[track_caller]
-fn expect_error(reply: Reply, status: u16, code: &str) {
-    reply.assert_error(status, code);
-}
-
 fn nfs_share(emulator: &Emulator, name: &str) -> Reply {
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{name}?restype=share"),
             &[("x-ms-enabled-protocols", "NFS")],
             b"",
-        ),
-        201,
-    )
+        )
+        .expect(201)
 }
 
 fn smb_share(emulator: &Emulator, name: &str) {
-    expect(
-        emulator.send("PUT", &format!("/{ACCOUNT}/{name}?restype=share"), &[], b""),
-        201,
-    );
+    emulator
+        .send("PUT", &format!("/{ACCOUNT}/{name}?restype=share"), &[], b"")
+        .expect(201);
 }
 
 fn directory(emulator: &Emulator, share: &str, path: &str, extra: &[(&str, &str)]) -> Reply {
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}?restype=directory"),
             extra,
             b"",
-        ),
-        201,
-    )
+        )
+        .expect(201)
 }
 
 fn file(
@@ -143,38 +130,34 @@ fn file(
     let length = length.to_string();
     let mut headers = vec![("x-ms-type", "file"), ("x-ms-content-length", &length)];
     headers.extend_from_slice(extra);
-    expect(
-        emulator.send("PUT", &format!("/{ACCOUNT}/{share}/{path}"), &headers, b""),
-        201,
-    )
+    emulator
+        .send("PUT", &format!("/{ACCOUNT}/{share}/{path}"), &headers, b"")
+        .expect(201)
 }
 
 fn put(emulator: &Emulator, share: &str, path: &str, offset: usize, data: &[u8]) -> Reply {
     let range = format!("bytes={offset}-{}", offset + data.len() - 1);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/{share}/{path}?comp=range"),
             &[("x-ms-range", &range), ("x-ms-write", "update")],
             data,
-        ),
-        201,
-    )
+        )
+        .expect(201)
 }
 
 fn properties(emulator: &Emulator, share: &str, path: &str) -> Reply {
-    expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/{share}/{path}"), &[], b""),
-        200,
-    )
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/{share}/{path}"), &[], b"")
+        .expect(200)
 }
 
 fn read(emulator: &Emulator, share: &str, path: &str) -> Vec<u8> {
-    expect(
-        emulator.send("GET", &format!("/{ACCOUNT}/{share}/{path}"), &[], b""),
-        200,
-    )
-    .body
+    emulator
+        .send("GET", &format!("/{ACCOUNT}/{share}/{path}"), &[], b"")
+        .expect(200)
+        .body
 }
 
 fn hard_link(emulator: &Emulator, share: &str, link: &str, target: &str) -> Reply {
@@ -205,15 +188,14 @@ fn tags(reply: &Reply, tag: &str) -> Vec<String> {
 }
 
 fn usage(emulator: &Emulator, share: &str) -> String {
-    let reply = expect(
-        emulator.send(
+    let reply = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/{share}?restype=share&comp=stats"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     tags(&reply, "ShareUsageBytes").remove(0)
 }
 
@@ -222,8 +204,8 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
     let emulator = Emulator::start(None);
     smb_share(&emulator, "plain");
     nfs_share(&emulator, "tuned");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/custom?restype=share"),
             &[
@@ -232,20 +214,18 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
                 ("x-ms-enable-snapshot-virtual-directory-access", "false"),
             ],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
 
     let head = |name: &str| {
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "HEAD",
                 &format!("/{ACCOUNT}/{name}?restype=share"),
                 &[],
                 b"",
-            ),
-            200,
-        )
+            )
+            .expect(200)
     };
     let plain = head("plain");
     assert_eq!(plain.header("x-ms-enabled-protocols"), "SMB");
@@ -265,8 +245,8 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
         "false"
     );
 
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/tuned?restype=share&comp=properties"),
             &[
@@ -274,9 +254,8 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
                 ("x-ms-enable-snapshot-virtual-directory-access", "false"),
             ],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     let changed = head("tuned");
     assert_eq!(changed.header("x-ms-root-squash"), "AllSquash");
     assert_eq!(
@@ -284,24 +263,22 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
         "false"
     );
     // A change that sends only one setting keeps the other.
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/tuned?restype=share&comp=properties"),
             &[("x-ms-root-squash", "NoRootSquash")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(
         head("tuned").header("x-ms-enable-snapshot-virtual-directory-access"),
         "false"
     );
 
-    let list = expect(
-        emulator.send("GET", &format!("/{ACCOUNT}?comp=list"), &[], b""),
-        200,
-    );
+    let list = emulator
+        .send("GET", &format!("/{ACCOUNT}?comp=list"), &[], b"")
+        .expect(200);
     assert_eq!(
         tags(&list, "EnabledProtocols"),
         ["NFS", "SMB", "NFS"],
@@ -323,49 +300,44 @@ fn a_share_reports_its_protocol_and_nfs_settings() {
         ],
         vec![("x-ms-enabled-protocols", "ext4")],
     ] {
-        expect_error(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/refused?restype=share"),
                 &headers,
                 b"",
-            ),
-            400,
-            "InvalidHeaderValue",
-        );
+            )
+            .assert_error(400, "InvalidHeaderValue");
     }
     // Set Share Properties accepts and ignores the setting on SMB, as Azure does (F-14).
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/plain?restype=share&comp=properties"),
             &[("x-ms-root-squash", "AllSquash")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert!(head("plain").lacks("x-ms-root-squash"));
 
     // A snapshot keeps the protocol and, like Azure, omits the share-only settings.
-    let snapshot = expect(
-        emulator.send(
+    let snapshot = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/tuned?restype=share&comp=snapshot"),
             &[],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let at = snapshot.header("x-ms-snapshot").to_owned();
-    let snapped = expect(
-        emulator.send(
+    let snapped = emulator
+        .send(
             "HEAD",
             &format!("/{ACCOUNT}/tuned?restype=share&sharesnapshot={at}"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(snapped.header("x-ms-enabled-protocols"), "NFS");
     assert!(snapped.lacks("x-ms-root-squash"));
 }
@@ -432,58 +404,54 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
     assert!(props.lacks("x-ms-file-permission-key"));
 
     // Set properties changes what it names and keeps the rest.
-    let set = expect(
-        emulator.send(
+    let set = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/posix/plain/b.txt?comp=properties"),
             &[("x-ms-mode", "0640")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(set.header("x-ms-mode"), "0640");
     assert_eq!(set.header("x-ms-owner"), "7");
     assert_eq!(set.header("x-ms-link-count"), "1");
-    let set_dir = expect(
-        emulator.send(
+    let set_dir = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/posix/tuned?restype=directory&comp=properties"),
             &[("x-ms-group", "200")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(set_dir.header("x-ms-group"), "200");
     assert_eq!(set_dir.header("x-ms-owner"), "1000");
     assert_eq!(set_dir.header("x-ms-mode"), "0750");
-    let dir_props = expect(
-        emulator.send(
+    let dir_props = emulator
+        .send(
             "HEAD",
             &format!("/{ACCOUNT}/posix/tuned?restype=directory"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(dir_props.header("x-ms-group"), "200");
     assert_eq!(dir_props.header("x-ms-file-file-type"), "Directory");
 
     // The metadata operations answer in the same terms.
-    let metadata = expect(
-        emulator.send(
+    let metadata = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/posix/plain/b.txt?comp=metadata"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(metadata.header("x-ms-mode"), "0640");
 
     // Bad values are refused; SMB-only headers are accepted and ignored.
     for bad in ["8", "0648", "rwxrwxrw", "zzz"] {
-        expect_error(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/posix/bad.txt"),
                 &[
@@ -492,10 +460,8 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
                     ("x-ms-mode", bad),
                 ],
                 b"",
-            ),
-            400,
-            "InvalidHeaderValue",
-        );
+            )
+            .assert_error(400, "InvalidHeaderValue");
     }
     for headers in [
         [("x-ms-owner", "-1")],
@@ -504,11 +470,9 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
     ] {
         let mut all = vec![("x-ms-type", "file"), ("x-ms-content-length", "1")];
         all.extend_from_slice(&headers);
-        expect_error(
-            emulator.send("PUT", &format!("/{ACCOUNT}/posix/bad.txt"), &all, b""),
-            400,
-            "InvalidHeaderValue",
-        );
+        emulator
+            .send("PUT", &format!("/{ACCOUNT}/posix/bad.txt"), &all, b"")
+            .assert_error(400, "InvalidHeaderValue");
     }
     let ignored = file(
         &emulator,
@@ -533,19 +497,18 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
             .text()
             .contains("<HeaderName>x-ms-file-permission</HeaderName>")
     );
-    expect_error(refused, 400, "InvalidHeaderValue");
+    refused.assert_error(400, "InvalidHeaderValue");
 
     // NFS behavior does not depend on the request's version; SMB shares stay SMB.
-    let old = expect(
-        emulator.send_at(
+    let old = emulator
+        .send_at(
             BASELINE,
             "PUT",
             &format!("/{ACCOUNT}/posix/old.txt"),
             &[("x-ms-type", "file"), ("x-ms-content-length", "1")],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(old.header("x-ms-mode"), "0644");
     smb_share(&emulator, "smb");
     let refused = emulator.send(
@@ -563,7 +526,7 @@ fn files_and_directories_carry_posix_properties_instead_of_smb_ones() {
             .text()
             .contains("<HeaderName>x-ms-mode</HeaderName>")
     );
-    expect_error(refused, 400, "InvalidHeaderValue");
+    refused.assert_error(400, "InvalidHeaderValue");
     let smb = file(&emulator, "smb", "a.txt", 1, &[]);
     assert_eq!(smb.header("x-ms-file-attributes"), "Archive");
     assert!(smb.lacks("x-ms-mode"));
@@ -579,17 +542,16 @@ fn an_nfs_listing_has_only_ids_names_and_lengths() {
     nfs_share(&emulator, "list");
     directory(&emulator, "list", "dir", &[]);
     file(&emulator, "list", "file.bin", 12, &[]);
-    let listing = expect(
-        emulator.send(
+    let listing = emulator
+        .send(
             "GET",
             &format!(
                 "/{ACCOUNT}/list?restype=directory&comp=list&include=Timestamps,ETag,Attributes"
             ),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     let text = listing.text();
     assert_eq!(tags(&listing, "Name"), ["dir", "file.bin"]);
     assert_eq!(tags(&listing, "Content-Length"), ["12"]);
@@ -615,15 +577,14 @@ fn an_nfs_listing_has_only_ids_names_and_lengths() {
 
     smb_share(&emulator, "smb");
     file(&emulator, "smb", "f.txt", 1, &[]);
-    let smb = expect(
-        emulator.send(
+    let smb = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/smb?restype=directory&comp=list&include=Timestamps,Attributes"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert!(smb.text().contains("<Attributes>Archive</Attributes>"));
 }
 
@@ -643,17 +604,14 @@ fn a_hard_link_target_may_encode_its_path_separators() {
     .enumerate()
     {
         let link = format!("link{index}.txt");
-        let made = expect(hard_link(&emulator, "links", &link, target), 201);
+        let made = hard_link(&emulator, "links", &link, target).expect(201);
         assert_eq!(
             made.header("x-ms-file-id"),
             properties(&emulator, "links", "a/one.txt").header("x-ms-file-id")
         );
     }
     // Only the separator is decoded: `%252F` names a file whose name holds `%2F`.
-    let literal = expect(
-        hard_link(&emulator, "links", "literal.txt", "a/p%252Fq"),
-        201,
-    );
+    let literal = hard_link(&emulator, "links", "literal.txt", "a/p%252Fq").expect(201);
     assert_eq!(literal.header("x-ms-link-count"), "2");
     let missing = hard_link(&emulator, "links", "none.txt", "a%252Fone.txt");
     assert_eq!(missing.status, 404, "{}", missing.text());
@@ -672,7 +630,7 @@ fn hard_links_are_names_of_one_file() {
     file(&emulator, "links", "a/one.txt", 10, &[("x-ms-owner", "3")]);
     put(&emulator, "links", "a/one.txt", 0, b"shared!");
 
-    let link = expect(hard_link(&emulator, "links", "b/two.txt", "a/one.txt"), 201);
+    let link = hard_link(&emulator, "links", "b/two.txt", "a/one.txt").expect(201);
     assert_eq!(link.header("x-ms-link-count"), "2");
     assert_eq!(link.header("x-ms-file-file-type"), "Regular");
     assert_eq!(link.header("x-ms-owner"), "3");
@@ -700,28 +658,26 @@ fn hard_links_are_names_of_one_file() {
     assert_eq!(&read(&emulator, "links", "b/two.txt")[..7], b"shared!");
     put(&emulator, "links", "b/two.txt", 7, b"abc");
     assert_eq!(read(&emulator, "links", "a/one.txt"), b"shared!abc");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/links/b/two.txt?comp=properties"),
             &[("x-ms-mode", "0600")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(
         properties(&emulator, "links", "a/one.txt").header("x-ms-mode"),
         "0600"
     );
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/links/a/one.txt?comp=metadata"),
             &[("x-ms-meta-tag", "yes")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(
         properties(&emulator, "links", "b/two.txt").header("x-ms-meta-tag"),
         "yes"
@@ -732,63 +688,39 @@ fn hard_links_are_names_of_one_file() {
 
     // Both names list, with the inode's id.
     let listing = |directory: &str| {
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/links/{directory}?restype=directory&comp=list"),
                 &[],
                 b"",
-            ),
-            200,
-        )
+            )
+            .expect(200)
     };
     let in_b = listing("b");
     assert_eq!(tags(&in_b, "Name"), ["two.txt"]);
     assert_eq!(tags(&in_b, "FileId"), [first.header("x-ms-file-id")]);
 
     // A name that is taken, a missing parent or target, and the wrong kinds of target.
-    expect_error(
-        hard_link(&emulator, "links", "b/two.txt", "a/one.txt"),
-        409,
-        "ResourceAlreadyExists",
-    );
-    expect_error(
-        hard_link(&emulator, "links", "a/one.txt", "a/one.txt"),
-        409,
-        "ResourceAlreadyExists",
-    );
-    expect_error(
-        hard_link(&emulator, "links", "nowhere/x.txt", "a/one.txt"),
-        404,
-        "ParentNotFound",
-    );
-    expect_error(
-        hard_link(&emulator, "links", "b/x.txt", "a/absent.txt"),
-        404,
-        "ResourceNotFound",
-    );
-    expect_error(
-        hard_link(&emulator, "links", "b/x.txt", "gone/absent.txt"),
-        404,
-        "ParentNotFound",
-    );
-    expect_error(
-        hard_link(&emulator, "links", "b/x.txt", "a"),
-        400,
-        "XNfs4OperationNotSupportedForDirectoryException",
-    );
-    expect_error(
-        emulator.send(
+    hard_link(&emulator, "links", "b/two.txt", "a/one.txt")
+        .assert_error(409, "ResourceAlreadyExists");
+    hard_link(&emulator, "links", "a/one.txt", "a/one.txt")
+        .assert_error(409, "ResourceAlreadyExists");
+    hard_link(&emulator, "links", "nowhere/x.txt", "a/one.txt").assert_error(404, "ParentNotFound");
+    hard_link(&emulator, "links", "b/x.txt", "a/absent.txt").assert_error(404, "ResourceNotFound");
+    hard_link(&emulator, "links", "b/x.txt", "gone/absent.txt").assert_error(404, "ParentNotFound");
+    hard_link(&emulator, "links", "b/x.txt", "a")
+        .assert_error(400, "XNfs4OperationNotSupportedForDirectoryException");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/links/b/x.txt?restype=hardlink"),
             &[("x-ms-type", "file")],
             b"",
-        ),
-        400,
-        "MissingRequiredHeader",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .assert_error(400, "MissingRequiredHeader");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/links/b/x.txt?restype=hardlink"),
             &[
@@ -796,51 +728,43 @@ fn hard_links_are_names_of_one_file() {
                 ("x-ms-file-target-file", "a/one.txt"),
             ],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .assert_error(400, "InvalidHeaderValue");
 
     // The target may be given as a URL of this share.
     let url = format!("{}/{ACCOUNT}/links/a/one.txt", emulator.base);
     assert_eq!(
-        expect(hard_link(&emulator, "links", "b/three.txt", &url), 201).header("x-ms-link-count"),
+        hard_link(&emulator, "links", "b/three.txt", &url)
+            .expect(201)
+            .header("x-ms-link-count"),
         "3"
     );
     let elsewhere = format!("{}/{ACCOUNT}/other/a/one.txt", emulator.base);
-    expect_error(
-        hard_link(&emulator, "links", "b/four.txt", &elsewhere),
-        400,
-        "InvalidHeaderValue",
-    );
+    hard_link(&emulator, "links", "b/four.txt", &elsewhere).assert_error(400, "InvalidHeaderValue");
 
     // A directory holding only a link is not empty.
     let delete =
         |path: &str| emulator.send("DELETE", &format!("/{ACCOUNT}/links/{path}"), &[], b"");
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/links/b?restype=directory"),
             &[],
             b"",
-        ),
-        409,
-        "DirectoryNotEmpty",
-    );
+        )
+        .assert_error(409, "DirectoryNotEmpty");
 
     // Deleting names one at a time, the first name included, keeps the file until the last.
-    let gone = expect(delete("a/one.txt"), 202);
+    let gone = delete("a/one.txt").expect(202);
     assert_eq!(gone.header("x-ms-link-count"), "2");
     assert_eq!(read(&emulator, "links", "b/two.txt"), b"shared!abc");
     assert_eq!(
         properties(&emulator, "links", "b/two.txt").header("x-ms-link-count"),
         "2"
     );
-    expect_error(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/links/a/one.txt"), &[], b""),
-        404,
-        "ResourceNotFound",
-    );
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/links/a/one.txt"), &[], b"")
+        .assert_error(404, "ResourceNotFound");
     assert_eq!(usage(&emulator, "links"), "10");
     // The promoted name keeps the file id the first name had.
     assert_eq!(
@@ -848,11 +772,11 @@ fn hard_links_are_names_of_one_file() {
         first.header("x-ms-file-id")
     );
     assert_eq!(
-        expect(delete("b/three.txt"), 202).header("x-ms-link-count"),
+        delete("b/three.txt").expect(202).header("x-ms-link-count"),
         "1"
     );
     assert_eq!(
-        expect(delete("b/two.txt"), 202).header("x-ms-link-count"),
+        delete("b/two.txt").expect(202).header("x-ms-link-count"),
         "0"
     );
     assert_eq!(
@@ -860,15 +784,14 @@ fn hard_links_are_names_of_one_file() {
         "0",
         "the last name frees the content"
     );
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/links/b?restype=directory"),
             &[],
             b"",
-        ),
-        202,
-    );
+        )
+        .expect(202);
 }
 
 #[test]
@@ -877,29 +800,27 @@ fn a_hard_linked_name_can_be_replaced_and_listed_in_order() {
     nfs_share(&emulator, "order");
     file(&emulator, "order", "m.txt", 4, &[]);
     put(&emulator, "order", "m.txt", 0, b"mmmm");
-    expect(hard_link(&emulator, "order", "a.txt", "m.txt"), 201);
-    expect(hard_link(&emulator, "order", "z.txt", "m.txt"), 201);
-    let listing = expect(
-        emulator.send(
+    hard_link(&emulator, "order", "a.txt", "m.txt").expect(201);
+    hard_link(&emulator, "order", "z.txt", "m.txt").expect(201);
+    let listing = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/order?restype=directory&comp=list&maxresults=2"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(tags(&listing, "Name"), ["a.txt", "m.txt"]);
     let next = tags(&listing, "NextMarker").remove(0);
     assert!(!next.is_empty());
-    let rest = expect(
-        emulator.send(
+    let rest = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/order?restype=directory&comp=list&marker={next}"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(tags(&rest, "Name"), ["z.txt"]);
 
     // Create File over a linked name truncates the shared file, whatever name it goes by.
@@ -920,26 +841,17 @@ fn link_operations_need_an_nfs_share_and_a_new_enough_version() {
     let emulator = Emulator::start(None);
     smb_share(&emulator, "smb");
     file(&emulator, "smb", "a.txt", 1, &[]);
-    expect_error(
-        hard_link(&emulator, "smb", "b.txt", "a.txt"),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect_error(
-        symbolic_link(&emulator, "smb", "c.txt", "a.txt"),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect_error(
-        emulator.send(
+    hard_link(&emulator, "smb", "b.txt", "a.txt").assert_error(400, "InvalidQueryParameterValue");
+    symbolic_link(&emulator, "smb", "c.txt", "a.txt")
+        .assert_error(400, "InvalidQueryParameterValue");
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/smb/a.txt?restype=symboliclink"),
             &[],
             b"",
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
+        )
+        .assert_error(400, "InvalidQueryParameterValue");
 
     nfs_share(&emulator, "nfs");
     file(&emulator, "nfs", "a.txt", 1, &[]);
@@ -952,8 +864,8 @@ fn link_operations_need_an_nfs_share_and_a_new_enough_version() {
             b"",
         )
     };
-    expect_error(hard("2025-01-05"), 400, "InvalidQueryParameterValue");
-    expect(hard("2025-05-05"), 201);
+    hard("2025-01-05").assert_error(400, "InvalidQueryParameterValue");
+    hard("2025-05-05").expect(201);
     let symbolic = |version: &str, name: &str| {
         emulator.send_at(
             version,
@@ -964,80 +876,64 @@ fn link_operations_need_an_nfs_share_and_a_new_enough_version() {
         )
     };
     // Live Azure serves symbolic links from 2025-05-05 (F-15).
-    expect_error(
-        symbolic("2025-01-05", "s1"),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect(symbolic("2025-05-05", "s1"), 201);
-    expect(
-        emulator.send_at(
+    symbolic("2025-01-05", "s1").assert_error(400, "InvalidQueryParameterValue");
+    symbolic("2025-05-05", "s1").expect(201);
+    emulator
+        .send_at(
             "2025-05-05",
             "GET",
             &format!("/{ACCOUNT}/nfs/s1?restype=symboliclink"),
             &[],
             b"",
-        ),
-        200,
-    );
-    expect_error(
-        emulator.send_at(
+        )
+        .expect(200);
+    emulator
+        .send_at(
             "2025-01-05",
             "GET",
             &format!("/{ACCOUNT}/nfs/s1?restype=symboliclink"),
             &[],
             b"",
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
+        )
+        .assert_error(400, "InvalidQueryParameterValue");
     // The wrong verb and the share root are not link targets.
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/nfs/a.txt?restype=hardlink"),
             &[],
             b"",
-        ),
-        405,
-        "UnsupportedHttpVerb",
-    );
-    expect_error(
-        emulator.send("PUT", &format!("/{ACCOUNT}/nfs?restype=hardlink"), &[], b""),
-        400,
-        "InvalidQueryParameterValue",
-    );
+        )
+        .assert_error(405, "UnsupportedHttpVerb");
+    emulator
+        .send("PUT", &format!("/{ACCOUNT}/nfs?restype=hardlink"), &[], b"")
+        .assert_error(400, "InvalidQueryParameterValue");
     // A share snapshot is read-only.
-    let snapshot = expect(
-        emulator.send(
+    let snapshot = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/nfs?restype=share&comp=snapshot"),
             &[],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let at = snapshot.header("x-ms-snapshot").to_owned();
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/nfs/c.txt?restype=hardlink&sharesnapshot={at}"),
             &[("x-ms-type", "file"), ("x-ms-file-target-file", "a.txt")],
             b"",
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .assert_error(400, "InvalidQueryParameterValue");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/nfs/d?restype=symboliclink&sharesnapshot={at}"),
             &[("x-ms-link-text", "a.txt")],
             b"",
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
+        )
+        .assert_error(400, "InvalidQueryParameterValue");
 }
 
 #[test]
@@ -1060,7 +956,7 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
         ],
         b"",
     );
-    let created = expect(created, 201);
+    let created = created.expect(201);
     assert_eq!(created.header("x-ms-file-file-type"), "SymLink");
     assert_eq!(created.header("x-ms-mode"), "0777");
     assert_eq!(created.header("x-ms-owner"), "12");
@@ -1068,15 +964,14 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
     assert!(created.lacks("x-ms-link-count"));
     assert!(created.lacks("x-ms-file-attributes"));
 
-    let read_link = expect(
-        emulator.send(
+    let read_link = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sym/dir/link?restype=symboliclink"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(
         read_link.header("x-ms-link-text"),
         text,
@@ -1087,155 +982,117 @@ fn symbolic_links_keep_their_text_and_refuse_data_operations() {
 
     // A target that does not exist is not an error: nothing is resolved.
     let dangling = symbolic_link(&emulator, "sym", "dangling", "/nowhere/at/all");
-    expect(dangling, 201);
+    dangling.expect(201);
 
     let props = properties(&emulator, "sym", "dir/link");
     assert_eq!(props.header("x-ms-file-file-type"), "SymLink");
     assert_eq!(props.header("content-length"), text.len().to_string());
     assert_eq!(props.header("x-ms-link-count"), "1");
     assert_eq!(props.header("x-ms-meta-why"), "test");
-    let listing = expect(
-        emulator.send(
+    let listing = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sym/dir?restype=directory&comp=list"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(tags(&listing, "Name"), ["link", "target.txt"]);
 
     // The bytes of a symbolic link are not a file's bytes.
     let refused = "XNfs4FileTypeUnsupportedException";
-    expect_error(
-        emulator.send("GET", &format!("/{ACCOUNT}/sym/dir/link"), &[], b""),
-        400,
-        refused,
-    );
-    expect_error(
-        emulator.send(
+    emulator
+        .send("GET", &format!("/{ACCOUNT}/sym/dir/link"), &[], b"")
+        .assert_error(400, refused);
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/sym/dir/link?comp=range"),
             &[("x-ms-range", "bytes=0-0"), ("x-ms-write", "update")],
             b"x",
-        ),
-        400,
-        refused,
-    );
+        )
+        .assert_error(400, refused);
     // Live Azure lists a link as a file with no ranges, and takes a hard link to it (F-17).
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sym/dir/link?comp=rangelist"),
             &[],
             b"",
-        ),
-        200,
-    );
-    expect_error(
-        emulator.send(
+        )
+        .expect(200);
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/sym/dir/link?comp=properties"),
             &[("x-ms-content-length", "1")],
             b"",
-        ),
-        400,
-        "SymLinkSetUnsupportedPropException",
-    );
-    expect_error(
-        emulator.send(
+        )
+        .assert_error(400, "SymLinkSetUnsupportedPropException");
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/sym/dir/link"),
             &[("x-ms-type", "file"), ("x-ms-content-length", "1")],
             b"",
-        ),
-        409,
-        "ResourceTypeMismatch",
-    );
-    expect(hard_link(&emulator, "sym", "dir/hard", "dir/link"), 201);
+        )
+        .assert_error(409, "ResourceTypeMismatch");
+    hard_link(&emulator, "sym", "dir/hard", "dir/link").expect(201);
     // Setting the mode or metadata is a change to the link itself.
-    let chmod = expect(
-        emulator.send(
+    let chmod = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/sym/dir/link?comp=properties"),
             &[("x-ms-mode", "0700")],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(chmod.header("x-ms-mode"), "0700");
     assert_eq!(
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/sym/dir/link?restype=symboliclink"),
                 &[],
                 b""
-            ),
-            200,
-        )
-        .header("x-ms-link-text"),
+            )
+            .expect(200)
+            .header("x-ms-link-text"),
         text,
         "changing the mode leaves the text alone"
     );
 
     // Taken names, a missing parent, empty and oversized text.
-    expect_error(
-        symbolic_link(&emulator, "sym", "dir/link", "x"),
-        409,
-        "ResourceAlreadyExists",
-    );
-    expect_error(
-        symbolic_link(&emulator, "sym", "dir/target.txt", "x"),
-        409,
-        "ResourceAlreadyExists",
-    );
-    expect_error(
-        symbolic_link(&emulator, "sym", "missing/link", "x"),
-        404,
-        "ParentNotFound",
-    );
-    expect_error(
-        symbolic_link(&emulator, "sym", "empty", ""),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        symbolic_link(&emulator, "sym", "long", &"a".repeat(4097)),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect(
-        symbolic_link(&emulator, "sym", "long", &"a".repeat(4096)),
-        201,
-    );
+    symbolic_link(&emulator, "sym", "dir/link", "x").assert_error(409, "ResourceAlreadyExists");
+    symbolic_link(&emulator, "sym", "dir/target.txt", "x")
+        .assert_error(409, "ResourceAlreadyExists");
+    symbolic_link(&emulator, "sym", "missing/link", "x").assert_error(404, "ParentNotFound");
+    symbolic_link(&emulator, "sym", "empty", "").assert_error(400, "InvalidHeaderValue");
+    symbolic_link(&emulator, "sym", "long", &"a".repeat(4097))
+        .assert_error(400, "InvalidHeaderValue");
+    symbolic_link(&emulator, "sym", "long", &"a".repeat(4096)).expect(201);
     // Reading a name that is not a link, or not there.
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sym/dir/target.txt?restype=symboliclink"),
             &[],
             b"",
-        ),
-        400,
-        refused,
-    );
-    expect_error(
-        emulator.send(
+        )
+        .assert_error(400, refused);
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sym/dir/gone?restype=symboliclink"),
             &[],
             b"",
-        ),
-        404,
-        "ResourceNotFound",
-    );
+        )
+        .assert_error(404, "ResourceNotFound");
 
     // A link is deleted like a file and leaves its target alone.
-    let removed = expect(
-        emulator.send("DELETE", &format!("/{ACCOUNT}/sym/dir/link"), &[], b""),
-        202,
-    );
+    let removed = emulator
+        .send("DELETE", &format!("/{ACCOUNT}/sym/dir/link"), &[], b"")
+        .expect(202);
     // The hard link made to the symbolic link above keeps the node alive.
     assert_eq!(removed.header("x-ms-link-count"), "1");
     assert_eq!(read(&emulator, "sym", "dir/target.txt"), b"abc");
@@ -1304,15 +1161,14 @@ fn smb_only_operations_are_refused_on_nfs_shares() {
         assert_eq!(reply.header("x-ms-error-code"), denied, "{method} {target}");
     }
     // Live Azure serves Get Share ACL on NFS and refuses Rename File as a bad `comp` (F-14).
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/nfs?restype=share&comp=acl"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     let rename = emulator.send(
         "PUT",
         &format!("/{ACCOUNT}/nfs/d/g.txt?comp=rename"),
@@ -1324,14 +1180,14 @@ fn smb_only_operations_are_refused_on_nfs_shares() {
             .text()
             .contains("<QueryParameterName>comp</QueryParameterName>")
     );
-    expect_error(rename, 400, "InvalidQueryParameterValue");
+    rename.assert_error(400, "InvalidQueryParameterValue");
     // The source survives, and share leases, which Azure documents for NFS, still work.
     assert_eq!(
         properties(&emulator, "nfs", "d/f.txt").header("x-ms-link-count"),
         "1"
     );
-    let lease = expect(
-        emulator.send(
+    let lease = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/nfs?restype=share&comp=lease"),
             &[
@@ -1339,22 +1195,20 @@ fn smb_only_operations_are_refused_on_nfs_shares() {
                 ("x-ms-lease-duration", "-1"),
             ],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert!(lease.headers.contains_key("x-ms-lease-id"));
 
     // The same operations on an SMB share are what they always were.
     smb_share(&emulator, "smb");
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/smb?restype=share&comp=acl"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
 }
 
 #[test]
@@ -1364,8 +1218,8 @@ fn file_leases_do_not_exist_on_nfs_shares() {
     file(&emulator, "nfs", "f.txt", 4, &[]);
     // A lease header names nothing on NFS, so no request fails over it.
     let lease = [("x-ms-lease-id", SECOND)];
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/nfs/f.txt?comp=range"),
             &[
@@ -1374,17 +1228,14 @@ fn file_leases_do_not_exist_on_nfs_shares() {
                 lease[0],
             ],
             b"data",
-        ),
-        201,
-    );
-    expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/nfs/f.txt"), &lease, b""),
-        200,
-    );
-    expect(
-        emulator.send("DELETE", &format!("/{ACCOUNT}/nfs/f.txt"), &lease, b""),
-        202,
-    );
+        )
+        .expect(201);
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/nfs/f.txt"), &lease, b"")
+        .expect(200);
+    emulator
+        .send("DELETE", &format!("/{ACCOUNT}/nfs/f.txt"), &lease, b"")
+        .expect(202);
 
     // SMB keeps rejecting a lease id that names no lease.
     smb_share(&emulator, "smb");
@@ -1416,7 +1267,7 @@ fn copy_file_takes_mode_and_owner_from_the_source_or_the_request() {
         emulator.send("PUT", &format!("/{ACCOUNT}/copy/{name}"), &headers, b"")
     };
 
-    expect(copy("default.txt", &[]), 202);
+    copy("default.txt", &[]).expect(202);
     let by_default = properties(&emulator, "copy", "default.txt");
     assert_eq!(
         (
@@ -1438,34 +1289,30 @@ fn copy_file_takes_mode_and_owner_from_the_source_or_the_request() {
     );
     assert_eq!(read(&emulator, "copy", "default.txt"), b"data");
 
-    expect(
-        copy(
-            "mode.txt",
-            &[
-                ("x-ms-file-mode-copy-mode", "override"),
-                ("x-ms-mode", "0600"),
-                ("x-ms-file-owner-copy-mode", "source"),
-            ],
-        ),
-        202,
-    );
+    copy(
+        "mode.txt",
+        &[
+            ("x-ms-file-mode-copy-mode", "override"),
+            ("x-ms-mode", "0600"),
+            ("x-ms-file-owner-copy-mode", "source"),
+        ],
+    )
+    .expect(202);
     let mode = properties(&emulator, "copy", "mode.txt");
     assert_eq!(
         (mode.header("x-ms-mode"), mode.header("x-ms-owner")),
         ("0600", "5")
     );
-    expect(
-        copy(
-            "owner.txt",
-            &[
-                ("x-ms-file-mode-copy-mode", "source"),
-                ("x-ms-file-owner-copy-mode", "override"),
-                ("x-ms-owner", "9"),
-                ("x-ms-group", "10"),
-            ],
-        ),
-        202,
-    );
+    copy(
+        "owner.txt",
+        &[
+            ("x-ms-file-mode-copy-mode", "source"),
+            ("x-ms-file-owner-copy-mode", "override"),
+            ("x-ms-owner", "9"),
+            ("x-ms-group", "10"),
+        ],
+    )
+    .expect(202);
     let owner = properties(&emulator, "copy", "owner.txt");
     assert_eq!(
         (
@@ -1476,58 +1323,46 @@ fn copy_file_takes_mode_and_owner_from_the_source_or_the_request() {
         ("0640", "9", "10")
     );
 
-    expect_error(
-        copy("a.txt", &[("x-ms-file-mode-copy-mode", "override")]),
-        400,
-        "MissingRequiredHeader",
-    );
-    expect_error(
-        copy(
-            "b.txt",
-            &[
-                ("x-ms-file-owner-copy-mode", "override"),
-                ("x-ms-owner", "1"),
-            ],
-        ),
-        400,
-        "MissingRequiredHeader",
-    );
-    expect_error(
-        copy("c.txt", &[("x-ms-file-mode-copy-mode", "sideways")]),
-        400,
-        "InvalidHeaderValue",
-    );
+    copy("a.txt", &[("x-ms-file-mode-copy-mode", "override")])
+        .assert_error(400, "MissingRequiredHeader");
+    copy(
+        "b.txt",
+        &[
+            ("x-ms-file-owner-copy-mode", "override"),
+            ("x-ms-owner", "1"),
+        ],
+    )
+    .assert_error(400, "MissingRequiredHeader");
+    copy("c.txt", &[("x-ms-file-mode-copy-mode", "sideways")])
+        .assert_error(400, "InvalidHeaderValue");
 
     // A symbolic link is neither a source nor a destination.
     symbolic_link(&emulator, "copy", "link", "src.txt");
     let refused = "XNfs4FileTypeUnsupportedException";
-    expect_error(copy("link", &[]), 400, refused);
+    copy("link", &[]).assert_error(400, refused);
     let link_source = format!("{}/{ACCOUNT}/copy/link", emulator.base);
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/copy/from-link.txt"),
             &[("x-ms-copy-source", &link_source)],
             b"",
-        ),
-        400,
-        refused,
-    );
+        )
+        .assert_error(400, refused);
 
     // Copying over a hard-linked name rewrites the shared file.
-    expect(hard_link(&emulator, "copy", "alias.txt", "mode.txt"), 201);
+    hard_link(&emulator, "copy", "alias.txt", "mode.txt").expect(201);
     file(&emulator, "copy", "small.txt", 2, &[]);
     put(&emulator, "copy", "small.txt", 0, b"hi");
     let small = format!("{}/{ACCOUNT}/copy/small.txt", emulator.base);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/copy/alias.txt"),
             &[("x-ms-copy-source", &small)],
             b"",
-        ),
-        202,
-    );
+        )
+        .expect(202);
     assert_eq!(read(&emulator, "copy", "mode.txt"), b"hi");
     assert_eq!(
         properties(&emulator, "copy", "mode.txt").header("x-ms-link-count"),
@@ -1541,30 +1376,27 @@ fn a_share_snapshot_keeps_hard_links_and_symbolic_links() {
     nfs_share(&emulator, "snap");
     file(&emulator, "snap", "a.txt", 3, &[("x-ms-mode", "0600")]);
     put(&emulator, "snap", "a.txt", 0, b"old");
-    expect(hard_link(&emulator, "snap", "b.txt", "a.txt"), 201);
-    expect(symbolic_link(&emulator, "snap", "s", "a.txt"), 201);
-    let snapshot = expect(
-        emulator.send(
+    hard_link(&emulator, "snap", "b.txt", "a.txt").expect(201);
+    symbolic_link(&emulator, "snap", "s", "a.txt").expect(201);
+    let snapshot = emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/snap?restype=share&comp=snapshot"),
             &[],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     let at = snapshot.header("x-ms-snapshot").to_owned();
 
     // Change the live share: new content, one name gone, the symbolic link replaced.
     put(&emulator, "snap", "a.txt", 0, b"new");
-    expect(
-        emulator.send("DELETE", &format!("/{ACCOUNT}/snap/a.txt"), &[], b""),
-        202,
-    );
-    expect(
-        emulator.send("DELETE", &format!("/{ACCOUNT}/snap/s"), &[], b""),
-        202,
-    );
-    expect(symbolic_link(&emulator, "snap", "s", "elsewhere"), 201);
+    emulator
+        .send("DELETE", &format!("/{ACCOUNT}/snap/a.txt"), &[], b"")
+        .expect(202);
+    emulator
+        .send("DELETE", &format!("/{ACCOUNT}/snap/s"), &[], b"")
+        .expect(202);
+    symbolic_link(&emulator, "snap", "s", "elsewhere").expect(201);
 
     let snapped = |path: &str, method: &str, extra: &str| {
         let path = if path.is_empty() {
@@ -1579,19 +1411,23 @@ fn a_share_snapshot_keeps_hard_links_and_symbolic_links() {
             b"",
         )
     };
-    let old = expect(snapped("a.txt", "GET", ""), 200);
+    let old = snapped("a.txt", "GET", "").expect(200);
     assert_eq!(old.body, b"old");
     assert_eq!(old.header("x-ms-link-count"), "2");
     assert_eq!(old.header("x-ms-mode"), "0600");
     assert_eq!(
-        expect(snapped("b.txt", "HEAD", ""), 200).header("x-ms-link-count"),
+        snapped("b.txt", "HEAD", "")
+            .expect(200)
+            .header("x-ms-link-count"),
         "2"
     );
     assert_eq!(
-        expect(snapped("s", "GET", "&restype=symboliclink"), 200).header("x-ms-link-text"),
+        snapped("s", "GET", "&restype=symboliclink")
+            .expect(200)
+            .header("x-ms-link-text"),
         "a.txt"
     );
-    let listing = expect(snapped("", "GET", "&restype=directory&comp=list"), 200);
+    let listing = snapped("", "GET", "&restype=directory&comp=list").expect(200);
     assert_eq!(tags(&listing, "Name"), ["a.txt", "b.txt", "s"]);
 
     // The live share has moved on: one name left, and the replaced link text.
@@ -1601,28 +1437,26 @@ fn a_share_snapshot_keeps_hard_links_and_symbolic_links() {
     );
     assert_eq!(read(&emulator, "snap", "b.txt"), b"new");
     assert_eq!(
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/snap/s?restype=symboliclink"),
                 &[],
                 b""
-            ),
-            200
-        )
-        .header("x-ms-link-text"),
+            )
+            .expect(200)
+            .header("x-ms-link-text"),
         "elsewhere"
     );
     // A deleted share frees snapshot and live content alike.
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/snap?restype=share"),
             &[("x-ms-delete-snapshots", "include")],
             b"",
-        ),
-        202,
-    );
+        )
+        .expect(202);
 }
 
 #[test]
@@ -1634,15 +1468,14 @@ fn ranges_and_aborted_copies_work_on_nfs_files() {
     put(&emulator, "rng", "src.bin", 512, b"bbbb");
 
     let ranges = |path: &str| {
-        let reply = expect(
-            emulator.send(
+        let reply = emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/rng/{path}?comp=rangelist"),
                 &[],
                 b"",
-            ),
-            200,
-        );
+            )
+            .expect(200);
         (tags(&reply, "Start"), tags(&reply, "End"))
     };
     assert_eq!(
@@ -1669,43 +1502,37 @@ fn ranges_and_aborted_copies_work_on_nfs_files() {
             b"",
         )
     };
-    expect(from_url("dst.bin", &source), 201);
+    from_url("dst.bin", &source).expect(201);
     assert_eq!(read(&emulator, "rng", "dst.bin"), b"bbbb");
 
     // A symbolic link is neither the source nor the target of a ranged write.
-    expect(symbolic_link(&emulator, "rng", "link", "src.bin"), 201);
+    symbolic_link(&emulator, "rng", "link", "src.bin").expect(201);
     let refused = "XNfs4FileTypeUnsupportedException";
-    expect_error(
-        from_url("dst.bin", &format!("{}/{ACCOUNT}/rng/link", emulator.base)),
-        400,
-        refused,
-    );
-    expect_error(from_url("link", &source), 400, refused);
+    from_url("dst.bin", &format!("{}/{ACCOUNT}/rng/link", emulator.base))
+        .assert_error(400, refused);
+    from_url("link", &source).assert_error(400, refused);
 
     // Copies finish at once, so there is never one to abort.
-    expect_error(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!(
                 "/{ACCOUNT}/rng/dst.bin?comp=copy&copyid=00000000-0000-0000-0000-000000000000"
             ),
             &[("x-ms-copy-action", "abort")],
             b"",
-        ),
-        409,
-        "NoPendingCopyOperation",
-    );
+        )
+        .assert_error(409, "NoPendingCopyOperation");
 
     // Clearing a range deallocates it.
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/rng/src.bin?comp=range"),
             &[("x-ms-range", "bytes=0-3"), ("x-ms-write", "clear")],
             b"",
-        ),
-        201,
-    );
+        )
+        .expect(201);
     assert_eq!(
         ranges("src.bin"),
         (vec!["512".to_owned()], vec!["515".to_owned()])
@@ -1720,8 +1547,8 @@ fn ranges_and_aborted_copies_work_on_nfs_files() {
 #[test]
 fn metadata_and_soft_delete_keep_the_protocol() {
     let emulator = Emulator::start_with(None, &["--share-retention-days", "1"]);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/meta?restype=share"),
             &[
@@ -1729,85 +1556,76 @@ fn metadata_and_soft_delete_keep_the_protocol() {
                 ("x-ms-root-squash", "RootSquash"),
             ],
             b"",
-        ),
-        201,
-    );
-    expect(
-        emulator.send(
+        )
+        .expect(201);
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/meta?restype=share&comp=metadata"),
             &[("x-ms-meta-owner", "ada")],
             b"",
-        ),
-        200,
-    );
-    let share = expect(
-        emulator.send(
+        )
+        .expect(200);
+    let share = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/meta?restype=share&comp=metadata"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(share.header("x-ms-meta-owner"), "ada");
     assert_eq!(share.header("x-ms-enabled-protocols"), "NFS");
     assert_eq!(share.header("x-ms-root-squash"), "RootSquash");
 
     directory(&emulator, "meta", "d", &[]);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/meta/d?restype=directory&comp=metadata"),
             &[("x-ms-meta-k", "v")],
             b"",
-        ),
-        200,
-    );
-    let dir = expect(
-        emulator.send(
+        )
+        .expect(200);
+    let dir = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}/meta/d?restype=directory&comp=metadata"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(dir.header("x-ms-meta-k"), "v");
     assert_eq!(dir.header("x-ms-mode"), "0755");
     assert_eq!(dir.header("x-ms-file-file-type"), "Directory");
 
     file(&emulator, "meta", "d/f.txt", 3, &[("x-ms-mode", "0600")]);
     put(&emulator, "meta", "d/f.txt", 0, b"abc");
-    expect(hard_link(&emulator, "meta", "d/g.txt", "d/f.txt"), 201);
+    hard_link(&emulator, "meta", "d/g.txt", "d/f.txt").expect(201);
 
     // A deleted share comes back under any name with its protocol, settings, modes and links.
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "DELETE",
             &format!("/{ACCOUNT}/meta?restype=share"),
             &[],
             b"",
-        ),
-        202,
-    );
-    expect_error(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/meta?restype=share"), &[], b""),
-        404,
-        "ShareNotFound",
-    );
-    let deleted = expect(
-        emulator.send(
+        )
+        .expect(202);
+    emulator
+        .send("HEAD", &format!("/{ACCOUNT}/meta?restype=share"), &[], b"")
+        .assert_error(404, "ShareNotFound");
+    let deleted = emulator
+        .send(
             "GET",
             &format!("/{ACCOUNT}?comp=list&include=deleted"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     let version = tags(&deleted, "Version").remove(0);
-    expect(
-        emulator.send(
+    emulator
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/restored?restype=share&comp=undelete"),
             &[
@@ -1815,18 +1633,16 @@ fn metadata_and_soft_delete_keep_the_protocol() {
                 ("x-ms-deleted-share-version", &version),
             ],
             b"",
-        ),
-        201,
-    );
-    let restored = expect(
-        emulator.send(
+        )
+        .expect(201);
+    let restored = emulator
+        .send(
             "HEAD",
             &format!("/{ACCOUNT}/restored?restype=share"),
             &[],
             b"",
-        ),
-        200,
-    );
+        )
+        .expect(200);
     assert_eq!(restored.header("x-ms-enabled-protocols"), "NFS");
     assert_eq!(restored.header("x-ms-root-squash"), "RootSquash");
     let back = properties(&emulator, "restored", "d/f.txt");
@@ -1840,8 +1656,8 @@ fn nfs_state_survives_a_restart() {
     let data = tempfile::tempdir().unwrap();
     {
         let emulator = Emulator::start(Some(data.path()));
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "PUT",
                 &format!("/{ACCOUNT}/keep?restype=share"),
                 &[
@@ -1849,9 +1665,8 @@ fn nfs_state_survives_a_restart() {
                     ("x-ms-root-squash", "AllSquash"),
                 ],
                 b"",
-            ),
-            201,
-        );
+            )
+            .expect(201);
         directory(&emulator, "keep", "d", &[]);
         file(
             &emulator,
@@ -1865,14 +1680,13 @@ fn nfs_state_survives_a_restart() {
             ],
         );
         put(&emulator, "keep", "d/a.txt", 0, b"state");
-        expect(hard_link(&emulator, "keep", "b.txt", "d/a.txt"), 201);
-        expect(symbolic_link(&emulator, "keep", "s", "d/a.txt"), 201);
+        hard_link(&emulator, "keep", "b.txt", "d/a.txt").expect(201);
+        symbolic_link(&emulator, "keep", "s", "d/a.txt").expect(201);
     }
     let emulator = Emulator::start(Some(data.path()));
-    let share = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/keep?restype=share"), &[], b""),
-        200,
-    );
+    let share = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/keep?restype=share"), &[], b"")
+        .expect(200);
     assert_eq!(share.header("x-ms-enabled-protocols"), "NFS");
     assert_eq!(share.header("x-ms-root-squash"), "AllSquash");
     let first = properties(&emulator, "keep", "d/a.txt");
@@ -1891,25 +1705,23 @@ fn nfs_state_survives_a_restart() {
     );
     assert_eq!(read(&emulator, "keep", "b.txt"), b"state");
     assert_eq!(
-        expect(
-            emulator.send(
+        emulator
+            .send(
                 "GET",
                 &format!("/{ACCOUNT}/keep/s?restype=symboliclink"),
                 &[],
                 b""
-            ),
-            200
-        )
-        .header("x-ms-link-text"),
+            )
+            .expect(200)
+            .header("x-ms-link-text"),
         "d/a.txt"
     );
     // Deleting the first name after a restart still leaves the file under the other.
     assert_eq!(
-        expect(
-            emulator.send("DELETE", &format!("/{ACCOUNT}/keep/d/a.txt"), &[], b""),
-            202
-        )
-        .header("x-ms-link-count"),
+        emulator
+            .send("DELETE", &format!("/{ACCOUNT}/keep/d/a.txt"), &[], b"")
+            .expect(202)
+            .header("x-ms-link-count"),
         "1"
     );
     assert_eq!(read(&emulator, "keep", "b.txt"), b"state");
@@ -1954,10 +1766,9 @@ fn an_older_data_directory_gains_the_nfs_columns_and_stays_smb() {
         .unwrap();
     }
     let emulator = Emulator::start(Some(directory.path()));
-    let share = expect(
-        emulator.send("HEAD", &format!("/{ACCOUNT}/old?restype=share"), &[], b""),
-        200,
-    );
+    let share = emulator
+        .send("HEAD", &format!("/{ACCOUNT}/old?restype=share"), &[], b"")
+        .expect(200);
     assert_eq!(share.header("x-ms-enabled-protocols"), "SMB");
     assert!(share.lacks("x-ms-root-squash"));
     let legacy = properties(&emulator, "old", "legacy.txt");
@@ -1968,5 +1779,5 @@ fn an_older_data_directory_gains_the_nfs_columns_and_stays_smb() {
     file(&emulator, "old", "new.txt", 1, &[]);
     nfs_share(&emulator, "fresh");
     file(&emulator, "fresh", "f.txt", 1, &[]);
-    expect(hard_link(&emulator, "fresh", "g.txt", "f.txt"), 201);
+    hard_link(&emulator, "fresh", "g.txt", "f.txt").expect(201);
 }

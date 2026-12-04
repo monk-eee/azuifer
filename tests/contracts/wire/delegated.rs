@@ -4,7 +4,7 @@
 
 use super::{
     Expect, Reply, Show,
-    probe::{Call, Probe},
+    probe::{Call, Probe, escape_colons},
 };
 use crate::contracts::cassette::flat_xml;
 use anyhow::{Context as _, Result};
@@ -48,13 +48,6 @@ fn parse_key(reply: &Reply) -> Result<Key> {
         version: field("SignedVersion")?,
         value: STANDARD.decode(field("Value")?).context("key value")?,
     })
-}
-
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-        .replace(':', "%3A")
 }
 
 /// What differs between the services' signatures.
@@ -109,14 +102,14 @@ pub(super) fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> 
     }
     let mut mac = Hmac::<Sha256>::new_from_slice(&key.value).map_err(|_| anyhow::anyhow!("key"))?;
     mac.update(fields.join("\n").as_bytes());
-    let signature = escape(&STANDARD.encode(mac.finalize().into_bytes()));
+    let signature = escape_colons(&STANDARD.encode(mac.finalize().into_bytes()));
     let mut query = format!(
         "sv={VERSION}&sp={permission}&se={}&skoid={}&sktid={}&skt={}&ske={}&sks={service}&skv={}",
-        escape(&key.expiry),
+        escape_colons(&key.expiry),
         key.oid,
         key.tid,
-        escape(&key.start),
-        escape(&key.expiry),
+        escape_colons(&key.start),
+        escape_colons(&key.expiry),
         key.version,
     );
     match scope {
@@ -135,7 +128,7 @@ pub(super) fn sas(key: &Key, scope: &Scope, permission: &str, service: &str) -> 
         } => {
             query.push_str(&format!("&sr={resource}"));
             if let Some(content_type) = content_type {
-                query.push_str(&format!("&rsct={}", escape(content_type)));
+                query.push_str(&format!("&rsct={}", escape_colons(content_type)));
             }
         }
         Scope::Queue { .. } => {}
@@ -157,14 +150,14 @@ pub(super) fn blob_sas(
     );
     let mut mac = Hmac::<Sha256>::new_from_slice(&key.value).map_err(|_| anyhow::anyhow!("key"))?;
     mac.update(to_sign.as_bytes());
-    let signature = escape(&STANDARD.encode(mac.finalize().into_bytes()));
+    let signature = escape_colons(&STANDARD.encode(mac.finalize().into_bytes()));
     Ok(format!(
         "sv={VERSION}&sr={resource}&sp={permission}&spr=https&se={}&skoid={}&sktid={}&skt={}&ske={}&sks=b&skv={}&sig={signature}",
-        escape(&key.expiry),
+        escape_colons(&key.expiry),
         key.oid,
         key.tid,
-        escape(&key.start),
-        escape(&key.expiry),
+        escape_colons(&key.start),
+        escape_colons(&key.expiry),
         key.version,
     ))
 }
@@ -242,7 +235,7 @@ impl Probe<'_> {
                 PUT,
                 &format!(
                     "/messages/{id}?popreceipt={}&visibilitytimeout=0&{update}",
-                    escape(&receipt)
+                    escape_colons(&receipt)
                 ),
             )
             .body(MESSAGE.as_bytes()),
@@ -261,7 +254,10 @@ impl Probe<'_> {
             "Delete Message with a process-scope SAS",
             Self::anon(
                 DELETE,
-                &format!("/messages/{id}?popreceipt={}&{process}", escape(&receipt)),
+                &format!(
+                    "/messages/{id}?popreceipt={}&{process}",
+                    escape_colons(&receipt)
+                ),
             ),
             Show::default(),
         )?;

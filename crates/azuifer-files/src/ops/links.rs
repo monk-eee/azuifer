@@ -28,9 +28,8 @@ pub(super) async fn create_hard_link(ctx: &Context<'_>) -> Result<Response> {
         .share_path(ctx.headers.required("x-ms-file-target-file")?)
         .await?;
     let node = ctx
-        .app
-        .store
-        .create_hard_link(ctx.live()?, ctx.target.path.clone(), source)
+        .store()
+        .create_hard_link(ctx.live()?, ctx.path(), source)
         .await?;
     let mut reply = with_node(StatusCode::CREATED, &node)?;
     response::link_count_header(reply.headers_mut(), node.links)?;
@@ -45,11 +44,10 @@ pub(super) async fn create_symbolic_link(ctx: &Context<'_>) -> Result<Response> 
     // Only the two times a symbolic link can set; the rest is the share's business.
     smb.attributes = None;
     let node = ctx
-        .app
-        .store
+        .store()
         .create_symlink(
             ctx.live()?,
-            ctx.target.path.clone(),
+            ctx.path(),
             text,
             Posix {
                 mode: None,
@@ -64,11 +62,7 @@ pub(super) async fn create_symbolic_link(ctx: &Context<'_>) -> Result<Response> 
 
 pub(super) async fn read_symbolic_link(ctx: &Context<'_>) -> Result<Response> {
     ctx.require_feature(Feature::NfsSymlinks)?;
-    let node = ctx
-        .app
-        .store
-        .read_symlink(ctx.share()?, ctx.target.path.clone())
-        .await?;
+    let node = ctx.store().read_symlink(ctx.share()?, ctx.path()).await?;
     let mut reply = with_etag(StatusCode::OK, &node.etag, node.modified)?;
     let text = node
         .nfs

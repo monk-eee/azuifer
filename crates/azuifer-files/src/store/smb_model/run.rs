@@ -2,13 +2,13 @@
 
 use super::*;
 use crate::{
-    model::{Attributes, HttpProperties, Metadata, PermissionSpec, Posix, SmbProperties, TimeSpec},
+    model::{Attributes, Metadata, PermissionSpec, Posix, SmbProperties, TimeSpec},
     name::EntryPath,
     sd::{binary_from_sddl, sddl_from_binary},
     store::{
-        CopyRequest, CopySource, FilePatch, ListSharesRequest, NewFile, NfsCopy, NfsShareSettings,
+        CopyRequest, CopySource, FilePatch, ListSharesRequest, NfsCopy, NfsShareSettings,
         RenameFlags, ShareOptions, ShareRef, SnapshotPolicy, Store,
-        tests::{extent_files, path, share_ref, stage},
+        tests::{blank_file, extent_files, path, share_ref, stage},
     },
 };
 use azuifer_core::clock::Clock;
@@ -40,16 +40,22 @@ pub(super) fn open_smb(root: Option<&Path>, clock: &Clock, retention_days: u32) 
 }
 
 pub(super) fn disk_counts(root: &Path) -> (usize, usize) {
-    let mut extents = 0usize;
-    let mut incoming = 0usize;
-    for name in extent_files(root) {
-        if name.starts_with("extent-") {
-            extents += 1;
-        } else if name.starts_with("incoming-") {
-            incoming += 1;
-        }
+    let names = extent_files(root);
+    let count = |prefix| names.iter().filter(|name| name.starts_with(prefix)).count();
+    (count("extent-"), count("incoming-"))
+}
+
+/// SMB properties that set `attributes` and `permission` over `base`.
+fn smb(
+    attributes: Option<Attributes>,
+    permission: &PermissionSpec,
+    base: SmbProperties,
+) -> SmbProperties {
+    SmbProperties {
+        attributes,
+        permission: permission.clone(),
+        ..base
     }
-    (extents, incoming)
 }
 
 #[derive(Default)]
@@ -126,7 +132,7 @@ impl Run {
                 }
             }
             if !paths.is_empty() {
-                let picked = &paths[self.rng.below(paths.len() as u64) as usize];
+                let picked = self.rng.pick(&paths);
                 let varied = match self.rng.below(3) {
                     0 => picked.clone(),
                     1 => picked.to_ascii_lowercase(),
@@ -156,8 +162,7 @@ impl Run {
             }
             5..=6 => PermissionSpec::Sddl((*self.rng.pick(&SDDL_POOL)).to_owned()),
             7..=8 if !known_keys.is_empty() => {
-                let idx = self.rng.below(known_keys.len() as u64) as usize;
-                PermissionSpec::Key(known_keys[idx].clone())
+                PermissionSpec::Key(self.rng.pick(&known_keys).clone())
             }
             9 => PermissionSpec::Key("999999999*1".to_owned()),
             _ => PermissionSpec::Inherit,
@@ -294,11 +299,7 @@ impl Run {
         let p = self.pick_path();
         let attrs = self.pick_dir_attrs();
         let perm = self.pick_perm(true);
-        let smb = SmbProperties {
-            attributes: attrs,
-            permission: perm.clone(),
-            ..SmbProperties::for_create()
-        };
+        let smb = smb(attrs, &perm, SmbProperties::for_create());
         let real = self
             .store
             .create_directory(
@@ -323,25 +324,10 @@ impl Run {
         };
         let attrs = self.pick_file_attrs();
         let perm = self.pick_perm(true);
-        let smb = SmbProperties {
-            attributes: attrs,
-            permission: perm.clone(),
-            ..SmbProperties::for_create()
-        };
+        let smb = smb(attrs, &perm, SmbProperties::for_create());
         let real = self
             .store
-            .create_file(
-                live_share(),
-                p.clone(),
-                NewFile {
-                    length,
-                    http: HttpProperties::default(),
-                    smb,
-                    metadata: Metadata::new(),
-                    posix: Posix::default(),
-                },
-                None,
-            )
+            .create_file(live_share(), p.clone(), blank_file(length, smb), None)
             .await
             .map(drop);
         let expected = self.world.create_file(&p, length, attrs, &perm);
@@ -428,11 +414,7 @@ impl Run {
         let length = (self.rng.below(2) == 0).then(|| self.rng.below(MAX_LENGTH + 1));
         let attrs = self.pick_file_attrs();
         let perm = self.pick_perm(false);
-        let smb = SmbProperties {
-            attributes: attrs,
-            permission: perm.clone(),
-            ..SmbProperties::for_update()
-        };
+        let smb = smb(attrs, &perm, SmbProperties::for_update());
         let real = self
             .store
             .set_file_properties(
@@ -540,7 +522,7 @@ impl Run {
             if keys.is_empty() || self.rng.below(2) == 0 {
                 None
             } else {
-                Some(keys[self.rng.below(keys.len() as u64) as usize])
+                Some(*self.rng.pick(&keys))
             }
         });
         let src_target = match snap_ts {
@@ -612,7 +594,7 @@ impl Run {
         else {
             return;
         };
-        let ts = snaps[self.rng.below(snaps.len() as u64) as usize];
+        let ts = *self.rng.pick(&snaps);
         let real = self
             .store
             .delete_share(snap_share(ts), None, SnapshotPolicy::Refuse)
@@ -682,7 +664,7 @@ impl Run {
         if versions.is_empty() {
             return;
         }
-        let version = versions[self.rng.below(versions.len() as u64) as usize].clone();
+        let version = self.rng.pick(&versions).clone();
         let real = self
             .store
             .restore_share(

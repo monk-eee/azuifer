@@ -49,11 +49,6 @@ fn call(
         .into()
 }
 
-#[track_caller]
-fn expect(reply: Reply, status: u16) -> Reply {
-    reply.expect(status)
-}
-
 fn scrape(server: &Server) -> String {
     client()
         .get(format!("{}/metrics", server.url("admin")))
@@ -105,7 +100,7 @@ fn queue_depth_follows_puts_receives_and_clears() {
     assert_eq!(queue_depth(&before, "depth", "visible"), None, "{before}");
 
     let queue = format!("/{ACCOUNT}/depth");
-    expect(call(&server, "queue", "PUT", &queue, &[], b""), 201);
+    call(&server, "queue", "PUT", &queue, &[], b"").expect(201);
     let empty = scrape(&server);
     assert_eq!(
         queue_depth(&empty, "depth", "visible"),
@@ -116,25 +111,20 @@ fn queue_depth_follows_puts_receives_and_clears() {
 
     let messages = format!("{queue}/messages");
     for text in ["a", "b", "c"] {
-        expect(
-            call(&server, "queue", "POST", &messages, &[], &message(text)),
-            201,
-        );
+        call(&server, "queue", "POST", &messages, &[], &message(text)).expect(201);
     }
     let put = scrape(&server);
     assert_eq!(queue_depth(&put, "depth", "visible"), Some(3.0), "{put}");
 
-    let received = expect(
-        call(
-            &server,
-            "queue",
-            "GET",
-            &format!("{messages}?numofmessages=1&visibilitytimeout=600"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    let received = call(
+        &server,
+        "queue",
+        "GET",
+        &format!("{messages}?numofmessages=1&visibilitytimeout=600"),
+        &[],
+        b"",
+    )
+    .expect(200);
     let received_text = received.text();
     assert!(
         received_text.contains("<MessageText>a</MessageText>"),
@@ -148,7 +138,7 @@ fn queue_depth_follows_puts_receives_and_clears() {
     );
     assert_eq!(queue_depth(&received, "depth", "invisible"), Some(1.0));
 
-    expect(call(&server, "queue", "DELETE", &messages, &[], b""), 204);
+    call(&server, "queue", "DELETE", &messages, &[], b"").expect(204);
     let cleared = scrape(&server);
     assert_eq!(
         queue_depth(&cleared, "depth", "visible"),
@@ -157,7 +147,7 @@ fn queue_depth_follows_puts_receives_and_clears() {
     );
     assert_eq!(queue_depth(&cleared, "depth", "invisible"), Some(0.0));
 
-    expect(call(&server, "queue", "DELETE", &queue, &[], b""), 204);
+    call(&server, "queue", "DELETE", &queue, &[], b"").expect(204);
     assert_eq!(queue_depth(&scrape(&server), "depth", "visible"), None);
 }
 
@@ -174,57 +164,49 @@ fn active_leases_follow_acquire_and_release_on_blobs_containers_shares_and_files
     let blob = format!("{container}/item");
     let share = format!("/{ACCOUNT}/share");
     let file = format!("{share}/f.txt");
-    expect(
-        call(
-            &server,
-            "blob",
-            "PUT",
-            &format!("{container}?restype=container"),
-            &[],
-            b"",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "blob",
-            "PUT",
-            &blob,
-            &[("x-ms-blob-type", "BlockBlob")],
-            b"data",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "file",
-            "PUT",
-            &format!("{share}?restype=share"),
-            &[],
-            b"",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "file",
-            "PUT",
-            &file,
-            &[
-                ("x-ms-type", "file"),
-                ("x-ms-content-length", "4"),
-                ("x-ms-file-attributes", "None"),
-                ("x-ms-file-creation-time", "now"),
-                ("x-ms-file-last-write-time", "now"),
-                ("x-ms-file-permission", "inherit"),
-            ],
-            b"",
-        ),
-        201,
-    );
+    call(
+        &server,
+        "blob",
+        "PUT",
+        &format!("{container}?restype=container"),
+        &[],
+        b"",
+    )
+    .expect(201);
+    call(
+        &server,
+        "blob",
+        "PUT",
+        &blob,
+        &[("x-ms-blob-type", "BlockBlob")],
+        b"data",
+    )
+    .expect(201);
+    call(
+        &server,
+        "file",
+        "PUT",
+        &format!("{share}?restype=share"),
+        &[],
+        b"",
+    )
+    .expect(201);
+    call(
+        &server,
+        "file",
+        "PUT",
+        &file,
+        &[
+            ("x-ms-type", "file"),
+            ("x-ms-content-length", "4"),
+            ("x-ms-file-attributes", "None"),
+            ("x-ms-file-creation-time", "now"),
+            ("x-ms-file-last-write-time", "now"),
+            ("x-ms-file-permission", "inherit"),
+        ],
+        b"",
+    )
+    .expect(201);
 
     let targets = [
         ("blob", format!("{blob}?comp=lease")),
@@ -239,7 +221,7 @@ fn active_leases_follow_acquire_and_release_on_blobs_containers_shares_and_files
     let ids: Vec<String> = targets
         .iter()
         .map(|(service, path)| {
-            let reply = expect(call(&server, service, "PUT", path, &acquire, b""), 201);
+            let reply = call(&server, service, "PUT", path, &acquire, b"").expect(201);
             reply.header("x-ms-lease-id").to_owned()
         })
         .collect();
@@ -253,7 +235,7 @@ fn active_leases_follow_acquire_and_release_on_blobs_containers_shares_and_files
             ("x-ms-lease-action", "release"),
             ("x-ms-lease-id", id.as_str()),
         ];
-        expect(call(&server, service, "PUT", path, &release, b""), 200);
+        call(&server, service, "PUT", path, &release, b"").expect(200);
     }
     let released = scrape(&server);
     for kind in kinds {
@@ -264,39 +246,33 @@ fn active_leases_follow_acquire_and_release_on_blobs_containers_shares_and_files
 #[test]
 fn every_store_counts_its_lock_acquisitions_and_exposes_the_wait() {
     let server = started(&[]);
-    expect(
-        call(
-            &server,
-            "queue",
-            "PUT",
-            &format!("/{ACCOUNT}/locks"),
-            &[],
-            b"",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "blob",
-            "PUT",
-            &format!("/{ACCOUNT}/locks?restype=container"),
-            &[],
-            b"",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "file",
-            "PUT",
-            &format!("/{ACCOUNT}/locks?restype=share"),
-            &[],
-            b"",
-        ),
-        201,
-    );
+    call(
+        &server,
+        "queue",
+        "PUT",
+        &format!("/{ACCOUNT}/locks"),
+        &[],
+        b"",
+    )
+    .expect(201);
+    call(
+        &server,
+        "blob",
+        "PUT",
+        &format!("/{ACCOUNT}/locks?restype=container"),
+        &[],
+        b"",
+    )
+    .expect(201);
+    call(
+        &server,
+        "file",
+        "PUT",
+        &format!("/{ACCOUNT}/locks?restype=share"),
+        &[],
+        b"",
+    )
+    .expect(201);
     let text = scrape(&server);
     for store in ["queue", "namespace", "files"] {
         let series = |name: &str| {
@@ -343,24 +319,19 @@ fn overwritten_and_deleted_content_is_reclaimed_and_a_crash_leftover_is_recovere
         let idle = scrape(&server);
         assert_eq!(removed(&idle, "extents", "reclaimed"), 0.0, "{idle}");
         let container = format!("/{ACCOUNT}/reclaim");
-        expect(
-            call(
-                &server,
-                "blob",
-                "PUT",
-                &format!("{container}?restype=container"),
-                &[],
-                b"",
-            ),
-            201,
-        );
+        call(
+            &server,
+            "blob",
+            "PUT",
+            &format!("{container}?restype=container"),
+            &[],
+            b"",
+        )
+        .expect(201);
         let put = |bytes: usize| {
             let headers = [("x-ms-blob-type", "BlockBlob")];
             let path = format!("{container}/item");
-            expect(
-                call(&server, "blob", "PUT", &path, &headers, &vec![b'x'; bytes]),
-                201,
-            );
+            call(&server, "blob", "PUT", &path, &headers, &vec![b'x'; bytes]).expect(201);
         };
         put(1000);
         assert_eq!(removed(&scrape(&server), "extents", "reclaimed"), 0.0);
@@ -372,17 +343,15 @@ fn overwritten_and_deleted_content_is_reclaimed_and_a_crash_leftover_is_recovere
             "{overwritten}"
         );
         assert_eq!(removed(&overwritten, "bytes", "reclaimed"), 1000.0);
-        expect(
-            call(
-                &server,
-                "blob",
-                "DELETE",
-                &format!("{container}/item"),
-                &[],
-                b"",
-            ),
-            202,
-        );
+        call(
+            &server,
+            "blob",
+            "DELETE",
+            &format!("{container}/item"),
+            &[],
+            b"",
+        )
+        .expect(202);
         let deleted = scrape(&server);
         assert_eq!(removed(&deleted, "extents", "reclaimed"), 2.0, "{deleted}");
         assert_eq!(removed(&deleted, "bytes", "reclaimed"), 4000.0);
@@ -420,29 +389,25 @@ fn damaged_content_is_counted_as_a_backend_failure_of_the_namespace_store() {
     let args = ["--location", location, "--services", "blob"];
     {
         let server = started(&args);
-        expect(
-            call(
-                &server,
-                "blob",
-                "PUT",
-                &format!("/{ACCOUNT}/bad?restype=container"),
-                &[],
-                b"",
-            ),
-            201,
-        );
+        call(
+            &server,
+            "blob",
+            "PUT",
+            &format!("/{ACCOUNT}/bad?restype=container"),
+            &[],
+            b"",
+        )
+        .expect(201);
         let headers = [("x-ms-blob-type", "BlockBlob")];
-        expect(
-            call(
-                &server,
-                "blob",
-                "PUT",
-                &format!("/{ACCOUNT}/bad/item"),
-                &headers,
-                b"0123456789",
-            ),
-            201,
-        );
+        call(
+            &server,
+            "blob",
+            "PUT",
+            &format!("/{ACCOUNT}/bad/item"),
+            &headers,
+            b"0123456789",
+        )
+        .expect(201);
     }
     let extent = std::fs::read_dir(std::path::Path::new(location).join("content"))
         .unwrap()
@@ -463,31 +428,27 @@ fn damaged_content_is_counted_as_a_backend_failure_of_the_namespace_store() {
             &format!("azuifer_backend_failures_total{{store=\"namespace\",kind=\"{kind}\"}}"),
         )
     };
-    expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/bad?restype=container&comp=list"),
-            &[],
-            b"",
-        ),
-        200,
-    );
+    call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/bad?restype=container&comp=list"),
+        &[],
+        b"",
+    )
+    .expect(200);
     let healthy = scrape(&server);
     assert_eq!(failures(&healthy, "internal"), Some(0.0), "{healthy}");
 
-    let damaged = expect(
-        call(
-            &server,
-            "blob",
-            "GET",
-            &format!("/{ACCOUNT}/bad/item"),
-            &[],
-            b"",
-        ),
-        500,
-    );
+    let damaged = call(
+        &server,
+        "blob",
+        "GET",
+        &format!("/{ACCOUNT}/bad/item"),
+        &[],
+        b"",
+    )
+    .expect(500);
     assert_eq!(damaged.header("x-ms-error-code"), "InternalError");
     let text = scrape(&server);
     assert_eq!(failures(&text, "internal"), Some(1.0), "{text}");
@@ -539,17 +500,15 @@ fn logs_and_runtime_metrics_never_carry_credentials() {
                 .unwrap();
         }
     }
-    expect(
-        call(
-            &server,
-            "queue",
-            "PUT",
-            &format!("/{ACCOUNT}/redaction"),
-            &[],
-            b"",
-        ),
-        201,
-    );
+    call(
+        &server,
+        "queue",
+        "PUT",
+        &format!("/{ACCOUNT}/redaction"),
+        &[],
+        b"",
+    )
+    .expect(201);
     let metrics = scrape(&server);
     assert!(
         metrics.contains("azuifer_queue_messages{account=\"devstoreaccount1\",queue=\"redaction\"")
@@ -594,39 +553,33 @@ fn runtime_metrics_reach_a_configured_otlp_collector_without_secrets() {
             ("OTEL_METRIC_EXPORT_INTERVAL", "200"),
         ],
     );
-    expect(
-        call(
-            &server,
-            "queue",
-            "PUT",
-            &format!("/{ACCOUNT}/otlp"),
-            &[],
-            b"",
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "queue",
-            "POST",
-            &format!("/{ACCOUNT}/otlp/messages"),
-            &[],
-            &message("hello"),
-        ),
-        201,
-    );
-    expect(
-        call(
-            &server,
-            "blob",
-            "PUT",
-            &format!("/{ACCOUNT}/otlp?restype=container"),
-            &[],
-            b"",
-        ),
-        201,
-    );
+    call(
+        &server,
+        "queue",
+        "PUT",
+        &format!("/{ACCOUNT}/otlp"),
+        &[],
+        b"",
+    )
+    .expect(201);
+    call(
+        &server,
+        "queue",
+        "POST",
+        &format!("/{ACCOUNT}/otlp/messages"),
+        &[],
+        &message("hello"),
+    )
+    .expect(201);
+    call(
+        &server,
+        "blob",
+        "PUT",
+        &format!("/{ACCOUNT}/otlp?restype=container"),
+        &[],
+        b"",
+    )
+    .expect(201);
     // Gauges are read at each collection, so wait for one that saw the queue.
     let deadline = Instant::now() + Duration::from_secs(10);
     let metrics = loop {
