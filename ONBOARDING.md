@@ -38,7 +38,7 @@ Follow the [quick start](README.md#run-locally), then run the [merge checks](AGE
 | Content and ranges | [ranges/](crates/azuifer-core/src/ranges), [extent_readers.rs](crates/azuifer-core/src/extent_readers.rs), [checksum.rs](crates/azuifer-core/src/checksum.rs) |
 | Leases and time | [lease/](crates/azuifer-core/src/lease), [clock.rs](crates/azuifer-core/src/clock.rs), [stamp.rs](crates/azuifer-core/src/stamp.rs) |
 | CORS (all five services) | [cors.rs](crates/azuifer-core/src/cors.rs) ([ADR-0048](docs/adr.d/0048-enforce-cors-across-all-five-services.md)); each service's own `cors.rs` or dispatch adds its error shapes |
-| API version policy | [versions.rs](crates/azuifer-core/src/versions.rs) and [specs/versions.json](specs/versions.json) ([ADR-0045](docs/adr.d/0045-data-driven-api-version-policy.md)) |
+| API version policy | [versions.rs](crates/azuifer-core/src/versions.rs) and [crates/azuifer-core/specs/versions.json](crates/azuifer-core/specs/versions.json) ([ADR-0045](docs/adr.d/0045-data-driven-api-version-policy.md)) |
 | Per-account service limits | [account_guard.rs](src/account_guard.rs) (`services` on `[[accounts]]`, [ADR-0043](docs/adr.d/0043-per-account-toml-configuration.md)) |
 | Opt-in admin fault injection | [faults.rs](crates/azuifer-core/src/faults.rs) (`--fault-injection`, `/_admin/faults`, [ADR-0042](docs/adr.d/0042-opt-in-admin-fault-injection.md)) |
 | Queue, Table, Azure Files | [azuifer-queue/](crates/azuifer-queue/src), [azuifer-table/](crates/azuifer-table/src), [azuifer-files/](crates/azuifer-files/src), [posix/](crates/azuifer-core/src/posix) |

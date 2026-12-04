@@ -6,7 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Azure Queue Storage data plane for Azuifer"
-publish = false
+readme = "../../README.md"
+keywords = ["azure", "storage", "emulator", "queue", "messaging"]
+categories = ["development-tools::testing", "emulators"]
 
 [dependencies]
 anyhow.workspace = true

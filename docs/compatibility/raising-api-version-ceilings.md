@@ -4,7 +4,7 @@ This playbook turns a weekly `[api-version-drift]` alert (see [ADR-0079](../adr.
 
 ## Policy rules
 
-- **Gate only real wire-semantic changes.** Add a feature gate in [`specs/versions.json`](../../specs/versions.json) and check it via `azuifer_core::versions::feature_enabled(...)` only when Azure actually changes wire semantics at that version (for example, FileREST binary security descriptors at `2024-11-04` or NFS link gates at `2025-05-05`). Do not add broad per-version branches.
+- **Gate only real wire-semantic changes.** Add a feature gate in [`crates/azuifer-core/specs/versions.json`](../../crates/azuifer-core/specs/versions.json) and check it via `azuifer_core::versions::feature_enabled(...)` only when Azure actually changes wire semantics at that version (for example, FileREST binary security descriptors at `2024-11-04` or NFS link gates at `2025-05-05`). Do not add broad per-version branches.
 - **Do not emulate obsolete historical versions.** Older published versions remain admitted under [ADR-0045](../adr.d/0045-data-driven-api-version-policy.md), but Azuifer does not pursue exact historical quirks for obsolete API versions.
 - **Admission is not conformance promotion.** Raising `strict_max` admits the new GA `x-ms-version` in strict mode; keep `baseline` equal to each service's `specs/conformance/*.json` `api_version` unless you are deliberately re-baselining the conformance suite.
 
@@ -15,7 +15,7 @@ This playbook turns a weekly `[api-version-drift]` alert (see [ADR-0079](../adr.
 1. Open the `[api-version-drift]` issue (or run `.github/workflows/sdk-version-watch.yml` manually via `workflow_dispatch` with `dry_run=true`) and note which GA client(s), package version(s), service(s), and `x-ms-version` date(s) drifted past `strict_max`.
 2. Check Microsoft's [Previous Azure Storage service versions](https://learn.microsoft.com/en-us/rest/api/storageservices/previous-azure-storage-service-versions) and the release notes for every version between the current `strict_max` and the new GA version.
 3. Classify each change in that window:
-   - **No wire change for implemented operations** (new opt-in headers/operations not used by default, or server-side features outside scope): no code change needed beyond `specs/versions.json`.
+   - **No wire change for implemented operations** (new opt-in headers/operations not used by default, or server-side features outside scope): no code change needed beyond `crates/azuifer-core/specs/versions.json`.
    - **Wire-semantic change for an implemented operation** (changed default header, error code, status, or response element): note the exact operation and version threshold for Step 2 and Step 4.
 
 ### 2. Record targeted live-Azure cassettes (only where behavior changed)
@@ -32,9 +32,9 @@ If Step 1 identified a real wire-semantic change on an implemented operation:
 
 If Step 1 showed no wire-semantic change for implemented operations, skip live recording completely (zero Azure spend).
 
-### 3. Bump `specs/versions.json`
+### 3. Bump `crates/azuifer-core/specs/versions.json`
 
-1. Add any newly published dates to `"published"` in [`specs/versions.json`](../../specs/versions.json) in strictly ascending chronological order.
+1. Add any newly published dates to `"published"` in [`crates/azuifer-core/specs/versions.json`](../../crates/azuifer-core/specs/versions.json) in strictly ascending chronological order.
 2. Raise `"strict_max"` only for the service(s) that have verified GA client evidence (do not raise ceilings speculatively for preview-only dates).
 3. If Step 1 identified a version-gated wire change, add a named threshold under that service's `"features"` object and register it in `crates/azuifer-core/src/versions.rs`.
 4. Update unit and protocol version tests (`crates/azuifer-core/src/versions/tests.rs` and `tests/runtime/ops_http/versions.rs`) so the new `strict_max` is admitted and the next unpublished/preview date above it is still refused in strict mode.

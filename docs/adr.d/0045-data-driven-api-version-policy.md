@@ -14,7 +14,7 @@
 
 ## Decision and scope
 
-- **One data file, `specs/versions.json`**, embedded at compile time with `include_str!`, outside `specs/conformance/` because the audits treat every file there as a service operation manifest. It holds:
+- **One data file, `crates/azuifer-core/specs/versions.json`**, embedded at compile time with `include_str!`, outside `specs/conformance/` because the audits treat every file there as a service operation manifest. It holds:
   - `published`: the versions Microsoft lists in [Previous Azure Storage versions](https://learn.microsoft.com/en-us/rest/api/storageservices/previous-azure-storage-service-versions), from `2009-09-19` to `2027-03-07` (49 entries). Learn also lists `2009-04-14` and `2009-07-17`; Azuifer has served from `2009-09-19` since ADR-0005, and they are left out rather than changed here.
   - `services`: for each of `blob`, `dfs`, `queue`, `table` and `file`, its behavior and conformance `baseline` (all `2023-11-03`), its highest admitted strict request version (`strict_max`, schema 2), and what `x-ms-version` it `reports`. Files also lists the first request version for each gated feature.
 - **One module, `crates/azuifer-core/src/versions.rs`,** validates the file once. The published dates must be valid, sorted and unique. Each baseline, strict maximum and feature threshold must be published; the maximum cannot precede the baseline. All five services and the known feature names are required and unknown fields are refused. Config load fails with the reason if it is invalid. A conformance manifest's `api_version` must still equal the service's **baseline**, not its strict maximum.

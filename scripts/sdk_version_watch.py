@@ -12,7 +12,7 @@ Subcommands:
   ``x-ms-error-code`` (plus ``GET /_admin/requests`` rejections), and writes a
   JSON observation file.
 * ``analyze``: compares one or more observation JSON files against
-  ``specs/versions.json`` and emits a deterministic JSON summary and Markdown
+  ``crates/azuifer-core/specs/versions.json`` and emits a deterministic JSON summary and Markdown
   report flagging any ``x-ms-version`` above ``strict_max``, unpublished version,
   or strict version rejection.
 * ``sync-issue``: opens or updates one deduplicated ``[api-version-drift]`` GitHub
@@ -41,7 +41,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_VERSIONS_FILE = ROOT / "specs" / "versions.json"
+DEFAULT_VERSIONS_FILE = ROOT / "crates" / "azuifer-core" / "specs" / "versions.json"
 SERVICES = ("blob", "dfs", "queue", "table", "file")
 DEFAULT_PROXY_PORTS = {
     "blob": 10000,
@@ -388,7 +388,7 @@ def analyze_observations(
             if above_strict_max:
                 reasons.append(f"sent_version {sent} > strict_max {strict_max}")
             if unpublished:
-                reasons.append(f"sent_version {sent} is not in specs/versions.json published list")
+                reasons.append(f"sent_version {sent} is not in crates/azuifer-core/specs/versions.json published list")
             if not valid_date:
                 reasons.append(f"malformed x-ms-version {sent!r}")
             if version_rejected:
@@ -496,7 +496,7 @@ def render_markdown_report(analysis: dict[str, Any], run_url: str | None = None)
     status_text = (
         f"DRIFT DETECTED ({len(analysis['drift_findings'])} finding(s))"
         if analysis["has_drift"]
-        else "No API-version drift detected (all observed GA clients fit `specs/versions.json`)"
+        else "No API-version drift detected (all observed GA clients fit `crates/azuifer-core/specs/versions.json`)"
     )
     lines.append(f"- Result: **{status_text}**")
     lines.append("")
@@ -524,7 +524,7 @@ def render_markdown_report(analysis: dict[str, Any], run_url: str | None = None)
                 "Follow [docs/compatibility/raising-api-version-ceilings.md](docs/compatibility/raising-api-version-ceilings.md) ([ADR-0079](docs/adr.d/0079-api-version-drift-watch-and-ceiling-bumps.md)):",
                 "1. Review the Azure Storage REST API delta between current `strict_max` and the new GA version(s).",
                 "2. Record targeted live-Azure cassettes only for operations whose wire contract changed.",
-                "3. Update `specs/versions.json` (`published` + affected `strict_max`) and gate only real wire-semantic changes with `azuifer_core::versions::feature_enabled(...)`.",
+                "3. Update `crates/azuifer-core/specs/versions.json` (`published` + affected `strict_max`) and gate only real wire-semantic changes with `azuifer_core::versions::feature_enabled(...)`.",
                 "4. Pass the full 5-SDK/CLI/AzCopy CI gate and cut a patch release.",
                 "",
             ]
@@ -726,8 +726,8 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("command", nargs=argparse.REMAINDER, help="Client command after `--`")
     probe.set_defaults(func=run_probe)
 
-    analyze = sub.add_parser("analyze", help="Compare observation JSON bundles against specs/versions.json")
-    analyze.add_argument("--versions", default=str(DEFAULT_VERSIONS_FILE), help="Path to specs/versions.json")
+    analyze = sub.add_parser("analyze", help="Compare observation JSON bundles against crates/azuifer-core/specs/versions.json")
+    analyze.add_argument("--versions", default=str(DEFAULT_VERSIONS_FILE), help="Path to crates/azuifer-core/specs/versions.json")
     analyze.add_argument("--observations", nargs="+", required=True, help="Observation JSON files or directories")
     analyze.add_argument("--json-out", default=None, help="Path to write JSON analysis summary")
     analyze.add_argument("--markdown-out", default=None, help="Path to write Markdown report")

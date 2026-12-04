@@ -148,7 +148,7 @@ fn load(service: Service, data: &str) -> Result<Manifest> {
     );
     ensure!(
         manifest.api_version == azuifer_core::versions::baseline_of(service).app()?,
-        "{name}: the manifest's API version differs from the baseline in specs/versions.json"
+        "{name}: the manifest's API version differs from the baseline in crates/azuifer-core/specs/versions.json"
     );
     ensure!(!manifest.operations.is_empty(), "{name} manifest is empty");
     let evidence = &manifest.live_azure_evidence;

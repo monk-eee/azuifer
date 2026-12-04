@@ -27,11 +27,23 @@ TARGETS = (
 )
 
 
-def version(tag=None):
-    with (ROOT / "Cargo.toml").open("rb") as manifest:
-        value = tomllib.load(manifest)["package"]["version"]
+INTERNAL_CRATES = ("azuifer-core", "azuifer-blob", "azuifer-files", "azuifer-queue", "azuifer-table")
+
+
+def version(tag=None, manifest_path=ROOT / "Cargo.toml"):
+    with manifest_path.open("rb") as manifest:
+        document = tomllib.load(manifest)
+    value = document["package"]["version"]
     if not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?", value):
         raise ValueError(f"unsupported release version: {value!r}")
+    workspace = document["workspace"]
+    if workspace["package"]["version"] != value:
+        raise ValueError(f"[workspace.package] version {workspace['package']['version']!r} does not match {value!r}")
+    # crates.io resolves internal crates by these requirements, so they must move in lockstep (ADR-0081).
+    for crate in INTERNAL_CRATES:
+        declared = workspace["dependencies"][crate].get("version")
+        if declared != value:
+            raise ValueError(f"[workspace.dependencies] {crate} version {declared!r} does not match {value!r}")
     if tag is not None and tag != f"v{value}":
         raise ValueError(f"tag {tag!r} does not match Cargo.toml (expected v{value})")
     return value
