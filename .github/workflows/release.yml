@@ -194,6 +194,19 @@ jobs:
       auth_mode: oidc
       dry_run: false
 
+  homebrew-tap:
+    name: Sync the Homebrew tap
+    needs: [metadata, publish]
+    # Stable tags only, and only once monk-eee/homebrew-tap and its token exist (ADR-0081).
+    if: github.event_name == 'push' && !contains(needs.metadata.outputs.version, '-') && vars.HOMEBREW_TAP_SYNC == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sync-homebrew-tap.yml
+    with:
+      version: ${{ needs.metadata.outputs.version }}
+      artifact: release-bundle
+      dry_run: false
+
   ghcr-build:
     name: Build the Azure Linux image for GHCR (${{ matrix.platform }})
     needs: [metadata, publish]

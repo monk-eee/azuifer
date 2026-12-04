@@ -1,0 +1,159 @@
+name: Sync Homebrew tap
+
+# Copies the released, attested azuifer.rb into Formula/azuifer.rb of the shared
+# monk-eee/homebrew-tap repository (ADR-0081 Part 2). Stable `v*` tags call it from
+# release.yml once the repository variable HOMEBREW_TAP_SYNC is `true`; run it by hand to
+# backfill an existing stable release. Manual runs default to a dry run.
+#
+# The `homebrew-tap` environment holds HOMEBREW_TAP_TOKEN, a token scoped only to
+# monk-eee/homebrew-tap with contents: write (plus pull-requests: write when the
+# repository variable HOMEBREW_TAP_PUSH_MODE is `pull_request`).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable release to sync, such as 0.4.0 or v0.4.0'
+        type: string
+        required: true
+      dry_run:
+        description: 'Verify the release and show the formula change without pushing to the tap'
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      artifact:
+        description: 'Release bundle artifact from the calling run; empty downloads the GitHub Release'
+        type: string
+        default: ''
+      dry_run:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Formula/azuifer.rb (${{ inputs.dry_run && 'dry run' || 'publish' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: homebrew-tap
+    permissions:
+      contents: read
+    env:
+      TAP_REPOSITORY: monk-eee/homebrew-tap
+      DRY_RUN: ${{ inputs.dry_run }}
+      PUSH_MODE: ${{ vars.HOMEBREW_TAP_PUSH_MODE || 'direct' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate the inputs and the tap credential
+        id: inputs
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          TAP_TOKEN_SET: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import sys; sys.path.insert(0, "packaging"); import homebrew; print(homebrew.parse_version(sys.argv[1]))' "$INPUT_VERSION")
+          if [[ "$version" == *-* ]]; then
+            echo "::error::$version is a prerelease; the Homebrew tap only carries stable releases"
+            exit 1
+          fi
+          if [[ "$PUSH_MODE" != direct && "$PUSH_MODE" != pull_request ]]; then
+            echo "::error::HOMEBREW_TAP_PUSH_MODE must be direct or pull_request, got '$PUSH_MODE'"
+            exit 1
+          fi
+          if [[ "$DRY_RUN" != true && "$TAP_TOKEN_SET" != true ]]; then
+            echo "::error::secrets.HOMEBREW_TAP_TOKEN is empty; add a token scoped only to $TAP_REPOSITORY (contents: write) to the homebrew-tap environment"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Download the release bundle from this run
+        if: ${{ inputs.artifact != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist
+      - name: Download the formula and archives from the GitHub Release
+        if: ${{ inputs.artifact == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.inputs.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          patterns=(--pattern SHA256SUMS --pattern azuifer.rb)
+          while read -r asset; do
+            patterns+=(--pattern "$asset")
+          done < <(python3 packaging/homebrew_tap.py assets --version "$RELEASE_VERSION")
+          gh release download "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir dist "${patterns[@]}"
+      - name: Verify the archives against SHA256SUMS
+        working-directory: dist
+        run: sha256sum --check --ignore-missing --strict SHA256SUMS
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: monk-eee/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN || github.token }}
+          path: tap
+          persist-credentials: false
+      - name: Update Formula/azuifer.rb
+        id: sync
+        env:
+          RELEASE_VERSION: ${{ steps.inputs.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "base=$(git -C tap rev-parse --abbrev-ref HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$DRY_RUN" != true && "$PUSH_MODE" == pull_request ]]; then
+            git -C tap switch --create "azuifer-$RELEASE_VERSION"
+          fi
+          status=$(python3 packaging/homebrew_tap.py sync --version "$RELEASE_VERSION" \
+            --formula dist/azuifer.rb --checksums dist/SHA256SUMS --tap tap \
+            --repo "$GITHUB_REPOSITORY" --commit --github-output "$GITHUB_OUTPUT")
+          if [[ "$status" == updated ]]; then
+            git --no-pager -C tap show HEAD
+          else
+            echo "Formula/azuifer.rb is already azuifer $RELEASE_VERSION; nothing to push."
+          fi
+      - name: Push the formula to the tap
+        if: ${{ !inputs.dry_run && steps.sync.outputs.status == 'updated' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_VERSION: ${{ steps.inputs.outputs.version }}
+          BASE_BRANCH: ${{ steps.sync.outputs.base }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          push() { git -C tap -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push "$@"; }
+          base="$BASE_BRANCH"
+          if [[ "$PUSH_MODE" == direct ]]; then
+            push origin "HEAD:refs/heads/$base"
+            exit 0
+          fi
+          branch="azuifer-$RELEASE_VERSION"
+          push --force origin "HEAD:refs/heads/$branch"
+          if [[ -z "$(GH_TOKEN="$TAP_TOKEN" gh pr list --repo "$TAP_REPOSITORY" --head "$branch" --state open --json number --jq '.[].number')" ]]; then
+            GH_TOKEN="$TAP_TOKEN" gh pr create --repo "$TAP_REPOSITORY" --base "$base" --head "$branch" \
+              --title "azuifer $RELEASE_VERSION" \
+              --body "Generated by $GITHUB_REPOSITORY packaging/homebrew.py from the verified v$RELEASE_VERSION SHA256SUMS: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$RELEASE_VERSION"
+          fi
+      - name: Summarize
+        if: always()
+        env:
+          RELEASE_VERSION: ${{ steps.inputs.outputs.version }}
+          STATUS: ${{ steps.sync.outputs.status }}
+        shell: bash
+        run: |
+          echo "### Homebrew tap sync: azuifer \`$RELEASE_VERSION\` to \`$TAP_REPOSITORY\` (\`status=${STATUS:-failed}\`, \`dry_run=$DRY_RUN\`, \`mode=$PUSH_MODE\`)" >> "$GITHUB_STEP_SUMMARY"
