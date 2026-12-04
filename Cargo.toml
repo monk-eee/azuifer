@@ -67,7 +67,9 @@ azuifer-queue = { version = "0.4.0", path = "crates/azuifer-queue" }
 azuifer-table = { version = "0.4.0", path = "crates/azuifer-table" }
 azuniverse-clock = "=0.1.0"
 azuniverse-faults = "=0.1.0"
+azuniverse-http = "=0.1.0"
 azuniverse-seed = "=0.1.0"
+azuniverse-tls = "=0.1.0"
 base64 = "0.23"
 bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
@@ -103,7 +105,6 @@ rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] 
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 seatbelt = { version = "0.13", default-features = false, features = ["retry", "timeout"] }
-seatbelt_http = { version = "0.14", default-features = false, features = ["retry", "timeout"] }
 seismograph = { version = "0.6", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -117,7 +118,6 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"
-uniflight = { version = "0.10", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.rust]

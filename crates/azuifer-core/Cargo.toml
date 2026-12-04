@@ -20,6 +20,8 @@ anyhow.workspace = true
 axum.workspace = true
 azuniverse-clock.workspace = true
 azuniverse-faults.workspace = true
+azuniverse-http.workspace = true
+azuniverse-tls.workspace = true
 base64.workspace = true
 bytesbuf.workspace = true
 clap.workspace = true
@@ -50,7 +52,6 @@ rusqlite.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 seatbelt.workspace = true
-seatbelt_http.workspace = true
 seismograph.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -62,7 +63,6 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
-uniflight.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

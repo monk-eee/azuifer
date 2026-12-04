@@ -20,10 +20,8 @@ use std::{
 };
 use templated_uri::BaseUri;
 
-pub use bytesbuf::BytesView;
-pub use fetch::{HttpClient, HttpClientBuilder, HttpError, HttpResponse};
-pub use seatbelt_http;
-pub use templated_uri::Uri;
+pub use azuniverse_http::{BytesView, HttpClient, HttpError, HttpResponse, Uri, seatbelt_http};
+pub use fetch::HttpClientBuilder;
 
 /// Characters left unencoded in `application/x-www-form-urlencoded` query keys and values.
 const QUERY_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
