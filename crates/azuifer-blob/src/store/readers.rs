@@ -17,7 +17,14 @@ fn referenced(db: &Connection, id: Uuid) -> Result<bool> {
 pub(super) fn reclaim(db: &Connection, mode: &Mode, id: Uuid) -> Result<()> {
     let mut files = Vec::new();
     retire(db, mode, id, &mut files)?;
-    unlink(mode, files);
+    if let Mode::Disk {
+        extents, read_pool, ..
+    } = mode
+    {
+        for id in files {
+            read_pool.reclaim(&extent(extents, id));
+        }
+    }
     Ok(())
 }
 
@@ -56,8 +63,59 @@ pub(super) fn unlink(mode: &Mode, files: Vec<Uuid>) {
         extents, read_pool, ..
     } = mode
     {
-        for id in files {
-            read_pool.reclaim(&extent(extents, id));
-        }
+        read_pool.unlink(extents, files);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+    use azuifer_core::clock::Clock;
+    use std::{fs, sync::mpsc};
+
+    #[test]
+    fn restore_drains_queued_unlinks_before_reusing_an_extent_name() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let store =
+                Store::open(Some(directory.path()), 0, Clock::new(), Default::default()).unwrap();
+            let mode = &store.0.mode;
+            let Mode::Disk {
+                extents, read_pool, ..
+            } = mode
+            else {
+                unreachable!()
+            };
+            let create = || {
+                let id = Uuid::new_v4();
+                fs::write(extent(extents, id), b"old").unwrap();
+                id
+            };
+            let ids = [create(), create()];
+            let restored = extent(extents, ids[0]);
+            let (release, held) = mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || held.recv());
+            unlink(mode, ids.to_vec());
+            assert!(restored.exists(), "writer performed the queued unlink");
+            let overflow = [create(), create()];
+            unlink(mode, overflow.to_vec());
+            assert!(!extent(extents, overflow[0]).exists(), "cleanup queue grew");
+            let paused = read_pool.pause().unwrap();
+            assert!(
+                !restored.exists(),
+                "restore must drain even an unscheduled batch"
+            );
+            fs::write(&restored, b"restored").unwrap();
+            drop(paused);
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert_eq!(fs::read(restored).unwrap(), b"restored");
+        });
     }
 }

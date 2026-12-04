@@ -1,6 +1,6 @@
 //! Bounded WAL snapshots and the gap between a metadata read and its content pins.
 
-use super::{Inner, Mode, Store, db_error, internal};
+use super::{Inner, Mode, Store, db_error, extent, internal};
 use azuifer_core::{domain::Result, extent_readers::Readers};
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, PoisonError},
     time::Duration,
 };
+use uuid::Uuid;
 
 const CAPACITY: usize = 4;
 
@@ -24,6 +25,7 @@ pub(super) struct ReadPool {
     state: Mutex<State>,
     changed: Condvar,
     readers: Arc<Readers>,
+    unlinks: Arc<Mutex<Option<Vec<PathBuf>>>>,
 }
 
 impl ReadPool {
@@ -48,6 +50,7 @@ impl ReadPool {
             }),
             changed: Condvar::new(),
             readers,
+            unlinks: Arc::default(),
         })
     }
 
@@ -91,6 +94,33 @@ impl ReadPool {
         self.readers.reclaim(path);
     }
 
+    /// With the writer held, no new read transaction can see the retired metadata.
+    /// Leave active read plans on the epoch path. Offload at most one multi-file
+    /// batch; a saturated collector applies backpressure to the next writer.
+    pub(super) fn unlink(&self, dir: &Path, ids: Vec<Uuid>) {
+        if ids.len() > 1
+            && self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .active
+                .is_empty()
+            && let Ok(mut slot) = self.unlinks.try_lock()
+            && slot.is_none()
+        {
+            *slot = Some(ids.into_iter().map(|id| extent(dir, id)).collect());
+            let slot = self.unlinks.clone();
+            let readers = self.readers.clone();
+            drop(azuifer_core::exec::spawn_blocking(move || {
+                drain(&slot, &readers)
+            }));
+            return;
+        }
+        for id in ids {
+            self.reclaim(&extent(dir, id));
+        }
+    }
+
     /// The caller holds the writer connection before draining read transactions.
     pub(super) fn pause(&self) -> Result<Paused<'_>> {
         let mut state = self
@@ -110,7 +140,19 @@ impl ReadPool {
                 .wait(state)
                 .map_err(|_| internal("poisoned read pool"))?;
         }
+        drain(&self.unlinks, &self.readers);
         Ok(Paused(self))
+    }
+}
+
+// Hold the slot through physical reclamation: restore cannot reuse a path
+// between checking its pins and the old collector deleting it.
+fn drain(slot: &Mutex<Option<Vec<PathBuf>>>, readers: &Readers) {
+    let mut batch = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(paths) = batch.take() {
+        for path in paths {
+            readers.reclaim(&path);
+        }
     }
 }
 
@@ -204,6 +246,7 @@ impl Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         if let Mode::Disk { read_pool, .. } = &mut self.mode {
+            drain(&read_pool.unlinks, &read_pool.readers);
             // Close the writer last so it checkpoints the WAL before releasing the directory lock.
             read_pool
                 .state
