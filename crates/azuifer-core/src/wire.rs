@@ -93,23 +93,25 @@ pub struct Xml(String);
 impl Xml {
     pub fn root(name: &str, attributes: &[(&str, &str)]) -> Self {
         let mut xml = Self("<?xml version=\"1.0\" encoding=\"utf-8\"?>".to_owned());
-        xml.0.push('<');
-        xml.0.push_str(name);
-        for (key, value) in attributes {
-            xml.0.push(' ');
-            xml.0.push_str(key);
-            xml.0.push_str("=\"");
-            xml.text(value);
-            xml.0.push('"');
-        }
-        xml.0.push('>');
+        xml.start(name, attributes);
         xml
     }
 
-    pub fn open(&mut self, tag: &str) {
+    fn start(&mut self, tag: &str, attributes: &[(&str, &str)]) {
         self.0.push('<');
         self.0.push_str(tag);
+        for (key, value) in attributes {
+            self.0.push(' ');
+            self.0.push_str(key);
+            self.0.push_str("=\"");
+            self.text(value);
+            self.0.push('"');
+        }
         self.0.push('>');
+    }
+
+    pub fn open(&mut self, tag: &str) {
+        self.start(tag, &[]);
     }
 
     pub fn close(&mut self, tag: &str) {
@@ -164,16 +166,7 @@ impl Xml {
     }
 
     pub fn element_with(&mut self, tag: &str, attributes: &[(&str, &str)], value: &str) {
-        self.0.push('<');
-        self.0.push_str(tag);
-        for (key, attr_value) in attributes {
-            self.0.push(' ');
-            self.0.push_str(key);
-            self.0.push_str("=\"");
-            self.text(attr_value);
-            self.0.push('"');
-        }
-        self.0.push('>');
+        self.start(tag, attributes);
         self.text(value);
         self.close(tag);
     }
@@ -510,19 +503,28 @@ mod tests {
         (request.unwrap(), polled)
     }
 
+    fn connection(response: &Response) -> Option<&str> {
+        response
+            .headers()
+            .get(header::CONNECTION)
+            .and_then(|value| value.to_str().ok())
+    }
+
+    /// Runs a handler that rejects with `status` without reading the body.
+    async fn reject(request: Request, limit: usize, status: StatusCode) -> Response {
+        let handler = |_req| async move { empty(status) };
+        drain_unread_body_with(limit, Duration::from_millis(200), request, handler).await
+    }
+
     #[tokio::test]
     async fn drains_unread_body_within_cap_without_closing_connection() {
         let (request, polled) = stream_request(
             vec![Bytes::from_static(b"abcd"), Bytes::from_static(b"efgh")],
             false,
         );
-        let response =
-            drain_unread_body_with(64, Duration::from_millis(200), request, |_req| async {
-                empty(StatusCode::BAD_REQUEST)
-            })
-            .await;
+        let response = reject(request, 64, StatusCode::BAD_REQUEST).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert!(response.headers().get(header::CONNECTION).is_none());
+        assert_eq!(connection(&response), None);
         assert_eq!(polled.load(Ordering::SeqCst), 3);
     }
 
@@ -536,19 +538,9 @@ mod tests {
             ],
             false,
         );
-        let response =
-            drain_unread_body_with(20, Duration::from_millis(200), request, |_req| async {
-                empty(StatusCode::BAD_REQUEST)
-            })
-            .await;
+        let response = reject(request, 20, StatusCode::BAD_REQUEST).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONNECTION)
-                .and_then(|value| value.to_str().ok()),
-            Some("close")
-        );
+        assert_eq!(connection(&response), Some("close"));
         // Stopped as soon as cumulative drained bytes (32) exceeded the 20-byte cap.
         assert_eq!(polled.load(Ordering::SeqCst), 2);
     }
@@ -559,19 +551,9 @@ mod tests {
         request
             .headers_mut()
             .insert(header::CONTENT_LENGTH, HeaderValue::from_static("128"));
-        let response =
-            drain_unread_body_with(64, Duration::from_millis(200), request, |_req| async {
-                empty(StatusCode::PAYLOAD_TOO_LARGE)
-            })
-            .await;
+        let response = reject(request, 64, StatusCode::PAYLOAD_TOO_LARGE).await;
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONNECTION)
-                .and_then(|value| value.to_str().ok()),
-            Some("close")
-        );
+        assert_eq!(connection(&response), Some("close"));
         assert_eq!(polled.load(Ordering::SeqCst), 0);
     }
 
@@ -589,7 +571,7 @@ mod tests {
             })
             .await;
         assert_eq!(response.status(), StatusCode::CREATED);
-        assert!(response.headers().get(header::CONNECTION).is_none());
+        assert_eq!(connection(&response), None);
         assert_eq!(polled.load(Ordering::SeqCst), 2);
     }
 
@@ -603,13 +585,7 @@ mod tests {
             })
             .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONNECTION)
-                .and_then(|value| value.to_str().ok()),
-            Some("close")
-        );
+        assert_eq!(connection(&response), Some("close"));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 
@@ -619,20 +595,10 @@ mod tests {
         request
             .headers_mut()
             .insert(header::EXPECT, HeaderValue::from_static("100-continue"));
-        let response =
-            drain_unread_body_with(64, Duration::from_millis(200), request, |_req| async {
-                empty(StatusCode::FORBIDDEN)
-            })
-            .await;
+        let response = reject(request, 64, StatusCode::FORBIDDEN).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert_eq!(polled.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONNECTION)
-                .and_then(|value| value.to_str().ok()),
-            Some("close")
-        );
+        assert_eq!(connection(&response), Some("close"));
     }
 
     #[tokio::test]
@@ -649,13 +615,7 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(polled.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONNECTION)
-                .and_then(|value| value.to_str().ok()),
-            Some("close")
-        );
+        assert_eq!(connection(&response), Some("close"));
         assert!(started.elapsed() < Duration::from_millis(200));
     }
 
@@ -676,13 +636,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
         // 12 bytes read by handler + 12 bytes drained = 24 > 20 cap -> close connection.
         assert_eq!(polled.load(Ordering::SeqCst), 2);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::CONNECTION)
-                .and_then(|value| value.to_str().ok()),
-            Some("close")
-        );
+        assert_eq!(connection(&response), Some("close"));
     }
 
     #[tokio::test]
@@ -692,12 +646,8 @@ mod tests {
         request
             .headers_mut()
             .insert(header::CONTENT_LENGTH, HeaderValue::from_static("128"));
-        let response =
-            drain_unread_body_with(64, Duration::from_millis(200), request, |_req| async {
-                empty(StatusCode::FORBIDDEN)
-            })
-            .await;
+        let response = reject(request, 64, StatusCode::FORBIDDEN).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert!(response.headers().get(header::CONNECTION).is_none());
+        assert_eq!(connection(&response), None);
     }
 }

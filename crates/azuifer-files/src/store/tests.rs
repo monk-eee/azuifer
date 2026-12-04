@@ -69,20 +69,20 @@ async fn write(store: &Store, share: &str, name: &str, offset: u64, bytes: &[u8]
         .map(drop)
 }
 
+fn read_options(want_md5: bool) -> ReadOptions {
+    ReadOptions {
+        lease_id: None,
+        conditions: Conditions::default(),
+        range: None,
+        want_md5,
+        with_body: true,
+    }
+}
+
 async fn read(store: &Store, share: &str, name: &str) -> Vec<u8> {
     use futures_util::TryStreamExt as _;
     let read = store
-        .read_file(
-            share_ref(share),
-            path(name),
-            ReadOptions {
-                lease_id: None,
-                conditions: Conditions::default(),
-                range: None,
-                want_md5: false,
-                with_body: true,
-            },
-        )
+        .read_file(share_ref(share), path(name), read_options(false))
         .await
         .unwrap();
     let chunks: Vec<_> = read.body.into_stream().try_collect().await.unwrap();
@@ -99,16 +99,20 @@ pub(super) fn extent_files(location: &Path) -> Vec<String> {
 }
 
 async fn create_share(store: &Store, name: &str) {
+    create_share_with(store, name, None, ShareOptions::default()).await;
+}
+
+async fn create_share_with(store: &Store, name: &str, quota: Option<u64>, options: ShareOptions) {
+    let metadata = Metadata::new();
+    let created = store.create_share(share_ref(name), quota, None, metadata, options);
+    created.await.unwrap();
+}
+
+async fn file_node(store: &Store, target: ShareRef, name: &str) -> Result<NodeInfo> {
+    let conditions = Conditions::default();
     store
-        .create_share(
-            share_ref(name),
-            None,
-            None,
-            Metadata::new(),
-            ShareOptions::default(),
-        )
+        .node(target, path(name), Want::File, None, conditions)
         .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -316,17 +320,7 @@ async fn overwritten_and_deleted_content_is_reclaimed_but_snapshots_keep_theirs(
         ..share_ref("reclaim")
     };
     let old = store
-        .read_file(
-            at_snapshot,
-            path("a.bin"),
-            ReadOptions {
-                lease_id: None,
-                conditions: Conditions::default(),
-                range: None,
-                want_md5: true,
-                with_body: true,
-            },
-        )
+        .read_file(at_snapshot, path("a.bin"), read_options(true))
         .await
         .unwrap();
     assert_eq!(read(&store, "reclaim", "a.bin").await[..50], [3; 50]);
@@ -463,35 +457,14 @@ async fn a_file_database_from_a_newer_release_is_refused_and_not_stamped_down() 
 async fn a_hard_linked_file_keeps_its_extents_until_the_last_name_is_deleted() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(Some(directory.path()), 0, Clock::new()).unwrap();
-    store
-        .create_share(
-            share_ref("nfs"),
-            None,
-            None,
-            Metadata::new(),
-            ShareOptions {
-                protocol: Protocol::Nfs,
-                ..ShareOptions::default()
-            },
-        )
-        .await
-        .unwrap();
+    let nfs = ShareOptions {
+        protocol: Protocol::Nfs,
+        ..ShareOptions::default()
+    };
+    create_share_with(&store, "nfs", None, nfs).await;
     new_file(&store, "nfs", "a.bin", 100).await;
     write(&store, "nfs", "a.bin", 0, &[7; 40]).await.unwrap();
-    let count = |name: &'static str| {
-        let store = store.clone();
-        async move {
-            store
-                .node(
-                    share_ref("nfs"),
-                    path(name),
-                    Want::File,
-                    None,
-                    Conditions::default(),
-                )
-                .await
-        }
-    };
+    let count = |name: &'static str| file_node(&store, share_ref("nfs"), name);
     for link in ["b.bin", "c.bin"] {
         store
             .create_hard_link(share_ref("nfs"), path(link), path("a.bin"))
@@ -537,16 +510,7 @@ async fn a_hard_linked_file_keeps_its_extents_until_the_last_name_is_deleted() {
         snapshot: snapshot.snapshot,
         ..share_ref("nfs")
     };
-    let kept = store
-        .node(
-            at_snapshot,
-            path("b.bin"),
-            Want::File,
-            None,
-            Conditions::default(),
-        )
-        .await
-        .unwrap();
+    let kept = file_node(&store, at_snapshot, "b.bin").await.unwrap();
     assert_eq!(kept.links, 3, "the snapshot kept all three names");
     store
         .delete_share(share_ref("nfs"), None, SnapshotPolicy::Include)
@@ -578,16 +542,7 @@ async fn memory_mode_enforces_its_quota_and_frees_overwritten_bytes() {
 #[tokio::test]
 async fn share_quota_limits_allocated_bytes_not_logical_size() {
     let store = Store::open(None, 1 << 30, Clock::new()).unwrap();
-    store
-        .create_share(
-            share_ref("small"),
-            Some(1),
-            None,
-            Metadata::new(),
-            ShareOptions::default(),
-        )
-        .await
-        .unwrap();
+    create_share_with(&store, "small", Some(1), ShareOptions::default()).await;
     new_file(&store, "small", "sparse.bin", 1 << 40).await;
     write(&store, "small", "sparse.bin", 1 << 39, b"fits")
         .await
@@ -627,16 +582,7 @@ async fn copy_replacement_over_quota_keeps_the_old_file_and_allocation() {
     const GIB: u64 = 1 << 30;
     const CHUNK: usize = 1 << 22;
     let store = Store::open(None, 4 * CHUNK as u64, Clock::new()).unwrap();
-    store
-        .create_share(
-            share_ref("capped"),
-            Some(1),
-            None,
-            Metadata::new(),
-            ShareOptions::default(),
-        )
-        .await
-        .unwrap();
+    create_share_with(&store, "capped", Some(1), ShareOptions::default()).await;
     create_share(&store, "source").await;
     new_file(&store, "capped", "existing.bin", CHUNK as u64).await;
     let old = vec![b'a'; CHUNK];
@@ -760,14 +706,7 @@ async fn renaming_a_directory_moves_its_subtree_in_one_step() {
         .unwrap();
     assert_eq!(read(&store, "tree", "Moved/B/c.txt").await, b"deep");
     assert_eq!(
-        store
-            .node(
-                share_ref("tree"),
-                path("a/b/c.txt"),
-                Want::File,
-                None,
-                Conditions::default()
-            )
+        file_node(&store, share_ref("tree"), "a/b/c.txt")
             .await
             .err(),
         Some(Error::ParentNotFound)

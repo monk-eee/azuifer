@@ -72,6 +72,12 @@ def _parse_proxy_ports(raw: str | None) -> dict[str, int]:
     return ports
 
 
+def _write_text(path: str | Path, text: str) -> None:
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+
+
 def _extract_table_error_code(body: bytes) -> str | None:
     if not body:
         return None
@@ -191,22 +197,12 @@ class RecordingProxy:
 
 
 def _start_azuifer(binary: str, services: tuple[str, ...]) -> tuple[subprocess.Popen[str], dict[str, str]]:
+    port_flags = ("--port", "--admin-port", "--queue-port", "--table-port", "--dfs-port", "--file-port")
     cmd = [
         binary,
         "serve",
         "--in-memory",
-        "--port",
-        "0",
-        "--admin-port",
-        "0",
-        "--queue-port",
-        "0",
-        "--table-port",
-        "0",
-        "--dfs-port",
-        "0",
-        "--file-port",
-        "0",
+        *(arg for flag in port_flags for arg in (flag, "0")),
         "--services",
         ",".join(services),
         "--hns-accounts",
@@ -335,9 +331,7 @@ def run_probe(args: argparse.Namespace) -> int:
         "observations": observations,
         "admin_version_rejections": admin_version_rejections,
     }
-    output_path = Path(args.output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(output_payload, indent=2) + "\n", encoding="utf-8")
+    _write_text(args.output, json.dumps(output_payload, indent=2) + "\n")
     print(
         f"probed {args.client} ({args.package_version}): exit={completed.returncode}, "
         f"captured={len(observations)} requests with x-ms-version, "
@@ -353,11 +347,10 @@ def analyze_observations(
     published = set(versions_policy.get("published", []))
     services_policy = versions_policy.get("services", {})
 
-    rows: list[dict[str, Any]] = []
+    rows: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     drift_findings: list[dict[str, Any]] = []
     probe_warnings: list[dict[str, Any]] = []
     seen_drift_keys: set[tuple[str, str, str, str]] = set()
-    seen_summary_keys: set[tuple[str, str, str, str]] = set()
 
     for bundle in observation_files:
         client = str(bundle.get("client", "unknown"))
@@ -365,6 +358,11 @@ def analyze_observations(
         exit_code = int(bundle.get("exit_code", 0))
         obs_list = bundle.get("observations", [])
         observed_services: set[str] = set()
+
+        def warn(detail: str) -> None:
+            probe_warnings.append(
+                {"client": client, "package_version": pkg_version, "exit_code": exit_code, "detail": detail}
+            )
 
         for raw in obs_list:
             service = str(raw.get("service", "")).lower()
@@ -395,32 +393,26 @@ def analyze_observations(
                 reasons.append(f"strict mode rejected request with HTTP {status} ({error_code})")
 
             summary_key = (client, pkg_version, service, sent)
-            if summary_key not in seen_summary_keys:
-                seen_summary_keys.add(summary_key)
-                rows.append(
-                    {
-                        "client": client,
-                        "package_version": pkg_version,
-                        "service": service,
-                        "sent_version": sent,
-                        "baseline": baseline,
-                        "strict_max": strict_max,
-                        "status": status,
-                        "error_code": error_code,
-                        "drifted": bool(reasons),
-                        "reasons": reasons,
-                    }
-                )
+            row = rows.get(summary_key)
+            if row is None:
+                rows[summary_key] = {
+                    "client": client,
+                    "package_version": pkg_version,
+                    "service": service,
+                    "sent_version": sent,
+                    "baseline": baseline,
+                    "strict_max": strict_max,
+                    "status": status,
+                    "error_code": error_code,
+                    "drifted": bool(reasons),
+                    "reasons": reasons,
+                }
             elif reasons:
-                for row in rows:
-                    if (row["client"], row["package_version"], row["service"], row["sent_version"]) == summary_key:
-                        row["drifted"] = True
-                        for reason in reasons:
-                            if reason not in row["reasons"]:
-                                row["reasons"].append(reason)
-                        if status == 400 and error_code in VERSION_REJECT_CODES:
-                            row["status"] = status
-                            row["error_code"] = error_code
+                row["drifted"] = True
+                row["reasons"].extend(reason for reason in reasons if reason not in row["reasons"])
+                if status == 400 and error_code in VERSION_REJECT_CODES:
+                    row["status"] = status
+                    row["error_code"] = error_code
 
             if reasons:
                 drift_key = (client, service, sent, error_code or "")
@@ -440,27 +432,13 @@ def analyze_observations(
                     )
 
         if exit_code != 0 and not any(f["client"] == client for f in drift_findings):
-            probe_warnings.append(
-                {
-                    "client": client,
-                    "package_version": pkg_version,
-                    "exit_code": exit_code,
-                    "detail": "probe command exited non-zero without recording an x-ms-version above strict_max",
-                }
-            )
+            warn("probe command exited non-zero without recording an x-ms-version above strict_max")
         expected_services = [str(s).lower() for s in bundle.get("expected_services", [])]
         missing = sorted(set(expected_services) - observed_services)
         if missing:
-            probe_warnings.append(
-                {
-                    "client": client,
-                    "package_version": pkg_version,
-                    "exit_code": exit_code,
-                    "detail": f"no x-ms-version observed for expected service(s): {', '.join(missing)}",
-                }
-            )
+            warn(f"no x-ms-version observed for expected service(s): {', '.join(missing)}")
 
-    rows.sort(key=lambda r: (r["service"], r["client"], r["sent_version"]))
+    observations = sorted(rows.values(), key=lambda r: (r["service"], r["client"], r["sent_version"]))
     drift_findings.sort(key=lambda f: (f["service"], f["sent_version"], f["client"]))
 
     fingerprint_pairs = sorted({(f["service"], f["sent_version"]) for f in drift_findings})
@@ -478,7 +456,7 @@ def analyze_observations(
         "drifted_services": dict(sorted(drifted_services.items())),
         "drift_findings": drift_findings,
         "probe_warnings": probe_warnings,
-        "observations": rows,
+        "observations": observations,
         "policy_strict_max": {
             service: str(info["strict_max"]) for service, info in sorted(services_policy.items())
         },
@@ -672,26 +650,17 @@ def sync_drift_issue(
 
 def run_analyze(args: argparse.Namespace) -> int:
     versions_policy = json.loads(Path(args.versions).read_text(encoding="utf-8"))
-    bundles: list[dict[str, Any]] = []
-    for path_str in args.observations:
-        path = Path(path_str)
-        if path.is_dir():
-            for child in sorted(path.rglob("*.json")):
-                bundles.append(json.loads(child.read_text(encoding="utf-8")))
-        else:
-            bundles.append(json.loads(path.read_text(encoding="utf-8")))
+    paths = [Path(raw) for raw in args.observations]
+    files = [child for path in paths for child in (sorted(path.rglob("*.json")) if path.is_dir() else [path])]
+    bundles = [json.loads(path.read_text(encoding="utf-8")) for path in files]
 
     analysis = analyze_observations(versions_policy, bundles)
     report = render_markdown_report(analysis, run_url=args.run_url)
 
     if args.json_out:
-        out = Path(args.json_out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(analysis, indent=2) + "\n", encoding="utf-8")
+        _write_text(args.json_out, json.dumps(analysis, indent=2) + "\n")
     if args.markdown_out:
-        out = Path(args.markdown_out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(report + "\n", encoding="utf-8")
+        _write_text(args.markdown_out, report + "\n")
     else:
         print(report)
 
