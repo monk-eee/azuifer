@@ -38,13 +38,12 @@ regressions; functional checks alone do not establish a performance pass.
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
 | A | Phase A: steps 1 and 2 | [#236](https://github.com/monk-eee/azuifer/pull/236) | Runtime execution facade in [#220](https://github.com/monk-eee/azuifer/pull/220), merged | Implemented and merged |
-| B | Step 3: virtual block commit | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A, including its extent ownership and accounting invariants | Implemented; see PR for merge state |
-| C | Step 4: concurrent metadata reads | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented; see PR for merge state |
+| B | Step 3: virtual block commit | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A, including its extent ownership and accounting invariants | Implemented and merged |
+| C | Step 4: concurrent metadata reads | [#243](https://github.com/monk-eee/azuifer/pull/243) | Track A; independent of Track B because read pooling also supports assembled immutable content | Implemented and merged |
 
-Tracks B and C may proceed in parallel after A merges. Each must preserve A's
-publication, reader protection, reset, restore and quota invariants. Update this
-table with their PR links before delivery; linked PRs are the source of truth for
-merge state, not the numerical order of the roadmap.
+Tracks B and C landed together. Their merge did not close the performance
+findings below; [#249](https://github.com/monk-eee/azuifer/pull/249) follows
+up on staging, commit and download costs.
 
 ### Publication and failure boundaries
 
@@ -247,6 +246,75 @@ large runs were measured again with the disclosed higher cap. Logical memory
 quota was 96 MiB and 256 MiB respectively, not a process-RSS promise. An initial
 100-wave large run was stopped to bound shared-host I/O before it produced a
 report; no incomplete timing data is included.
+
+### Post-merge investigation
+
+The streaming benchmark reads a **Put Blob**, not a block-list manifest. It
+doesn't traverse manifest slices. On disk, both Blob and DFS used a 4 KiB
+`ReaderStream` for plain files (8,192 reads for 32 MiB at that size). Both now
+use up to 64 KiB, still bounded by the requested range. In memory, SQLite
+materialized a `substr` result before copying it into the response. An
+incremental BLOB read now fills the destination directly; the download no
+longer probes for disk-only manifests. Memory has no WAL read pool.
+
+Disk staging reopened each private file to stream into it. The writer now
+uses the original handle; flush, sync, ownership on cancellation and durable
+publication are unchanged. The benchmark consumes staging rows at each
+commit, so its following staging wave doesn't reclaim replaced blocks.
+The reopen predates #243; removing it does not explain the historical
+throughput loss.
+
+Replacing an unretained manifest **did** add a second, fully synchronous WAL
+write: the block list committed, then the old manifest was deleted in
+autocommit under the same writer lock. An injected deletion failure returned
+an error after making the replacement visible. The same test now sees the
+old bytes and can retry the staged replacement. Metadata retirement shares the
+publishing transaction; physical unlink still waits for commit, read-plan
+epochs and stream pins. No change to SQLite synchronization or checkpoint policy.
+
+| Measured build | Source | Release executable SHA-256 |
+| --- | --- | --- |
+| A: `origin/main` at freeze | `50c873c82b95432bc7d24f5323f54ca3b3259294` | `9d270f6d95b7224ec9235af920d9db4e3bc1cccaa6af1a99f385140f87be106c` |
+| B: follow-up before integration | `be75851f4c721670c730ad25b948d1931c80a4db` | `028f90f9b2b13e9150b586eb1c10371328d7e2b89e07f1c2fddd9cecb937070e` |
+
+Both binaries used `cargo build --locked --release --bin azuifer`. The serial
+A/B/B/A runs used the original worker, payload, warmup, sample and cap settings
+above, with fresh stores on the same C: volume on the shared Windows host.
+These are means of the two run-level measurements, not pooled percentiles.
+Compare A with B within each row, not with the earlier host timings.
+Subsequent integration of #247 and #248 changed neither the Blob/DFS crate
+nor the benchmark harness; the final integrated binary was not timed.
+
+| Block / mode | Staging op/s | Commit p95 ms | Commit p99 ms | 32 MiB GET p95 ms | Mixed GET op/s | Peak RSS MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| 64 KiB / disk | 152.84 -> 148.79 | 53.53 -> 32.45 | 102.86 -> 266.74 | 1932.51 -> 374.70 | 99.92 -> 97.88 | 33.82 -> 35.40 |
+| 64 KiB / memory | 728.85 -> 794.30 | 5.81 -> 7.52 | 7.24 -> 10.14 | 251.69 -> 103.52 | 490.23 -> 447.03 | 187.71 -> 189.78 |
+| 8 MiB / disk | 23.40 -> 21.42 | 67.43 -> 72.22 | 73.34 -> 177.51 | 6640.59 -> 429.67 | 4.32 -> 14.50 | 46.11 -> 42.69 |
+| 8 MiB / memory | 19.00 -> 20.54 | 652.99 -> 436.42 | 1151.34 -> 542.05 | 214.03 -> 200.90 | 17.29 -> 17.90 | 1047.17 -> 1048.19 |
+
+The large disk commit p99 was **108.65 / 245.08 / 109.93 / 38.02 ms** in run
+order. Both candidate pairs were worse. With 20 commits p99 is the slowest
+commit; with ten streaming pairs p95 is the slowest GET. Disk staging was
+**19.93 / 17.89 / 24.95 / 26.88 op/s**: the mean loss of 8.5% is inside the
+10% tolerance, but it does not recover the loss against Phase A. The large
+streaming GET p95 improved by 93.5% on disk and 6.1% in memory. All four
+default comparisons exited 1 (12 and 29 flagged rows at 64 KiB; 17 and 23
+at 8 MiB), including untouched services. Neither absolute RSS cap was breached.
+
+An earlier D: series never completed: one startup readiness failure, then a
+completed large A/B pair (disk staging 3.44 -> 2.47 op/s, commit p99
+535.56 -> 1245.29 ms), then two B2 request timeouts while builds shared the
+volume. No D: timings enter the C: averages; both binaries were rerun there.
+These end-to-end measurements cannot attribute a particular spike to a WAL
+checkpoint, extent unlink or scheduler delay. Keep this ADR **Proposed**.
+Next, measure writer wait, upload sync, transaction commit and post-commit
+unlink separately on an idle volume with enough commits to estimate p99.
+
+The follow-up passed formatting, strict Clippy, 1,557 enabled workspace tests
+(170 ignored), the workspace DAG and documentation audits, and the benchmark
+tooling tests. Release upgrade rehearsals passed 38, 41 and 41 checks from
+v0.1.0, v0.2.0 and v0.3.0 respectively, including checkpoint and seed export
+on the latter two. No Azure resource was used.
 
 ## Verification criteria
 

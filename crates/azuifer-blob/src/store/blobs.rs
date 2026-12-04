@@ -176,6 +176,7 @@ pub(super) fn read_row(
     let mut payload = None;
     if options.with_body
         && info.kind.is_block()
+        && matches!(mode, Mode::Disk { .. })
         && super::block_content::contains(db, info.entity.id, info.length.0)?
     {
         let window = range.clone().unwrap_or(0..info.length.0);

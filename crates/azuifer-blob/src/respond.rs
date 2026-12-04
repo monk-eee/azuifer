@@ -108,18 +108,25 @@ pub(crate) fn raw_download_response(download: Download) -> Result<(Response, Met
     set(headers, "content-length", &size.to_string())?;
     set(headers, "content-type", &info.headers.content_type)?;
     headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
-    *response.body_mut() = match payload {
+    *response.body_mut() = download_body(payload, size);
+    Ok((response, info.metadata))
+}
+
+fn download_body(payload: Option<Payload>, size: u64) -> Body {
+    match payload {
         Some(Payload::Disk(file)) => {
             let reader = azuifer_core::exec::File::from_std(file).take(size);
-            Body::from_stream(ReaderStream::new(reader).inspect_err(|error| {
-                tracing::error!(kind = ?error.kind(), "content read failed");
-            }))
+            let capacity = size.clamp(1, 64 * 1024) as usize;
+            Body::from_stream(
+                ReaderStream::with_capacity(reader, capacity).inspect_err(|error| {
+                    tracing::error!(kind = ?error.kind(), "content read failed");
+                }),
+            )
         }
         Some(Payload::Memory(bytes)) => Body::from(bytes),
         Some(Payload::Ranges(body)) => Body::from_stream(body.into_stream()),
         None => Body::empty(),
-    };
-    Ok((response, info.metadata))
+    }
 }
 
 pub(crate) fn entity_headers(headers: &mut HeaderMap, entity: Entity) -> Result<()> {
@@ -302,17 +309,7 @@ pub(crate) fn download_response(
     }
     set(headers, "content-length", &size.to_string())?;
     metadata_headers(headers, info.metadata)?;
-    *response.body_mut() = match payload {
-        Some(Payload::Disk(file)) => {
-            let reader = azuifer_core::exec::File::from_std(file).take(size);
-            Body::from_stream(ReaderStream::new(reader).inspect_err(|error| {
-                tracing::error!(kind = ?error.kind(), "content read failed");
-            }))
-        }
-        Some(Payload::Memory(bytes)) => Body::from(bytes),
-        Some(Payload::Ranges(body)) => Body::from_stream(body.into_stream()),
-        None => Body::empty(),
-    };
+    *response.body_mut() = download_body(payload, size);
     Ok(response)
 }
 

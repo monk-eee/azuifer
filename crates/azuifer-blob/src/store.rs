@@ -122,7 +122,7 @@ pub struct Upload {
 }
 
 enum Sink {
-    Disk(NamedTempFile, azuifer_core::exec::File),
+    Disk(azuifer_core::exec::File, tempfile::TempPath),
     Memory(Vec<u8>),
 }
 
@@ -260,15 +260,12 @@ impl Store {
         let sink = match &self.0.mode {
             Mode::Disk { extents, .. } => {
                 let path = extents.clone();
-                let (temp, file) = azuifer_core::exec::spawn_blocking(move || {
-                    let temp = staging_file(&path)?;
-                    let file = temp.reopen()?;
-                    Ok::<_, std::io::Error>((temp, file))
-                })
-                .await
-                .map_err(|_| internal("could not start upload"))?
-                .map_err(io_error)?;
-                Sink::Disk(temp, azuifer_core::exec::File::from_std(file))
+                let temp = azuifer_core::exec::spawn_blocking(move || staging_file(&path))
+                    .await
+                    .map_err(|_| internal("could not start upload"))?
+                    .map_err(io_error)?;
+                let (file, path) = temp.into_parts();
+                Sink::Disk(azuifer_core::exec::File::from_std(file), path)
             }
             Mode::Memory { limit } => {
                 if length.0 > *limit {
@@ -294,7 +291,7 @@ impl Upload {
         }
         self.hash.update(data);
         match &mut self.sink {
-            Sink::Disk(_, file) => file.write_all(data).await.map_err(io_error)?,
+            Sink::Disk(file, _) => file.write_all(data).await.map_err(io_error)?,
             Sink::Memory(bytes) => bytes.extend_from_slice(data),
         }
         Ok(())
@@ -306,10 +303,9 @@ impl Upload {
         }
         let checksums = self.hash.finish(expected)?;
         let data = match self.sink {
-            Sink::Disk(temp, mut file) => {
+            Sink::Disk(mut file, path) => {
                 file.flush().await.map_err(io_error)?;
-                drop(file);
-                UploadedData::Disk(temp)
+                UploadedData::Disk(NamedTempFile::from_parts(file.into_std().await, path))
             }
             Sink::Memory(bytes) => UploadedData::Memory(bytes),
         };
@@ -392,29 +388,35 @@ fn read_memory_slice(
     offset: u64,
     length: u64,
 ) -> Result<Vec<u8>> {
-    // SQLite's substr returns NULL for an empty BLOB; the stored value is still a BLOB.
-    let sql = match source {
-        ContentSource::Blob => {
-            "SELECT COALESCE(substr(bytes, ?2, ?3), bytes) FROM blobs WHERE id=?1"
-        }
-        ContentSource::StagedBlock => {
-            "SELECT COALESCE(substr(bytes, ?2, ?3), bytes) FROM staged_blocks WHERE id=?1"
-        }
-        ContentSource::History(..) => {
-            "SELECT COALESCE(substr(bytes, ?2, ?3), bytes) FROM blob_history
-             WHERE content_id=?1 AND bytes IS NOT NULL LIMIT 1"
-        }
+    let (table, sql) = match source {
+        ContentSource::Blob => ("blobs", "SELECT rowid FROM blobs WHERE id=?1"),
+        ContentSource::StagedBlock => (
+            "staged_blocks",
+            "SELECT rowid FROM staged_blocks WHERE id=?1",
+        ),
+        ContentSource::History(..) => (
+            "blob_history",
+            "SELECT rowid FROM blob_history WHERE content_id=?1 AND bytes IS NOT NULL LIMIT 1",
+        ),
     };
-    let bytes: Vec<u8> = db
-        .query_row(
-            sql,
-            params![id, sqlite_int(offset + 1)?, sqlite_int(length)?],
-            |row| row.get(0),
-        )
+    let rowid = db
+        .prepare_cached(sql)
+        .map_err(db_error)?
+        .query_row([id], |row| row.get(0))
         .map_err(db_error)?;
-    if bytes.len() as u64 != length {
+    let content = db
+        .blob_open("main", table, "bytes", rowid, true)
+        .map_err(db_error)?;
+    if offset
+        .checked_add(length)
+        .is_none_or(|end| end > content.len() as u64)
+    {
         return Err(internal("in-memory content length does not match metadata"));
     }
+    let mut bytes = vec![0; length as usize];
+    content
+        .read_at_exact(&mut bytes, offset as usize)
+        .map_err(db_error)?;
     Ok(bytes)
 }
 

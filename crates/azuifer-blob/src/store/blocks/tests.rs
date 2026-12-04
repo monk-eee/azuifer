@@ -234,6 +234,46 @@ async fn legacy_committed_slices_and_virtual_recommits_keep_snapshot_and_version
 }
 
 #[tokio::test]
+async fn failed_manifest_retirement_does_not_publish_a_replacement() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = open(directory.path()).await;
+    staged(&store, "YQ==", b"before").await;
+    commit(&store, &["YQ=="]).await;
+    staged(&store, "YQ==", b"after").await;
+    store
+        .run(|db, _, _| {
+            db.execute_batch(
+                "CREATE TEMP TRIGGER fail_retirement BEFORE DELETE ON block_contents
+                 BEGIN SELECT RAISE(ABORT, 'injected retirement failure'); END;",
+            )
+            .map_err(db_error)
+        })
+        .await
+        .unwrap();
+    assert!(
+        store
+            .commit_blocks(
+                key(),
+                options(),
+                vec![selection("YQ==", BlockSource::Latest)],
+                1024
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(read(&store).await, b"before");
+    store
+        .run(|db, _, _| {
+            db.execute_batch("DROP TRIGGER fail_retirement")
+                .map_err(db_error)
+        })
+        .await
+        .unwrap();
+    commit(&store, &["YQ=="]).await;
+    assert_eq!(read(&store).await, b"after");
+}
+
+#[tokio::test]
 async fn shutdown_checkpoints_virtual_content_metadata_before_releasing_the_store() {
     let directory = tempfile::tempdir().unwrap();
     let store = open(directory.path()).await;
