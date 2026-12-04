@@ -27,6 +27,7 @@ impl TestServer {
         if !matches!(cli.command, Command::Serve { .. }) {
             bail!("a test server runs `azuifer serve`");
         }
+        let monitor = crate::seismograph_monitor(Some(&cli));
         let env: HashMap<String, String> = env
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
@@ -40,7 +41,7 @@ impl TestServer {
             .spawn({
                 let stop = stop.clone();
                 move || {
-                    crate::boot::block_on(move |_| {
+                    crate::boot::block_on(monitor, move || {
                         server::serve_until(
                             config,
                             async move {

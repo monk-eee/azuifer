@@ -3,31 +3,16 @@ use crate::{
     domain::{AccountName, Error, Result},
     privacy::Credential,
 };
-use axum::{
-    extract::{ConnectInfo, connect_info::Connected},
-    http::request::Parts,
-    serve::IncomingStream,
-};
+use axum::{extract::ConnectInfo, http::request::Parts};
 use std::{
     net::{IpAddr, SocketAddr},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// Peer IP attached to requests by both plain-TCP and TLS Axum listeners (ADR-0047).
+/// Peer IP that Azuifer's accept loop attaches as `ConnectInfo<Peer>` to every request on plain-TCP
+/// and TLS listeners (ADR-0047, ADR-0082).
 #[derive(Clone, Copy, Debug)]
 pub struct Peer(pub IpAddr);
-
-impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
-    fn connect_info(stream: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
-        Self(stream.remote_addr().ip())
-    }
-}
-
-impl Connected<IncomingStream<'_, crate::tls::TlsListener>> for Peer {
-    fn connect_info(stream: IncomingStream<'_, crate::tls::TlsListener>) -> Self {
-        Self(stream.remote_addr().ip())
-    }
-}
 
 /// Extracts the caller's peer IP address from Axum's `ConnectInfo` extension.
 pub fn peer_ip(parts: &Parts) -> Option<IpAddr> {

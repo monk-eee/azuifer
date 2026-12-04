@@ -17,6 +17,7 @@ mod platform;
 mod request_log;
 mod seed;
 mod seed_export;
+mod serve_arty;
 mod server;
 mod store_guard;
 mod telemetry;
@@ -184,11 +185,21 @@ async fn run_azurite(
 }
 
 /// Runs the `azuifer` command-line interface from the process arguments on Azuifer's runtime
-/// (ADR-0078): an `arty` worker over a Tokio I/O runtime.
+/// (ADR-0082): `arty` workers on every core over a one-thread Tokio I/O reactor.
 pub fn run() -> anyhow::Result<()> {
-    boot::block_on(|_| run_cli())
+    let monitor = seismograph_monitor(Cli::try_parse().ok().as_ref());
+    boot::block_on(monitor, run_cli)
         .and_then(|outcome| outcome)
         .map_err(error::to_anyhow)
+}
+
+/// Whether `--seismograph-monitor` (or `AZUIFER_SEISMOGRAPH_MONITOR`) asked for the runtime
+/// monitor. It must be known before the runtime starts, so arguments that do not parse (which
+/// [`run_cli`] then reports) leave it off. The Azurite drop-in commands take Azurite's flags, so
+/// they read only the environment variable.
+fn seismograph_monitor(cli: Option<&Cli>) -> bool {
+    cli.and_then(|cli| cli.options.seismograph_monitor)
+        .unwrap_or(false)
 }
 
 async fn run_cli() -> Result<()> {
@@ -268,5 +279,28 @@ async fn run_cli() -> Result<()> {
         Command::Conformance {
             command: ConformanceCommand::Export { format },
         } => conformance::export(format, &cli.options.compat_policy()?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(args: &[&str]) -> bool {
+        seismograph_monitor(Some(&Cli::try_parse_from(args).unwrap()))
+    }
+
+    #[test]
+    fn the_seismograph_monitor_is_off_unless_requested() {
+        assert!(!monitor(&["azuifer", "serve"]));
+        assert!(!seismograph_monitor(None));
+        assert!(monitor(&["azuifer", "--seismograph-monitor", "serve"]));
+        assert!(monitor(&["azuifer", "serve", "--seismograph-monitor=true"]));
+        assert!(!monitor(&[
+            "azuifer",
+            "serve",
+            "--seismograph-monitor=false"
+        ]));
+        assert!(Cli::try_parse_from(["azuifer", "serve", "--seismograph-monitor=maybe"]).is_err());
     }
 }
