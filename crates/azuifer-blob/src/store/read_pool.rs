@@ -112,7 +112,9 @@ impl ReadPool {
             let slot = self.unlinks.clone();
             let readers = self.readers.clone();
             drop(azuifer_core::exec::spawn_blocking(move || {
-                drain(&slot, &readers)
+                let mut batch = slot.lock().unwrap_or_else(PoisonError::into_inner);
+                drain(&mut batch, &readers);
+                *batch = None;
             }));
             return;
         }
@@ -140,17 +142,22 @@ impl ReadPool {
                 .wait(state)
                 .map_err(|_| internal("poisoned read pool"))?;
         }
-        drain(&self.unlinks, &self.readers);
+        self.drain_unlinks();
         Ok(Paused(self))
+    }
+
+    fn drain_unlinks(&self) {
+        let mut batch = self.unlinks.lock().unwrap_or_else(PoisonError::into_inner);
+        // Only the scheduled worker frees its slot, even if restore did its work.
+        drain(&mut batch, &self.readers);
     }
 }
 
 // Hold the slot through physical reclamation: restore cannot reuse a path
 // between checking its pins and the old collector deleting it.
-fn drain(slot: &Mutex<Option<Vec<PathBuf>>>, readers: &Readers) {
-    let mut batch = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(paths) = batch.take() {
-        for path in paths {
+fn drain(batch: &mut Option<Vec<PathBuf>>, readers: &Readers) {
+    if let Some(paths) = batch {
+        for path in paths.drain(..) {
             readers.reclaim(&path);
         }
     }
@@ -246,7 +253,7 @@ impl Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         if let Mode::Disk { read_pool, .. } = &mut self.mode {
-            drain(&read_pool.unlinks, &read_pool.readers);
+            read_pool.drain_unlinks();
             // Close the writer last so it checkpoints the WAL before releasing the directory lock.
             read_pool
                 .state

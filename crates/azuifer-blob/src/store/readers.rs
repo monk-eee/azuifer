@@ -112,6 +112,12 @@ mod tests {
             );
             fs::write(&restored, b"restored").unwrap();
             drop(paused);
+            let after_restore = [create(), create()];
+            unlink(mode, after_restore.to_vec());
+            assert!(
+                !extent(extents, after_restore[0]).exists(),
+                "queued a second worker"
+            );
             release.send(()).unwrap();
             blocker.await.unwrap().unwrap();
             tokio::task::spawn_blocking(|| ()).await.unwrap();
