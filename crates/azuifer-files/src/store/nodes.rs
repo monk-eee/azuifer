@@ -1,8 +1,8 @@
 //! Directory and file operations.
 
 use super::{
-    Env, LINK_COLUMNS, NODE_COLUMNS, ShareRow, Store, content, db_error, insert_node, internal,
-    new_etag, node_row, resolve, save_node, shares,
+    Env, LINK_COLUMNS, NODE_COLUMNS, ShareRow, Store, content, db_error, exec, insert_node,
+    internal, new_etag, node_row, resolve, save_node, shares,
     shares::{ShareRef, intern_permission, permission_exists, valid_sddl},
 };
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     name::{EntryPath, fold},
     time::TICKS_PER_MILLI,
 };
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
 const GIB: u64 = 1 << 30;
 
@@ -130,6 +130,10 @@ fn check_file_lease(node: &NodeInfo, now: i64, lease_id: Option<&str>, action: U
     if node.nfs.is_some() {
         return Ok(());
     }
+    file_lease(node, now, lease_id, action)
+}
+
+fn file_lease(node: &NodeInfo, now: i64, lease_id: Option<&str>, action: Use) -> Result<()> {
     lease::check_use(Kind::File, node.lease.as_ref(), now, lease_id, action)
 }
 
@@ -148,13 +152,9 @@ fn resolve_permission(
     match spec {
         PermissionSpec::Inherit => Ok(inherited.to_owned()),
         PermissionSpec::Preserve => Ok(current.to_owned()),
-        PermissionSpec::Key(key) => {
-            if permission_exists(db, target, key)? {
-                Ok(key.clone())
-            } else {
-                Err(Error::FileInvalidPermissionKey)
-            }
-        }
+        PermissionSpec::Key(key) => permission_exists(db, target, key)?
+            .then(|| key.clone())
+            .ok_or(Error::FileInvalidPermissionKey),
         PermissionSpec::Sddl(sddl) => {
             if !valid_sddl(sddl) {
                 return Err(Error::FileInvalidPermission);
@@ -235,8 +235,26 @@ fn check_quota(db: &Connection, share: &ShareRow, added: u64, removed: u64) -> R
     Ok(())
 }
 
-fn writable(db: &Connection, target: &ShareRef) -> Result<ShareRow> {
-    shares::load_writable(db, target)
+/// Opens a transaction on a share that accepts writes.
+fn begin<'a>(db: &'a mut Connection, target: &ShareRef) -> Result<(Transaction<'a>, ShareRow)> {
+    let tx = db.transaction().map_err(db_error)?;
+    let share = shares::load_writable(&tx, target)?;
+    Ok((tx, share))
+}
+
+/// The parent directory and name of a new entry at `path`, which must not exist yet.
+fn vacant<'p>(
+    db: &Connection,
+    share: &ShareRow,
+    path: &'p EntryPath,
+) -> Result<(NodeInfo, &'p str)> {
+    let resolved = resolve(db, share.id, path)?;
+    let name = path.name().ok_or(Error::ResourceAlreadyExists)?;
+    let parent = resolved.parent.ok_or(Error::ParentNotFound)?;
+    if resolved.node.is_some() {
+        return Err(Error::ResourceAlreadyExists);
+    }
+    Ok((parent, name))
 }
 
 /// Removes one name. A hard link's name just goes. When the inode's first name goes while
@@ -248,13 +266,12 @@ fn delete_node(
     node: &NodeInfo,
     reclaim: &mut content::Reclaim,
 ) -> Result<()> {
+    let unlink = |entry: i64| {
+        let sql = "DELETE FROM links WHERE share_id=?1 AND entry_id=?2";
+        exec(db, sql, params![share_id, entry])
+    };
     if let Some(entry) = node.entry {
-        db.execute(
-            "DELETE FROM links WHERE share_id=?1 AND entry_id=?2",
-            params![share_id, entry],
-        )
-        .map_err(db_error)?;
-        return Ok(());
+        return unlink(entry).map(drop);
     }
     let oldest: Option<(i64, i64, String, String)> = db
         .query_row(
@@ -266,25 +283,21 @@ fn delete_node(
         .optional()
         .map_err(db_error)?;
     if let Some((entry, parent, name, key)) = oldest {
-        db.execute(
-            "DELETE FROM links WHERE share_id=?1 AND entry_id=?2",
-            params![share_id, entry],
-        )
-        .map_err(db_error)?;
-        db.execute(
+        unlink(entry)?;
+        exec(
+            db,
             "UPDATE nodes SET parent_id=?3, name=?4, key=?5 WHERE share_id=?1 AND file_id=?2",
             params![share_id, node.file_id, parent, name, key],
-        )
-        .map_err(db_error)?;
+        )?;
         return Ok(());
     }
     reclaim.add_stored(db, share_id, Some(node.file_id))?;
-    db.execute(
-        "DELETE FROM nodes WHERE share_id=?1 AND file_id=?2",
-        params![share_id, node.file_id],
-    )
-    .map_err(db_error)?;
-    Ok(())
+    delete_row(db, share_id, node.file_id)
+}
+
+fn delete_row(db: &Connection, share_id: i64, file_id: i64) -> Result<()> {
+    let sql = "DELETE FROM nodes WHERE share_id=?1 AND file_id=?2";
+    exec(db, sql, params![share_id, file_id]).map(drop)
 }
 
 fn check_not_read_only(node: &NodeInfo) -> Result<()> {
@@ -314,14 +327,8 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
-            let resolved = resolve(&tx, share.id, &path)?;
-            let name = path.name().ok_or(Error::ResourceAlreadyExists)?;
-            let parent = resolved.parent.ok_or(Error::ParentNotFound)?;
-            if resolved.node.is_some() {
-                return Err(Error::ResourceAlreadyExists);
-            }
+            let (tx, share) = begin(db, &target)?;
+            let (parent, name) = vacant(&tx, &share, &path)?;
             let mut node = blank(&parent, name, true, now);
             node.metadata = metadata;
             node.nfs = new_nfs(&share, FileKind::Directory, posix, None);
@@ -347,12 +354,8 @@ impl Store {
             let share = shares::load_share(db, &target)?;
             let node = find(db, &share, &path, want)?;
             if !node.directory {
-                check_file_lease(
-                    &node,
-                    env.clock.now_millis(),
-                    lease_id.as_deref(),
-                    Use::Read,
-                )?;
+                let now = env.clock.now_millis();
+                check_file_lease(&node, now, lease_id.as_deref(), Use::Read)?;
             }
             conditions.check(&node.etag, node.modified)?;
             Ok(node)
@@ -369,7 +372,7 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let share = writable(db, &target)?;
+            let share = shares::load_writable(db, &target)?;
             let mut node = find(db, &share, &path, Want::Directory)?;
             let inherited = node.permission_key.clone();
             let smb = for_share(&share, smb);
@@ -393,7 +396,7 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let share = writable(db, &target)?;
+            let share = shares::load_writable(db, &target)?;
             let mut node = find(db, &share, &path, want)?;
             if !node.directory {
                 check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
@@ -412,8 +415,7 @@ impl Store {
 
     pub(crate) async fn delete_directory(&self, target: ShareRef, path: EntryPath) -> Result<()> {
         self.run(move |db, _| {
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             if path.is_root() {
                 return Err(Error::CannotDeleteFileOrDirectory);
             }
@@ -429,11 +431,7 @@ impl Store {
             if occupied {
                 return Err(Error::DirectoryNotEmpty);
             }
-            tx.execute(
-                "DELETE FROM nodes WHERE share_id=?1 AND file_id=?2",
-                params![share.id, node.file_id],
-            )
-            .map_err(db_error)?;
+            delete_row(&tx, share.id, node.file_id)?;
             tx.commit().map_err(db_error)
         })
         .await
@@ -451,6 +449,7 @@ impl Store {
         self.run(move |db, _| {
             let share = shares::load_share(db, &target)?;
             let directory = find(db, &share, &path, Want::Directory)?;
+            let (after, prefix) = (after.unwrap_or_default(), fold(&prefix));
             let mut query = db
                 .prepare(&format!(
                     "SELECT {NODE_COLUMNS}, key AS sort_key FROM nodes
@@ -464,13 +463,7 @@ impl Store {
                 .map_err(db_error)?;
             let mut entries = query
                 .query_map(
-                    params![
-                        share.id,
-                        directory.file_id,
-                        after.unwrap_or_default(),
-                        fold(&prefix),
-                        limit + 1
-                    ],
+                    params![share.id, directory.file_id, after, prefix, limit + 1],
                     node_row,
                 )
                 .map_err(db_error)?
@@ -499,20 +492,13 @@ impl Store {
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             if source.is_root() || dest.is_root() {
                 return Err(Error::InvalidResourceName);
             }
             let mut node = find(&tx, &share, &source, Want::Any)?;
             if !node.directory {
-                lease::check_use(
-                    Kind::File,
-                    node.lease.as_ref(),
-                    now,
-                    flags.source_lease.as_deref(),
-                    Use::Write,
-                )?;
+                file_lease(&node, now, flags.source_lease.as_deref(), Use::Write)?;
             }
             if node.directory
                 && dest.starts_with(&source)
@@ -549,13 +535,7 @@ impl Store {
                 if existing.attributes.contains(Attributes::READ_ONLY) && !flags.ignore_readonly {
                     return Err(Error::ReadOnlyAttribute);
                 }
-                lease::check_use(
-                    Kind::File,
-                    existing.lease.as_ref(),
-                    now,
-                    flags.dest_lease.as_deref(),
-                    Use::Delete,
-                )?;
+                file_lease(&existing, now, flags.dest_lease.as_deref(), Use::Delete)?;
                 delete_node(&tx, share.id, &existing, &mut reclaim)?;
             }
             node.parent_id = Some(parent.file_id);
@@ -575,12 +555,12 @@ impl Store {
             // The inode's own row keeps its name when the node was reached through a hard
             // link, so a link name moves in its row of `links`.
             if let Some(entry) = node.entry {
-                tx.execute(
+                exec(
+                    &tx,
                     "UPDATE links SET parent_id=?3, name=?4, key=?5
                      WHERE share_id=?1 AND entry_id=?2",
                     params![share.id, entry, parent.file_id, node.name, fold(&node.name)],
-                )
-                .map_err(db_error)?;
+                )?;
             }
             finish(tx, env, reclaim)?;
             Ok(node)
@@ -621,16 +601,8 @@ impl Store {
         initial: Option<content::Staged>,
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
-            let NewFile {
-                length,
-                http,
-                smb,
-                metadata,
-                posix,
-            } = file;
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             let resolved = resolve(&tx, share.id, &path)?;
             let name = path.name().ok_or(Error::ResourceTypeMismatch)?;
             let parent = resolved.parent.ok_or(Error::ParentNotFound)?;
@@ -646,11 +618,8 @@ impl Store {
                     check_file_lease(&existing, now, lease_id.as_deref(), Use::Write)?;
                     check_not_read_only(&existing)?;
                     reclaim.add_stored(&tx, share.id, Some(existing.file_id))?;
-                    tx.execute(
-                        "DELETE FROM ranges WHERE share_id=?1 AND file_id=?2",
-                        params![share.id, existing.file_id],
-                    )
-                    .map_err(db_error)?;
+                    let sql = "DELETE FROM ranges WHERE share_id=?1 AND file_id=?2";
+                    exec(&tx, sql, params![share.id, existing.file_id])?;
                     let mut node = blank(&parent, &existing.name, false, now);
                     node.file_id = existing.file_id;
                     node.parent_id = existing.parent_id;
@@ -664,11 +633,11 @@ impl Store {
                 }
                 None => blank(&parent, name, false, now),
             };
-            node.length = length;
-            node.http = file_http(http);
-            node.metadata = metadata;
-            node.nfs = new_nfs(&share, FileKind::Regular, posix, None);
-            let smb = for_share(&share, smb);
+            node.length = file.length;
+            node.http = file_http(file.http);
+            node.metadata = file.metadata;
+            node.nfs = new_nfs(&share, FileKind::Regular, file.posix, None);
+            let smb = for_share(&share, file.smb);
             apply_smb(&tx, &target, &mut node, &smb, &parent.permission_key, now)?;
             if node.file_id == 0 {
                 insert_node(&tx, share.id, &mut node)?;
@@ -695,21 +664,15 @@ impl Store {
         patch: FilePatch,
     ) -> Result<NodeInfo> {
         self.run(move |db, env| {
-            let FilePatch {
-                length,
-                http,
-                smb,
-                posix,
-            } = patch;
+            let FilePatch { length, http, .. } = patch;
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             let mut node = find(&tx, &share, &path, Want::File)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
             if is_symlink(&node) && length.is_some_and(|length| length != node.length) {
                 return Err(Error::SymLinkSetUnsupportedPropException);
             }
-            let smb = for_share(&share, smb);
+            let smb = for_share(&share, patch.smb);
             let clearing_read_only = smb
                 .attributes
                 .is_some_and(|attrs| !attrs.contains(Attributes::READ_ONLY));
@@ -732,7 +695,7 @@ impl Store {
             let inherited = node.permission_key.clone();
             apply_smb(&tx, &target, &mut node, &smb, &inherited, now)?;
             if let Some(nfs) = node.nfs.as_mut() {
-                nfs.update(posix);
+                nfs.update(patch.posix);
             } else {
                 lease::after_write(Kind::File, &mut node.lease, now);
             }
@@ -753,8 +716,7 @@ impl Store {
     ) -> Result<Option<u32>> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let tx = db.transaction().map_err(db_error)?;
-            let share = writable(&tx, &target)?;
+            let (tx, share) = begin(db, &target)?;
             let node = find(&tx, &share, &path, Want::File)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Delete)?;
             check_not_read_only(&node)?;
@@ -774,7 +736,7 @@ impl Store {
     ) -> Result<(NodeInfo, Outcome)> {
         self.run(move |db, env| {
             let now = env.clock.now_millis();
-            let share = writable(db, &target)?;
+            let share = shares::load_writable(db, &target)?;
             let mut node = find(db, &share, &path, Want::File)?;
             let (stored, outcome) = lease::apply(
                 Kind::File,
@@ -789,11 +751,4 @@ impl Store {
         })
         .await
     }
-}
-
-fn stamp_write(node: &mut NodeInfo, last_write: TimeSpec, now: i64) {
-    node.last_write = last_write.resolve(now, node.last_write);
-    node.change = now * TICKS_PER_MILLI;
-    lease::after_write(Kind::File, &mut node.lease, now);
-    touch(node, now);
 }

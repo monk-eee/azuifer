@@ -2,12 +2,12 @@
 //! corruption, locking, boundary, and metrics-sampling paths (ADR-0046).
 
 use super::{
-    tests::{path, share_ref},
+    tests::{blank_file, path, share_ref},
     *,
 };
 use crate::{
     error::Error,
-    model::{Conditions, HttpProperties, Metadata, Posix, Protocol, SmbProperties},
+    model::{Conditions, Metadata, Protocol, SmbProperties},
 };
 use azuifer_core::clock::Clock;
 use azuifer_core::runtime_metrics::{Gauges, Probe as _};
@@ -34,13 +34,7 @@ async fn make_file(store: &Store, share: &str, name: &str, length: u64) {
         .create_file(
             share_ref(share),
             path(name),
-            NewFile {
-                length,
-                http: HttpProperties::default(),
-                smb: SmbProperties::for_create(),
-                metadata: Metadata::new(),
-                posix: Posix::default(),
-            },
+            blank_file(length, SmbProperties::for_create()),
             None,
         )
         .await
@@ -70,13 +64,7 @@ async fn fixture_quota_failure_rolls_back_the_file_as_well_as_its_extent() {
     let seed = |name: &'static str, bytes: &'static [u8]| {
         let store = &store;
         async move {
-            let file = NewFile {
-                length: bytes.len() as u64,
-                http: Default::default(),
-                smb: SmbProperties::for_create(),
-                metadata: Metadata::new(),
-                posix: Default::default(),
-            };
+            let file = blank_file(bytes.len() as u64, SmbProperties::for_create());
             store
                 .ensure_file(
                     share_ref("docs"),

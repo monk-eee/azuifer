@@ -18,6 +18,18 @@ pub(super) const BASELINE: &str = "2023-11-03";
 /// The version local setup uses: the first at which Azure lets a bearer token manage shares.
 const MANAGEMENT: &str = "2024-11-04";
 
+/// Percent-encodes the `+`, `/` and `=` of a base64 signature for a query string.
+pub(super) fn escape(text: &str) -> String {
+    text.replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D")
+}
+
+/// [`escape`], and the `:` of a timestamp too.
+pub(super) fn escape_colons(text: &str) -> String {
+    escape(text).replace(':', "%3A")
+}
+
 /// One request of a journey: a path below the share, and the headers that differ from the
 /// default Bearer request at the baseline version that names the `backup` intent.
 pub(super) struct Call {

@@ -2,8 +2,7 @@
 
 use super::{
     Case, Cassette, Expect, Show, files_keys,
-    probe::{self, BASELINE, Call, Probe, Store},
-    queue_keys::escape,
+    probe::{self, BASELINE, Call, Probe, Store, escape},
 };
 use crate::contracts::{cassette::Source, delegation_key_document, sign_sas};
 use anyhow::{Context as _, Result, ensure};

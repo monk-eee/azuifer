@@ -3,9 +3,10 @@
 
 use super::{
     Store, Want, apply_smb, blank, check_file_lease, check_not_read_only, check_quota, content,
-    db_error, find, finish, for_share, insert_node, is_symlink, new_nfs, resolve, save_node,
-    shares::{ShareRef, intern_permission, load_share, permission_sddl},
-    touch, writable,
+    db_error, exec, file_lease, find, finish, for_share, insert_node, is_symlink, new_nfs, resolve,
+    save_node,
+    shares::{ShareRef, intern_permission, load_share, load_writable, permission_sddl},
+    touch,
 };
 use crate::{
     error::{Error, Result},
@@ -104,7 +105,7 @@ impl Store {
                     Error::CannotVerifyCopySource
                 }
             })?;
-            let share = writable(&tx, &target)?;
+            let share = load_writable(&tx, &target)?;
             let resolved = resolve(&tx, share.id, &path)?;
             let name = path.name().ok_or(Error::ResourceTypeMismatch)?;
             let parent = resolved.parent.ok_or(Error::ParentNotFound)?;
@@ -123,11 +124,8 @@ impl Store {
                         return Err(Error::InvalidInput);
                     }
                     reclaim.add_stored(&tx, share.id, Some(existing.file_id))?;
-                    tx.execute(
-                        "DELETE FROM ranges WHERE share_id=?1 AND file_id=?2",
-                        params![share.id, existing.file_id],
-                    )
-                    .map_err(db_error)?;
+                    let sql = "DELETE FROM ranges WHERE share_id=?1 AND file_id=?2";
+                    exec(&tx, sql, params![share.id, existing.file_id])?;
                     let mut node = blank(&parent, &existing.name, false, now);
                     node.file_id = existing.file_id;
                     node.entry = existing.entry;
@@ -203,11 +201,10 @@ impl Store {
         lease_id: Option<String>,
     ) -> Result<()> {
         self.run(move |db, env| {
-            let share = writable(db, &target)?;
+            let share = load_writable(db, &target)?;
             let node = find(db, &share, &path, Want::File)?;
-            lease::check_use(
-                Kind::File,
-                node.lease.as_ref(),
+            file_lease(
+                &node,
                 env.clock.now_millis(),
                 lease_id.as_deref(),
                 Use::Write,

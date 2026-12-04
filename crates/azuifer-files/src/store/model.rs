@@ -6,7 +6,7 @@
 //! are still referenced by the live share or a snapshot: on disk the store must hold one
 //! extent file for each, no more (a leak) and no fewer (freed too early).
 
-use super::tests::{extent_files, path, share_ref, stage};
+use super::tests::{blank_file, extent_files, path, share_ref, stage};
 use super::*;
 use crate::{
     error::Error,
@@ -242,10 +242,30 @@ struct Run {
     label: String,
 }
 
-fn nfs_options() -> ShareOptions {
-    ShareOptions {
+/// A store holding the NFS share `model`.
+async fn nfs_store(root: Option<&std::path::Path>, limit: u64) -> Store {
+    let store = Store::open(root, limit, Clock::new()).unwrap();
+    let options = ShareOptions {
         protocol: Protocol::Nfs,
         ..ShareOptions::default()
+    };
+    let model = share_ref("model");
+    store
+        .create_share(model, None, None, Metadata::new(), options)
+        .await
+        .unwrap();
+    store
+}
+
+fn rename_flags(replace: bool) -> RenameFlags {
+    RenameFlags {
+        replace,
+        ignore_readonly: false,
+        source_lease: None,
+        dest_lease: None,
+        content_type: None,
+        metadata: None,
+        smb: SmbProperties::for_create(),
     }
 }
 
@@ -308,17 +328,7 @@ async fn node(store: &Store, share: ShareRef, name: &str) -> Result<NodeInfo> {
 impl Run {
     async fn start(seed: u64, disk: bool) -> Self {
         let root = disk.then(|| tempfile::tempdir().unwrap());
-        let store = Store::open(root.as_ref().map(|r| r.path()), 1 << 30, Clock::new()).unwrap();
-        store
-            .create_share(
-                share_ref("model"),
-                None,
-                None,
-                Metadata::new(),
-                nfs_options(),
-            )
-            .await
-            .unwrap();
+        let store = nfs_store(root.as_ref().map(|r| r.path()), 1 << 30).await;
         store
             .create_directory(
                 share_ref("model"),
@@ -330,13 +340,22 @@ impl Run {
             .await
             .unwrap();
         Self {
-            store,
             root,
-            state: State::default(),
-            snapshots: Vec::new(),
             rng: Rng::seeded(seed),
+            ..Self::over(store, State::default(), format!("seed {seed} disk={disk}"))
+        }
+    }
+
+    /// A run over `store` in memory that starts from `state`.
+    fn over(store: Store, state: State, label: String) -> Self {
+        Self {
+            store,
+            root: None,
+            state,
+            snapshots: Vec::new(),
+            rng: Rng::seeded(1),
             extent: 0,
-            label: format!("seed {seed} disk={disk}"),
+            label,
         }
     }
 
@@ -354,14 +373,14 @@ impl Run {
         let span = self.rng.below(9) + 1;
         match self.rng.below(100) {
             0..=14 => {
-                let new = NewFile {
-                    length,
-                    http: Default::default(),
-                    smb: SmbProperties::for_create(),
-                    metadata: Metadata::new(),
-                    posix: Default::default(),
-                };
-                let real = store.create_file(target, path(a), new, None).await;
+                let real = store
+                    .create_file(
+                        target,
+                        path(a),
+                        blank_file(length, SmbProperties::for_create()),
+                        None,
+                    )
+                    .await;
                 compare(
                     real.map(drop),
                     self.state.create_file(a, length),
@@ -461,15 +480,7 @@ impl Run {
             }
             81..=88 => {
                 let replace = self.rng.below(2) == 0;
-                let flags = RenameFlags {
-                    replace,
-                    ignore_readonly: false,
-                    source_lease: None,
-                    dest_lease: None,
-                    content_type: None,
-                    metadata: None,
-                    smb: SmbProperties::for_create(),
-                };
+                let flags = rename_flags(replace);
                 let real = store.rename(target, path(b), path(a), flags).await;
                 compare(
                     real.map(drop),
@@ -645,29 +656,17 @@ async fn random_file_operations_agree_with_the_inode_oracle_on_disk_including_ex
 #[tokio::test]
 async fn renaming_one_hard_link_onto_another_name_of_the_same_file_is_a_no_op() {
     for replace in [false, true] {
-        let store = Store::open(None, 1 << 20, Clock::new()).unwrap();
-        store
-            .create_share(
-                share_ref("model"),
-                None,
-                None,
-                Metadata::new(),
-                nfs_options(),
-            )
-            .await
-            .unwrap();
+        let store = nfs_store(None, 1 << 20).await;
         let mut state = State::default();
         state.create_file("n0", 4).unwrap();
         state.hard_link("n1", "n0").unwrap();
-        let new = NewFile {
-            length: 4,
-            http: Default::default(),
-            smb: SmbProperties::for_create(),
-            metadata: Metadata::new(),
-            posix: Default::default(),
-        };
         store
-            .create_file(share_ref("model"), path("n0"), new, None)
+            .create_file(
+                share_ref("model"),
+                path("n0"),
+                blank_file(4, SmbProperties::for_create()),
+                None,
+            )
             .await
             .unwrap();
         store
@@ -675,28 +674,13 @@ async fn renaming_one_hard_link_onto_another_name_of_the_same_file_is_a_no_op() 
             .await
             .unwrap();
         for (from, to) in [("n0", "n1"), ("n1", "n0")] {
-            let flags = RenameFlags {
-                replace,
-                ignore_readonly: false,
-                source_lease: None,
-                dest_lease: None,
-                content_type: None,
-                metadata: None,
-                smb: SmbProperties::for_create(),
-            };
+            let flags = rename_flags(replace);
             store
                 .rename(share_ref("model"), path(from), path(to), flags)
                 .await
                 .unwrap();
-            let run = Run {
-                store: store.clone(),
-                root: None,
-                state: state.clone(),
-                snapshots: Vec::new(),
-                rng: Rng::seeded(1),
-                extent: 0,
-                label: format!("{from} -> {to} replace={replace}"),
-            };
+            let label = format!("{from} -> {to} replace={replace}");
+            let run = Run::over(store.clone(), state.clone(), label);
             run.check(&run.label).await;
         }
         let listing = store
@@ -717,36 +701,16 @@ async fn renaming_one_hard_link_onto_another_name_of_the_same_file_is_a_no_op() 
 /// once changed nothing, yet still deleted the file the rename was to replace.
 #[tokio::test]
 async fn renaming_a_hard_link_moves_that_name_and_replaces_its_target() {
-    let store = Store::open(None, 1 << 20, Clock::new()).unwrap();
-    store
-        .create_share(
-            share_ref("model"),
-            None,
-            None,
-            Metadata::new(),
-            nfs_options(),
-        )
-        .await
-        .unwrap();
-    let mut run = Run {
-        store: store.clone(),
-        root: None,
-        state: State::default(),
-        snapshots: Vec::new(),
-        rng: Rng::seeded(1),
-        extent: 0,
-        label: String::new(),
-    };
+    let store = nfs_store(None, 1 << 20).await;
+    let mut run = Run::over(store.clone(), State::default(), String::new());
     for name in ["n0", "n2"] {
-        let new = NewFile {
-            length: 4,
-            http: Default::default(),
-            smb: SmbProperties::for_create(),
-            metadata: Metadata::new(),
-            posix: Default::default(),
-        };
         store
-            .create_file(share_ref("model"), path(name), new, None)
+            .create_file(
+                share_ref("model"),
+                path(name),
+                blank_file(4, SmbProperties::for_create()),
+                None,
+            )
             .await
             .unwrap();
         run.state.create_file(name, 4).unwrap();
@@ -759,15 +723,7 @@ async fn renaming_a_hard_link_moves_that_name_and_replaces_its_target() {
     let rename = |from: &'static str, to: &'static str, replace| {
         let store = store.clone();
         async move {
-            let flags = RenameFlags {
-                replace,
-                ignore_readonly: false,
-                source_lease: None,
-                dest_lease: None,
-                content_type: None,
-                metadata: None,
-                smb: SmbProperties::for_create(),
-            };
+            let flags = rename_flags(replace);
             store
                 .rename(share_ref("model"), path(from), path(to), flags)
                 .await

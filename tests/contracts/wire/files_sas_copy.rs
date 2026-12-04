@@ -3,7 +3,7 @@
 
 use super::{
     Expect, Show,
-    probe::{Call, Probe},
+    probe::{Call, Probe, escape_colons},
 };
 use anyhow::{Context as _, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -33,13 +33,6 @@ const READ: Show<'static> = Show {
     body: Expect::Bytes(SOURCE),
 };
 
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-        .replace(':', "%3A")
-}
-
 fn crc64() -> String {
     STANDARD.encode(Crc::<u64>::new(&CRC_64_NVME).checksum(SOURCE).to_le_bytes())
 }
@@ -59,10 +52,10 @@ impl Probe<'_> {
         let to_sign = format!("{permission}\n\n{expiry}\n{canonical}\n\n\n\n{version}\n\n\n\n\n");
         let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("key"))?;
         mac.update(to_sign.as_bytes());
-        let sig = escape(&STANDARD.encode(mac.finalize().into_bytes()));
+        let sig = escape_colons(&STANDARD.encode(mac.finalize().into_bytes()));
         Ok(format!(
             "sv={version}&sr=f&sp={permission}&se={}&sig={sig}",
-            escape(expiry)
+            escape_colons(expiry)
         ))
     }
 

@@ -3,7 +3,7 @@
 use super::projection::SMB_ENTRY_HEADERS;
 use super::{
     Expect, Show,
-    probe::{Call, Probe},
+    probe::{Call, Probe, escape},
 };
 use crate::contracts::{cassette::Source, live};
 use anyhow::{Context as _, Result};
@@ -76,12 +76,6 @@ impl Probe<'_> {
 const ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>reader</Id><AccessPolicy><Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry><Permission>r</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
 const NO_ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers />";
 const DATA: &[u8] = b"AZUIFER-";
-
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-}
 
 impl Probe<'_> {
     /// The query of a service SAS for a file that takes everything from stored policy `policy`.

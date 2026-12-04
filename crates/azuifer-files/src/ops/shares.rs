@@ -89,8 +89,7 @@ pub(super) async fn list_shares(ctx: &Context<'_>) -> Result<Response> {
     let limit = ctx.query.limit()?;
     let prefix = ctx.query.get("prefix").unwrap_or_default();
     let (shares, next) = ctx
-        .app
-        .store
+        .store()
         .list_shares(
             ctx.target.account.clone(),
             ListSharesRequest {
@@ -136,8 +135,7 @@ pub(super) async fn create_share(ctx: &Context<'_>) -> Result<Response> {
         snapshot_virtual_directory_access: access.unwrap_or(true),
     };
     let share = ctx
-        .app
-        .store
+        .store()
         .create_share(
             ctx.live()?,
             quota(&ctx.headers)?,
@@ -161,8 +159,7 @@ pub(super) async fn set_share_properties(ctx: &Context<'_>) -> Result<Response> 
             .optional_flag("x-ms-enable-snapshot-virtual-directory-access")?,
     };
     let share = ctx
-        .app
-        .store
+        .store()
         .set_share_properties(
             ctx.live()?,
             ctx.lease_id()?,
@@ -188,7 +185,7 @@ pub(super) async fn create_permission(ctx: &Context<'_>, body: Body) -> Result<R
         Some("binary") => sd::sddl_from_binary(&permission)?,
         Some(_) => return Err(Error::InvalidJsonNodeValue),
     };
-    let key = ctx.app.store.create_permission(ctx.live()?, sddl).await?;
+    let key = ctx.store().create_permission(ctx.live()?, sddl).await?;
     let mut reply = empty(StatusCode::CREATED);
     set(reply.headers_mut(), "x-ms-file-permission-key", &key)?;
     Ok(reply)
@@ -205,7 +202,7 @@ pub(super) async fn get_permission(ctx: &Context<'_>) -> Result<Response> {
     } else {
         None
     };
-    let sddl = ctx.app.store.permission(ctx.live()?, key).await?;
+    let sddl = ctx.store().permission(ctx.live()?, key).await?;
     let body = match format {
         None | Some("sddl") if versioned => {
             serde_json::json!({ "format": "sddl", "permission": sddl })

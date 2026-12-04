@@ -3,7 +3,7 @@
 
 use super::{
     Expect, Show,
-    probe::{Call, Probe},
+    probe::{Call, Probe, escape_colons},
 };
 use anyhow::{Context as _, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -17,13 +17,6 @@ const POST: Method = Method::POST;
 const DATA: &[u8] = b"AZUIFER-";
 const FORMAT: &str = "application/json;odata=nometadata";
 
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-        .replace(':', "%3A")
-}
-
 impl Probe<'_> {
     /// A blob service SAS for `blob` with `permission` and a far expiry.
     fn blob_sas(&self, blob: &str, permission: &str) -> Result<String> {
@@ -36,10 +29,10 @@ impl Probe<'_> {
             format!("{permission}\n\n{expiry}\n{canonical}\n\n\n\n{version}\nb\n\n\n\n\n\n\n");
         let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("key"))?;
         mac.update(to_sign.as_bytes());
-        let sig = escape(&STANDARD.encode(mac.finalize().into_bytes()));
+        let sig = escape_colons(&STANDARD.encode(mac.finalize().into_bytes()));
         Ok(format!(
             "sv={version}&sr=b&sp={permission}&se={}&sig={sig}",
-            escape(expiry)
+            escape_colons(expiry)
         ))
     }
 

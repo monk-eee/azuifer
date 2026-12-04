@@ -4,7 +4,7 @@
 
 use super::{
     Case, Expect, Show,
-    probe::{Call, Probe, Second, Store},
+    probe::{Call, Probe, Second, Store, escape_colons},
 };
 use crate::contracts::{cassette::Source, live};
 use anyhow::{Context as _, Result, ensure};
@@ -47,13 +47,6 @@ const fn read(bytes: &'static [u8]) -> Show<'static> {
     }
 }
 
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-        .replace(':', "%3A")
-}
-
 /// A service SAS for one file, signed with `key` as the account named `account`.
 fn file_sas_of(
     key: &[u8],
@@ -66,10 +59,10 @@ fn file_sas_of(
     let to_sign = format!("{permission}\n\n{FAR}\n{canonical}\n\n\n\n{version}\n\n\n\n\n");
     let mut mac = Hmac::<Sha256>::new_from_slice(key).map_err(|_| anyhow::anyhow!("key"))?;
     mac.update(to_sign.as_bytes());
-    let sig = escape(&STANDARD.encode(mac.finalize().into_bytes()));
+    let sig = escape_colons(&STANDARD.encode(mac.finalize().into_bytes()));
     Ok(format!(
         "sv={version}&sr=f&sp={permission}&se={}&sig={sig}",
-        escape(FAR)
+        escape_colons(FAR)
     ))
 }
 

@@ -1,11 +1,6 @@
 //! CLI `config validate` coverage for declarative startup resource seeding (ADR-0062).
 
 use super::*;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-fn key(byte: u8) -> String {
-    STANDARD.encode([byte; 32])
-}
 
 fn write_cfg(dir: &Path, name: &str, text: &str) -> String {
     let path = dir.join(name);

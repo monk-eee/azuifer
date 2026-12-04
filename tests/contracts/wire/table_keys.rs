@@ -2,7 +2,7 @@
 
 use super::{
     Show,
-    probe::{Call, Probe},
+    probe::{Call, Probe, escape},
 };
 use anyhow::{Context as _, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -17,12 +17,6 @@ const FORMAT: &str = "application/json;odata=nometadata";
 
 const ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers><SignedIdentifier><Id>reader</Id><AccessPolicy><Start>2020-01-01T00:00:00.0000000Z</Start><Expiry>2099-01-01T00:00:00.0000000Z</Expiry><Permission>r</Permission></AccessPolicy></SignedIdentifier></SignedIdentifiers>";
 const NO_ACL: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><SignedIdentifiers />";
-
-fn escape(text: &str) -> String {
-    text.replace('+', "%2B")
-        .replace('/', "%2F")
-        .replace('=', "%3D")
-}
 
 impl Probe<'_> {
     /// A service SAS for the table. `range` limits it to one partition; `policy` borrows a

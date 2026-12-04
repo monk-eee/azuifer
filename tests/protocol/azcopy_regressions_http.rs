@@ -137,11 +137,6 @@ fn expect(reply: Reply, status: u16) -> Reply {
     reply
 }
 
-#[track_caller]
-fn expect_error(reply: Reply, status: u16, code: &str) {
-    reply.assert_error(status, code);
-}
-
 fn wait_for_staged_uploads(directory: &Path, count: usize) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -309,8 +304,8 @@ fn put_range_accepts_the_capitalised_preserve_keyword() {
         );
         assert_eq!(written.header("x-ms-file-last-write-time"), last_write);
     }
-    expect_error(
-        server.file(
+    server
+        .file(
             "PUT",
             &format!("{path}?comp=range&{sas}"),
             &[
@@ -319,10 +314,8 @@ fn put_range_accepts_the_capitalised_preserve_keyword() {
                 ("x-ms-file-last-write-time", "later"),
             ],
             b"data",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .assert_error(400, "InvalidHeaderValue");
 }
 
 #[test]
@@ -467,10 +460,10 @@ fn put_range_from_url_copies_a_source_range_within_the_account() {
             b"",
         )
     };
-    expect_error(copy("bytes=2-4", &source), 400, "InvalidHeaderValue");
-    expect_error(copy("bytes=6-9", &source), 416, "InvalidRange");
+    copy("bytes=2-4", &source).assert_error(400, "InvalidHeaderValue");
+    copy("bytes=6-9", &source).assert_error(416, "InvalidRange");
     let missing = source.replace("a.bin", "missing.bin");
-    expect_error(copy("bytes=2-5", &missing), 404, "ResourceNotFound");
+    copy("bytes=2-5", &missing).assert_error(404, "ResourceNotFound");
     expect(copy("bytes=2-5", &source), 201);
     let read = expect(
         server.file("GET", &format!("/{ACCOUNT}/dst/dir/a.bin?{sas}"), &[], b""),

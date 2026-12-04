@@ -367,7 +367,7 @@ pub(super) async fn execute(ctx: &Context<'_>, request: Request) -> Result<Respo
             Ok(response)
         }
         Operation::Write(table, op) => {
-            let kind = op.kind.clone();
+            let kind = op.kind;
             let key = op.key.clone();
             let ticks = Ticks::from_system(ctx.now);
             let written = store
@@ -453,12 +453,7 @@ async fn execute_batch(ctx: &Context<'_>, batch: Batch) -> Result<Response> {
             return Err(TableError::new(Kind::Internal));
         };
         table.get_or_insert(name);
-        meta.push((
-            sub.content_id,
-            sub.request.format,
-            op.kind.clone(),
-            op.key.clone(),
-        ));
+        meta.push((sub.content_id, sub.request.format, op.kind, op.key.clone()));
         ops.push(op);
     }
     let table = table.ok_or_else(|| TableError::new(Kind::Internal))?;

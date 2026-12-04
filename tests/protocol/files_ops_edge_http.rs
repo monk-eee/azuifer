@@ -123,11 +123,6 @@ impl Emulator {
     }
 }
 
-#[track_caller]
-fn expect_error(reply: &Reply, status: u16, code: &str) {
-    reply.assert_error(status, code);
-}
-
 #[test]
 fn delete_share_accepts_the_snapshot_policies_and_refuses_unknown_ones() {
     let server = Emulator::start();
@@ -135,21 +130,17 @@ fn delete_share_accepts_the_snapshot_policies_and_refuses_unknown_ones() {
     let target = format!("/{ACCOUNT}/sss?restype=share");
     let snapshot = server.send("PUT", &format!("{target}&comp=snapshot"), &[], b"");
     assert_eq!(snapshot.status, 201);
-    expect_error(
-        &server.send(
+    server
+        .send(
             "DELETE",
             &target,
             &[("x-ms-delete-snapshots", "bogus")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &server.send("DELETE", &target, &[], b""),
-        409,
-        "ShareHasSnapshots",
-    );
+        )
+        .assert_error(400, "InvalidHeaderValue");
+    server
+        .send("DELETE", &target, &[], b"")
+        .assert_error(409, "ShareHasSnapshots");
     let deleted = server.send(
         "DELETE",
         &target,
@@ -188,26 +179,20 @@ fn abort_copy_needs_the_abort_action_and_a_copy_id() {
     server.share("sss");
     server.file("sss", "f.txt", b"data");
     let target = format!("/{ACCOUNT}/sss/f.txt?comp=copy");
-    expect_error(
-        &server.send("PUT", &format!("{target}&copyid=x"), &[], b""),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &server.send("PUT", &target, &[("x-ms-copy-action", "abort")], b""),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect_error(
-        &server.send(
+    server
+        .send("PUT", &format!("{target}&copyid=x"), &[], b"")
+        .assert_error(400, "InvalidHeaderValue");
+    server
+        .send("PUT", &target, &[("x-ms-copy-action", "abort")], b"")
+        .assert_error(400, "InvalidQueryParameterValue");
+    server
+        .send(
             "PUT",
             &format!("{target}&copyid=missing"),
             &[("x-ms-copy-action", "abort")],
             b"",
-        ),
-        409,
-        "NoPendingCopyOperation",
-    );
+        )
+        .assert_error(409, "NoPendingCopyOperation");
 }
 
 #[test]
@@ -245,45 +230,24 @@ fn lease_requests_validate_their_durations_periods_and_actions() {
             b"",
         )
     };
-    expect_error(
-        &lease(&[
-            ("x-ms-lease-action", "acquire"),
-            ("x-ms-lease-duration", "soon"),
-        ]),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &lease(&[("x-ms-lease-action", "acquire")]),
-        400,
-        "MissingRequiredHeader",
-    );
-    expect_error(
-        &lease(&[("x-ms-lease-action", "bogus")]),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &lease(&[("x-ms-lease-action", "renew")]),
-        400,
-        "MissingRequiredHeader",
-    );
-    expect_error(
-        &lease(&[
-            ("x-ms-lease-action", "break"),
-            ("x-ms-lease-break-period", "61"),
-        ]),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &lease(&[
-            ("x-ms-lease-action", "break"),
-            ("x-ms-lease-break-period", "abc"),
-        ]),
-        400,
-        "InvalidHeaderValue",
-    );
+    lease(&[
+        ("x-ms-lease-action", "acquire"),
+        ("x-ms-lease-duration", "soon"),
+    ])
+    .assert_error(400, "InvalidHeaderValue");
+    lease(&[("x-ms-lease-action", "acquire")]).assert_error(400, "MissingRequiredHeader");
+    lease(&[("x-ms-lease-action", "bogus")]).assert_error(400, "InvalidHeaderValue");
+    lease(&[("x-ms-lease-action", "renew")]).assert_error(400, "MissingRequiredHeader");
+    lease(&[
+        ("x-ms-lease-action", "break"),
+        ("x-ms-lease-break-period", "61"),
+    ])
+    .assert_error(400, "InvalidHeaderValue");
+    lease(&[
+        ("x-ms-lease-action", "break"),
+        ("x-ms-lease-break-period", "abc"),
+    ])
+    .assert_error(400, "InvalidHeaderValue");
 }
 
 #[test]
@@ -291,16 +255,14 @@ fn a_content_md5_range_read_needs_a_range() {
     let server = Emulator::start();
     server.share("sss");
     server.file("sss", "f.txt", b"data");
-    expect_error(
-        &server.send(
+    server
+        .send(
             "GET",
             &format!("/{ACCOUNT}/sss/f.txt"),
             &[("x-ms-range-get-content-md5", "true")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .assert_error(400, "InvalidHeaderValue");
     let ranged = server.send(
         "GET",
         &format!("/{ACCOUNT}/sss/f.txt"),
@@ -324,55 +286,40 @@ fn a_rename_checks_its_source_snapshot_and_flag_combinations() {
     let rename =
         |query: &str, headers: &[(&str, &str)]| server.send("PUT", &target(query), headers, b"");
     let source = server.url("sss", "src.txt");
-    expect_error(
-        &rename(
-            "",
-            &[(
-                "x-ms-file-rename-source",
-                &format!("{source}?sharesnapshot=2020-01-01T00:00:00.0000000Z"),
-            )],
-        ),
-        400,
-        "InvalidQueryParameterValue",
-    );
-    expect_error(
-        &rename(
-            "&sharesnapshot=2020-01-01T00:00:00.0000000Z",
-            &[("x-ms-file-rename-source", &source)],
-        ),
-        404,
-        "ShareSnapshotNotFound",
-    );
-    expect_error(
-        &rename(
-            "",
-            &[("x-ms-file-rename-source", &server.url("ttt", "src.txt"))],
-        ),
-        400,
-        "RenameAcrossAccountsAndSharesNotSupported",
-    );
-    expect_error(
-        &rename(
-            "",
-            &[
-                ("x-ms-file-rename-source", &source),
-                ("x-ms-file-rename-ignore-readonly", "true"),
-            ],
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &rename(
-            "",
-            &[(
-                "x-ms-file-rename-source",
-                &format!("{}/{ACCOUNT}/sss/a%5Cb", server.base),
-            )],
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+    rename(
+        "",
+        &[(
+            "x-ms-file-rename-source",
+            &format!("{source}?sharesnapshot=2020-01-01T00:00:00.0000000Z"),
+        )],
+    )
+    .assert_error(400, "InvalidQueryParameterValue");
+    rename(
+        "&sharesnapshot=2020-01-01T00:00:00.0000000Z",
+        &[("x-ms-file-rename-source", &source)],
+    )
+    .assert_error(404, "ShareSnapshotNotFound");
+    rename(
+        "",
+        &[("x-ms-file-rename-source", &server.url("ttt", "src.txt"))],
+    )
+    .assert_error(400, "RenameAcrossAccountsAndSharesNotSupported");
+    rename(
+        "",
+        &[
+            ("x-ms-file-rename-source", &source),
+            ("x-ms-file-rename-ignore-readonly", "true"),
+        ],
+    )
+    .assert_error(400, "InvalidHeaderValue");
+    rename(
+        "",
+        &[(
+            "x-ms-file-rename-source",
+            &format!("{}/{ACCOUNT}/sss/a%5Cb", server.base),
+        )],
+    )
+    .assert_error(400, "InvalidHeaderValue");
     let renamed = rename(
         "",
         &[
@@ -389,18 +336,16 @@ fn a_rename_checks_its_source_snapshot_and_flag_combinations() {
 fn a_copy_source_must_be_a_url_or_an_absolute_path() {
     let server = Emulator::start();
     server.share("sss");
-    expect_error(
-        &server.send(
+    server
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/sss/dst.txt"),
             &[("x-ms-copy-source", "not a url")],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(
-        &server.send(
+        )
+        .assert_error(400, "InvalidHeaderValue");
+    server
+        .send(
             "PUT",
             &format!("/{ACCOUNT}/sss/dst.txt"),
             &[(
@@ -408,10 +353,8 @@ fn a_copy_source_must_be_a_url_or_an_absolute_path() {
                 &format!("{}/{ACCOUNT}/Bad_Share/f.txt", server.base),
             )],
             b"",
-        ),
-        400,
-        "InvalidHeaderValue",
-    );
+        )
+        .assert_error(400, "InvalidHeaderValue");
 }
 
 #[test]
@@ -440,11 +383,9 @@ fn handle_operations_on_files_and_directories_find_nothing_to_close() {
         format!("/{ACCOUNT}/sss/d?comp=forceclosehandles"),
         format!("/{ACCOUNT}/sss/f.txt?comp=forceclosehandles"),
     ] {
-        expect_error(
-            &server.send("PUT", &target, &[], b""),
-            400,
-            "MissingRequiredHeader",
-        );
+        server
+            .send("PUT", &target, &[], b"")
+            .assert_error(400, "MissingRequiredHeader");
         let closed = server.send("PUT", &target, &[("x-ms-handle-id", "*")], b"");
         assert_eq!(closed.status, 200, "{target}: {}", closed.text());
         assert_eq!(closed.header("x-ms-number-of-handles-closed"), "0");
@@ -481,14 +422,11 @@ fn a_hard_link_target_must_name_a_file_of_the_same_share() {
             &[("x-ms-type", "file"), ("x-ms-file-target-file", value)],
         )
     };
-    expect_error(&link(""), 400, "InvalidHeaderValue");
-    expect_error(&link(&"a".repeat(2049)), 400, "InvalidHeaderValue");
-    expect_error(
-        &link(&format!("{}/{ACCOUNT}/other/orig.txt", server.base)),
-        400,
-        "InvalidHeaderValue",
-    );
-    expect_error(&link("bad\\name"), 400, "InvalidHeaderValue");
+    link("").assert_error(400, "InvalidHeaderValue");
+    link(&"a".repeat(2049)).assert_error(400, "InvalidHeaderValue");
+    link(&format!("{}/{ACCOUNT}/other/orig.txt", server.base))
+        .assert_error(400, "InvalidHeaderValue");
+    link("bad\\name").assert_error(400, "InvalidHeaderValue");
     let ok = link(&format!("{}/{ACCOUNT}/nnn/orig.txt", server.base));
     assert_eq!(ok.status, 201, "{}", ok.text());
 }

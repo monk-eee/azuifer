@@ -71,7 +71,7 @@ impl Context<'_> {
 
     /// SMB-only operations are refused on an NFS share.
     async fn deny_on_nfs(&self) -> Result<()> {
-        let share = self.app.store.share(self.share()?).await?;
+        let share = self.store().share(self.share()?).await?;
         if share.protocol == Protocol::Nfs {
             return Err(Error::XNfs4ShareDeniedException);
         }
@@ -132,6 +132,22 @@ impl Context<'_> {
         self.app.clock.now_millis()
     }
 
+    fn store(&self) -> &super::Store {
+        &self.app.store
+    }
+
+    fn path(&self) -> super::name::EntryPath {
+        self.target.path.clone()
+    }
+
+    /// A metadata operation names a file or, by default, a directory.
+    fn metadata_want(&self) -> Want {
+        match self.operation {
+            Operation::GetFileMetadata | Operation::SetFileMetadata => Want::File,
+            _ => Want::Directory,
+        }
+    }
+
     fn endpoint(&self) -> String {
         let scheme = self.app.config.scheme();
         match &self.host {
@@ -164,7 +180,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         O::GetUserDelegationKey => get_user_delegation_key(&ctx, body).await,
         O::CreateShare => create_share(&ctx).await,
         O::GetShareProperties | O::GetShareMetadata => {
-            let share = ctx.app.store.share(ctx.share()?).await?;
+            let share = ctx.store().share(ctx.share()?).await?;
             let mut response = empty(StatusCode::OK);
             share_headers(response.headers_mut(), &share, ctx.now())?;
             Ok(response)
@@ -173,8 +189,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         O::SetShareMetadata => {
             let metadata = ctx.headers.metadata()?;
             let share = ctx
-                .app
-                .store
+                .store()
                 .set_share_metadata(ctx.live()?, ctx.lease_id()?, metadata)
                 .await?;
             with_etag(StatusCode::OK, &share.etag, share.modified)
@@ -186,15 +201,14 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                 Some("include-leased") => SnapshotPolicy::IncludeLeased,
                 Some(_) => return Err(Error::InvalidHeaderValue),
             };
-            ctx.app
-                .store
+            ctx.store()
                 .delete_share(ctx.share()?, ctx.lease_id()?, policy)
                 .await?;
             Ok(empty(StatusCode::ACCEPTED))
         }
         // Azure serves Get Share ACL on an NFS share (live, F-14); Set Share ACL is unrecorded.
         O::GetShareAcl => {
-            let (share, policies) = ctx.app.store.share_acl(ctx.live()?).await?;
+            let (share, policies) = ctx.store().share_acl(ctx.live()?).await?;
             let mut reply = response::access_policies(&policies);
             etag_headers(reply.headers_mut(), &share.etag, share.modified)?;
             Ok(reply)
@@ -204,23 +218,22 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
             let bytes = read_small(&ctx, body).await?;
             let policies = xml::parse_access_policies(&bytes)?;
             let share = ctx
-                .app
-                .store
+                .store()
                 .set_share_acl(ctx.live()?, ctx.lease_id()?, policies)
                 .await?;
             with_etag(StatusCode::OK, &share.etag, share.modified)
         }
         O::GetShareStats => {
             let target = ctx.live()?;
-            let share = ctx.app.store.share(target.clone()).await?;
-            let usage = ctx.app.store.share_usage(target).await?;
+            let share = ctx.store().share(target.clone()).await?;
+            let usage = ctx.store().share_usage(target).await?;
             let mut reply = response::share_stats(usage);
             etag_headers(reply.headers_mut(), &share.etag, share.modified)?;
             Ok(reply)
         }
         O::LeaseShare => {
             let request = lease_request(&ctx.headers)?;
-            let (share, outcome) = ctx.app.store.lease_share(ctx.share()?, request).await?;
+            let (share, outcome) = ctx.store().lease_share(ctx.share()?, request).await?;
             lease_response(outcome, &share.etag, share.modified)
         }
         O::SnapshotShare => {
@@ -229,7 +242,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                 .has_metadata()
                 .then(|| ctx.headers.metadata())
                 .transpose()?;
-            let share = ctx.app.store.snapshot_share(ctx.live()?, metadata).await?;
+            let share = ctx.store().snapshot_share(ctx.live()?, metadata).await?;
             let mut reply = with_etag(StatusCode::CREATED, &share.etag, share.modified)?;
             if let Some(snapshot) = share.snapshot {
                 set(reply.headers_mut(), "x-ms-snapshot", &time::iso(snapshot))?;
@@ -240,11 +253,10 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         O::GetPermission => shares::get_permission(&ctx).await,
         O::CreateDirectory => {
             let node = ctx
-                .app
-                .store
+                .store()
                 .create_directory(
                     ctx.live()?,
-                    ctx.target.path.clone(),
+                    ctx.path(),
                     ctx.headers.smb(true, &ctx.version)?,
                     ctx.headers.metadata()?,
                     ctx.headers.posix()?,
@@ -254,11 +266,10 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         }
         O::GetDirectoryProperties => {
             let node = ctx
-                .app
-                .store
+                .store()
                 .node(
                     ctx.share()?,
-                    ctx.target.path.clone(),
+                    ctx.path(),
                     Want::Directory,
                     None,
                     ctx.headers.conditions()?,
@@ -270,11 +281,10 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         }
         O::SetDirectoryProperties => {
             let node = ctx
-                .app
-                .store
+                .store()
                 .set_directory_properties(
                     ctx.live()?,
-                    ctx.target.path.clone(),
+                    ctx.path(),
                     ctx.headers.smb(false, &ctx.version)?,
                     ctx.headers.posix()?,
                 )
@@ -282,18 +292,12 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
             with_node(StatusCode::OK, &node)
         }
         O::GetDirectoryMetadata | O::GetFileMetadata => {
-            let want = if ctx.operation == O::GetFileMetadata {
-                Want::File
-            } else {
-                Want::Directory
-            };
             let node = ctx
-                .app
-                .store
+                .store()
                 .node(
                     ctx.share()?,
-                    ctx.target.path.clone(),
-                    want,
+                    ctx.path(),
+                    ctx.metadata_want(),
                     ctx.lease_id()?,
                     ctx.headers.conditions()?,
                 )
@@ -304,18 +308,12 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
             Ok(reply)
         }
         O::SetDirectoryMetadata | O::SetFileMetadata => {
-            let want = if ctx.operation == O::SetFileMetadata {
-                Want::File
-            } else {
-                Want::Directory
-            };
             let node = ctx
-                .app
-                .store
+                .store()
                 .set_metadata(
                     ctx.live()?,
-                    ctx.target.path.clone(),
-                    want,
+                    ctx.path(),
+                    ctx.metadata_want(),
                     ctx.lease_id()?,
                     ctx.headers.metadata()?,
                 )
@@ -325,9 +323,8 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
             Ok(reply)
         }
         O::DeleteDirectory => {
-            ctx.app
-                .store
-                .delete_directory(ctx.live()?, ctx.target.path.clone())
+            ctx.store()
+                .delete_directory(ctx.live()?, ctx.path())
                 .await?;
             Ok(empty(StatusCode::ACCEPTED))
         }
@@ -341,11 +338,10 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         O::GetFile | O::GetFileProperties => get_file(&ctx).await,
         O::SetFileProperties => {
             let node = ctx
-                .app
-                .store
+                .store()
                 .set_file_properties(
                     ctx.live()?,
-                    ctx.target.path.clone(),
+                    ctx.path(),
                     ctx.lease_id()?,
                     FilePatch {
                         length: file_length(&ctx.headers, "x-ms-content-length")?,
@@ -363,9 +359,8 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         }
         O::DeleteFile => {
             let links = ctx
-                .app
-                .store
-                .delete_file(ctx.live()?, ctx.target.path.clone(), ctx.lease_id()?)
+                .store()
+                .delete_file(ctx.live()?, ctx.path(), ctx.lease_id()?)
                 .await?;
             let mut reply = empty(StatusCode::ACCEPTED);
             if let Some(links) = links {
@@ -386,14 +381,8 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                 .get("copyid")
                 .ok_or(Error::InvalidQueryParameterValue)?
                 .to_owned();
-            ctx.app
-                .store
-                .abort_copy(
-                    ctx.live()?,
-                    ctx.target.path.clone(),
-                    copy_id,
-                    ctx.lease_id()?,
-                )
+            ctx.store()
+                .abort_copy(ctx.live()?, ctx.path(), copy_id, ctx.lease_id()?)
                 .await?;
             Ok(empty(StatusCode::NO_CONTENT))
         }
@@ -401,16 +390,14 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
             ctx.deny_on_nfs().await?;
             let request = lease_request(&ctx.headers)?;
             let (node, outcome) = ctx
-                .app
-                .store
-                .lease_file(ctx.share()?, ctx.target.path.clone(), request)
+                .store()
+                .lease_file(ctx.share()?, ctx.path(), request)
                 .await?;
             lease_response(outcome, &node.etag, node.modified)
         }
         O::GetFileServiceProperties => {
             let properties = ctx
-                .app
-                .store
+                .store()
                 .service_properties(ctx.target.account.clone())
                 .await?;
             Ok(properties.to_response())
@@ -418,8 +405,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
         O::SetFileServiceProperties => {
             let bytes = read_small(&ctx, body).await?;
             let patch = super::service::Patch::parse(&bytes)?;
-            ctx.app
-                .store
+            ctx.store()
                 .set_service_properties(ctx.target.account.clone(), patch)
                 .await?;
             Ok(empty(StatusCode::ACCEPTED))
@@ -434,8 +420,7 @@ pub(super) async fn execute(ctx: Context<'_>, body: Body) -> Result<Response> {
                 .get("x-ms-deleted-share-version")?
                 .ok_or(Error::MissingRequiredHeader)?;
             let share = ctx
-                .app
-                .store
+                .store()
                 .restore_share(
                     ctx.target.account.clone(),
                     name.to_owned(),
@@ -530,11 +515,10 @@ async fn list_entries(ctx: &Context<'_>) -> Result<Response> {
     let limit = ctx.query.limit()?;
     let prefix = ctx.query.get("prefix").filter(|prefix| !prefix.is_empty());
     let listing = ctx
-        .app
-        .store
+        .store()
         .list_directory(
             target.clone(),
-            ctx.target.path.clone(),
+            ctx.path(),
             prefix.unwrap_or_default().to_owned(),
             after,
             limit,
@@ -624,7 +608,7 @@ async fn resolve_header_target(
 
 async fn rename(ctx: &Context<'_>) -> Result<Response> {
     if ctx.operation == Operation::RenameFile {
-        if ctx.app.store.share(ctx.share()?).await?.protocol == Protocol::Nfs {
+        if ctx.store().share(ctx.share()?).await?.protocol == Protocol::Nfs {
             return Err(Error::RenameOnNfs);
         }
     } else {
@@ -668,9 +652,8 @@ async fn rename(ctx: &Context<'_>) -> Result<Response> {
         smb: ctx.headers.smb(false, &ctx.version)?,
     };
     let node = ctx
-        .app
-        .store
-        .rename(ctx.live()?, source.path, ctx.target.path.clone(), flags)
+        .store()
+        .rename(ctx.live()?, source.path, ctx.path(), flags)
         .await?;
     with_node(StatusCode::OK, &node)
 }
@@ -685,15 +668,8 @@ async fn handles(ctx: &Context<'_>) -> Result<Response> {
         Operation::ListFileHandles => (Want::Any, false),
         _ => (Want::Any, true),
     };
-    ctx.app
-        .store
-        .node(
-            ctx.share()?,
-            ctx.target.path.clone(),
-            want,
-            None,
-            Default::default(),
-        )
+    ctx.store()
+        .node(ctx.share()?, ctx.path(), want, None, Default::default())
         .await?;
     if !close {
         return Ok(response::no_handles());
@@ -713,11 +689,10 @@ async fn get_file(ctx: &Context<'_>) -> Result<Response> {
         return Err(Error::InvalidHeaderValue);
     }
     let read = ctx
-        .app
-        .store
+        .store()
         .read_file(
             ctx.share()?,
-            ctx.target.path.clone(),
+            ctx.path(),
             ReadOptions {
                 lease_id: ctx.lease_id()?,
                 conditions: ctx.headers.conditions()?,

@@ -62,17 +62,9 @@ enum Cond {
     Tag(Ticks),
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Action {
-    Insert,
-    Replace,
-    Merge,
-    Delete,
-}
-
 #[derive(Clone)]
 struct Spec {
-    action: Action,
+    action: WriteKind,
     key: EntityKey,
     props: Properties,
     cond: Cond,
@@ -165,28 +157,19 @@ impl Filter {
             Self::Not(inner) => return !inner.matches(entity),
             Self::Cmp(field, op, lit) => (field, *op, lit),
         };
-        let property = |name: &str| entity.properties.get(name);
-        let absent = |name| property(name).is_none();
-        if matches!(field, Field::N if absent("n")) || matches!(field, Field::S if absent("s")) {
+        let (n, s) = (entity.properties.get("n"), entity.properties.get("s"));
+        if matches!((field, n, s), (Field::N, None, _) | (Field::S, _, None)) {
             return false;
         }
-        let ordering = match (field, lit) {
-            (Field::Partition, Lit::Text(text)) => {
-                Some(units(entity.key.partition.as_str()).cmp(&units(text)))
+        let key = |value: &KeyValue, text| Some(units(value.as_str()).cmp(&units(text)));
+        let ordering = match (field, lit, n, s) {
+            (Field::Partition, Lit::Text(text), ..) => key(&entity.key.partition, text),
+            (Field::Row, Lit::Text(text), ..) => key(&entity.key.row, text),
+            (Field::N, Lit::Int(want), Some(Value::Int32(have)), _) => Some(have.cmp(want)),
+            (Field::N, Lit::Long(want), Some(Value::Int64(have)), _) => Some(have.cmp(want)),
+            (Field::S, Lit::Text(text), _, Some(Value::String(have))) => {
+                Some(units(have).cmp(&units(text)))
             }
-            (Field::Row, Lit::Text(text)) => Some(units(entity.key.row.as_str()).cmp(&units(text))),
-            (Field::N, Lit::Int(want)) => match property("n") {
-                Some(Value::Int32(have)) => Some(have.cmp(want)),
-                _ => None,
-            },
-            (Field::N, Lit::Long(want)) => match property("n") {
-                Some(Value::Int64(have)) => Some(have.cmp(want)),
-                _ => None,
-            },
-            (Field::S, Lit::Text(text)) => match property("s") {
-                Some(Value::String(have)) => Some(units(have).cmp(&units(text))),
-                _ => None,
-            },
             _ => None,
         };
         match (ordering, op) {
@@ -205,21 +188,12 @@ impl Filter {
 /// A service SAS range: keys from the lower bound through the upper bound, both inclusive.
 /// A bound without a row key constrains the partition only.
 fn in_range(range: &KeyRange, at: &Wire) -> bool {
-    let above = range
-        .lower
-        .as_ref()
-        .is_none_or(|(partition, row)| match row {
-            Some(row) => *at >= (units(partition), units(row)),
-            None => at.0 >= units(partition),
-        });
-    let below = range
-        .upper
-        .as_ref()
-        .is_none_or(|(partition, row)| match row {
-            Some(row) => *at <= (units(partition), units(row)),
-            None => at.0 <= units(partition),
-        });
-    above && below
+    let to = |(partition, row): &(String, Option<String>)| match row {
+        Some(row) => at.cmp(&(units(partition), units(row))),
+        None => at.0.cmp(&units(partition)),
+    };
+    range.lower.as_ref().is_none_or(|lower| to(lower).is_ge())
+        && range.upper.as_ref().is_none_or(|upper| to(upper).is_le())
 }
 
 impl Run {
@@ -243,6 +217,14 @@ impl Run {
 
     fn here(&self) -> String {
         format!("seed {} step {}", self.seed, self.step)
+    }
+
+    /// The store's answer is the model's: a value, or a failure of the same kind.
+    fn agree<T>(&self, got: Result<T>, want: std::result::Result<T, Kind>, what: &str)
+    where
+        T: std::fmt::Debug + PartialEq,
+    {
+        assert_eq!(got.map_err(|e| e.kind()), want, "{what}, {}", self.here());
     }
 
     fn steps(&self) -> usize {
@@ -308,7 +290,7 @@ impl Run {
                 Ok(())
             }
         };
-        assert_eq!(got.map_err(|e| e.kind()), want, "create, {}", self.here());
+        self.agree(got, want, "create");
     }
 
     async fn delete_table(&mut self, table: Name) {
@@ -317,12 +299,10 @@ impl Run {
             .delete_table(account(table.0), table_name(&table))
             .await;
         let removed = self.tables.remove(&(table.0, table.1.to_ascii_lowercase()));
-        let want = removed.map(drop).ok_or(Kind::TableNotFound);
-        assert_eq!(
-            got.map_err(|e| e.kind()),
-            want,
-            "delete table, {}",
-            self.here()
+        self.agree(
+            got,
+            removed.map(drop).ok_or(Kind::TableNotFound),
+            "delete table",
         );
     }
 
@@ -358,15 +338,12 @@ impl Run {
             Some(first) if self.rng.below(100) < 30 => first.key.clone(),
             _ => self.random_key(),
         };
-        let action = *self.rng.pick(&[
-            Action::Insert,
-            Action::Replace,
-            Action::Replace,
-            Action::Merge,
-            Action::Merge,
-            Action::Delete,
-            Action::Delete,
-        ]);
+        let action = {
+            use WriteKind::{Delete, Insert, Merge, Replace};
+            *self
+                .rng
+                .pick(&[Insert, Replace, Replace, Merge, Merge, Delete, Delete])
+        };
         let at = wire(&key);
         let (current, old) = match self.lookup(table) {
             Some(tbl) => (
@@ -377,7 +354,7 @@ impl Run {
         };
         let made_up = Ticks::new(1).unwrap();
         let cond = match self.rng.below(100) {
-            _ if action == Action::Insert => Cond::None,
+            _ if action == WriteKind::Insert => Cond::None,
             0..=29 => Cond::None,
             30..=44 => Cond::Any,
             45..=79 => Cond::Tag(current.or(old).unwrap_or(made_up)),
@@ -422,9 +399,11 @@ impl Run {
         for (index, spec) in specs.iter().enumerate() {
             let at = wire(&spec.key);
             let outcome = match (spec.action, work.get(&at).cloned()) {
-                (Action::Insert, Some(_)) => return Err((index, Kind::EntityAlreadyExists)),
-                (Action::Insert, None) => Some(spec.props.clone()),
-                (Action::Replace | Action::Merge, None) if matches!(spec.cond, Cond::None) => {
+                (WriteKind::Insert, Some(_)) => return Err((index, Kind::EntityAlreadyExists)),
+                (WriteKind::Insert, None) => Some(spec.props.clone()),
+                (WriteKind::Replace | WriteKind::Merge, None)
+                    if matches!(spec.cond, Cond::None) =>
+                {
                     Some(spec.props.clone())
                 }
                 (_, None) => return Err((index, Kind::ResourceNotFound)),
@@ -437,8 +416,8 @@ impl Run {
                         return Err((index, Kind::UpdateConditionNotSatisfied));
                     }
                     match action {
-                        Action::Delete => None,
-                        Action::Merge => {
+                        WriteKind::Delete => None,
+                        WriteKind::Merge => {
                             let mut merged = current;
                             merged.extend(spec.props.clone());
                             Some(merged)
@@ -471,12 +450,7 @@ impl Run {
         for spec in specs.clone() {
             ops.push(WriteOp {
                 condition: self.precondition(spec.cond),
-                kind: match spec.action {
-                    Action::Insert => WriteKind::Insert,
-                    Action::Replace => WriteKind::Replace,
-                    Action::Merge => WriteKind::Merge,
-                    Action::Delete => WriteKind::Delete,
-                },
+                kind: spec.action,
                 key: spec.key,
                 properties: spec.props,
             });
@@ -551,26 +525,16 @@ impl Run {
                 .ok_or(Kind::ResourceNotFound),
             None => Err(Kind::TableNotFound),
         };
-        assert_eq!(
-            got.map_err(|e| e.kind()),
-            want,
-            "point read, {}",
-            self.here()
-        );
+        self.agree(got, want, "point read");
     }
 
     fn random_filter(&mut self, depth: usize) -> Filter {
         let pick = if depth == 0 { 0 } else { self.rng.below(5) };
+        let sub = |run: &mut Self| Box::new(run.random_filter(depth - 1));
         match pick {
-            1 => Filter::And(
-                Box::new(self.random_filter(depth - 1)),
-                Box::new(self.random_filter(depth - 1)),
-            ),
-            2 => Filter::Or(
-                Box::new(self.random_filter(depth - 1)),
-                Box::new(self.random_filter(depth - 1)),
-            ),
-            3 => Filter::Not(Box::new(self.random_filter(depth - 1))),
+            1 => Filter::And(sub(self), sub(self)),
+            2 => Filter::Or(sub(self), sub(self)),
+            3 => Filter::Not(sub(self)),
             _ => {
                 let op = *self.rng.pick(&["eq", "ne", "gt", "ge", "lt", "le"]);
                 let text = |rng: &mut Rng, from: &[&str]| Lit::Text(rng.pick(from).to_string());
@@ -762,31 +726,22 @@ async fn an_update_right_after_a_restart_still_changes_the_etag() {
         properties: Properties::new(),
         condition: Precondition::Any,
     };
+    // The write's store is dropped, closing the database, once the write is done.
+    let apply = |store: Store, kind| {
+        let table = table_name(&name);
+        async move {
+            let written = store.apply(account(0), table, vec![write(kind)], now).await;
+            written.ok().unwrap().remove(0).timestamp
+        }
+    };
     let store = Store::open(Some(dir.path())).unwrap();
     store
         .create_table(account(0), table_name(&name))
         .await
         .unwrap();
-    let first = store
-        .apply(
-            account(0),
-            table_name(&name),
-            vec![write(WriteKind::Insert)],
-            now,
-        )
-        .await;
-    let first = first.ok().unwrap().remove(0).timestamp;
-    drop(store);
-    let store = Store::open(Some(dir.path())).unwrap();
-    let second = store
-        .apply(
-            account(0),
-            table_name(&name),
-            vec![write(WriteKind::Replace)],
-            now,
-        )
-        .await;
-    assert!(second.ok().unwrap().remove(0).timestamp > first);
+    let first = apply(store, WriteKind::Insert).await;
+    let reopened = Store::open(Some(dir.path())).unwrap();
+    assert!(apply(reopened, WriteKind::Replace).await > first);
 }
 
 #[tokio::test]

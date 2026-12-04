@@ -31,18 +31,23 @@ pub(super) async fn stage(store: &Store, bytes: &[u8]) -> Staged {
     upload.finish(None).await.unwrap()
 }
 
+/// A new file of `length` zero bytes with default properties apart from `smb`.
+pub(super) fn blank_file(length: u64, smb: SmbProperties) -> NewFile {
+    NewFile {
+        length,
+        http: HttpProperties::default(),
+        smb,
+        metadata: Metadata::new(),
+        posix: Posix::default(),
+    }
+}
+
 async fn new_file(store: &Store, share: &str, name: &str, length: u64) {
     store
         .create_file(
             share_ref(share),
             path(name),
-            NewFile {
-                length,
-                http: HttpProperties::default(),
-                smb: SmbProperties::for_create(),
-                metadata: Metadata::new(),
-                posix: Posix::default(),
-            },
+            blank_file(length, SmbProperties::for_create()),
             None,
         )
         .await
@@ -691,13 +696,7 @@ async fn copy_between_smb_shares_preserves_a_resolvable_permission_after_reopen(
             .create_file(
                 share_ref("source"),
                 path("original.txt"),
-                NewFile {
-                    length: 4,
-                    http: HttpProperties::default(),
-                    smb,
-                    metadata: Metadata::new(),
-                    posix: Posix::default(),
-                },
+                blank_file(4, smb),
                 None,
             )
             .await

@@ -3,8 +3,7 @@
 
 use super::{
     Show,
-    probe::{BASELINE, Call, Probe},
-    queue_keys::escape,
+    probe::{BASELINE, Call, Probe, escape},
 };
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

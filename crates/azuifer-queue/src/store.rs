@@ -429,7 +429,7 @@ mod tests_cov;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::PopReceipt;
+    use crate::model::{Message, PopReceipt};
     use std::time::Duration;
 
     fn account() -> AccountName {
@@ -444,48 +444,51 @@ mod tests {
         }
     }
 
-    async fn store_with_queue() -> (Store, Clock) {
-        let clock = Clock::new();
-        let store = Store::open(None, clock.clone()).unwrap();
+    async fn put(store: &Store, message: NewMessage) -> Message {
         store
-            .create_queue(account(), "q".into(), Metadata::new())
+            .put_message(account(), "q".into(), message)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn get(store: &Store, count: u32, visibility_millis: i64) -> Vec<Message> {
+        let got = store.get_messages(account(), "q".into(), count, visibility_millis);
+        got.await.unwrap()
+    }
+
+    async fn peek(store: &Store, count: u32) -> Vec<Message> {
+        store
+            .peek_messages(account(), "q".into(), count)
+            .await
+            .unwrap()
+    }
+
+    async fn create(store: &Store, metadata: Metadata) -> Result<Created> {
+        store.create_queue(account(), "q".into(), metadata).await
+    }
+
+    /// An in-memory store on `clock` holding the empty queue `q`.
+    async fn store_with_queue_on(clock: Clock) -> (Store, Clock) {
+        let store = Store::open(None, clock.clone()).unwrap();
+        create(&store, Metadata::new()).await.unwrap();
         (store, clock)
+    }
+
+    async fn store_with_queue() -> (Store, Clock) {
+        store_with_queue_on(Clock::new()).await
     }
 
     #[tokio::test]
     async fn received_messages_hide_until_the_clock_passes_the_visibility_timeout() {
         let (store, clock) = store_with_queue().await;
-        store
-            .put_message(account(), "q".into(), message("one", 0, Some(600_000)))
-            .await
-            .unwrap();
-        let first = store
-            .get_messages(account(), "q".into(), 5, 30_000)
-            .await
-            .unwrap();
+        put(&store, message("one", 0, Some(600_000))).await;
+        let first = get(&store, 5, 30_000).await;
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].dequeue_count, 1);
-        assert!(
-            store
-                .get_messages(account(), "q".into(), 5, 30_000)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            store
-                .peek_messages(account(), "q".into(), 5)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(get(&store, 5, 30_000).await.is_empty());
+        assert!(peek(&store, 5).await.is_empty());
         clock.advance(Duration::from_secs(31));
-        let second = store
-            .get_messages(account(), "q".into(), 5, 30_000)
-            .await
-            .unwrap();
+        let second = get(&store, 5, 30_000).await;
         assert_eq!(second[0].id, first[0].id);
         assert_eq!(second[0].dequeue_count, 2);
         assert_ne!(second[0].pop_receipt, first[0].pop_receipt);
@@ -494,21 +497,10 @@ mod tests {
     #[tokio::test]
     async fn stale_receipts_fail_and_leave_the_message_intact() {
         let (store, clock) = store_with_queue().await;
-        let put = store
-            .put_message(account(), "q".into(), message("body", 0, None))
-            .await
-            .unwrap();
-        let first = store
-            .get_messages(account(), "q".into(), 1, 10_000)
-            .await
-            .unwrap()
-            .remove(0);
+        let put = put(&store, message("body", 0, None)).await;
+        let first = get(&store, 1, 10_000).await.remove(0);
         clock.advance(Duration::from_secs(11));
-        let second = store
-            .get_messages(account(), "q".into(), 1, 10_000)
-            .await
-            .unwrap()
-            .remove(0);
+        let second = get(&store, 1, 10_000).await.remove(0);
         let stale = PopReceipt::parse(&first.pop_receipt).unwrap();
         assert_eq!(
             store
@@ -534,7 +526,7 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(updated, second.pop_receipt);
-        let visible = store.peek_messages(account(), "q".into(), 1).await.unwrap();
+        let visible = peek(&store, 1).await;
         assert_eq!(visible[0].text, "new");
         assert_eq!(visible[0].dequeue_count, 2);
         store
@@ -562,14 +554,8 @@ mod tests {
     #[tokio::test]
     async fn expired_messages_disappear_and_never_expiring_ones_stay() {
         let (store, clock) = store_with_queue().await;
-        store
-            .put_message(account(), "q".into(), message("short", 0, Some(5_000)))
-            .await
-            .unwrap();
-        store
-            .put_message(account(), "q".into(), message("forever", 0, None))
-            .await
-            .unwrap();
+        put(&store, message("short", 0, Some(5_000))).await;
+        put(&store, message("forever", 0, None)).await;
         assert_eq!(
             store.queue_metadata(account(), "q".into()).await.unwrap().1,
             2
@@ -577,7 +563,7 @@ mod tests {
         clock.advance(Duration::from_secs(6));
         let (_, count) = store.queue_metadata(account(), "q".into()).await.unwrap();
         assert_eq!(count, 1);
-        let remaining = store.peek_messages(account(), "q".into(), 5).await.unwrap();
+        let remaining = peek(&store, 5).await;
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].text, "forever");
         assert_eq!(remaining[0].expires, None);
@@ -586,88 +572,38 @@ mod tests {
     #[tokio::test]
     async fn visibility_and_ttl_honor_exact_millisecond_boundaries() {
         let start = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        let clock = Clock::fixed(start);
-        let store = Store::open(None, clock.clone()).unwrap();
-        store
-            .create_queue(account(), "q".into(), Metadata::new())
-            .await
-            .unwrap();
-        store
-            .put_message(account(), "q".into(), message("msg", 1_000, Some(5_000)))
-            .await
-            .unwrap();
+        let (store, clock) = store_with_queue_on(Clock::fixed(start)).await;
+        put(&store, message("msg", 1_000, Some(5_000))).await;
 
         // 1 ms before initial visibility timeout: still invisible.
         clock.advance(Duration::from_millis(999));
-        assert!(
-            store
-                .get_messages(account(), "q".into(), 1, 2_000)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(get(&store, 1, 2_000).await.is_empty());
         // Exact visibility boundary: becomes visible and dequeues with 2000 ms visibility.
         clock.advance(Duration::from_millis(1));
-        let received = store
-            .get_messages(account(), "q".into(), 1, 2_000)
-            .await
-            .unwrap();
+        let received = get(&store, 1, 2_000).await;
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].dequeue_count, 1);
 
         // 1 ms before re-visibility: still invisible; exact boundary: visible again.
         clock.advance(Duration::from_millis(1_999));
-        assert!(
-            store
-                .peek_messages(account(), "q".into(), 1)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(peek(&store, 1).await.is_empty());
         clock.advance(Duration::from_millis(1));
-        assert_eq!(
-            store
-                .peek_messages(account(), "q".into(), 1)
-                .await
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(peek(&store, 1).await.len(), 1);
 
         // 1 ms before TTL (elapsed = 4999 ms): still alive; at exact TTL (5000 ms): expired.
         clock.advance(Duration::from_millis(1_999));
-        assert_eq!(
-            store
-                .peek_messages(account(), "q".into(), 1)
-                .await
-                .unwrap()
-                .len(),
-            1
-        );
+        assert_eq!(peek(&store, 1).await.len(), 1);
         clock.advance(Duration::from_millis(1));
-        assert!(
-            store
-                .peek_messages(account(), "q".into(), 1)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(peek(&store, 1).await.is_empty());
     }
 
     #[tokio::test]
     async fn create_is_idempotent_only_for_identical_metadata() {
         let (store, _) = store_with_queue().await;
         let metadata = Metadata::from([("a".into(), "b".into())]);
+        assert_eq!(create(&store, Metadata::new()).await, Ok(Created::Existing));
         assert_eq!(
-            store
-                .create_queue(account(), "q".into(), Metadata::new())
-                .await,
-            Ok(Created::Existing)
-        );
-        assert_eq!(
-            store
-                .create_queue(account(), "q".into(), metadata.clone())
-                .await,
+            create(&store, metadata.clone()).await,
             Err(QueueError::QueueAlreadyExists)
         );
         assert_eq!(
@@ -682,15 +618,9 @@ mod tests {
     async fn messages_are_served_in_insertion_order_and_deleting_a_queue_removes_them() {
         let (store, _) = store_with_queue().await;
         for text in ["a", "b", "c"] {
-            store
-                .put_message(account(), "q".into(), message(text, 0, None))
-                .await
-                .unwrap();
+            put(&store, message(text, 0, None)).await;
         }
-        let first_two = store
-            .get_messages(account(), "q".into(), 2, 30_000)
-            .await
-            .unwrap();
+        let first_two = get(&store, 2, 30_000).await;
         let texts: Vec<_> = first_two.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["a", "b"]);
         store.delete_queue(account(), "q".into()).await.unwrap();
@@ -698,17 +628,8 @@ mod tests {
             store.peek_messages(account(), "q".into(), 1).await,
             Err(QueueError::QueueNotFound)
         );
-        store
-            .create_queue(account(), "q".into(), Metadata::new())
-            .await
-            .unwrap();
-        assert!(
-            store
-                .peek_messages(account(), "q".into(), 5)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        create(&store, Metadata::new()).await.unwrap();
+        assert!(peek(&store, 5).await.is_empty());
     }
 
     #[tokio::test]
@@ -716,22 +637,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let clock = Clock::new();
         let store = Store::open(Some(dir.path()), clock.clone()).unwrap();
-        store
-            .create_queue(
-                account(),
-                "q".into(),
-                Metadata::from([("k".into(), "v".into())]),
-            )
-            .await
-            .unwrap();
-        let put = store
-            .put_message(account(), "q".into(), message("kept", 0, None))
-            .await
-            .unwrap();
-        let got = store
-            .get_messages(account(), "q".into(), 1, 60_000)
-            .await
-            .unwrap();
+        let metadata = Metadata::from([("k".into(), "v".into())]);
+        create(&store, metadata).await.unwrap();
+        let put = put(&store, message("kept", 0, None)).await;
+        let got = get(&store, 1, 60_000).await;
         assert!(
             Store::open(Some(dir.path()), clock.clone()).is_err(),
             "directory lock"
@@ -744,10 +653,7 @@ mod tests {
             .unwrap();
         assert_eq!((metadata["k"].as_str(), count), ("v", 1));
         clock.advance(Duration::from_secs(61));
-        let again = reopened
-            .get_messages(account(), "q".into(), 1, 1_000)
-            .await
-            .unwrap();
+        let again = get(&reopened, 1, 1_000).await;
         assert_eq!(again[0].id, put.id);
         assert_eq!(again[0].dequeue_count, got[0].dequeue_count + 1);
     }
