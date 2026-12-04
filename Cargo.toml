@@ -9,7 +9,21 @@ repository = "https://github.com/monk-eee/azuifer"
 readme = "README.md"
 keywords = ["azure", "storage", "emulator", "blob", "adls"]
 categories = ["development-tools::testing", "emulators", "web-programming::http-server"]
-publish = false
+# Keeps the crates.io archive to the binary's sources, the embedded `specs/`, the README,
+# and the license texts (ADR-0081). Workspace members are packaged separately.
+exclude = [
+    ".*",
+    "/assets/",
+    "/docs/",
+    "/fuzz/",
+    "/packaging/",
+    "/scripts/",
+    "/tests/",
+    "/Dockerfile",
+    "/deny.toml",
+    "/AGENTS.md",
+    "/ONBOARDING.md",
+]
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }.tar.gz"
@@ -46,11 +60,11 @@ repository = "https://github.com/monk-eee/azuifer"
 anyspawn = { version = "0.12", default-features = false, features = ["arty", "observed", "tokio"] }
 anyhow = "1"
 axum = "0.8"
-azuifer-blob = { path = "crates/azuifer-blob" }
-azuifer-core = { path = "crates/azuifer-core" }
-azuifer-files = { path = "crates/azuifer-files" }
-azuifer-queue = { path = "crates/azuifer-queue" }
-azuifer-table = { path = "crates/azuifer-table" }
+azuifer-blob = { version = "0.4.0", path = "crates/azuifer-blob" }
+azuifer-core = { version = "0.4.0", path = "crates/azuifer-core" }
+azuifer-files = { version = "0.4.0", path = "crates/azuifer-files" }
+azuifer-queue = { version = "0.4.0", path = "crates/azuifer-queue" }
+azuifer-table = { version = "0.4.0", path = "crates/azuifer-table" }
 base64 = "0.23"
 bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }

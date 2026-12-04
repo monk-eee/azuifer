@@ -4,7 +4,7 @@
 
 ## Context
 
-[ADR-0045](0045-data-driven-api-version-policy.md) moved Azuifer's API-version policy into [`specs/versions.json`](../../specs/versions.json), separating each service's conformance `baseline` (`2023-11-03`) from its strict-mode admission ceiling (`strict_max`). That design works well, but official Azure Storage SDKs (Python, .NET, JavaScript, Java, Go), Azure CLI, and AzCopy periodically ship new GA releases whose default `x-ms-version` header advances past a service's `strict_max`.
+[ADR-0045](0045-data-driven-api-version-policy.md) moved Azuifer's API-version policy into [`crates/azuifer-core/specs/versions.json`](../../crates/azuifer-core/specs/versions.json), separating each service's conformance `baseline` (`2023-11-03`) from its strict-mode admission ceiling (`strict_max`). That design works well, but official Azure Storage SDKs (Python, .NET, JavaScript, Java, Go), Azure CLI, and AzCopy periodically ship new GA releases whose default `x-ms-version` header advances past a service's `strict_max`.
 
 Without an early-warning check:
 
@@ -19,7 +19,7 @@ Add a scheduled weekly workflow (plus manual `workflow_dispatch`) in [`.github/w
 
 - Builds a strict-mode `azuifer` binary (default API-version enforcement, **no** `--skip-api-version-check`) and runs a lightweight stdlib loopback reverse proxy in [`scripts/sdk_version_watch.py`](../../scripts/sdk_version_watch.py) in front of all five services (`blob`, `dfs`, `queue`, `table`, `file`) while also enabling `--request-log-size 1000` (`GET /_admin/requests`, [ADR-0070](0070-admin-request-inspector.md)).
 - Installs the **latest unpinned GA** official Azure Storage SDKs (Python, .NET, JavaScript, Java, Go), **latest Azure CLI**, and **latest AzCopy** and issues lightweight probes against all five services.
-- Records each client's installed package version, every observed `x-ms-version` request header per service, and any strict-mode rejection (`400 InvalidHeaderValue` or `400 UnsupportedRestVersion`), then compares observed versions against [`specs/versions.json`](../../specs/versions.json).
+- Records each client's installed package version, every observed `x-ms-version` request header per service, and any strict-mode rejection (`400 InvalidHeaderValue` or `400 UnsupportedRestVersion`), then compares observed versions against [`crates/azuifer-core/specs/versions.json`](../../crates/azuifer-core/specs/versions.json).
 - Uploads a Markdown and JSON drift report artifact on every run and **opens or updates a single deduplicated GitHub issue** titled `[api-version-drift] ...` only when at least one latest GA client sends an `x-ms-version` above `strict_max`, sends an unpublished version, or receives a strict version rejection. Never opens duplicate issues and never blocks PR merges in `rust.yml`.
 
 ### 2. Repeatable ceiling-bump playbook (`docs/compatibility/raising-api-version-ceilings.md`)
@@ -28,7 +28,7 @@ Publish a concise, step-by-step maintainer playbook at [Raising API-version ceil
 
 1. Review the Azure Storage REST API changelog delta between the current `strict_max` and the new GA version.
 2. Record targeted live-Azure cassettes under `tests/contracts/` only for operations whose wire contract actually changed.
-3. Update `specs/versions.json` (`published` and the affected service `strict_max`; keep `baseline` tied to the recorded conformance baseline unless a full baseline shift is warranted).
+3. Update `crates/azuifer-core/specs/versions.json` (`published` and the affected service `strict_max`; keep `baseline` tied to the recorded conformance baseline unless a full baseline shift is warranted).
 4. Gate only real behavioral deltas (Rule 3 below).
 5. Pass the full Rust, 5-SDK, Azure CLI, and AzCopy verification gate.
 6. Cut a patch release and close the `[api-version-drift]` issue.
@@ -39,7 +39,7 @@ Add version-specific code via `azuifer_core::versions::feature_enabled(...)` **o
 
 ### Explicit non-goal: historical behavior for obsolete API versions
 
-Azuifer does **not** pursue exact historical wire behavior for obsolete older API versions (for example, reproducing 2015–2019 error-code or header quirks when a caller pins an ancient `x-ms-version`). Few users pin obsolete versions, and maintaining historical matrices multiplies combinatorial code and test complexity without proportionate value. Older published versions continue to be admitted up to `strict_max` per [ADR-0045](0045-data-driven-api-version-policy.md), using the current baseline implementation plus the narrow semantic feature gates in `specs/versions.json`.
+Azuifer does **not** pursue exact historical wire behavior for obsolete older API versions (for example, reproducing 2015–2019 error-code or header quirks when a caller pins an ancient `x-ms-version`). Few users pin obsolete versions, and maintaining historical matrices multiplies combinatorial code and test complexity without proportionate value. Older published versions continue to be admitted up to `strict_max` per [ADR-0045](0045-data-driven-api-version-policy.md), using the current baseline implementation plus the narrow semantic feature gates in `crates/azuifer-core/specs/versions.json`.
 
 ## Alternatives and consequences
 
@@ -51,7 +51,7 @@ Azuifer does **not** pursue exact historical wire behavior for obsolete older AP
 ## Verification criteria
 
 - Hermetic unit tests in [`scripts/test_sdk_version_watch.py`](../../scripts/test_sdk_version_watch.py) verify:
-  - strict comparison against `specs/versions.json` (`<= strict_max` passes, `> strict_max` flags drift, unpublished version flags drift, `400 InvalidHeaderValue`/`UnsupportedRestVersion` flags rejection);
+  - strict comparison against `crates/azuifer-core/specs/versions.json` (`<= strict_max` passes, `> strict_max` flags drift, unpublished version flags drift, `400 InvalidHeaderValue`/`UnsupportedRestVersion` flags rejection);
   - the stdlib loopback proxy captures real `x-ms-version` request headers and upstream status/error codes across services;
   - deduplicated issue synchronization creates one issue when none is open, updates the existing open issue in place without creating duplicates, skips commenting when the drift fingerprint is unchanged, and takes no issue action when zero drift is detected.
 - `python scripts/audit-docs.py` and `python -m unittest discover -s scripts -p "test_*.py"` pass cleanly in `rust.yml` across Linux, macOS, and Windows.

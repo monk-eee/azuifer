@@ -6,7 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Azure Files (FileREST over SMB and NFS) data plane for Azuifer"
-publish = false
+readme = "../../README.md"
+keywords = ["azure", "storage", "emulator", "files", "smb"]
+categories = ["development-tools::testing", "emulators"]
 
 [features]
 test-util = ["azuifer-core/test-util"]

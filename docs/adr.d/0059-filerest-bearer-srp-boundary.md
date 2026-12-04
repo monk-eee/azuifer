@@ -24,7 +24,7 @@ From live Azure (Entra-only account, `tests/contracts/cassettes/`):
 
 ## Decision
 
-- **Version-gated boundary.** The feature `bearer_share_management` (`2024-11-04`, `specs/versions.json`, [ADR-0045](0045-data-driven-api-version-policy.md)) gates `Operation::is_share_management()`. A Bearer request to one of those operations at an earlier version is `409 FileOAuthManagementApiRestrictedToSrp`. The check runs after the token is verified and before the intent check. Shared Key and SAS are untouched.
+- **Version-gated boundary.** The feature `bearer_share_management` (`2024-11-04`, `crates/azuifer-core/specs/versions.json`, [ADR-0045](0045-data-driven-api-version-policy.md)) gates `Operation::is_share_management()`. A Bearer request to one of those operations at an earlier version is `409 FileOAuthManagementApiRestrictedToSrp`. The check runs after the token is verified and before the intent check. Shared Key and SAS are untouched.
 - **Intent.** A Bearer request to share or service management skips the intent check. Data operations, and Shared Key and SAS requests, keep it ([ADR-0057](0057-files-request-intent-and-source-trailing-dot.md)).
 - **Newer versions.** Azuifer's baseline is `2023-11-03`; a client at `2024-11-04` or later still needs `--skip-api-version-check`, and gets baseline behavior behind these gates. Every current SDK sends such a version.
 - **Source token.** A Bearer Put Range From URL whose source has no SAS needs `x-ms-copy-source-authorization: Bearer <token>`, verified as a token, or it is `401 CannotVerifyCopySource` (`Error::CopySourceTokenRefused`). Copy File does not need it.

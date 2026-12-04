@@ -601,10 +601,10 @@ jobs:
           pattern: obs-*
           path: dist/observations
           merge-multiple: true
-      - name: Analyze observed x-ms-version headers against specs/versions.json
+      - name: Analyze observed x-ms-version headers against crates/azuifer-core/specs/versions.json
         run: |
           python3 scripts/sdk_version_watch.py analyze \
-            --versions specs/versions.json \
+            --versions crates/azuifer-core/specs/versions.json \
             --observations dist/observations \
             --json-out dist/drift-analysis.json \
             --markdown-out dist/drift-report.md \

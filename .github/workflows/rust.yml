@@ -247,6 +247,14 @@ jobs:
         with:
           arguments: --all-features --locked
           command: check
+  crates-package:
+    name: crates.io packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup show
+      - run: cargo package --workspace --locked
+      - run: python3 packaging/crates_io.py check --directory target/package
   azcopy:
     name: AzCopy compatibility
     runs-on: ubuntu-latest

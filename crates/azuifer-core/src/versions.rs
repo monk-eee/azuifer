@@ -2,7 +2,7 @@
 //!
 //! Which `x-ms-version` values each service serves, which behavior the newer ones
 //! select, and the version thresholds of version-gated features all live in
-//! `specs/versions.json`, embedded at compile time and validated before the first
+//! `crates/azuifer-core/specs/versions.json`, embedded at compile time and validated before the first
 //! request. Handlers ask this module; none of them holds a version literal of its own.
 
 use crate::domain::ApiVersion;
@@ -15,7 +15,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-const MANIFEST: &str = include_str!("../../../specs/versions.json");
+const MANIFEST: &str = include_str!("../specs/versions.json");
 
 /// How many distinct (service, newer version) pairs are warned about, so a client that
 /// invents versions cannot grow the log or the set without bound.
@@ -363,7 +363,7 @@ impl Description {
         writeln!(output, "\n## API versions\n")?;
         writeln!(
             output,
-            "Published versions come from [Azure Storage's version list]({}); `specs/versions.json` records them ({} from `{}` to `{}`).\n",
+            "Published versions come from [Azure Storage's version list]({}); `crates/azuifer-core/specs/versions.json` records them ({} from `{}` to `{}`).\n",
             self.source,
             self.published.len(),
             self.published.first().map_or("-", String::as_str),

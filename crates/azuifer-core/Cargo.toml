@@ -6,7 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Shared domain types, primitives, and storage foundations for Azuifer"
-publish = false
+readme = "../../README.md"
+keywords = ["azure", "storage", "emulator", "shared-key", "sas"]
+categories = ["development-tools::testing", "emulators"]
 
 [features]
 test-util = ["tick/test-util"]

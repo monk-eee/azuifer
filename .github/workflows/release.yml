@@ -181,6 +181,19 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --notes-file notes/release-notes.md --title "Azuifer $RELEASE_VERSION" "${flags[@]}" dist/*
 
+  crates-io:
+    name: Publish the crates to crates.io
+    needs: [metadata, publish]
+    # Stable tags only, and only once the crates exist with Trusted Publishing registered (ADR-0081).
+    if: github.event_name == 'push' && !contains(needs.metadata.outputs.version, '-') && vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish-crates.yml
+    with:
+      auth_mode: oidc
+      dry_run: false
+
   ghcr-build:
     name: Build the Azure Linux image for GHCR (${{ matrix.platform }})
     needs: [metadata, publish]

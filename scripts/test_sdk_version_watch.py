@@ -98,7 +98,7 @@ class AnalysisTests(unittest.TestCase):
             "[api-version-drift] blob->2027-03-07, dfs->2027-06-07",
         )
         dfs_finding = [f for f in result["drift_findings"] if f["service"] == "dfs"][0]
-        self.assertTrue(any("not in specs/versions.json published list" in r for r in dfs_finding["reasons"]))
+        self.assertTrue(any("not in crates/azuifer-core/specs/versions.json published list" in r for r in dfs_finding["reasons"]))
         self.assertTrue(any("UnsupportedRestVersion" in r for r in dfs_finding["reasons"]))
         self.assertEqual(result["probe_warnings"], [])
 

@@ -29,6 +29,30 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             release.version("v999.0.0")
 
+    def test_workspace_and_internal_dependency_versions_must_match_the_package(self):
+        manifest = (release.ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Cargo.toml"
+            path.write_text(manifest, encoding="utf-8")
+            self.assertEqual(release.version(manifest_path=path), release.version())
+            value = release.version()
+            for needle, message in (
+                (f'[workspace.package]\nversion = "{value}"', r"\[workspace.package\] version"),
+                (f'azuifer-table = {{ version = "{value}"', r"azuifer-table version"),
+            ):
+                path.write_text(manifest.replace(needle, needle.replace(value, "9.9.9")), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    release.version(manifest_path=path)
+
+    def test_every_library_crate_packages_the_root_license_texts(self):
+        for crate in release.INTERNAL_CRATES:
+            for name in ("LICENSE-MIT", "LICENSE-APACHE"):
+                self.assertEqual(
+                    (release.ROOT / "crates" / crate / name).read_bytes(),
+                    (release.ROOT / name).read_bytes(),
+                    f"crates/{crate}/{name} differs from the root copy",
+                )
+
     def test_ghcr_image_normalizes_case_and_rejects_invalid_repositories(self):
         self.assertEqual(release.ghcr_image("monk-eee/azuifer"), "ghcr.io/monk-eee/azuifer")
         self.assertEqual(release.ghcr_image("Monk-Eee/Azuifer"), "ghcr.io/monk-eee/azuifer")

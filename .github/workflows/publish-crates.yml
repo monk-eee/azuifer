@@ -1,0 +1,115 @@
+name: Publish crates
+
+# crates.io publication for the six workspace crates (ADR-0081). Run it by hand with
+# `bootstrap_token` once to create the crate names, then register Trusted Publishing and
+# use `oidc`. Stable `v*` tags call it from release.yml once the repository variable
+# CRATES_IO_TRUSTED_PUBLISHING is `true`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      auth_mode:
+        description: 'oidc after initial crate registration; bootstrap_token only for one-time initial crate creation'
+        type: choice
+        default: oidc
+        options:
+          - oidc
+          - bootstrap_token
+      dry_run:
+        description: 'Package and verify without uploading to crates.io'
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      auth_mode:
+        type: string
+        default: oidc
+      dry_run:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-crates-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to crates.io (${{ inputs.dry_run && 'dry run' || inputs.auth_mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Validate the inputs
+        env:
+          AUTH_MODE: ${{ inputs.auth_mode }}
+        shell: bash
+        run: |
+          if [[ "$AUTH_MODE" != oidc && "$AUTH_MODE" != bootstrap_token ]]; then
+            echo "::error::auth_mode must be oidc or bootstrap_token, got '$AUTH_MODE'"
+            exit 1
+          fi
+      - run: rustup show
+      - name: Package and verify every crate
+        run: cargo package --workspace --locked
+      - name: Check the publish waves and the archives
+        run: python3 packaging/crates_io.py check --directory target/package
+      - name: Authenticate with crates.io via GitHub OIDC
+        id: oidc
+        if: ${{ !inputs.dry_run && inputs.auth_mode == 'oidc' }}
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+      - name: Publish or dry-run the crates in dependency waves
+        env:
+          AUTH_MODE: ${{ inputs.auth_mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
+          BOOTSTRAP_TOKEN: ${{ !inputs.dry_run && inputs.auth_mode == 'bootstrap_token' && secrets.CARGO_REGISTRY_TOKEN || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$DRY_RUN" == true ]]; then
+            python3 packaging/crates_io.py publish --dry-run
+            exit 0
+          fi
+          if [[ "$AUTH_MODE" == oidc ]]; then
+            if [[ -z "$OIDC_TOKEN" ]]; then
+              echo "::error::The crates.io OIDC token exchange returned an empty token"
+              exit 1
+            fi
+            CARGO_REGISTRY_TOKEN="$OIDC_TOKEN"
+          else
+            if [[ -z "$BOOTSTRAP_TOKEN" ]]; then
+              echo "::error::secrets.CARGO_REGISTRY_TOKEN is empty; add a short-lived token scoped to publish-new to the crates-io environment for the one-time bootstrap"
+              exit 1
+            fi
+            CARGO_REGISTRY_TOKEN="$BOOTSTRAP_TOKEN"
+          fi
+          export CARGO_REGISTRY_TOKEN
+          python3 packaging/crates_io.py publish
+      - name: Summarize
+        if: always()
+        env:
+          AUTH_MODE: ${{ inputs.auth_mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          {
+            echo "### crates.io publish (\`dry_run=$DRY_RUN\`, \`auth_mode=$AUTH_MODE\`)"
+            if [[ "$DRY_RUN" != true && "$AUTH_MODE" == bootstrap_token ]]; then
+              echo ""
+              echo "Next: revoke the bootstrap token on crates.io, delete \`CARGO_REGISTRY_TOKEN\` from the \`crates-io\` environment, register Trusted Publishing on each crate for \`monk-eee/azuifer\` with environment \`crates-io\` and workflows \`release.yml\` and \`publish-crates.yml\`, then set the repository variable \`CRATES_IO_TRUSTED_PUBLISHING\` to \`true\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

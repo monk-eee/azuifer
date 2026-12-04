@@ -92,7 +92,6 @@ class BinstallMetadataTests(unittest.TestCase):
         with (release.ROOT / "Cargo.toml").open("rb") as manifest_file:
             manifest = tomllib.load(manifest_file)
         package = manifest["package"]
-        self.assertIs(package.get("publish"), False)
 
         binstall = package["metadata"]["binstall"]
         release_version = release.version()
