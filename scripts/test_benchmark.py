@@ -16,9 +16,10 @@ import unittest
 from unittest import mock
 
 if __package__:
-    from . import benchmark, benchmark_workloads as workload
+    from . import benchmark, benchmark_commit_tail, benchmark_workloads as workload
 else:
     import benchmark
+    import benchmark_commit_tail
     import benchmark_workloads as workload
 
 SCRIPT = Path(__file__).with_name("benchmark.py").resolve()
@@ -63,6 +64,34 @@ def report():
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_commit_attribution_follows_http_order_not_independent_stage_percentiles(self):
+        events = []
+
+        def emit(stage, ms):
+            events.append(json.dumps(dict(target="azuifer_blob::commit_tail",
+                                          fields=dict(stage=stage, elapsed_ns=ms * 1_000_000))))
+
+        def sync():
+            emit("upload_rename", 1)
+            emit("upload_sync", 2)
+
+        sync()  # worker setup
+        for i in range(101):  # warmup then 100 measured; slowest HTTP requests are first and last
+            sync()
+            emit("writer_wait", 7)
+            emit("stage_commit", 4)
+            emit("writer_wait", 0)
+            emit("list_metadata", 1)
+            emit("list_commit", 30 if i == 1 else 2)
+            emit("list_unlink", 60 if i == 100 else 3)
+        http = [ms * 1_000_000 for ms in [50] + [10] * 98 + [70]]
+        stages = benchmark_commit_tail.stages(events, http, 1, 1)
+        self.assertEqual(stages["list_commit"]["http_tail_mean_ms"], 16)
+        self.assertEqual(stages["list_unlink"]["http_tail_mean_ms"], 31.5)
+        self.assertEqual(stages["http_tail"], dict(samples=2, mean_ms=60, residual_mean_ms=11.5))
+        with self.assertRaisesRegex(ValueError, "list_unlink: expected"):
+            benchmark_commit_tail.stages(events[:-1], http, 1, 1)
+
     def test_summary_uses_total_time_and_nearest_rank_for_small_and_large_samples(self):
         samples_ns = [n * 1_000_000 for n in range(100, 0, -1)]
         result = benchmark.summarize(samples_ns, 2 * 1024 * 1024)
