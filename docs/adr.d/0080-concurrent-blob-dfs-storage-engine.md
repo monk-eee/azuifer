@@ -316,6 +316,96 @@ tooling tests. Release upgrade rehearsals passed 38, 41 and 41 checks from
 v0.1.0, v0.2.0 and v0.3.0 respectively, including checkpoint and seed export
 on the latter two. No Azure resource was used.
 
+### Commit-tail attribution on the thread-per-core runtime
+
+Retiring eight old 8 MiB blocks spent **12.69 ms median, 14.98 ms p99**
+on post-commit reclamation under the writer. Waiting to *acquire* the writer
+for Put Block List took only 0.0012 ms p99: this workload joins all eight
+staging requests before committing. Upload sync belongs to Put Block, not
+Put Block List. Changing SQLite's durability or checkpoint policy would not
+remove the measured unlink cost.
+
+The candidate hands at most one multi-file batch to the blocking pool after
+the replacement commits, and only if there are no older read plans. Active
+epochs and stream pins keep their original protection. Single files and
+overflow are reclaimed on the existing path; there is no growing worker
+queue. Restore/reset drain the slot before reusing paths, and shutdown drains
+it before releasing the directory lock. A regression test stalls the only
+blocking worker, drains its batch for restore, reuses a filename, and checks
+both the restored bytes and backpressure before the worker resumes.
+
+All binaries below used `cargo build --locked --release --bin azuifer`,
+including the [ADR-0082 runtime](0082-thread-per-core-arty-execution.md).
+
+| Build | Source commit | Executable SHA-256 |
+| --- | --- | --- |
+| A: main, no timers | `52bef35bde99dc0387528dcc3f001d6dcd3613ac` | `4e21c6e16ee4fb908965a8ce48cd857452037211c70407d3bc99f0bb8f5affea` |
+| P: A plus instrumentation, synchronous unlink | `e17ef6102aa133691be84e6e1b78c194f90eb270` | `5b4e14dee221c4579cb23bce03f3be96276bb2afea22426776087c76825ccb17` |
+| B: bounded collector | `55d4abc4cb839414f54b9fd00f56815f58b3bb0c` | `2b52d4ef88c27a8d0bc8a4648ebdf117b149a9089be8790b8fc976f05cbe00b9` |
+
+The [focused harness](../../scripts/benchmark_commit_tail.py) reuses the
+eight-client HTTP staging wave, replaces one HNS blob and reads back every
+byte in order after each commit. Each fresh disk store received eight warmup
+commits, then 512 measured at 64 KiB/block or 400 at 8 MiB/block (4,096 or
+3,200 staged blocks per leg). Nearest-rank p99 leaves five or four slower
+commits, respectively. Run `python scripts/benchmark_commit_tail.py BINARY
+--data-root ROOT --block-bytes 8388608 --commits 400` (or `65536` and `512`).
+Use `--profile` in a **separate** run to enable DEBUG events. No raw request
+logs or keys are needed to reproduce the tables.
+
+Untraced, serial **A1 / B1 / B2 / A2**, on the same shared Windows host and
+C: volume; D: held the build artifacts. No builds or tests were launched by
+this worker during the series. Physical disk C: averaged at least 95% idle
+over five one-second samples before each final leg; this is not an exclusive
+host or a guarantee of no I/O during a leg.
+
+| Block | Commit p95 ms, A/B/B/A | Commit p99 ms, A/B/B/A | Staging op/s, A/B/B/A |
+| --- | --- | --- | --- |
+| 64 KiB | 9.75 / 7.83 / 7.45 / 9.46 | 15.46 / 12.59 / 9.36 / 14.15 | 375.75 / 355.01 / 309.63 / 368.16 |
+| 8 MiB | 19.42 / 10.93 / 11.18 / 17.14 | 33.73 / 13.34 / 13.00 / 22.45 | 63.49 / 69.44 / 71.33 / 69.40 |
+
+Stage p99s (ms) below compare separate DEBUG profiles of P and B. SQLite
+commit includes any automatic WAL checkpoint; this does **not** isolate
+checkpoint time from other commit work. Unlink measures the writer's time
+through reclamation or handoff, not how long a background deletion takes.
+
+| Timed boundary | 64 KiB P -> B | 8 MiB P -> B |
+| --- | --- | --- |
+| Put Block: rename / publish private file | 7.39 -> 2.26 | 4.33 -> 4.32 |
+| Put Block: upload sync and close | 7.12 -> 1.91 | 42.59 -> 43.38 |
+| Put Block: writer lock wait | 5.31 -> 3.93 | 3.05 -> 3.76 |
+| Put Block: SQLite commit | 5.14 -> 1.54 | 5.71 -> 5.72 |
+| Put Block List: writer lock wait | 0.0010 -> 0.0008 | 0.0012 -> 0.0008 |
+| Put Block List: metadata work before commit | 5.42 -> 3.03 | 2.99 -> 2.72 |
+| Put Block List: SQLite commit | 3.44 -> 2.26 | 5.17 -> 3.09 |
+| Put Block List: post-commit unlink / handoff | 6.64 -> 0.048 | 14.98 -> 0.051 |
+
+Independent stage p99s are not additive. In B's five slowest large HTTP
+commits (16.13 ms mean), the **same requests** spent 0.0004 ms waiting,
+1.70 ms preparing metadata, 3.76 ms committing and 2.27 ms reclaiming or
+handing off files. The other 8.40 ms includes work outside those intervals,
+including dispatch, maintenance, logging and HTTP; it is not evidence of a
+WAL stall. For the six slowest small commits the corresponding residual was
+12.20 of 14.79 ms. Profiling changes timing; only untraced legs enter ABBA.
+
+**Decision: keep Proposed.** Mean run-level commit p99 improved 25.9% at
+64 KiB and 53.1% at 8 MiB. Large staging gained 5.9%, but small staging
+fell **10.65%** (371.95 -> 332.32 op/s), outside the 10% throughput tolerance.
+Both small candidate legs were slower than their matched baselines. An
+earlier collector revision, before the queued-worker restore fix, showed a
+14.8% higher small commit p99 and roughly flat small staging; those runs are
+not pooled with B. Neither series establishes the cause of the small staging
+loss. Next compare synchronous and offloaded cleanup for small retirements
+on a dedicated host, measuring cleanup overlap with the following staging
+wave. Do not select a byte threshold or weaken fsync from these data alone.
+These disk-only measurements do not requalify memory or untouched services.
+
+The final candidate passed formatting, strict workspace Clippy, 1,569 Rust
+tests (170 ignored), both workspace DAG and documentation audits, and all 91
+Python tooling tests including the disk/memory real-binary smoke test. Upgrade
+rehearsals from v0.1.0, v0.2.0 and v0.3.0 passed 38, 41 and 41 checks,
+respectively. All workloads used local storage; no Azure resources were used.
+
 ## Verification criteria
 
 - Benchmark tests distinguish aggregate wall time from overlapping request latency,
