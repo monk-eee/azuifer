@@ -86,7 +86,7 @@ The crate enables `rusqlite`'s `unlock_notify` feature, which Cargo unifies acro
 | A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
 | B | `azuniverse-seed = "=0.1.0"` adopted; `azuniverse-trace = "=0.1.0"` held | #260 | None (independent) | Implemented in #260: `azuniverse-seed` adopted in `src/seed/fixtures.rs`; `azuniverse-trace` held (redactor masking gap, `RequestLog` truncation and filter mismatch) |
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | [#258](https://github.com/monk-eee/azuifer/pull/258) | None (independent) | JWKS coalescing and bounded GET adopted; TLS settings shared, generation and identity loading retained locally |
-| D (Wave 2) | `azuniverse-store = "=0.1.0"` behind `azuifer_core::sqlite` | TBD | None (independent) | In review |
+| D (Wave 2) | `azuniverse-store = "=0.1.0"` behind `azuifer_core::sqlite` | #262 | None (independent) | In review in #262 |
 
 The tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
 
