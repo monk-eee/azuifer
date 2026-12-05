@@ -3,6 +3,7 @@
 //! The first release created `BASE`. Each later release raises `PRAGMA user_version`
 //! after adding columns with defaults, so an existing data directory keeps opening.
 
+use azuifer_core::sqlite::{self, Migration, Schema};
 use rusqlite::Connection;
 
 const BASE: &str = "
@@ -249,48 +250,51 @@ ALTER TABLE containers ADD COLUMN immutable_storage_with_versioning INTEGER NOT 
 /// Each migration is keyed by the `PRAGMA user_version` it leaves behind. Numbers
 /// need not be consecutive: branches that add migrations in parallel reserve their
 /// own number, and a database applies every migration above its version.
-const MIGRATIONS: &[(i64, &str)] = &[
-    (1, V1),
-    (2, super::namespace::SCHEMA),
-    (3, V3),
-    (4, V4),
-    (5, super::dfs_paths::SCHEMA),
-    (6, V6),
-    (7, V7),
-    (8, V8),
-    (9, V9),
-    (10, V10),
-    (11, V11),
-    (12, super::snapshots::roots::SCHEMA),
-    (13, super::block_content::SCHEMA),
+const MIGRATIONS: &[Migration] = &[
+    Migration::sql(1, V1),
+    Migration::sql(2, super::namespace::SCHEMA),
+    Migration::sql(3, V3),
+    Migration::sql(4, V4),
+    Migration::sql(5, super::dfs_paths::SCHEMA),
+    Migration::sql(6, V6),
+    Migration::sql(7, V7),
+    Migration::sql(8, V8),
+    Migration::sql(9, V9),
+    Migration::sql(10, V10),
+    Migration::sql(11, V11),
+    Migration::sql(12, super::snapshots::roots::SCHEMA),
+    Migration::sql(13, super::block_content::SCHEMA),
 ];
+
+const SCHEMA: Schema = sqlite::schema("Blob and DFS", MIGRATIONS);
 
 /// The newest schema this build writes.
 pub(crate) fn supported() -> i64 {
-    MIGRATIONS
-        .iter()
-        .map(|(version, _)| *version)
-        .max()
-        .unwrap_or(0)
+    SCHEMA.supported()
 }
 
 /// Brings the database to the newest schema, or refuses one a newer release wrote.
 pub(super) fn migrate(db: &mut Connection) -> anyhow::Result<()> {
-    let current = azuifer_core::sqlite::user_version(db)?;
-    azuifer_core::sqlite::check_known_schema(current, supported(), "Blob and DFS")?;
-    db.execute_batch(BASE)?;
-    for (version, migration) in MIGRATIONS.iter().filter(|(version, _)| *version > current) {
-        let tx = db.transaction()?;
-        tx.execute_batch(migration)?;
-        tx.execute_batch(&format!("PRAGMA user_version = {version}"))?;
-        tx.commit()?;
-    }
-    Ok(())
+    sqlite::migrate(db, &SCHEMA, BASE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Brings `db` to the schema an older release left: `BASE` and every migration below `below`.
+    fn migrate_below(db: &mut Connection, below: i64) {
+        let older = MIGRATIONS
+            .iter()
+            .filter(|step| i64::from(step.version()) < below)
+            .count();
+        sqlite::migrate(
+            db,
+            &sqlite::schema("Blob and DFS", &MIGRATIONS[..older]),
+            BASE,
+        )
+        .unwrap();
+    }
 
     #[test]
     fn a_database_from_the_previous_schema_gains_defaults() {
@@ -498,11 +502,7 @@ mod tests {
     fn v6_database_migrates_to_v8_preserving_current_lifecycle_and_adding_protection_columns() {
         let mut db = Connection::open_in_memory().unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();
-        db.execute_batch(BASE).unwrap();
-        for (version, sql) in MIGRATIONS.iter().filter(|(version, _)| *version <= 6) {
-            db.execute_batch(sql).unwrap();
-            db.pragma_update(None, "user_version", version).unwrap();
-        }
+        migrate_below(&mut db, 7);
         db.execute_batch(
             "INSERT INTO containers (account, name, id, modified) VALUES ('acct', 'box', x'01', 5);
              INSERT INTO blobs (account, container, name, id, modified, length, content_type, md5, metadata)
@@ -580,17 +580,10 @@ mod tests {
     /// sit below it on the branch (the Data Lake soft-delete one included) are the real ones.
     fn write_previous_directory(root: &std::path::Path) {
         std::fs::create_dir_all(root.join("content")).unwrap();
-        let db = Connection::open(root.join("metadata.sqlite3")).unwrap();
+        let mut db = Connection::open(root.join("metadata.sqlite3")).unwrap();
         db.pragma_update(None, "foreign_keys", true).unwrap();
         db.pragma_update(None, "journal_mode", "WAL").unwrap();
-        db.execute_batch(BASE).unwrap();
-        for (version, sql) in MIGRATIONS
-            .iter()
-            .filter(|(version, _)| *version < COPY_STATE_VERSION)
-        {
-            db.execute_batch(sql).unwrap();
-            db.pragma_update(None, "user_version", version).unwrap();
-        }
+        migrate_below(&mut db, COPY_STATE_VERSION);
         db.execute_batch(
             "INSERT INTO containers (account, name, id, modified) VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
              INSERT INTO blobs (account, container, name, id, modified, length, content_type, md5,
