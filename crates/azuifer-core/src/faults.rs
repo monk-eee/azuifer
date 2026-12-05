@@ -4,6 +4,12 @@
 //! `/_admin/faults` manages bounded FIFO rules and one shared edge middleware
 //! injects Azure-shaped errors and/or bounded latency across all five storage
 //! surfaces.
+//!
+//! Rule storage, FIFO matching, hit-count expiry and checkpoint validation run on the
+//! `azuniverse-faults` engine (ADR-0083). This module is the seam that keeps Azuifer's admin
+//! contract: the five-service allowlist, HTTP-method parsing, error wording, resolved default
+//! error codes, and the checkpoint shape. The engine's `percent` and `reset` options are not
+//! exposed.
 
 use crate::{
     clock::Clock,
@@ -19,25 +25,21 @@ use axum::{
     response::Response,
     routing::{delete, get},
 };
+use azuniverse_faults::{self as engine, FaultsError, Outcome, RuleError, RuleSpec};
 use serde::{Deserialize, Serialize};
-use std::{
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Hard cap on simultaneously active fault rules to keep memory and matching bounded.
-pub const MAX_RULES: usize = 64;
 /// Hard cap on artificial delay per request (30 seconds).
-pub const MAX_DELAY_MS: u64 = 30_000;
-/// Hard cap on `Retry-After` header seconds (24 hours).
-const MAX_RETRY_AFTER_SECS: u64 = 86_400;
+pub use azuniverse_faults::MAX_DELAY_MS;
+/// Hard cap on simultaneously active fault rules to keep memory and matching bounded.
+pub use azuniverse_faults::MAX_RULES;
 /// Maximum JSON request body accepted by `POST /_admin/faults`.
 const MAX_ADMIN_BODY_BYTES: usize = 64 * 1024;
-const MAX_PATH_PREFIX_BYTES: usize = 1024;
-const MAX_ERROR_CODE_BYTES: usize = 64;
 const MAX_MESSAGE_BYTES: usize = 512;
+/// Seed for the engine's probabilistic rules. Azuifer never sets `percent`, so no draw is made.
+const ENGINE_SEED: u64 = 0;
 
 const ADMIN_JSON: &str = "application/json";
 const DFS_JSON: &str = "application/json;charset=utf-8";
@@ -50,33 +52,16 @@ pub struct Faults {
 }
 
 struct Inner {
-    state: Mutex<StateData>,
+    engine: engine::Faults,
     clock: Clock,
     version: HeaderValue,
     stop: CancellationToken,
-}
-
-#[derive(Default)]
-struct StateData {
-    next_id: u64,
-    rules: Vec<Rule>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SavedRules {
     next_id: u64,
     rules: Vec<RuleView>,
-}
-
-#[derive(Clone, Debug)]
-struct Rule {
-    id: u64,
-    service: Option<Service>,
-    method: Option<Method>,
-    path_prefix: Option<String>,
-    remaining: Option<u32>,
-    delay_ms: u64,
-    fault: Option<FaultSpec>,
 }
 
 #[derive(Clone, Debug)]
@@ -142,48 +127,26 @@ struct ListRules {
 enum AddError {
     Invalid(String),
     Capacity,
+    Engine(FaultsError),
 }
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-impl Rule {
-    fn matches(&self, service: Service, method: &Method, path: &str) -> bool {
-        if let Some(target) = self.service
-            && target != service
-        {
-            return false;
-        }
-        if let Some(target) = &self.method
-            && target != method
-        {
-            return false;
-        }
-        if let Some(prefix) = &self.path_prefix
-            && !path.starts_with(prefix)
-        {
-            return false;
-        }
-        true
-    }
-
-    fn view(&self) -> RuleView {
-        RuleView {
-            id: self.id.to_string(),
-            service: self.service.map(|service| service.name().to_owned()),
-            method: self
-                .method
-                .as_ref()
-                .map(|method| method.as_str().to_owned()),
-            path_prefix: self.path_prefix.clone(),
-            remaining: self.remaining,
-            status: self.fault.as_ref().map(|fault| fault.status.as_u16()),
-            error_code: self.fault.as_ref().map(|fault| fault.code.clone()),
-            message: self.fault.as_ref().map(|fault| fault.message.clone()),
-            retry_after_secs: self.fault.as_ref().and_then(|fault| fault.retry_after_secs),
-            delay_ms: self.delay_ms,
-        }
+fn view(saved: &engine::SavedRule) -> RuleView {
+    let rule = &saved.rule;
+    RuleView {
+        id: saved.id.to_string(),
+        service: rule.service.clone(),
+        method: rule.method.clone(),
+        path_prefix: rule.path_prefix.clone(),
+        remaining: rule.remaining,
+        status: rule.status,
+        error_code: rule.error_code.clone(),
+        message: rule.message.clone(),
+        retry_after_secs: rule.retry_after_secs,
+        delay_ms: rule.delay_ms,
     }
 }
 
@@ -209,19 +172,18 @@ impl FaultSpec {
 
 impl Faults {
     pub fn snapshot(&self) -> SavedRules {
-        let state = self.lock();
+        let saved = self.saved();
         SavedRules {
-            next_id: state.next_id,
-            rules: state.rules.iter().map(Rule::view).collect(),
+            next_id: saved.next_id,
+            rules: saved.rules.iter().map(view).collect(),
         }
     }
 
     pub fn restore(&self, saved: &SavedRules) -> anyhow::Result<()> {
         anyhow::ensure!(saved.rules.len() <= MAX_RULES, "too many saved fault rules");
-        let mut rules = Vec::new();
-        let mut previous = 0;
+        let mut rules = Vec::with_capacity(saved.rules.len());
         for r in &saved.rules {
-            let mut rule = validate_rule(NewRule {
+            let rule = rule_spec(NewRule {
                 service: r.service.clone(),
                 method: r.method.clone(),
                 path_prefix: r.path_prefix.clone(),
@@ -233,25 +195,29 @@ impl Faults {
                 delay_ms: Some(r.delay_ms),
             })
             .map_err(anyhow::Error::msg)?;
-            rule.id = r.id.parse()?;
-            anyhow::ensure!(
-                rule.id > previous && rule.id <= saved.next_id,
-                "invalid saved fault rule ID"
-            );
-            previous = rule.id;
-            rules.push(rule);
+            rules.push(engine::SavedRule {
+                id: r.id.parse()?,
+                rule,
+            });
         }
-        *self.lock() = StateData {
-            next_id: saved.next_id,
-            rules,
-        };
-        Ok(())
+        self.inner
+            .engine
+            .restore(engine::SavedRules {
+                next_id: saved.next_id,
+                rng_state: ENGINE_SEED,
+                rules,
+            })
+            .map_err(|error| match error {
+                FaultsError::InvalidRule(rule) => anyhow::Error::msg(rule_message(rule)),
+                FaultsError::InvalidSavedRuleId => anyhow::anyhow!("invalid saved fault rule ID"),
+                other => anyhow::Error::new(other),
+            })
     }
 
     pub fn new(clock: Clock, version: HeaderValue, stop: CancellationToken) -> Self {
         Self {
             inner: Arc::new(Inner {
-                state: Mutex::new(StateData::default()),
+                engine: engine::Faults::new(ENGINE_SEED),
                 clock,
                 version,
                 stop,
@@ -267,62 +233,69 @@ impl Faults {
         ))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, StateData> {
+    /// The engine's state. Its lock is poisoned only by a panic inside the engine, which has no
+    /// panicking paths, so a poisoned engine reads as empty rather than failing the caller.
+    fn saved(&self) -> engine::SavedRules {
         self.inner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .engine
+            .snapshot()
+            .unwrap_or_else(|_| engine::SavedRules {
+                next_id: 0,
+                rng_state: ENGINE_SEED,
+                rules: Vec::new(),
+            })
     }
 
     fn add(&self, input: NewRule) -> Result<RuleView, AddError> {
-        let mut rule = validate_rule(input).map_err(AddError::Invalid)?;
-        let mut state = self.lock();
-        if state.rules.len() >= MAX_RULES {
-            return Err(AddError::Capacity);
-        }
-        state.next_id = state.next_id.saturating_add(1);
-        rule.id = state.next_id;
-        let view = rule.view();
-        state.rules.push(rule);
-        Ok(view)
+        let rule = rule_spec(input).map_err(AddError::Invalid)?;
+        let id = self
+            .inner
+            .engine
+            .add(rule.clone())
+            .map_err(|error| match error {
+                FaultsError::InvalidRule(rule) => AddError::Invalid(rule_message(rule)),
+                FaultsError::CapacityExceeded => AddError::Capacity,
+                other => AddError::Engine(other),
+            })?;
+        Ok(view(&engine::SavedRule { id, rule }))
     }
 
     fn list(&self) -> Vec<RuleView> {
-        self.lock().rules.iter().map(Rule::view).collect()
+        self.saved().rules.iter().map(view).collect()
     }
 
     fn remove(&self, id: u64) -> bool {
-        let mut state = self.lock();
-        let Some(index) = state.rules.iter().position(|rule| rule.id == id) else {
-            return false;
-        };
-        state.rules.remove(index);
-        true
+        self.inner.engine.remove(id).unwrap_or(false)
     }
 
     pub fn clear(&self) {
-        self.lock().rules.clear();
+        // Only a poisoned engine fails to clear; see `saved`.
+        let _ = self.inner.engine.clear();
     }
 
     /// Finds the first matching rule in FIFO order and decrements/expires it atomically.
     fn take_match(&self, service: Service, method: &Method, path: &str) -> Option<MatchedAction> {
-        let mut state = self.lock();
-        let index = state
-            .rules
-            .iter()
-            .position(|rule| rule.matches(service, method, path))?;
-        let action = MatchedAction {
-            rule_id: state.rules[index].id,
-            delay_ms: state.rules[index].delay_ms,
-            fault: state.rules[index].fault.clone(),
+        let matched = self
+            .inner
+            .engine
+            .take_match(service.name(), method.as_str(), path)
+            .ok()??;
+        let fault = match matched.action.outcome {
+            Outcome::Respond(spec) => Some(FaultSpec {
+                status: StatusCode::from_u16(spec.status)
+                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                code: spec.error_code,
+                message: spec.message,
+                retry_after_secs: spec.retry_after_secs,
+            }),
+            // Azuifer never sets `reset`, so only a delay-only rule reaches here.
+            Outcome::Continue | Outcome::ResetConnection => None,
         };
-        if let Some(remaining) = &mut state.rules[index].remaining {
-            *remaining = remaining.saturating_sub(1);
-            if *remaining == 0 {
-                state.rules.remove(index);
-            }
-        }
-        Some(action)
+        Some(MatchedAction {
+            rule_id: matched.rule_id,
+            delay_ms: matched.action.delay_ms,
+            fault,
+        })
     }
 
     /// Sleeps for `delay_ms`, returning `true` if server shutdown interrupted the wait.
@@ -456,6 +429,9 @@ async fn add_rule(State(faults): State<Faults>, request: Request) -> Response {
             StatusCode::CONFLICT,
             &format!("at most {MAX_RULES} active fault rules are allowed"),
         ),
+        Err(AddError::Engine(error)) => {
+            admin_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+        }
     }
 }
 
@@ -537,8 +513,9 @@ fn parse_service(name: &str) -> Option<Service> {
         .find(|service| service.name() == lower)
 }
 
-fn default_code_and_message(status: StatusCode) -> (&'static str, &'static str) {
-    match status.as_u16() {
+/// The code and message Azure uses for an unnamed fault with this status.
+fn default_code_and_message(status: u16) -> (&'static str, &'static str) {
+    match status {
         408 | 504 => (
             "OperationTimedOut",
             "The operation could not be completed within the permitted time.",
@@ -555,11 +532,21 @@ fn default_code_and_message(status: StatusCode) -> (&'static str, &'static str) 
     }
 }
 
-fn validate_rule(input: NewRule) -> Result<Rule, String> {
+/// Maps an admin rule onto the engine's rule. Azuifer restricts `service` to its five
+/// services, parses `method` as an HTTP method, and resolves the default code and message
+/// so listings and checkpoints show them; the engine validates every remaining bound.
+fn rule_spec(input: NewRule) -> Result<RuleSpec, String> {
     let service = match input.service {
-        Some(raw) => Some(parse_service(&raw).ok_or_else(|| {
-            format!("unknown service `{raw}`; expected one of blob, dfs, file, queue, table")
-        })?),
+        Some(raw) => Some(
+            parse_service(&raw)
+                .ok_or_else(|| {
+                    format!(
+                        "unknown service `{raw}`; expected one of blob, dfs, file, queue, table"
+                    )
+                })?
+                .name()
+                .to_owned(),
+        ),
         None => None,
     };
     let method = match input.method {
@@ -571,101 +558,50 @@ fn validate_rule(input: NewRule) -> Result<Rule, String> {
             let normalized = trimmed.to_ascii_uppercase();
             let parsed = Method::from_bytes(normalized.as_bytes())
                 .map_err(|_| format!("invalid HTTP method `{raw}`"))?;
-            Some(parsed)
+            Some(parsed.as_str().to_owned())
         }
         None => None,
     };
-    let path_prefix = match input.path_prefix {
-        Some(prefix) => {
-            if !prefix.starts_with('/') || prefix.len() > MAX_PATH_PREFIX_BYTES {
-                return Err(format!(
-                    "path_prefix must start with '/' and be at most {MAX_PATH_PREFIX_BYTES} bytes"
-                ));
-            }
-            Some(prefix)
+    let (error_code, message) = match input.status {
+        Some(status) => {
+            let (code, message) = default_code_and_message(status);
+            (
+                Some(input.error_code.unwrap_or_else(|| code.to_owned())),
+                Some(input.message.unwrap_or_else(|| message.to_owned())),
+            )
         }
-        None => None,
+        None => (input.error_code, input.message),
     };
-    if let Some(remaining) = input.remaining
-        && remaining == 0
-    {
-        return Err("remaining must be at least 1".to_owned());
-    }
-    let delay_ms = input.delay_ms.unwrap_or(0);
-    if delay_ms > MAX_DELAY_MS {
-        return Err(format!("delay_ms must be at most {MAX_DELAY_MS}"));
-    }
-    let fault = match input.status {
-        Some(raw_status) => {
-            if !(400..=599).contains(&raw_status) {
-                return Err("status must be an HTTP error code between 400 and 599".to_owned());
-            }
-            let status = StatusCode::from_u16(raw_status)
-                .map_err(|_| format!("invalid HTTP status `{raw_status}`"))?;
-            let (default_code, default_message) = default_code_and_message(status);
-            let code = match input.error_code {
-                Some(raw_code) => {
-                    if raw_code.is_empty()
-                        || raw_code.len() > MAX_ERROR_CODE_BYTES
-                        || !raw_code.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                    {
-                        return Err(format!(
-                            "error_code must be 1..={MAX_ERROR_CODE_BYTES} ASCII alphanumeric characters"
-                        ));
-                    }
-                    raw_code
-                }
-                None => default_code.to_owned(),
-            };
-            let message = match input.message {
-                Some(raw_message) => {
-                    if raw_message.is_empty() || raw_message.len() > MAX_MESSAGE_BYTES {
-                        return Err(format!(
-                            "message must be non-empty and at most {MAX_MESSAGE_BYTES} bytes"
-                        ));
-                    }
-                    raw_message
-                }
-                None => default_message.to_owned(),
-            };
-            if let Some(seconds) = input.retry_after_secs
-                && seconds > MAX_RETRY_AFTER_SECS
-            {
-                return Err(format!(
-                    "retry_after_secs must be at most {MAX_RETRY_AFTER_SECS}"
-                ));
-            }
-            Some(FaultSpec {
-                status,
-                code,
-                message,
-                retry_after_secs: input.retry_after_secs,
-            })
-        }
-        None => {
-            if input.error_code.is_some()
-                || input.message.is_some()
-                || input.retry_after_secs.is_some()
-            {
-                return Err(
-                    "error_code, message, and retry_after_secs require status to be set".to_owned(),
-                );
-            }
-            None
-        }
-    };
-    if fault.is_none() && delay_ms == 0 {
-        return Err("rule must set status and/or a positive delay_ms".to_owned());
-    }
-    Ok(Rule {
-        id: 0,
+    Ok(RuleSpec {
         service,
         method,
-        path_prefix,
+        path_prefix: input.path_prefix,
         remaining: input.remaining,
-        delay_ms,
-        fault,
+        percent: None,
+        status: input.status,
+        error_code,
+        message,
+        retry_after_secs: input.retry_after_secs,
+        delay_ms: input.delay_ms.unwrap_or(0),
+        reset: false,
     })
+}
+
+/// Azuifer's admin wording for an engine validation error.
+fn rule_message(error: RuleError) -> String {
+    match error {
+        RuleError::InvalidStatus => {
+            "status must be an HTTP error code between 400 and 599".to_owned()
+        }
+        RuleError::InvalidMessage => {
+            format!("message must be non-empty and at most {MAX_MESSAGE_BYTES} bytes")
+        }
+        RuleError::ResponseFieldsRequireStatus => {
+            "error_code, message, and retry_after_secs require status to be set".to_owned()
+        }
+        RuleError::MissingAction => "rule must set status and/or a positive delay_ms".to_owned(),
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]

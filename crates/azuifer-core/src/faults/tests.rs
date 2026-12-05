@@ -416,3 +416,40 @@ fn an_unnamed_fault_takes_the_code_azure_uses_for_its_status() {
         assert!(rule.message.is_some_and(|message| !message.is_empty()));
     }
 }
+
+#[test]
+fn a_checkpoint_keeps_its_shape_and_a_corrupt_one_leaves_the_rules_untouched() {
+    let faults = test_faults();
+    faults
+        .add(rule_input(r#"{"service":"Queue","status":503}"#))
+        .unwrap();
+    faults
+        .add(rule_input(r#"{"delay_ms":5,"remaining":2}"#))
+        .unwrap();
+    assert!(faults.remove(1));
+    let saved = faults.snapshot();
+    assert_eq!(
+        serde_json::to_value(&saved).unwrap(),
+        serde_json::json!({
+            "next_id": 2,
+            "rules": [{ "id": "2", "remaining": 2, "delay_ms": 5 }],
+        })
+    );
+
+    let restored = test_faults();
+    restored.restore(&saved).unwrap();
+    assert_eq!(restored.list(), faults.list());
+    assert_eq!(
+        restored.add(rule_input(r#"{"status":500}"#)).unwrap().id,
+        "3"
+    );
+
+    let corrupt: SavedRules = serde_json::from_value(serde_json::json!({
+        "next_id": 1,
+        "rules": [{ "id": "2", "status": 503 }],
+    }))
+    .unwrap();
+    let error = restored.restore(&corrupt).unwrap_err();
+    assert_eq!(error.to_string(), "invalid saved fault rule ID");
+    assert_eq!(restored.list().len(), 2);
+}
