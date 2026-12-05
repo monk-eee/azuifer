@@ -56,6 +56,17 @@ Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuife
 - **Hold `azuniverse-runtime 0.1.0`.** It depends on `anyspawn` with `features = ["tokio"]` and predates [ADR-0082](0082-thread-per-core-arty-execution.md). Adopting it now would move execution back onto Tokio and regress thread-per-core `arty`. Hold until `azuniverse-runtime` ships thread-per-core `arty` execution and an `ArtyExecutor`.
 - **Defer to Wave 2:** `azuniverse-store`, `azuniverse-identity`, `azuniverse-testkit`, `azuniverse-bench`, `azuniverse-events`, `azuniverse-discovery` and `azuniverse-ui`. Each is evaluated separately so its adoption can be verified against Azuifer's storage, authentication and conformance contracts.
 
+### Wave 2
+
+#### Track E: `azuniverse-testkit` (held)
+
+- **Hold `azuniverse-testkit = "=0.1.0"`.** It is not a dependency, and Azuifer keeps `tests/contracts/` and `src/conformance.rs`:
+  - **Cassette schema.** The crate's `Cassette` stores the raw method, target, header values and body of each exchange, plus a `scope`, `sdk_name`, `sdk_version` and `timing`, rejects unknown fields, and labels its source `synthetic` or `live`. Azuifer's 187 reviewed cassettes are typed projections (`schema_version`, `source: azure | synthetic`, `scenario`, and per-family exchange enums such as `Header` and `ErrorCode`); none decodes as a crate `Cassette`, so adoption would mean rewriting or re-recording every fixture. `compare`, `FieldRule` and `Matcher` work only on that type and replace no replay code. The 16 KiB fixture bound and bounded read match `read_bounded`, but a shared constant does not justify the dependency.
+  - **Scrubbing model.** Azuifer's projections never write a URL, account or share name, ETag, ID, timestamp, credential or raw body; only allow-listed enumerations survive. The crate's `Sanitizer` keeps any raw value the caller's allowlist approves, and its built-in check is a documented backstop. With a permissive allowlist it kept user delegation `skoid` and `sktid` object and tenant IDs, a double-percent-encoded `sig`, a bare base64 account key, a real account host name and an `x-ms-copy-source-authorization` value. Adopting it would replace "never record" with "record unless masked", a weaker contract.
+  - **Conformance export.** `src/conformance.rs` backs the runtime `azuifer conformance export` command, which a dev-dependency cannot serve. `ConformanceTable` also differs: it keys rows by API version, has no authorization modes, recording-plan row annotations or service-level exchange counts, and grants `exact` from a crate `Cassette`, whereas Azuifer's manifests refuse `exact` and its JSON and Markdown exports are a published format.
+
+  Revisit the hold when a later `azuniverse-testkit` release can carry typed projection exchanges (or a schema Azuifer's fixtures map onto unchanged) and its sanitizer retains no unlabelled identifiers by default.
+
 ### Tracks & Dependencies
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
@@ -63,6 +74,7 @@ Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuife
 | A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
 | B | `azuniverse-seed = "=0.1.0"` adopted; `azuniverse-trace = "=0.1.0"` held | #260 | None (independent) | Implemented in #260: `azuniverse-seed` adopted in `src/seed/fixtures.rs`; `azuniverse-trace` held (redactor masking gap, `RequestLog` truncation and filter mismatch) |
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | TBD | None (independent) | Planned |
+| E | `azuniverse-testkit = "=0.1.0"` held | #261 | None (independent) | Held: cassette schema incompatible with the 187 typed fixtures, weaker scrubbing model, conformance export is runtime code |
 
 The three tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
 
@@ -84,3 +96,4 @@ Consequences: Azuifer takes a build-time dependency on two small crates (`azuniv
 3. The root suites that drive the admin listener (`/_admin/faults`, `/_azuifer/clock`, checkpoints and `POST /_admin/reset`) pass unchanged under `cargo test --workspace --all-features`.
 4. `cargo package --workspace --locked`, `cargo deny --all-features --locked check` and `python scripts/audit-workspace-dag.py` pass.
 5. Tracks B and C each provide the same evidence for their crates before this record moves to `Accepted`.
+6. While Track E holds `azuniverse-testkit`, neither `Cargo.toml` nor `Cargo.lock` names it, and the committed cassettes and conformance manifests are unchanged.
