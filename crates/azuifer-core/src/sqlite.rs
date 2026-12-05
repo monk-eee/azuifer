@@ -1,12 +1,19 @@
 //! The SQLite settings every store shares: durable WAL on disk, enforced foreign keys, and
 //! the refusal to open a database a newer release wrote (ADR-0034).
+//!
+//! The data-path guards, the newer-schema refusal and the version-keyed migration runner come
+//! from `azuniverse-store` (ADR-0083); this module adapts them to Azuifer's `io::Error` and
+//! `anyhow` seams and its own wording. Connection opening, `is_link` and directory sync stay
+//! here because the crate keeps them private.
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
+use azuniverse_store::StoreError;
+pub use azuniverse_store::{Migration, Schema};
 use rusqlite::Connection;
 use std::{fs, io, path::Path};
 
-/// The files SQLite keeps beside `<stem>.sqlite3` in write-ahead logging mode.
-const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
+/// The product named in a newer-schema refusal.
+const PRODUCT: &str = "Azuifer";
 
 pub fn is_link(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -18,45 +25,31 @@ pub fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
-fn refusal(path: &Path, what: &str) -> io::Error {
-    io::Error::other(format!("storage path {} {what}", path.display()))
+/// Keeps the guards' `io::Error` contract: an I/O failure surfaces unchanged (so `NotFound`
+/// stays matchable), and a link refusal keeps Azuifer's wording.
+fn guard(result: std::result::Result<(), StoreError>) -> io::Result<()> {
+    result.map_err(|error| match error {
+        StoreError::Io { source, .. } => source,
+        StoreError::Link { path } => io::Error::other(format!(
+            "storage path {} is a link; Azuifer does not follow links in its data",
+            path.display()
+        )),
+        other => io::Error::other(other),
+    })
 }
 
 pub fn require_directory(path: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if is_link(&metadata) {
-        return Err(refusal(
-            path,
-            "is a link; Azuifer does not follow links in its data",
-        ));
-    }
-    if !metadata.is_dir() {
-        return Err(refusal(path, "must be a directory"));
-    }
-    Ok(())
+    guard(azuniverse_store::require_directory(path))
 }
 
 /// A file that does not exist yet passes; one that exists must be a regular file.
 pub fn require_file_if_present(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if is_link(&metadata) => Err(refusal(
-            path,
-            "is a link; Azuifer does not follow links in its data",
-        )),
-        Ok(metadata) if metadata.is_file() => Ok(()),
-        Ok(_) => Err(refusal(path, "must be a regular file")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
+    guard(azuniverse_store::require_file_if_present(path))
 }
 
 /// Checks the database and its write-ahead and shared-memory files.
 pub fn require_database(directory: &Path, file_name: &str) -> io::Result<()> {
-    require_file_if_present(&directory.join(file_name))?;
-    for suffix in SIDE_FILES {
-        require_file_if_present(&directory.join(format!("{file_name}{suffix}")))?;
-    }
-    Ok(())
+    guard(azuniverse_store::require_database(directory, file_name))
 }
 
 /// Makes a new directory entry durable where the platform allows it.
@@ -86,7 +79,7 @@ fn enable_wal(db: &Connection) -> rusqlite::Result<String> {
 /// `refusal` are the store's own error messages.
 pub fn open_disk(path: &Path, opening: &'static str, refusal: &'static str) -> Result<Connection> {
     let db = Connection::open(path).context(opening)?;
-    ensure!(enable_wal(&db)?.eq_ignore_ascii_case("wal"), refusal);
+    anyhow::ensure!(enable_wal(&db)?.eq_ignore_ascii_case("wal"), refusal);
     db.pragma_update(None, "synchronous", "FULL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     Ok(db)
@@ -98,23 +91,52 @@ pub fn open_memory() -> Result<Connection> {
     Ok(db)
 }
 
-pub fn user_version(db: &Connection) -> rusqlite::Result<i64> {
-    db.pragma_query_value(None, "user_version", |row| row.get(0))
+pub use azuniverse_store::user_version;
+
+/// Keeps a SQLite failure as the error itself, as Azuifer's stores reported it before.
+fn store_error(error: StoreError) -> anyhow::Error {
+    match error {
+        StoreError::Sqlite(error) => error.into(),
+        other => other.into(),
+    }
 }
 
 /// Refuses a database whose schema is newer than `supported`.
-pub fn check_known_schema(found: i64, supported: i64, store: &str) -> Result<()> {
-    ensure!(
-        found <= supported,
-        "the {store} storage was written by a newer Azuifer (schema {found}; this build reads up to \
-         {supported}); run that release, or use another --location"
-    );
+pub fn check_known_schema(found: i64, supported: i64, store: &'static str) -> Result<()> {
+    if found > supported {
+        return Err(store_error(StoreError::NewerSchema {
+            product: PRODUCT,
+            store,
+            found,
+            supported,
+        }));
+    }
     Ok(())
 }
 
 /// Refuses a database stamped with a schema newer than this build reads.
-pub fn require_known_schema(db: &Connection, supported: i64, store: &str) -> Result<()> {
+pub fn require_known_schema(db: &Connection, supported: i64, store: &'static str) -> Result<()> {
     check_known_schema(user_version(db)?, supported, store)
+}
+
+/// A store's version-keyed migrations, named as Azuifer's in refusals.
+pub const fn schema(store: &'static str, migrations: &'static [Migration]) -> Schema {
+    Schema {
+        product: PRODUCT,
+        store,
+        migrations,
+    }
+}
+
+/// Refuses a newer database before changing anything, runs `base` (idempotent DDL that brings
+/// an unstamped v0.1.0 database to version 0), then applies every migration above the stored
+/// version, each in its own transaction with its `user_version` stamp.
+pub fn migrate(db: &mut Connection, schema: &Schema, base: &str) -> Result<()> {
+    schema
+        .require_known(user_version(db)?)
+        .map_err(store_error)?;
+    db.execute_batch(base)?;
+    schema.migrate(db).map_err(store_error)
 }
 
 #[cfg(test)]
@@ -140,6 +162,72 @@ mod tests {
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
         assert_eq!(on, 1);
+    }
+
+    #[test]
+    fn migrate_refuses_a_newer_database_before_running_base_ddl() {
+        const STEPS: &[Migration] = &[
+            Migration::sql(1, "CREATE TABLE one (x)"),
+            Migration::sql(4, "CREATE TABLE four (x)"),
+        ];
+        const SCHEMA: Schema = schema("Test", STEPS);
+        let mut db = open_memory().unwrap();
+        migrate(&mut db, &SCHEMA, "CREATE TABLE IF NOT EXISTS base (x)").unwrap();
+        migrate(&mut db, &SCHEMA, "CREATE TABLE IF NOT EXISTS base (x)").unwrap();
+        assert_eq!(user_version(&db).unwrap(), 4);
+
+        let mut newer = open_memory().unwrap();
+        newer.pragma_update(None, "user_version", 5).unwrap();
+        let error = migrate(&mut newer, &SCHEMA, "CREATE TABLE base (x)")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "Test storage was written by a newer Azuifer (schema 5; this build reads up to 4)"
+            ),
+            "{error}"
+        );
+        let tables: i64 = newer
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((tables, user_version(&newer).unwrap()), (0, 5));
+    }
+
+    #[test]
+    fn a_failing_migration_reports_the_sqlite_error_itself() {
+        const SCHEMA: Schema = schema(
+            "Test",
+            &[Migration::sql(1, "INSERT INTO missing VALUES (1)")],
+        );
+        let mut db = open_memory().unwrap();
+        let error = migrate(&mut db, &SCHEMA, "").unwrap_err();
+        assert!(
+            error.downcast_ref::<rusqlite::Error>().is_some(),
+            "{error:#}"
+        );
+        assert_eq!(user_version(&db).unwrap(), 0);
+    }
+
+    #[test]
+    fn guards_keep_io_kinds_and_azuifer_link_wording() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = require_directory(&root.path().join("absent")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        #[cfg(unix)]
+        {
+            let link = root.path().join("link");
+            std::os::unix::fs::symlink(root.path(), &link).unwrap();
+            for error in [
+                require_directory(&link).unwrap_err(),
+                require_file_if_present(&link).unwrap_err(),
+            ] {
+                let error = error.to_string();
+                assert!(
+                    error.contains("is a link; Azuifer does not follow links in its data"),
+                    "{error}"
+                );
+            }
+        }
     }
 
     #[test]

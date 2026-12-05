@@ -51,10 +51,33 @@ Azuifer adopts `Azuniverse` crates in waves. Each adoption is a separate, verifi
 - **Outbound HTTP.** JWKS refreshes use `azuniverse_http::Refresh` to coalesce concurrent requests and `GetPolicy` for one bounded GET per attempt (3 seconds, 1 MiB). Azuifer keeps its two retries, backoff, 10-second total budget and error mapping. The SSRF-pinned connector and native TLS roots are unchanged.
 - **Server TLS.** The `[tls]` configuration table uses `azuniverse_tls::TlsOptions` as `FileSettings`. Certificate generation and identity loading stay local pending upstream compatibility: `--tls-generate` reuses a self-signed leaf and key, whereas the shared crate issues a leaf from a persistent CA. Azuifer selects the first PEM key or PFX identity; the shared loaders reject bundles with more than one. The listener, peer address propagation and [ADR-0082](0082-thread-per-core-arty-execution.md) `arty` handshake dispatch are unchanged.
 
+### Wave 2
+
+#### Track D: `azuniverse-store`
+
+`azuniverse-store = "=0.1.0"` is pinned in `[workspace.dependencies]` and inherited only by `azuifer-core`. Service crates and the root binary reach it through `azuifer_core::sqlite`, which re-exports `Migration` and `Schema` and adapts the crate's `StoreError`. It brings no new packages into `Cargo.lock` because its `anyspawn`, `rusqlite 0.43`, `tokio` and `uuid` dependencies already resolve to the workspace's versions. As a result, SQLite is still linked once.
+
+Adopted behind the seam:
+
+- **Data-path guards.** `require_directory`, `require_file_if_present` and `require_database` (which checks the database plus its `-wal` and `-shm` files) delegate to the crate. The seam keeps their `io::Result<()>` signatures. An I/O failure returns the crate's underlying `io::Error` unchanged, so callers can still match `NotFound`. A link or Windows reparse point is still refused with Azuifer's wording (`storage path … is a link; Azuifer does not follow links in its data`), which `azuifer doctor` and its CLI test assert. The crate's wording is `links are not followed in data directories`. Its `must be a directory` and `must be a regular file` refusals are already identical to Azuifer's.
+- **Schema stamp and newer-schema refusal ([ADR-0034](0034-refuse-newer-schemas-and-linked-storage.md)).** `user_version` is the crate's function. `check_known_schema` and `require_known_schema` return the crate's `StoreError::NewerSchema` with product `Azuifer`. Its text (`the {store} storage was written by a newer Azuifer (schema {found}; this build reads up to {supported}); run that release, or use another --location`) is identical to Azuifer's. The store-name argument is now `&'static str`; every caller already passed a literal or `Layout::store`.
+- **Version-keyed migration runner.** The Blob and DFS store's thirteen migrations are `Migration::sql` steps in a `Schema`, and `azuifer_core::sqlite::migrate` runs them. It refuses a newer database before changing anything, runs the idempotent `BASE` DDL that brings an unstamped v0.1.0 database to version 0, then calls `Schema::migrate`. That applies each migration above the stored version in its own transaction together with its `user_version` stamp, as Azuifer's loop did. A SQLite failure is surfaced as the `rusqlite::Error` itself, as before, not wrapped in the crate's `StoreError::Sqlite`. `schema_version()` is now `Schema::supported()`, the last migration's version; the crate rejects unordered or non-positive versions.
+
+Retained in Azuifer, with the boundary:
+
+- **Connection opening and WAL/foreign-key pragmas (`open_disk`, `open_memory`, `journal_mode`).** The crate keeps its writer and reader openers private, adds a busy timeout and uses a shared-cache in-memory URI. Azuifer's in-memory stores use a private `:memory:` connection, and every store passes its own open and WAL-refusal messages.
+- **`is_link` and `sync_directory`.** These are private in the crate. `azuifer doctor` uses `is_link`, and the Files extent writer uses `sync_directory` after creating extent files.
+- **Directory locking.** The crate's lock step is private, and its refusal wording differs from each store's existing `… storage directory is already in use` messages.
+- **Queue, Table and Files schema setup.** These stores re-run idempotent `CREATE … IF NOT EXISTS` DDL on every open and stamp version 1. Files also reconciles columns that are missing from v0.1.0 databases. That is reconciliation, not a version-keyed migration list, so only the shared refusal moves to the crate.
+- **`store_guard::inspect` (`azuifer doctor`).** The crate's `inspect` does not check a store's `content` directory. It also reports unreadable and corrupt databases without the database path, and it returns only the version. Azuifer's check names the path and reports `schema N of M`.
+- **`Store` writer thread and WAL reader pool.** Not adopted. The crate runs every write and read inside its own transaction, through Tokio `mpsc` and `Semaphore` and the `anyspawn` Tokio spawner by default. It has no `blob_open` incremental I/O, no hook for unlinking extents off the writer after commit, and no restore of cached read connections after a checkpoint. Adopting it would break [ADR-0080](0080-concurrent-blob-dfs-storage-engine.md)'s writer and reader semantics, and it would put Tokio channels on the storage path instead of `azuifer_core::exec` on `arty` ([ADR-0082](0082-thread-per-core-arty-execution.md)). Azuifer's writer and reader pools stay until the crate offers a spawner-agnostic pool that preserves those invariants.
+
+The crate enables `rusqlite`'s `unlock_notify` feature, which Cargo unifies across the workspace. That changes only how SQLite handles `SQLITE_LOCKED` on shared-cache connections, and Azuifer opens none. The four service crates still have no direct Tokio dependency.
+
 ### Held and deferred crates
 
 - **Hold `azuniverse-runtime 0.1.0`.** It depends on `anyspawn` with `features = ["tokio"]` and predates [ADR-0082](0082-thread-per-core-arty-execution.md). Adopting it now would move execution back onto Tokio and regress thread-per-core `arty`. Hold until `azuniverse-runtime` ships thread-per-core `arty` execution and an `ArtyExecutor`.
-- **Defer to Wave 2:** `azuniverse-store`, `azuniverse-identity`, `azuniverse-testkit`, `azuniverse-bench`, `azuniverse-events`, `azuniverse-discovery` and `azuniverse-ui`. Each is evaluated separately so its adoption can be verified against Azuifer's storage, authentication and conformance contracts.
+- **Defer to later Wave 2 tracks:** `azuniverse-identity`, `azuniverse-testkit`, `azuniverse-bench`, `azuniverse-events`, `azuniverse-discovery` and `azuniverse-ui`. Each is evaluated separately so its adoption can be verified against Azuifer's storage, authentication and conformance contracts. Wave 2 Track D adopts `azuniverse-store`.
 
 ### Tracks & Dependencies
 
@@ -63,10 +86,11 @@ Azuifer adopts `Azuniverse` crates in waves. Each adoption is a separate, verifi
 | A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
 | B | `azuniverse-seed = "=0.1.0"` adopted; `azuniverse-trace = "=0.1.0"` held | #260 | None (independent) | Implemented in #260: `azuniverse-seed` adopted in `src/seed/fixtures.rs`; `azuniverse-trace` held (redactor masking gap, `RequestLog` truncation and filter mismatch) |
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | [#258](https://github.com/monk-eee/azuifer/pull/258) | None (independent) | JWKS coalescing and bounded GET adopted; TLS settings shared, generation and identity loading retained locally |
+| D (Wave 2) | `azuniverse-store = "=0.1.0"` behind `azuifer_core::sqlite` | TBD | None (independent) | In review |
 
-The three tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
+The tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
 
-Out of scope: Wave 2 crates, `azuniverse-runtime`, and any change to Azuifer's wire, CLI, admin-API, configuration or checkpoint contracts.
+Out of scope: the other Wave 2 crates, `azuniverse-runtime`, and any change to Azuifer's wire, CLI, admin-API, configuration, checkpoint or persisted-schema contracts.
 
 ## Alternatives and consequences
 
@@ -84,3 +108,4 @@ Consequences: Azuifer takes a build-time dependency on two small crates (`azuniv
 3. The root suites that drive the admin listener (`/_admin/faults`, `/_azuifer/clock`, checkpoints and `POST /_admin/reset`) pass unchanged under `cargo test --workspace --all-features`.
 4. `cargo package --workspace --locked`, `cargo deny --all-features --locked check` and `python scripts/audit-workspace-dag.py` pass.
 5. Tracks B and C each provide the same evidence for their crates before this record moves to `Accepted`.
+6. Track D: `azuniverse-store = "=0.1.0"` is pinned and inherited only by `azuifer-core`, and its `Cargo.lock` entry comes from crates.io. The existing guard, symlink-refusal, newer-schema-refusal, Blob/DFS migration, v0.1.0 upgrade, durability and `azuifer doctor` tests pass unchanged. New `azuifer_core::sqlite` tests show the seam refuses a newer database before running base DDL, surfaces a failed migration as its `rusqlite::Error` without stamping it, and keeps `NotFound` and Azuifer's link wording.
