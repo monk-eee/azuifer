@@ -10,95 +10,53 @@ use axum::{
     response::Response,
     routing::any,
 };
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use azuniverse_clock::TestClock;
+use std::time::{Duration, SystemTime};
 
 /// Time source for TTLs, visibility, leases, and SAS validity (ADR-0012).
 ///
-/// The system clock is used unless `--test-clock` enables a manual offset.
-#[derive(Clone)]
-pub struct Clock(std::sync::Arc<ClockState>);
-
-struct ClockState {
-    source: tick::SimpleClock,
-    offset: std::sync::atomic::AtomicI64,
-    #[cfg(any(test, feature = "test-util"))]
-    fixed: bool,
-}
-
-impl Default for Clock {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// The system clock is used unless `--test-clock` enables a manual offset. Backed by
+/// `azuniverse-clock`'s [`TestClock`] (ADR-0083); clones share one timeline.
+#[derive(Clone, Default)]
+pub struct Clock(TestClock);
 
 impl Clock {
     pub fn new() -> Self {
-        Self(std::sync::Arc::new(ClockState {
-            source: tick::SimpleClock::new_system(),
-            offset: std::sync::atomic::AtomicI64::new(0),
-            #[cfg(any(test, feature = "test-util"))]
-            fixed: false,
-        }))
+        Self(TestClock::new_system())
     }
 
     /// A frozen test clock starting at `at` that moves only when [`Self::advance`] is called
     /// (ADR-0069).
     #[cfg(any(test, feature = "test-util"))]
     pub fn fixed(at: SystemTime) -> Self {
-        Self(std::sync::Arc::new(ClockState {
-            source: tick::ClockControl::new_at(at).to_simple_clock(),
-            offset: std::sync::atomic::AtomicI64::new(0),
-            fixed: true,
-        }))
+        Self(TestClock::frozen(at))
     }
 
     pub fn now(&self) -> SystemTime {
-        let offset = self.0.offset.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(any(test, feature = "test-util"))]
-        if self.0.fixed {
-            let total = to_millis(self.0.source.system_time()).saturating_add(offset);
-            let shift = Duration::from_millis(total.unsigned_abs());
-            return if total >= 0 {
-                UNIX_EPOCH + shift
-            } else {
-                UNIX_EPOCH - shift
-            };
-        }
-        let base = self.0.source.system_time();
-        let shift = Duration::from_millis(offset.unsigned_abs());
-        if offset >= 0 {
-            base + shift
-        } else {
-            base - shift
-        }
+        self.0.now()
     }
 
     /// Unix milliseconds, the form persisted in every store.
     pub fn now_millis(&self) -> i64 {
-        to_millis(self.now())
+        self.0.now_millis()
     }
 
     pub fn advance(&self, by: Duration) {
-        let millis = i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
-        self.0
-            .offset
-            .fetch_add(millis, std::sync::atomic::Ordering::Relaxed);
+        self.0.advance(by);
     }
 
     /// Resets any manual `--test-clock` offset back to zero (real system time, or the initial
     /// instant for a fixed test clock).
     pub fn reset(&self) {
-        self.set_offset(0);
+        self.0.reset();
     }
 
     pub fn offset(&self) -> i64 {
-        self.0.offset.load(std::sync::atomic::Ordering::Relaxed)
+        self.0.offset_millis()
     }
 
     pub fn set_offset(&self, millis: i64) {
-        self.0
-            .offset
-            .store(millis, std::sync::atomic::Ordering::Relaxed);
+        self.0.set_offset_millis(millis);
     }
 }
 
@@ -161,28 +119,19 @@ pub fn router(clock: Clock) -> Router {
 }
 
 pub fn to_millis(time: SystemTime) -> i64 {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
-        Err(before) => -i64::try_from(before.duration().as_millis()).unwrap_or(i64::MAX),
-    }
+    azuniverse_clock::to_unix_millis(time)
 }
 
 /// The inverse of [`to_millis`]. Blob stores times as milliseconds and never
 /// needs the reverse; the Queue and Table services convert stored times back.
-#[allow(dead_code)]
 pub fn from_millis(millis: i64) -> Result<SystemTime> {
-    let shift = Duration::from_millis(millis.unsigned_abs());
-    if millis >= 0 {
-        UNIX_EPOCH.checked_add(shift)
-    } else {
-        UNIX_EPOCH.checked_sub(shift)
-    }
-    .ok_or(Error::Internal)
+    azuniverse_clock::from_unix_millis(millis).map_err(|_| Error::Internal)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::UNIX_EPOCH;
 
     #[test]
     fn advancing_moves_now_forward() {

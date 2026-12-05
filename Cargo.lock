@@ -480,6 +480,8 @@ dependencies = [
  "anyspawn",
  "arty",
  "axum",
+ "azuniverse-clock",
+ "azuniverse-faults",
  "base64 0.23.1",
  "bytesbuf",
  "clap",
@@ -604,6 +606,24 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "azuniverse-clock"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bc3b29e2deb9b97f51904f61db73839639873df91f8e96a3b246d251e6214f9"
+dependencies = [
+ "tick",
+]
+
+[[package]]
+name = "azuniverse-faults"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce92d32a95dcb082d6abf9b457e90cddaf5a024d246af186bf817147917e61da"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
