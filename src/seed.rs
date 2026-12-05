@@ -211,7 +211,7 @@ pub(crate) fn parse_account_seeds(
     account: &AccountName,
     raw: RawAccountSeeds,
     allowed_services: Option<&BTreeSet<Service>>,
-    inputs: &mut FixtureInputs<'_>,
+    inputs: &mut FixtureInputs,
 ) -> Result<AccountSeeds> {
     let acct = account.as_str();
     let containers = parse_containers(acct, raw.containers, inputs)?;
@@ -257,7 +257,7 @@ pub(crate) fn parse_account_seeds(
 fn parse_containers(
     account: &str,
     entries: Vec<ContainerEntry>,
-    inputs: &mut FixtureInputs<'_>,
+    inputs: &mut FixtureInputs,
 ) -> Result<Vec<ContainerSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
@@ -304,7 +304,7 @@ fn parse_containers(
 fn parse_queues(
     account: &str,
     entries: Vec<QueueEntry>,
-    inputs: &mut FixtureInputs<'_>,
+    inputs: &mut FixtureInputs,
 ) -> Result<Vec<QueueSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
@@ -336,7 +336,7 @@ fn parse_queues(
 fn parse_tables(
     account: &str,
     entries: Vec<TableEntry>,
-    inputs: &mut FixtureInputs<'_>,
+    inputs: &mut FixtureInputs,
 ) -> Result<Vec<TableSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
@@ -363,7 +363,7 @@ fn parse_tables(
 fn parse_shares(
     account: &str,
     entries: Vec<ShareEntry>,
-    inputs: &mut FixtureInputs<'_>,
+    inputs: &mut FixtureInputs,
 ) -> Result<Vec<ShareSeed>> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(entries.len());
