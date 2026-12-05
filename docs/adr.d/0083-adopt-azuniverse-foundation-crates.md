@@ -49,7 +49,7 @@ Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuife
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
-| A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | This PR (`feat/adr-0083-azuniverse-clock-faults`) | None (independent) | Implemented in this PR |
+| A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
 | B | `azuniverse-trace = "=0.1.0"`, `azuniverse-seed = "=0.1.0"` | TBD | None (independent) | Planned |
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | TBD | None (independent) | Planned |
 
