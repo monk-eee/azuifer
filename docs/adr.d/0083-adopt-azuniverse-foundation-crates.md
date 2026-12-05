@@ -34,7 +34,18 @@ Azuifer adopts `Azuniverse` crates in waves. Each adoption is a separate, verifi
 
 #### Track B: `azuniverse-trace` and `azuniverse-seed`
 
-Adopt `azuniverse-trace = "=0.1.0"` and `azuniverse-seed = "=0.1.0"` behind Azuifer's redaction, tracing, request-log and seed seams.
+- **Adopt `azuniverse-seed = "=0.1.0"` in `src/seed/fixtures.rs`.** The root crate inherits the workspace pin. `FixtureInputs` wraps `azuniverse_seed::PayloadReader` with explicit `PayloadLimits` of 4 MiB per payload, 16 MiB in total and 1,024 fixtures, the limits [fixture seeding](../fixture-seeding.md) documents. It replaces Azuifer's `portable_component`, `read_relative` and budget bookkeeping. The order of checks is unchanged: content type, source, per-payload limit, then the fixture count and total budget. A `refusal` adapter keeps Azuifer's CLI wording where the crate's differs: `fixture file …` and `fixture content exceeds the remaining size limit (N bytes)`, `fixture payloads exceed 16 MiB`, and ``could not resolve fixture file `name` `` for I/O failures. Three refusals still refuse the same inputs, with different text:
+  - A link in a fixture path reports `fixture file path contains a link`, not `storage path <component> is a link; Azuifer does not follow links in its data`.
+  - A parent component that is not a directory reports `fixture source is not a regular file`, not `storage path <component> must be a directory`.
+  - A missing parent directory now carries the ``could not resolve fixture file `name` `` context instead of a bare OS error.
+
+  `load_seed_file` and `parse_seed_str` are not adopted because the seed document is parsed inside the configuration file in `src/config/file.rs`. `SeedApplier`, `apply_all` and `ApplyReport` are not adopted either: startup seeding records a created, preserved or skipped observability event for each entry rather than counts.
+- **Hold `azuniverse-trace = "=0.1.0"`.** It is not a dependency, and Azuifer keeps `azuifer_core::redact` and `src/request_log.rs`:
+  - **Redactor masking gap.** A differential run against `azuifer_core::redact::Redactor` over about 4 million generated inputs found 12,458 inputs where the crate leaves credential text that Azuifer masks. Its scheme credentials stop at `&`, `<` or `>`, so `SharedKey <SECRET` becomes `SharedKey REDACTED<SECRET`. A chained scheme word is masked in place of the credential, so `bearer\tSharedKey SECRET` becomes `bearer\tREDACTED SECRET`.
+  - **`RequestLog` contract.** It truncates each field at 1,024 bytes including `...`, whereas `GET /_admin/requests` keeps 1,024 characters and appends `...`. Its `Filter` takes one service and one exact status, whereas the admin API accepts several services (`service=blob,queue`) and status classes (`status=4xx`) and refuses invalid or repeated parameters.
+  - **Correlation.** Azuifer generates `x-ms-request-id` in the service crates and has no hand-written `traceparent` parser, because the OpenTelemetry propagator owns it. `RequestId`, `ClientRequestId` and `Traceparent` therefore replace no Azuifer code.
+
+  Revisit the hold when a later `azuniverse-trace` release masks at least everything Azuifer's redactor masks and offers character-based truncation with multi-value filters.
 
 #### Track C: `azuniverse-http` and `azuniverse-tls`
 
@@ -50,7 +61,7 @@ Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuife
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
 | A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
-| B | `azuniverse-trace = "=0.1.0"`, `azuniverse-seed = "=0.1.0"` | TBD | None (independent) | Planned |
+| B | `azuniverse-seed = "=0.1.0"` adopted; `azuniverse-trace = "=0.1.0"` held | #260 | None (independent) | Implemented in #260: `azuniverse-seed` adopted in `src/seed/fixtures.rs`; `azuniverse-trace` held (redactor masking gap, `RequestLog` truncation and filter mismatch) |
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | TBD | None (independent) | Planned |
 
 The three tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
