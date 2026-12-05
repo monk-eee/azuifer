@@ -1,7 +1,6 @@
 # ADR-0083: Adopt `Azuniverse` foundation crates in phased waves
 
-- **Status:** Proposed
-<!-- Proposed until every Wave 1 track (A, B and C) merges, then Accepted. See the status rules in README.md. -->
+- **Status:** Accepted
 
 ## Context
 
