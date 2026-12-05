@@ -1,5 +1,5 @@
 use super::*;
-use std::fs;
+use std::fs::{self, File};
 
 #[test]
 fn binary_sources_are_bounded_individually_and_across_the_plan() {
@@ -8,16 +8,46 @@ fn binary_sources_are_bounded_individually_and_across_the_plan() {
     let file = File::create(&source).unwrap();
     file.set_len(MAX_FILE_BYTES as u64 + 1).unwrap();
     let mut inputs = FixtureInputs::new(root.path());
-    let load = |inputs: &mut FixtureInputs<'_>| {
+    let load = |inputs: &mut FixtureInputs| {
         inputs.data(Some("bytes.bin".into()), None, None, Metadata::new())
     };
-    assert!(load(&mut inputs).is_err());
+    let error = load(&mut inputs).err().unwrap().to_string();
+    assert!(
+        error.contains("fixture file exceeds the remaining size limit (4194304 bytes)"),
+        "{error}"
+    );
     file.set_len(MAX_FILE_BYTES as u64).unwrap();
     for _ in 0..4 {
         assert_eq!(load(&mut inputs).unwrap().bytes.len(), MAX_FILE_BYTES);
     }
     fs::write(source, [0xff]).unwrap();
-    assert!(load(&mut inputs).is_err());
+    let error = load(&mut inputs).err().unwrap().to_string();
+    assert!(
+        error.contains("fixture file exceeds the remaining size limit (0 bytes)"),
+        "{error}"
+    );
+    let error = inputs
+        .data(None, Some("x".into()), None, Metadata::new())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("fixture content exceeds"), "{error}");
+    let error = inputs.charge(1).unwrap_err().to_string();
+    assert!(error.contains("fixture payloads exceed 16 MiB"), "{error}");
+}
+
+#[test]
+fn a_missing_source_names_the_fixture_file() {
+    let root = tempfile::tempdir().unwrap();
+    let error = FixtureInputs::new(root.path())
+        .data(Some("missing.bin".into()), None, None, Metadata::new())
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("could not resolve fixture file `missing.bin`"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -48,6 +78,11 @@ fn source_links_are_refused_at_the_leaf_and_in_parent_components() {
     symlink(outside.path(), root.path().join("linked-dir")).unwrap();
     symlink(outside.path().join("data"), root.path().join("linked-file")).unwrap();
     for name in ["linked-dir/data", "linked-file"] {
-        assert!(read_relative(root.path(), name, MAX_FILE_BYTES).is_err());
+        let error = FixtureInputs::new(root.path())
+            .data(Some(name.into()), None, None, Metadata::new())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("link"), "{name}: {error}");
     }
 }

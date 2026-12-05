@@ -1,18 +1,25 @@
 use super::{SeedPlan, validate_metadata};
 use crate::error::FromAnyhow as _;
-use crate::error::{Result, bail, ensure};
-use crate::store_guard as guard;
+use crate::error::{AppError, Result, bail, ensure};
 use axum::http::HeaderValue;
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
 use azuifer_core::tags::{self, Tags};
 use azuifer_files::{EntryPath, Protocol, SeedFile};
 use azuifer_queue::NewMessage;
 use azuifer_table::SeedEntity;
+use azuniverse_seed::{PayloadError, PayloadLimits, PayloadReader, PayloadSource};
 use ohno::IntoAppError as _;
 use serde::Deserialize;
-use std::{collections::HashSet, fs::File, io::Read as _, path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// The budgets `docs/fixture-seeding.md` documents: 4 MiB per payload, 16 MiB and 1,024
+/// fixtures per configuration.
+const LIMITS: PayloadLimits = PayloadLimits {
+    max_payload_bytes: MAX_FILE_BYTES,
+    max_total_bytes: 16 * 1024 * 1024,
+    max_payloads: 1024,
+};
 #[cfg(test)]
 mod tests;
 
@@ -86,112 +93,43 @@ impl FileSeed {
     }
 }
 
-pub(crate) struct FixtureInputs<'a> {
-    root: &'a Path,
-    bytes_left: usize,
-    items_left: usize,
-}
+/// Reads fixture payloads beneath the configuration directory within [`LIMITS`]. Paths are
+/// portable, contained and free of links (`azuniverse-seed`).
+pub(crate) struct FixtureInputs(PayloadReader);
 
-fn portable_component(part: &str) -> bool {
-    if part.is_empty()
-        || part.ends_with(['.', ' '])
-        || part
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
-    {
-        return false;
-    }
-    // Windows resolves device names even with an extension, e.g. NUL.txt.
-    let stem = part
-        .split_once('.')
-        .map_or(part, |(stem, _)| stem)
-        .trim_end_matches(' ')
-        .to_ascii_uppercase();
-    !matches!(
-        stem.as_str(),
-        "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
-    ) && !stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|number| {
-            matches!(
-                number,
-                "1" | "2"
-                    | "3"
-                    | "4"
-                    | "5"
-                    | "6"
-                    | "7"
-                    | "8"
-                    | "9"
-                    | "\u{b9}"
-                    | "\u{b2}"
-                    | "\u{b3}"
-            )
-        })
-}
-
-fn read_relative(root: &Path, name: &str, limit: usize) -> Result<Vec<u8>> {
-    ensure!(
-        name.split('/').all(portable_component),
-        "fixture file must be a portable relative path without traversal"
-    );
-    let mut parts = name.split('/').peekable();
-    let mut path = root.to_path_buf();
-    while let Some(part) = parts.next() {
-        path.push(part);
-        if parts.peek().is_some() {
-            guard::require_directory(&path)?;
+/// Keeps the refusals the CLI has always printed where `azuniverse-seed` words them differently.
+fn refusal(error: PayloadError, source: &str) -> AppError {
+    match error {
+        PayloadError::TooLarge { limit } => {
+            ohno::app_err!("fixture {source} exceeds the remaining size limit ({limit} bytes)")
         }
+        PayloadError::TotalExceeded { .. } => ohno::app_err!("fixture payloads exceed 16 MiB"),
+        error => ohno::app_err!("{error}"),
     }
-    guard::require_file_if_present(&path)?;
-    let canonical = path
-        .canonicalize()
-        .into_app_err_with(|| format!("could not resolve fixture file `{name}`"))?;
-    let root = if root.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        root
-    };
-    ensure!(
-        canonical.starts_with(root.canonicalize()?),
-        "fixture file is outside the configuration directory"
-    );
-    let file = File::open(canonical)
-        .into_app_err_with(|| format!("could not open fixture file `{name}`"))?;
-    let metadata = file.metadata()?;
-    ensure!(metadata.is_file(), "fixture source is not a regular file");
-    ensure!(
-        metadata.len() <= limit as u64,
-        "fixture file exceeds the remaining size limit ({limit} bytes)"
-    );
-    let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= limit,
-        "fixture file exceeds the remaining size limit ({limit} bytes)"
-    );
-    Ok(bytes)
 }
 
-impl<'a> FixtureInputs<'a> {
-    pub(crate) fn new(root: &'a Path) -> Self {
-        Self {
-            root,
-            bytes_left: 16 * 1024 * 1024,
-            items_left: 1024,
-        }
+impl FixtureInputs {
+    pub(crate) fn new(root: &Path) -> Self {
+        Self(PayloadReader::new(root, LIMITS))
     }
 
     fn charge(&mut self, length: usize) -> Result<()> {
-        ensure!(
-            self.items_left > 0,
-            "configuration exceeds 1024 data fixtures"
-        );
-        ensure!(length <= self.bytes_left, "fixture payloads exceed 16 MiB");
-        self.items_left -= 1;
-        self.bytes_left -= length;
-        Ok(())
+        self.0.charge(length).map_err(|error| refusal(error, ""))
+    }
+
+    fn read(&mut self, file: Option<String>, content: Option<String>) -> Result<Vec<u8>> {
+        match (file, content) {
+            (Some(name), None) => match self.0.read(PayloadSource::File(name.clone())) {
+                Err(PayloadError::Io(error)) => Err(error)
+                    .into_app_err_with(|| format!("could not resolve fixture file `{name}`")),
+                read => read.map_err(|error| refusal(error, "file")),
+            },
+            (None, Some(text)) => self
+                .0
+                .read(PayloadSource::Text(text))
+                .map_err(|error| refusal(error, "content")),
+            _ => bail!("a fixture requires exactly one of `file` and `content`"),
+        }
     }
 
     fn data(
@@ -207,21 +145,8 @@ impl<'a> FixtureInputs<'a> {
                 "invalid fixture content_type"
             );
         }
-        let limit = self.bytes_left.min(MAX_FILE_BYTES);
-        let bytes = match (file, content) {
-            (Some(path), None) => read_relative(self.root, &path, limit)?,
-            (None, Some(text)) => {
-                ensure!(
-                    text.len() <= limit,
-                    "fixture content exceeds the remaining size limit ({limit} bytes)"
-                );
-                text.into_bytes()
-            }
-            _ => bail!("a fixture requires exactly one of `file` and `content`"),
-        };
-        self.charge(bytes.len())?;
         Ok(FixtureData {
-            bytes: bytes.into(),
+            bytes: self.read(file, content)?.into(),
             content_type,
             metadata,
         })

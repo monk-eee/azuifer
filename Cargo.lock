@@ -408,6 +408,7 @@ dependencies = [
  "azuifer-files",
  "azuifer-queue",
  "azuifer-table",
+ "azuniverse-seed",
  "base64 0.23.1",
  "bolero",
  "clap",
@@ -624,6 +625,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce92d32a95dcb082d6abf9b457e90cddaf5a024d246af186bf817147917e61da"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "azuniverse-seed"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d082868a46b2ad8a4f71018c21ef88af030cf228c922c52044ca1b57875525e5"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "toml",
 ]
 
 [[package]]
