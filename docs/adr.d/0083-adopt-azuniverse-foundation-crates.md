@@ -74,7 +74,7 @@ Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuife
 | A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
 | B | `azuniverse-seed = "=0.1.0"` adopted; `azuniverse-trace = "=0.1.0"` held | #260 | None (independent) | Implemented in #260: `azuniverse-seed` adopted in `src/seed/fixtures.rs`; `azuniverse-trace` held (redactor masking gap, `RequestLog` truncation and filter mismatch) |
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | TBD | None (independent) | Planned |
-| E | `azuniverse-testkit = "=0.1.0"` held | TBD | None (independent) | Held: cassette schema incompatible with the 187 typed fixtures, weaker scrubbing model, conformance export is runtime code |
+| E | `azuniverse-testkit = "=0.1.0"` held | #261 | None (independent) | Held: cassette schema incompatible with the 187 typed fixtures, weaker scrubbing model, conformance export is runtime code |
 
 The three tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
 
