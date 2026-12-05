@@ -12,7 +12,6 @@ use rustls::{
     ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _},
 };
-use serde::Deserialize;
 use std::{
     io::Write as _,
     net::SocketAddr,
@@ -65,15 +64,7 @@ pub struct TlsOptions {
 }
 
 /// The `[tls]` table of the TOML configuration.
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct FileSettings {
-    cert: Option<PathBuf>,
-    key: Option<PathBuf>,
-    pfx: Option<PathBuf>,
-    pfx_password: Option<String>,
-    generate: Option<bool>,
-}
+pub use azuniverse_tls::TlsOptions as FileSettings;
 
 /// Where the certificate comes from. Absent from the configuration means plain HTTP.
 #[derive(Clone)]
@@ -499,6 +490,27 @@ mod tests {
         assert!(temporary.is_file());
         drop(memory);
         assert!(!temporary.exists(), "the scratch directory is removed");
+    }
+
+    #[tokio::test]
+    async fn pem_key_bundle_uses_the_first_key_for_the_handshake() {
+        let directory = tempfile::tempdir().unwrap();
+        let (certificate, first) = generate().unwrap();
+        let (_, second) = generate().unwrap();
+        let cert = directory.path().join("cert.pem");
+        let key = directory.path().join("keys.pem");
+        std::fs::write(&cert, certificate).unwrap();
+        std::fs::write(&key, first + &second).unwrap();
+        let tls = prepare(
+            &Settings::Pem {
+                cert: cert.clone(),
+                key,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(handshake(&tls, &cert, "localhost").await);
     }
 
     #[tokio::test]

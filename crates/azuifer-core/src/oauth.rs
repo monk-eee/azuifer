@@ -16,6 +16,7 @@ use crate::jwt::{Jwt, JwtError, KeySet};
 use crate::service::Service;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use axum::{http::Method, response::Response};
+use azuniverse_http::Refresh;
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use std::{
@@ -86,7 +87,7 @@ pub struct OAuth {
     issuers: Vec<String>,
     audiences: Vec<String>,
     keys: RwLock<Arc<KeySet>>,
-    refresh: uniflight::Merger<(), Result<(), Arc<jwks::FetchError>>>,
+    refresh: Refresh<(), Result<(), Arc<jwks::FetchError>>>,
     last_miss: Mutex<Option<Instant>>,
 }
 
@@ -151,7 +152,7 @@ impl OAuth {
             issuers,
             audiences,
             keys: RwLock::default(),
-            refresh: uniflight::Merger::new(),
+            refresh: Refresh::new(),
             last_miss: Mutex::default(),
         })
     }

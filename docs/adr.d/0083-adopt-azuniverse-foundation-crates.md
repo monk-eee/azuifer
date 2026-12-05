@@ -1,7 +1,6 @@
 # ADR-0083: Adopt `Azuniverse` foundation crates in phased waves
 
-- **Status:** Proposed
-<!-- Proposed until every Wave 1 track (A, B and C) merges, then Accepted. See the status rules in README.md. -->
+- **Status:** Accepted
 
 ## Context
 
@@ -49,7 +48,8 @@ Azuifer adopts `Azuniverse` crates in waves. Each adoption is a separate, verifi
 
 #### Track C: `azuniverse-http` and `azuniverse-tls`
 
-Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuifer's outbound HTTP client and TLS seams.
+- **Outbound HTTP.** JWKS refreshes use `azuniverse_http::Refresh` to coalesce concurrent requests and `GetPolicy` for one bounded GET per attempt (3 seconds, 1 MiB). Azuifer keeps its two retries, backoff, 10-second total budget and error mapping. The SSRF-pinned connector and native TLS roots are unchanged.
+- **Server TLS.** The `[tls]` configuration table uses `azuniverse_tls::TlsOptions` as `FileSettings`. Certificate generation and identity loading stay local pending upstream compatibility: `--tls-generate` reuses a self-signed leaf and key, whereas the shared crate issues a leaf from a persistent CA. Azuifer selects the first PEM key or PFX identity; the shared loaders reject bundles with more than one. The listener, peer address propagation and [ADR-0082](0082-thread-per-core-arty-execution.md) `arty` handshake dispatch are unchanged.
 
 ### Held and deferred crates
 
@@ -62,7 +62,7 @@ Adopt `azuniverse-http = "=0.1.0"` and `azuniverse-tls = "=0.1.0"` behind Azuife
 | --- | --- | --- | --- | --- |
 | A | `azuniverse-clock = "=0.1.0"`, `azuniverse-faults = "=0.1.0"`, and this record | #259 | None (independent) | Implemented in #259 |
 | B | `azuniverse-seed = "=0.1.0"` adopted; `azuniverse-trace = "=0.1.0"` held | #260 | None (independent) | Implemented in #260: `azuniverse-seed` adopted in `src/seed/fixtures.rs`; `azuniverse-trace` held (redactor masking gap, `RequestLog` truncation and filter mismatch) |
-| C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | TBD | None (independent) | Planned |
+| C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | [#258](https://github.com/monk-eee/azuifer/pull/258) | None (independent) | JWKS coalescing and bounded GET adopted; TLS settings shared, generation and identity loading retained locally |
 
 The three tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
 

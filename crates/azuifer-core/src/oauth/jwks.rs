@@ -1,13 +1,13 @@
 use crate::{
-    http_client::{HttpClient, HttpError, Uri, content_length},
+    http_client::{HttpClient, HttpError, Uri},
     jwt::KeySet,
 };
 use axum::http::StatusCode;
-use futures_util::TryStreamExt as _;
+use azuniverse_http::{GetError, GetPolicy};
 use layered::{Execute, Service, Stack};
 use recoverable::{Recovery, RecoveryInfo};
 use seatbelt::{ResilienceContext, retry::Retry, timeout::Timeout};
-use std::{fmt, pin::pin, time::Duration};
+use std::{fmt, time::Duration};
 
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -51,6 +51,27 @@ impl Recovery for FetchError {
     }
 }
 
+impl From<GetError> for FetchError {
+    fn from(error: GetError) -> Self {
+        match error {
+            GetError::Transport(error) => Self::Transport(error),
+            GetError::Timeout => Self::Timeout,
+            GetError::TooLarge => Self::TooLarge,
+            GetError::InvalidPolicy => Self::InvalidDocument("invalid JWKS fetch policy"),
+            GetError::Status(status) if status.is_client_error() || status.is_server_error() => {
+                let recovery =
+                    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+                        RecoveryInfo::retry()
+                    } else {
+                        RecoveryInfo::never()
+                    };
+                Self::Transport(HttpError::invalid_status_code(status, recovery))
+            }
+            GetError::Status(_) => Self::InvalidDocument("the JWKS response is not successful"),
+        }
+    }
+}
+
 pub(super) async fn fetch(url: &Uri) -> Result<KeySet, FetchError> {
     let clock = tick::Clock::new_tokio();
     let client = crate::http_client::client(&clock);
@@ -63,6 +84,10 @@ pub(super) async fn fetch_with_clock(
     clock: &tick::Clock,
 ) -> Result<KeySet, FetchError> {
     let context = ResilienceContext::new(clock);
+    // Keep the JWKS retry backoff (100 ms base, 1 s cap). GetPolicy's retry
+    // helper sets both to the same delay, so use it for one bounded GET only.
+    let attempt = GetPolicy::new(MAX_BYTES, ATTEMPT_TIMEOUT, ATTEMPT_TIMEOUT)?;
+    let clock = clock.clone();
     let fetch = (
         Timeout::layer("jwks_budget", &context)
             .timeout(FETCH_TIMEOUT)
@@ -76,52 +101,17 @@ pub(super) async fn fetch_with_clock(
                 Ok(_) => RecoveryInfo::never(),
                 Err(error) => error.recovery(),
             }),
-        Timeout::layer("jwks_attempt", &context)
-            .timeout(ATTEMPT_TIMEOUT)
-            .timeout_error(|_| FetchError::Timeout),
-        Execute::new(
-            |(client, url): (HttpClient, Uri)| async move { fetch_once(&client, &url).await },
-        ),
+        Execute::new(move |(client, url): (HttpClient, Uri)| {
+            let (attempt, clock) = (attempt.clone(), clock.clone());
+            async move {
+                attempt
+                    .get(&client, url, &clock)
+                    .await
+                    .map_err(FetchError::from)
+            }
+        }),
     )
         .into_service();
     let document = fetch.execute((client.clone(), url.clone())).await?;
     KeySet::parse(&document).map_err(FetchError::InvalidDocument)
-}
-
-async fn fetch_once(client: &HttpClient, url: &Uri) -> Result<Vec<u8>, FetchError> {
-    let response = client
-        .get(url.clone())
-        .fetch()
-        .await
-        .map_err(FetchError::Transport)?;
-    let status = response.status();
-    if status.is_client_error() || status.is_server_error() {
-        let recovery = if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            RecoveryInfo::retry()
-        } else {
-            RecoveryInfo::never()
-        };
-        return Err(FetchError::Transport(HttpError::invalid_status_code(
-            status, recovery,
-        )));
-    }
-    if !status.is_success() {
-        return Err(FetchError::InvalidDocument(
-            "the JWKS response is not successful",
-        ));
-    }
-    if content_length(&response).is_some_and(|length| length > MAX_BYTES as u64) {
-        return Err(FetchError::TooLarge);
-    }
-    let mut document = Vec::new();
-    let mut stream = pin!(response.into_body().into_stream());
-    while let Some(chunk) = stream.try_next().await.map_err(FetchError::Transport)? {
-        if chunk.len() > MAX_BYTES - document.len() {
-            return Err(FetchError::TooLarge);
-        }
-        for (slice, _) in chunk.slices() {
-            document.extend_from_slice(slice);
-        }
-    }
-    Ok(document)
 }
