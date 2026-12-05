@@ -16,14 +16,11 @@ use std::{
 
 pub(crate) use azuifer_core::sqlite::{
     is_link, require_database, require_directory, require_file_if_present, sync_directory,
+    user_version,
 };
 
-pub(crate) fn user_version(db: &Connection) -> rusqlite::Result<i64> {
-    azuifer_core::sqlite::user_version(db)
-}
-
 /// Refuses a database whose schema is newer than `supported`.
-pub(crate) fn require_known_schema(found: i64, supported: i64, store: &str) -> Result<()> {
+pub(crate) fn require_known_schema(found: i64, supported: i64, store: &'static str) -> Result<()> {
     azuifer_core::sqlite::check_known_schema(found, supported, store).app()
 }
 
