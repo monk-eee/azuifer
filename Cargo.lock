@@ -483,6 +483,8 @@ dependencies = [
  "axum",
  "azuniverse-clock",
  "azuniverse-faults",
+ "azuniverse-http",
+ "azuniverse-tls",
  "base64 0.23.1",
  "bytesbuf",
  "clap",
@@ -516,7 +518,6 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "seatbelt",
- "seatbelt_http",
  "seismograph",
  "serde",
  "serde_json",
@@ -528,7 +529,6 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tracing",
- "uniflight",
  "uuid",
 ]
 
@@ -628,6 +628,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "azuniverse-http"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16e55caec3c5a066e2028677a3e8c495b02781d7d58e9faac0804876a8b68490"
+dependencies = [
+ "anyspawn",
+ "bytesbuf",
+ "fetch",
+ "fetch_hyper",
+ "fetch_tls",
+ "futures-util",
+ "http",
+ "http_extensions",
+ "hyper-util",
+ "layered",
+ "recoverable",
+ "rustls",
+ "rustls-native-certs",
+ "seatbelt",
+ "seatbelt_http",
+ "templated_uri",
+ "tick",
+ "tokio",
+ "tracing",
+ "uniflight",
+]
+
+[[package]]
 name = "azuniverse-seed"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -636,6 +664,24 @@ dependencies = [
  "base64 0.23.1",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "azuniverse-tls"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6928f905f916509f42a00cafd7be86a69d3477513dd43449d48fa22789a24dc"
+dependencies = [
+ "base64 0.23.1",
+ "p12-keystore",
+ "pem",
+ "rcgen",
+ "rustls",
+ "serde",
+ "tempfile",
+ "time",
+ "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
