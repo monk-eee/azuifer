@@ -40,7 +40,8 @@ use azuifer_core::extent_readers::Readers;
 use azuifer_core::lease::{LeaseId, StoredLease};
 use azuifer_core::runtime_metrics::{self, Failure};
 use azuifer_core::sqlite::{
-    require_database, require_directory, require_file_if_present, sync_directory,
+    DirectoryLock, lock_directory, require_database, require_directory, require_file_if_present,
+    sync_directory,
 };
 use azuifer_core::stamp::Ticks;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -50,7 +51,7 @@ use rows::{blob_row, lease_row};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Seek as _, SeekFrom, Write},
     ops::Range,
     path::{Path, PathBuf},
@@ -96,7 +97,7 @@ struct Inner {
 enum Mode {
     Disk {
         extents: PathBuf,
-        _lock: File,
+        _lock: DirectoryLock,
         /// Extents that downloads in flight still read.
         readers: Arc<Readers>,
         read_pool: read_pool::ReadPool,
@@ -172,18 +173,12 @@ impl Store {
         hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     ) -> anyhow::Result<Self> {
         let (mut db, mode) = if let Some(root) = location {
-            fs::create_dir_all(root).context("could not create the storage directory")?;
-            require_directory(root)?;
-            let lock_path = root.join("azuifer.lock");
-            require_file_if_present(&lock_path)?;
-            let lock = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(lock_path)?;
-            lock.try_lock()
-                .context("the storage directory is already in use")?;
+            let lock = lock_directory(
+                root,
+                "azuifer.lock",
+                "could not create the storage directory",
+                "the storage directory is already in use",
+            )?;
             let extents = root.join("content");
             fs::create_dir_all(&extents)?;
             require_directory(&extents)?;

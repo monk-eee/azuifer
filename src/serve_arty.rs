@@ -1,84 +1,25 @@
-//! Serves an Axum router with every connection on an `arty` worker (ADR-0082).
+//! Serves an Axum router with every connection on an `arty` worker (ADR-0082) through
+//! `azuniverse_runtime::serve_arty` (ADR-0083).
 //!
 //! `axum::serve` spawns each connection with `tokio::spawn`, which would run all request handling
-//! on the Tokio reactor thread. This loop accepts through the same [`Listener`] (so plain TCP and
-//! [`azuifer_core::tls::TlsListener`] keep their accept and handshake behavior), spreads connections
-//! across `arty` workers, and keeps axum's contract: HTTP/1.1 and HTTP/2 with upgrades, the peer
-//! address as `ConnectInfo<Peer>` for SAS `sip` checks (ADR-0047), and a graceful shutdown that
-//! stops accepting, lets in-flight requests finish and waits for every connection to close.
+//! on the Tokio reactor thread. The shared loop accepts through the same `Listener` (so plain TCP
+//! and [`azuifer_core::tls::TlsListener`] keep their accept and handshake behavior), spreads
+//! connections across `arty` workers, runs HTTP/2 streams on them through `ArtyExecutor`, and keeps
+//! axum's contract: HTTP/1.1 and HTTP/2 with upgrades, the peer address as `ConnectInfo<Peer>` for
+//! SAS `sip` checks (ADR-0047; `azuifer_core::sas::Peer` is the runtime's type), and a graceful
+//! shutdown that stops accepting, lets in-flight requests finish and waits for every connection
+//! to close.
 
-use axum::{Router, body::Body, extract::ConnectInfo, serve::Listener};
-use azuifer_core::sas::Peer;
-use hyper::{body::Incoming, rt::Executor};
-use hyper_util::{rt::TokioIo, server::conn::auto::Builder, service::TowerToHyperService};
-use std::{future::Future, net::SocketAddr, pin::pin};
-use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
-use tower::ServiceExt as _;
-
-/// Runs HTTP/2 stream tasks on the connection's `arty` worker.
-#[derive(Clone, Copy, Debug)]
-struct ArtyExecutor;
-
-impl<F> Executor<F> for ArtyExecutor
-where
-    F: Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    fn execute(&self, future: F) {
-        drop(azuifer_core::exec::spawn(future));
-    }
-}
-
-/// Serves `router` on `listener` until `stop` is cancelled and every connection has closed.
-pub(crate) async fn serve<L>(mut listener: L, router: Router, stop: CancellationToken)
-where
-    L: Listener<Addr = SocketAddr>,
-{
-    let (closed, open) = watch::channel(());
-    loop {
-        let (io, remote) = tokio::select! {
-            accepted = listener.accept() => accepted,
-            () = stop.cancelled() => break,
-        };
-        let peer = Peer(remote.ip());
-        let service = TowerToHyperService::new(router.clone().map_request(
-            move |request: hyper::Request<Incoming>| {
-                let mut request = request.map(Body::new);
-                request.extensions_mut().insert(ConnectInfo(peer));
-                request
-            },
-        ));
-        let (stop, open) = (stop.clone(), open.clone());
-        drop(azuifer_core::exec::spawn_balanced(async move {
-            let mut builder = Builder::new(ArtyExecutor);
-            builder.http2().enable_connect_protocol();
-            let mut connection =
-                pin!(builder.serve_connection_with_upgrades(TokioIo::new(io), service));
-            let mut stopping = pin!(stop.cancelled());
-            let mut draining = false;
-            loop {
-                tokio::select! {
-                    _ = connection.as_mut() => break,
-                    () = &mut stopping, if !draining => {
-                        draining = true;
-                        connection.as_mut().graceful_shutdown();
-                    }
-                }
-            }
-            drop(open);
-        }));
-    }
-    drop(open);
-    drop(listener);
-    closed.closed().await;
-}
+pub(crate) use azuniverse_runtime::serve_arty as serve;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::boot;
-    use axum::routing::get;
+    use axum::{Router, extract::ConnectInfo, routing::get};
+    use azuifer_core::sas::Peer;
+    use azuniverse_runtime::Shutdown;
+    use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     async fn get_once(address: SocketAddr) -> String {
@@ -108,13 +49,13 @@ mod tests {
                     format!("{} {ip}", thread.name().unwrap_or_default())
                 }),
             );
-            let stop = CancellationToken::new();
+            let stop = Shutdown::new();
             let server = azuifer_core::exec::spawn(serve(listener, router, stop.clone()));
             let mut bodies = Vec::new();
             for _ in 0..4 {
                 bodies.push(get_once(address).await);
             }
-            stop.cancel();
+            stop.trigger();
             server.await.unwrap();
             assert!(tokio::net::TcpStream::connect(address).await.is_err());
             bodies

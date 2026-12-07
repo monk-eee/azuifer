@@ -40,12 +40,11 @@ use super::{
 use anyhow::Context as _;
 use azuifer_core::clock::Clock;
 use azuifer_core::sqlite::{
-    require_database, require_directory, require_file_if_present, sync_directory,
+    DirectoryLock, lock_directory, require_database, require_directory, sync_directory,
 };
 use azuifer_core::{extent_readers::Readers, runtime_metrics};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
-    fs::{File, OpenOptions},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -130,7 +129,7 @@ pub(super) enum Mode {
     Disk {
         extents: PathBuf,
         readers: Arc<Readers>,
-        _lock: File,
+        _lock: DirectoryLock,
     },
     Memory {
         limit: u64,
@@ -180,19 +179,12 @@ impl Store {
     pub fn open(location: Option<&Path>, memory_limit: u64, clock: Clock) -> anyhow::Result<Self> {
         let (db, mode) = if let Some(root) = location {
             let root = root.join("file");
-            std::fs::create_dir_all(&root)
-                .context("could not create the file storage directory")?;
-            require_directory(&root)?;
-            let lock_path = root.join("azuifer.lock");
-            require_file_if_present(&lock_path)?;
-            let lock = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(lock_path)?;
-            lock.try_lock()
-                .context("the file storage directory is already in use")?;
+            let lock = lock_directory(
+                &root,
+                "azuifer.lock",
+                "could not create the file storage directory",
+                "the file storage directory is already in use",
+            )?;
             let extents = root.join("content");
             std::fs::create_dir_all(&extents)?;
             require_directory(&extents)?;

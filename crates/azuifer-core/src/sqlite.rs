@@ -1,41 +1,35 @@
 //! The SQLite settings every store shares: durable WAL on disk, enforced foreign keys, and
 //! the refusal to open a database a newer release wrote (ADR-0034).
 //!
-//! The data-path guards, the newer-schema refusal and the version-keyed migration runner come
-//! from `azuniverse-store` (ADR-0083); this module adapts them to Azuifer's `io::Error` and
-//! `anyhow` seams and its own wording. Connection opening, `is_link` and directory sync stay
-//! here because the crate keeps them private.
+//! The data-path guards, link detection, directory sync and locking, the newer-schema refusal
+//! and the version-keyed migration runner come from `azuniverse-store` (ADR-0083); this module
+//! adapts them to Azuifer's `io::Error` and `anyhow` seams and its own wording. Connection
+//! opening stays here because the crate keeps it private.
 
 use anyhow::{Context as _, Result};
 use azuniverse_store::StoreError;
-pub use azuniverse_store::{Migration, Schema};
+pub use azuniverse_store::{DirectoryLock, Migration, Schema, is_link};
 use rusqlite::Connection;
 use std::{fs, io, path::Path};
 
 /// The product named in a newer-schema refusal.
 const PRODUCT: &str = "Azuifer";
 
-pub fn is_link(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    metadata.is_symlink()
-}
-
 /// Keeps the guards' `io::Error` contract: an I/O failure surfaces unchanged (so `NotFound`
 /// stays matchable), and a link refusal keeps Azuifer's wording.
-fn guard(result: std::result::Result<(), StoreError>) -> io::Result<()> {
-    result.map_err(|error| match error {
+fn io_error(error: StoreError) -> io::Error {
+    match error {
         StoreError::Io { source, .. } => source,
         StoreError::Link { path } => io::Error::other(format!(
             "storage path {} is a link; Azuifer does not follow links in its data",
             path.display()
         )),
         other => io::Error::other(other),
-    })
+    }
+}
+
+fn guard(result: std::result::Result<(), StoreError>) -> io::Result<()> {
+    result.map_err(io_error)
 }
 
 pub fn require_directory(path: &Path) -> io::Result<()> {
@@ -54,15 +48,24 @@ pub fn require_database(directory: &Path, file_name: &str) -> io::Result<()> {
 
 /// Makes a new directory entry durable where the platform allows it.
 pub fn sync_directory(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        fs::File::open(path)?.sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
+    guard(azuniverse_store::sync_directory(path))
+}
+
+/// Creates a store's `directory`, refuses a link at it or at `lock_file`, takes the exclusive
+/// lock on `lock_file` inside it and syncs the directory. The lock is held until the returned
+/// guard drops. `created` and `in_use` are the store's own messages for a directory that cannot
+/// be created and one another process holds.
+pub fn lock_directory(
+    directory: &Path,
+    lock_file: &str,
+    created: &'static str,
+    in_use: &'static str,
+) -> Result<DirectoryLock> {
+    fs::create_dir_all(directory).context(created)?;
+    DirectoryLock::acquire(directory, lock_file).map_err(|error| match error {
+        StoreError::Locked { .. } => anyhow::Error::new(error).context(in_use),
+        other => io_error(other).into(),
+    })
 }
 
 /// Switches `path` to WAL and returns the journal mode SQLite reports, which is not "wal"
@@ -228,6 +231,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_locked_directory_is_refused_with_the_store_wording_until_released() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("queue");
+        let held = lock_directory(&dir, "q.lock", "create", "the queue is in use").unwrap();
+        assert!(dir.join("q.lock").is_file());
+        let error = lock_directory(&dir, "q.lock", "create", "the queue is in use").unwrap_err();
+        assert_eq!(error.to_string(), "the queue is in use");
+        drop(held);
+        drop(lock_directory(&dir, "q.lock", "create", "the queue is in use").unwrap());
+
+        fs::create_dir(dir.join("d.lock")).unwrap();
+        let error = lock_directory(&dir, "d.lock", "create", "in use").unwrap_err();
+        assert!(
+            error.to_string().contains("must be a regular file"),
+            "{error}"
+        );
+        fs::write(root.path().join("file"), b"x").unwrap();
+        let error = lock_directory(
+            &root.path().join("file"),
+            "x.lock",
+            "cannot create",
+            "in use",
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "cannot create");
     }
 
     #[test]

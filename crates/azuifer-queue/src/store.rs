@@ -2,9 +2,8 @@ use super::{
     error::{QueueError, Result},
     model::{AccessPolicy, Metadata, PropertiesPatch, ServiceProperties},
 };
-use anyhow::Context as _;
 use azuifer_core::clock::Clock;
-use azuifer_core::sqlite::{require_database, require_directory, require_file_if_present};
+use azuifer_core::sqlite::require_database;
 use azuifer_core::{
     domain::AccountName,
     runtime_metrics::{self, Failure, Gauges, Probe},
@@ -12,7 +11,6 @@ use azuifer_core::{
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use std::{
-    fs::{self, File, OpenOptions},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -55,7 +53,7 @@ pub struct QueueReset {
 struct Inner {
     db: Mutex<Connection>,
     clock: Clock,
-    _lock: Option<File>,
+    _lock: Option<sqlite::DirectoryLock>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -81,19 +79,12 @@ impl Store {
     pub fn open(location: Option<&Path>, clock: Clock) -> anyhow::Result<Self> {
         let (db, lock) = if let Some(root) = location {
             let dir = root.join("queue");
-            fs::create_dir_all(&dir).context("could not create the queue storage directory")?;
-            require_directory(&dir)?;
-            let lock_path = dir.join("queue.lock");
-            require_file_if_present(&lock_path)?;
-            let lock = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(lock_path)
-                .context("could not open the queue lock file")?;
-            lock.try_lock()
-                .context("the queue storage directory is already in use")?;
+            let lock = sqlite::lock_directory(
+                &dir,
+                "queue.lock",
+                "could not create the queue storage directory",
+                "the queue storage directory is already in use",
+            )?;
             require_database(&dir, "queue.sqlite3")?;
             let db = sqlite::open_disk(
                 &dir.join("queue.sqlite3"),
