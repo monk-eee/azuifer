@@ -91,6 +91,91 @@ impl Writer {
     }
 }
 
+/// A decoded record, so tests assert on payloads rather than on bytes that the random sync
+/// marker or the schema header could also contain.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Record {
+    Data(String),
+    Error {
+        fatal: bool,
+        name: String,
+        description: String,
+        position: u64,
+    },
+    Progress {
+        scanned: u64,
+        total: u64,
+    },
+    End(u64),
+}
+
+/// Decodes a stream produced by [`Writer`], panicking on anything it would not write.
+#[cfg(test)]
+pub(super) fn records(stream: &[u8]) -> Vec<Record> {
+    struct Input<'a>(&'a [u8]);
+    impl<'a> Input<'a> {
+        fn take(&mut self, size: usize) -> &'a [u8] {
+            let (head, rest) = self.0.split_at(size);
+            self.0 = rest;
+            head
+        }
+        fn long(&mut self) -> i64 {
+            let mut bits = 0u64;
+            for shift in (0..64).step_by(7) {
+                let byte = self.take(1)[0];
+                bits |= u64::from(byte & 0x7f) << shift;
+                if byte & 0x80 == 0 {
+                    return (bits >> 1).cast_signed() ^ -(bits & 1).cast_signed();
+                }
+            }
+            panic!("overlong Avro long")
+        }
+        fn count(&mut self) -> u64 {
+            u64::try_from(self.long()).expect("non-negative Avro count")
+        }
+        fn bytes(&mut self) -> &'a [u8] {
+            let size = usize::try_from(self.count()).expect("Avro length fits usize");
+            self.take(size)
+        }
+        fn text(&mut self) -> String {
+            String::from_utf8(self.bytes().to_vec()).expect("UTF-8 Avro string")
+        }
+    }
+    let mut input = Input(stream);
+    assert_eq!(input.take(4), b"Obj\x01");
+    assert_eq!(input.long(), 1);
+    assert_eq!(input.bytes(), b"avro.schema");
+    assert_eq!(input.bytes(), SCHEMA.as_bytes());
+    assert_eq!(input.long(), 0);
+    let sync = input.take(16);
+    let mut records = Vec::new();
+    while !input.0.is_empty() {
+        let count = input.count();
+        let mut block = Input(input.bytes());
+        assert_eq!(input.take(16), sync, "block sync marker");
+        for _ in 0..count {
+            records.push(match block.long() {
+                DATA => Record::Data(block.text()),
+                ERROR => Record::Error {
+                    fatal: block.take(1) == [1],
+                    name: block.text(),
+                    description: block.text(),
+                    position: block.count(),
+                },
+                PROGRESS => Record::Progress {
+                    scanned: block.count(),
+                    total: block.count(),
+                },
+                END => Record::End(block.count()),
+                other => panic!("unknown union index {other}"),
+            });
+        }
+        assert!(block.0.is_empty(), "trailing bytes in Avro block");
+    }
+    records
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
