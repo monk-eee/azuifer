@@ -108,7 +108,7 @@ None of the four is a dependency. Each one either provides a capability that Azu
 | C | `azuniverse-http = "=0.1.0"`, `azuniverse-tls = "=0.1.0"` | [#258](https://github.com/monk-eee/azuifer/pull/258) | None (independent) | JWKS coalescing and bounded GET adopted; TLS settings shared, generation and identity loading retained locally |
 | D (Wave 2) | `azuniverse-store = "=0.1.0"` behind `azuifer_core::sqlite` | #262 | None (independent) | Implemented in #262 |
 | E (Wave 2) | `azuniverse-testkit = "=0.1.0"` held | #261 | None (independent) | Held: cassette schema incompatible with the 187 typed fixtures, weaker scrubbing model, conformance export is runtime code |
-| G (Wave 2) | `azuniverse-bench`, `azuniverse-events`, `azuniverse-discovery`, `azuniverse-ui` (`=0.1.0`) evaluated | #PR_G | None (independent of Track F) | Not adopted: `bench` held because there is no Rust harness to replace; `events`, `discovery` and `ui` out of scope because each adds new egress, CLI or admin surface |
+| G (Wave 2) | `azuniverse-bench`, `azuniverse-events`, `azuniverse-discovery`, `azuniverse-ui` (`=0.1.0`) evaluated | #268 | None (independent of Track F) | Not adopted: `bench` held because there is no Rust harness to replace; `events`, `discovery` and `ui` out of scope because each adds new egress, CLI or admin surface |
 
 The tracks touch disjoint modules and may merge in any order. Each adds its own lines to `[workspace.dependencies]` and `Cargo.lock`; a later track rebases over the earlier ones. If a track merges before an earlier-lettered one, its PR description and this table state **Independent track — no dependency on #NNN**.
 
