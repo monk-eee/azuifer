@@ -484,6 +484,7 @@ dependencies = [
  "azuniverse-clock",
  "azuniverse-faults",
  "azuniverse-http",
+ "azuniverse-store",
  "azuniverse-tls",
  "base64 0.23.1",
  "bytesbuf",
@@ -664,6 +665,18 @@ dependencies = [
  "base64 0.23.1",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "azuniverse-store"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efc3c2d5ce61a475b132c93264560aa2b7acf6a8fd882c757294b124c3bf5038"
+dependencies = [
+ "anyspawn",
+ "rusqlite",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
