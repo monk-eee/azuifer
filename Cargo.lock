@@ -400,14 +400,13 @@ name = "azuifer"
 version = "0.4.0"
 dependencies = [
  "anyhow",
- "arty",
- "arty_tokio",
  "axum",
  "azuifer-blob",
  "azuifer-core",
  "azuifer-files",
  "azuifer-queue",
  "azuifer-table",
+ "azuniverse-runtime",
  "azuniverse-seed",
  "base64 0.23.1",
  "bolero",
@@ -441,7 +440,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
- "tower",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -484,6 +482,7 @@ dependencies = [
  "azuniverse-clock",
  "azuniverse-faults",
  "azuniverse-http",
+ "azuniverse-runtime",
  "azuniverse-store",
  "azuniverse-tls",
  "base64 0.23.1",
@@ -652,6 +651,30 @@ dependencies = [
  "tokio",
  "tracing",
  "uniflight",
+]
+
+[[package]]
+name = "azuniverse-runtime"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8392343b8869ba7bc2899c7f984252a98ce8e4042dc0f4d69be0fa282c1a0c7"
+dependencies = [
+ "anyspawn",
+ "arty",
+ "arty_tokio",
+ "axum",
+ "azuniverse-clock",
+ "clap",
+ "fundle",
+ "hyper",
+ "hyper-util",
+ "ohno",
+ "rallocator",
+ "seismograph",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing-subscriber",
 ]
 
 [[package]]

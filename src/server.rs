@@ -20,6 +20,7 @@ use azuifer_core::{
 use azuifer_files as files;
 use azuifer_queue as queue;
 use azuifer_table as table;
+use azuniverse_runtime::Shutdown;
 use ohno::IntoAppError as _;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{net::TcpListener, sync::Semaphore};
@@ -27,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> crate::error::Result<()> {
     serve_until(
         config,
-        wait_for_shutdown(shutdown_on_stdin_eof),
+        azuniverse_runtime::shutdown_on_signal(Shutdown::new(), shutdown_on_stdin_eof),
         |name, value| println!("{name}={value}"),
     )
     .await
@@ -266,16 +267,18 @@ pub(crate) async fn serve_until(
         let stop = stop.clone();
         async move { azuifer_core::oauth::refresh_keys(&config.oauth, stop).await }
     });
+    // The platform's token stops background work; `draining` stops the accept loops.
+    let draining = Shutdown::new();
     let tasks = futures_util::future::try_join_all(services.into_iter().map(
         |(listener, router, acceptor)| {
-            let stop = stop.clone();
+            let draining = draining.clone();
             async move {
                 match acceptor {
                     Some(acceptor) => {
                         let listener = TlsListener::new(listener, acceptor)?;
-                        crate::serve_arty::serve(listener, router, stop).await;
+                        crate::serve_arty::serve(listener, router, draining).await;
                     }
-                    None => crate::serve_arty::serve(listener, router, stop).await,
+                    None => crate::serve_arty::serve(listener, router, draining).await,
                 }
                 Ok::<_, std::io::Error>(())
             }
@@ -284,6 +287,7 @@ pub(crate) async fn serve_until(
     let signal = async {
         shutdown.await?;
         stop.cancel();
+        draining.trigger();
         Ok(())
     };
     let served = tokio::try_join!(tasks, signal);
@@ -301,36 +305,4 @@ fn blob_router(
 ) -> crate::error::Result<Router> {
     let app = App::new(config.blob_config(), address, store, permits, clock).app()?;
     Ok(Router::new().fallback(blob::app::dispatch).with_state(app))
-}
-
-async fn wait_for_shutdown(shutdown_on_stdin_eof: bool) -> std::io::Result<()> {
-    if !shutdown_on_stdin_eof {
-        return wait_for_signal().await;
-    }
-    let (sender, eof) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("stdin-shutdown".into())
-        .spawn(move || {
-            let result =
-                std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).map(|_| ());
-            let _ = sender.send(result);
-        })?;
-    tokio::select! {
-        result = wait_for_signal() => result,
-        result = eof => result.map_err(std::io::Error::other)?,
-    }
-}
-
-async fn wait_for_signal() -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate())?;
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => result,
-            _ = terminate.recv() => Ok(()),
-        }
-    }
-    #[cfg(not(unix))]
-    tokio::signal::ctrl_c().await
 }

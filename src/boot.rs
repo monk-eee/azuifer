@@ -1,30 +1,13 @@
-//! Starts the runtime Azuifer runs on (ADR-0082). `arty` owns execution with one async worker per
-//! core, and every task, connection and blocking offload goes through `azuifer_core::exec` onto
-//! those workers and `arty`'s blocking pool. A one-thread Tokio runtime is only the passive socket
-//! and timer reactor: `arty_tokio` enters it on each worker so Tokio I/O and timers wake `arty`
-//! tasks, until `microsoft/oxidizer` ships native `arty` network drivers.
+//! Starts the runtime Azuifer runs on (ADR-0082) through `azuniverse_runtime::boot` (ADR-0083).
+//! `arty` owns execution with one async worker per core (`WorkersPolicy::all()`) and a shared
+//! blocking pool of up to 512 threads, and every task, connection and blocking offload goes through
+//! `azuifer_core::exec` onto them. A one-thread Tokio runtime (`azuifer-reactor`) is only the
+//! passive socket and timer reactor: `arty_tokio` enters it on each worker so Tokio I/O and timers
+//! wake `arty` tasks, until `microsoft/oxidizer` ships native `arty` network drivers.
 
 use crate::error::Result;
-use arty::runtime::{
-    Runtime,
-    policy::{BlockingPoolPolicy, MonitorPolicy, WorkersPolicy},
-};
-use arty_tokio::TokioCompatExt as _;
-use ohno::IntoAppError as _;
+use azuniverse_runtime::BootOptions;
 use std::future::Future;
-
-/// Tokio's default blocking-thread limit, kept so offloaded SQLite and file work has the same
-/// concurrency it had before `arty` ran it.
-const BLOCKING_THREADS: usize = 512;
-
-/// The Seismograph monitor policy: an emulator opens no diagnostics socket unless profiling asks.
-fn monitor_policy(monitor: bool) -> MonitorPolicy {
-    if monitor {
-        MonitorPolicy::enabled()
-    } else {
-        MonitorPolicy::disabled()
-    }
-}
 
 /// Runs the future that `factory` builds on an `arty` worker until it completes and returns its
 /// output, with one worker per available core and the Seismograph monitor on only when `monitor`
@@ -36,33 +19,9 @@ where
     F: Future<Output = R>,
     R: Send + 'static,
 {
-    let reactor = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .thread_name("azuifer-reactor")
-        .enable_all()
-        .build()
-        .into_app_err("could not start the I/O reactor")?;
-    let runtime = Runtime::builder()
-        .name("azuifer")
-        .workers(WorkersPolicy::all())
-        .blocking_pool(BlockingPoolPolicy::shared().max(BLOCKING_THREADS))
-        .monitor(monitor_policy(monitor))
-        .tokio_compat_with(reactor.handle())
-        .build()
-        .into_app_err("could not start the runtime")?;
-    let result = runtime.scheduler().block_on(move |cx| async move {
-        azuifer_core::exec::install_arty(&cx).await?;
-        Ok::<_, arty::task::JoinError>(factory().await)
-    });
-    // The workers stop before the reactor their tasks registered with is dropped. The server has
-    // already stopped; a failure to join idle workers changes nothing for the caller.
-    let _ = runtime.stop();
-    drop(reactor);
-    result
-        .into_app_err("the runtime stopped before the server finished")?
-        .into_app_err("could not register the runtime workers")
+    let options = BootOptions::new("azuifer").with_seismograph_monitor(monitor);
+    azuniverse_runtime::boot::block_on_with(&options, |_| factory())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,7 +36,7 @@ mod tests {
 
     #[test]
     fn tasks_and_blocking_work_run_on_arty_with_the_tokio_reactor() {
-        let (root, spawned, blocking, reactor_in_blocking) = block_on(false, || async {
+        let (root, spawned, balanced, blocking, reactor_in_blocking) = block_on(false, || async {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             let spawned = azuifer_core::exec::spawn(async {
                 tokio::time::sleep(std::time::Duration::from_millis(1)).await;
@@ -85,16 +44,31 @@ mod tests {
             })
             .await
             .unwrap();
+            let mut balanced = std::collections::BTreeSet::new();
+            for _ in 0..8 {
+                let worker = azuifer_core::exec::spawn_balanced(async { thread_name() });
+                balanced.insert(worker.await.unwrap());
+            }
             let (blocking, reactor) = azuifer_core::exec::spawn_blocking(|| {
                 (thread_name(), tokio::runtime::Handle::try_current().is_ok())
             })
             .await
             .unwrap();
-            (thread_name(), spawned, blocking, reactor)
+            (thread_name(), spawned, balanced, blocking, reactor)
         })
         .unwrap();
         assert!(root.starts_with("azuifer-async-"), "{root}");
         assert!(spawned.starts_with("azuifer-async-"), "{spawned}");
+        assert!(
+            balanced
+                .iter()
+                .all(|name| name.starts_with("azuifer-async-")),
+            "{balanced:?}"
+        );
+        // One worker per core: balanced work must not collapse onto a single worker.
+        if std::thread::available_parallelism().is_ok_and(|cores| cores.get() > 1) {
+            assert!(balanced.len() > 1, "{balanced:?}");
+        }
         assert!(blocking.starts_with("azuifer-blocking-"), "{blocking}");
         assert!(reactor_in_blocking);
     }

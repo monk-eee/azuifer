@@ -11,18 +11,16 @@ use super::{
     },
     service::AccessPolicy,
 };
-use anyhow::Context as _;
 use azuifer_core::{
     domain::AccountName,
     runtime_metrics,
-    sqlite::{self, require_database, require_directory, require_file_if_present},
+    sqlite::{self, require_database},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
 use std::{
     borrow::Cow,
     cmp::Ordering,
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -60,7 +58,7 @@ pub struct TableReset {
 
 struct Inner {
     db: Mutex<Db>,
-    _lock: Option<File>,
+    _lock: Option<sqlite::DirectoryLock>,
 }
 
 struct Db {
@@ -132,18 +130,12 @@ impl Store {
     pub fn open(location: Option<&Path>) -> anyhow::Result<Self> {
         let (conn, lock) = if let Some(root) = location {
             let dir = root.join("table");
-            fs::create_dir_all(&dir).context("could not create the Table storage directory")?;
-            require_directory(&dir)?;
-            let lock_path = dir.join("table.lock");
-            require_file_if_present(&lock_path)?;
-            let lock = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(lock_path)?;
-            lock.try_lock()
-                .context("the Table storage directory is already in use")?;
+            let lock = sqlite::lock_directory(
+                &dir,
+                "table.lock",
+                "could not create the Table storage directory",
+                "the Table storage directory is already in use",
+            )?;
             require_database(&dir, "table.sqlite3")?;
             let conn = sqlite::open_disk(
                 &dir.join("table.sqlite3"),

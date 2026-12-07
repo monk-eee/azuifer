@@ -10,9 +10,9 @@ use std::{
 };
 
 /// Peer IP that Azuifer's accept loop attaches as `ConnectInfo<Peer>` to every request on plain-TCP
-/// and TLS listeners (ADR-0047, ADR-0082).
-#[derive(Clone, Copy, Debug)]
-pub struct Peer(pub IpAddr);
+/// and TLS listeners (ADR-0047, ADR-0082). It is `azuniverse_runtime::Peer`, the type
+/// `azuniverse_runtime::serve_arty` inserts (ADR-0083).
+pub use azuniverse_runtime::Peer;
 
 /// Extracts the caller's peer IP address from Axum's `ConnectInfo` extension.
 pub fn peer_ip(parts: &Parts) -> Option<IpAddr> {
