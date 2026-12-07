@@ -1,17 +1,18 @@
 use crate::{
     http_client::{HttpClient, HttpError, Uri},
-    jwt::KeySet,
+    jwt::{self, KeySet},
 };
 use axum::http::StatusCode;
 use azuniverse_http::{GetError, GetPolicy};
-use layered::{Execute, Service, Stack};
 use recoverable::{Recovery, RecoveryInfo};
-use seatbelt::{ResilienceContext, retry::Retry, timeout::Timeout};
 use std::{fmt, time::Duration};
 
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 1024 * 1024;
+const RETRIES: u32 = 2;
+const RETRY_BASE_DELAY: Duration = Duration::from_millis(100);
+const RETRY_MAX_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 pub(super) enum FetchError {
@@ -83,35 +84,11 @@ pub(super) async fn fetch_with_clock(
     url: &Uri,
     clock: &tick::Clock,
 ) -> Result<KeySet, FetchError> {
-    let context = ResilienceContext::new(clock);
-    // Keep the JWKS retry backoff (100 ms base, 1 s cap). GetPolicy's retry
-    // helper sets both to the same delay, so use it for one bounded GET only.
-    let attempt = GetPolicy::new(MAX_BYTES, ATTEMPT_TIMEOUT, ATTEMPT_TIMEOUT)?;
-    let clock = clock.clone();
-    let fetch = (
-        Timeout::layer("jwks_budget", &context)
-            .timeout(FETCH_TIMEOUT)
-            .timeout_error(|_| FetchError::Timeout),
-        Retry::layer("jwks_retry", &context)
-            .clone_input()
-            .max_retry_attempts(2)
-            .base_delay(Duration::from_millis(100))
-            .max_delay(Duration::from_secs(1))
-            .recovery_with(|result: &Result<Vec<u8>, FetchError>, _| match result {
-                Ok(_) => RecoveryInfo::never(),
-                Err(error) => error.recovery(),
-            }),
-        Execute::new(move |(client, url): (HttpClient, Uri)| {
-            let (attempt, clock) = (attempt.clone(), clock.clone());
-            async move {
-                attempt
-                    .get(&client, url, &clock)
-                    .await
-                    .map_err(FetchError::from)
-            }
-        }),
-    )
-        .into_service();
-    let document = fetch.execute((client.clone(), url.clone())).await?;
-    KeySet::parse(&document).map_err(FetchError::InvalidDocument)
+    // A 10-second budget for up to three 3-second attempts, retried after 100 ms
+    // then up to 1 s for timeouts, transport failures, 429 and 5xx only.
+    let document = GetPolicy::new(MAX_BYTES, ATTEMPT_TIMEOUT, FETCH_TIMEOUT)?
+        .with_exponential_backoff(RETRIES, RETRY_BASE_DELAY, RETRY_MAX_DELAY)?
+        .get(client, url.clone(), clock)
+        .await?;
+    jwt::parse_jwks(&document).map_err(FetchError::InvalidDocument)
 }

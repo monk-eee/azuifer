@@ -1,6 +1,7 @@
 use super::*;
 use crate::jwt::test_helpers::{jwks, sign};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::time::UNIX_EPOCH;
 
 mod remote;
 mod remote_errors;
@@ -37,10 +38,7 @@ fn unsigned(claims: &str) -> String {
 fn basic() -> OAuth {
     OAuth {
         mode: Mode::Basic,
-        source: None,
-        issuers: Vec::new(),
-        audiences: Vec::new(),
-        keys: RwLock::default(),
+        validator: Some(jwt::validator(false, &[]).unwrap()),
         ..OAuth::default()
     }
 }
@@ -156,14 +154,14 @@ async fn off_mode_rejects_every_token() {
 }
 
 fn jwks_mode(audiences: &[&str]) -> OAuth {
-    OAuth {
+    let oauth = OAuth {
         mode: Mode::Jwks,
-        source: None,
-        issuers: vec!["https://issuer.test/".into()],
         audiences: audiences.iter().map(|value| (*value).to_owned()).collect(),
-        keys: RwLock::new(Arc::new(KeySet::parse(jwks("k1").as_bytes()).unwrap())),
+        validator: Some(jwt::validator(true, &["https://issuer.test/".into()]).unwrap()),
         ..OAuth::default()
-    }
+    };
+    oauth.install(jwt::parse_jwks(jwks("k1").as_bytes()).unwrap());
+    oauth
 }
 
 const HEADER: &str = r#"{"alg":"RS256","kid":"k1"}"#;
@@ -279,10 +277,13 @@ async fn a_remote_jwks_refresh_replaces_keys_only_after_success() {
     );
     let old = sign(HEADER, &claims);
     let new = sign(r#"{"alg":"RS256","kid":"k2"}"#, &claims);
-    let accepted = |token| {
-        Jwt::parse(token)
+    // Checks the installed keys without the key-miss refresh `authenticate` makes.
+    let accepted = |token: &str| {
+        oauth
+            .validator
+            .as_ref()
             .unwrap()
-            .verify(&oauth.keys.read().unwrap())
+            .validate_at_with(token, at(0), |_| true)
             .is_ok()
     };
 

@@ -109,7 +109,7 @@ fn token(kid: &str) -> String {
 async fn malformed_tokens_and_known_key_signature_failures_do_not_fetch() {
     let upstream = Upstream::start(vec![(StatusCode::OK, jwks("k1"))], false).await;
     let oauth = upstream.oauth();
-    *oauth.keys.write().unwrap() = Arc::new(KeySet::parse(jwks("k1").as_bytes()).unwrap());
+    oauth.install(jwt::parse_jwks(jwks("k1").as_bytes()).unwrap());
     for token in [
         "not-a-jwt".to_owned(),
         unsigned(&claims(V1, r#""https://storage.azure.com""#, 60, "")),
@@ -127,7 +127,7 @@ async fn concurrent_bearer_requests_share_one_cold_or_rotating_key_fetch() {
         let upstream = Upstream::start(vec![(StatusCode::OK, jwks("k2"))], true).await;
         let oauth = upstream.oauth();
         if rotating {
-            *oauth.keys.write().unwrap() = Arc::new(KeySet::parse(jwks("k1").as_bytes()).unwrap());
+            oauth.install(jwt::parse_jwks(jwks("k1").as_bytes()).unwrap());
         }
         let token = token("k2");
         let request = request(at(0));
@@ -231,7 +231,7 @@ async fn exhausted_retries_and_unknown_key_storms_keep_the_last_valid_keys() {
     )
     .await;
     let oauth = upstream.oauth();
-    *oauth.keys.write().unwrap() = Arc::new(KeySet::parse(jwks("k1").as_bytes()).unwrap());
+    oauth.install(jwt::parse_jwks(jwks("k1").as_bytes()).unwrap());
     assert!(
         oauth
             .authenticate(&token("k2"), &request(at(0)))
@@ -261,7 +261,7 @@ async fn invalid_or_oversized_documents_are_not_retried_or_installed() {
         let oversized = document.len() > 1024 * 1024;
         let upstream = Upstream::start(vec![(StatusCode::OK, document)], false).await;
         let oauth = upstream.oauth();
-        *oauth.keys.write().unwrap() = Arc::new(KeySet::parse(jwks("k1").as_bytes()).unwrap());
+        oauth.install(jwt::parse_jwks(jwks("k1").as_bytes()).unwrap());
         let error = oauth.load_keys().await.unwrap_err();
         let error = error.downcast_ref::<Arc<jwks::FetchError>>().unwrap();
         if oversized {
