@@ -482,6 +482,7 @@ dependencies = [
  "azuniverse-clock",
  "azuniverse-faults",
  "azuniverse-http",
+ "azuniverse-identity",
  "azuniverse-runtime",
  "azuniverse-store",
  "azuniverse-tls",
@@ -515,7 +516,6 @@ dependencies = [
  "rusqlite",
  "rustls",
  "rustls-native-certs",
- "seatbelt",
  "seismograph",
  "serde",
  "serde_json",
@@ -651,6 +651,22 @@ dependencies = [
  "tokio",
  "tracing",
  "uniflight",
+]
+
+[[package]]
+name = "azuniverse-identity"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e84362866d0cc97b50219110041a45a703aceeef51142886538a4568466c305a"
+dependencies = [
+ "axum",
+ "azuniverse-clock",
+ "azuniverse-http",
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "tick",
 ]
 
 [[package]]

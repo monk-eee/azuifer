@@ -5,24 +5,30 @@
 //! the token must be a well-formed JWT with an Entra-shaped issuer, a storage
 //! audience, and a valid time window, but its signature is not verified, so it is
 //! refused on a non-loopback bind. `jwks` verifies RS256 signatures against a local
-//! JWKS file or an HTTPS URL and requires the configured issuer and audience.
+//! JWKS file or an HTTPS URL and requires the configured issuer and audience. The
+//! token checks run on `azuniverse-identity` through [`crate::jwt`] (ADR-0083); the
+//! request-dependent audiences, key refresh and roles stay here.
 //!
 //! Authorization is deliberately coarse. In `basic` mode every operation is
 //! allowed, as in Azurite. In `jwks` mode a token with a `roles` claim is limited by
 //! the Azure data roles it names (see [`Principal::permits`]); a token without one
 //! is allowed everything.
 
-use crate::jwt::{Jwt, JwtError, KeySet};
+use crate::jwt::{self, KeySet, Refusal};
 use crate::service::Service;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use axum::{http::Method, response::Response};
 use azuniverse_http::Refresh;
+use azuniverse_identity::{JwtError, Validator};
 use clap::{Args, ValueEnum};
 use serde::Deserialize;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError, RwLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -30,8 +36,6 @@ use tokio_util::sync::CancellationToken;
 const CHALLENGE: &str = "Bearer authorization_uri=https://login.microsoftonline.com/common/oauth2/authorize resource_id=https://storage.azure.com";
 const STORAGE_AUDIENCE: &str = "https://storage.azure.com";
 const SERVICE_HOSTS: [&str; 5] = ["blob", "queue", "table", "dfs", "file"];
-/// Entra's own clock-skew tolerance for `exp` and `nbf`.
-const TOLERANCE_SECONDS: f64 = 300.0;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3600);
 const MISS_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -84,9 +88,12 @@ enum Source {
 pub struct OAuth {
     mode: Mode,
     source: Option<Source>,
-    issuers: Vec<String>,
     audiences: Vec<String>,
-    keys: RwLock<Arc<KeySet>>,
+    /// Signature, issuer and time-window checks; `None` in `off` mode.
+    validator: Option<Validator>,
+    /// Bumped on every key installation, so a refresh can tell whether the keys a
+    /// caller verified against are still current.
+    generation: AtomicU64,
     refresh: Refresh<(), Result<(), Arc<jwks::FetchError>>>,
     last_miss: Mutex<Option<Instant>>,
 }
@@ -146,15 +153,28 @@ impl OAuth {
         } else {
             None
         };
+        let validator = match mode {
+            Mode::Off => None,
+            Mode::Basic | Mode::Jwks => Some(
+                jwt::validator(mode == Mode::Jwks, &issuers).map_err(|reason| anyhow!(reason))?,
+            ),
+        };
         Ok(Self {
             mode,
             source,
-            issuers,
             audiences,
-            keys: RwLock::default(),
+            validator,
+            generation: AtomicU64::default(),
             refresh: Refresh::new(),
             last_miss: Mutex::default(),
         })
+    }
+
+    fn install(&self, keys: KeySet) {
+        if let Some(validator) = &self.validator {
+            validator.replace_keys(keys);
+            self.generation.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// Loads the JWKS. Startup fails when it cannot be read, so validated mode
@@ -168,16 +188,12 @@ impl OAuth {
                 let document = tokio::fs::read(path)
                     .await
                     .context("could not read the JWKS file")?;
-                let keys = KeySet::parse(&document).map_err(|reason| anyhow!(reason))?;
-                *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
+                let keys = jwt::parse_jwks(&document).map_err(|reason| anyhow!(reason))?;
+                self.install(keys);
                 Ok(())
             }
             Source::Url(url) => {
-                let observed = self
-                    .keys
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
+                let observed = self.generation.load(Ordering::Acquire);
                 self.refresh_remote(url, false, observed).await
             }
         }
@@ -187,14 +203,11 @@ impl OAuth {
         &self,
         url: &crate::http_client::Uri,
         on_miss: bool,
-        observed: Arc<KeySet>,
+        observed: u64,
     ) -> Result<()> {
         self.refresh
             .execute(&(), || async {
-                if !Arc::ptr_eq(
-                    &observed,
-                    &self.keys.read().unwrap_or_else(PoisonError::into_inner),
-                ) {
+                if self.generation.load(Ordering::Acquire) != observed {
                     return Ok(());
                 }
                 if on_miss {
@@ -213,8 +226,7 @@ impl OAuth {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
                 }
-                let keys = fetched?;
-                *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
+                self.install(fetched?);
                 Ok(())
             })
             .await
@@ -240,79 +252,32 @@ impl OAuth {
     }
 
     async fn check(&self, token: &str, request: &Request<'_>) -> Result<Principal, Rejected> {
-        if self.mode == Mode::Off {
-            return Err(Rejected("bearer tokens are disabled (--oauth off)"));
-        }
-        let jwt = Jwt::parse(token).map_err(|error| Rejected(error.reason()))?;
-        if self.mode == Mode::Jwks {
-            let keys = self
-                .keys
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            let verified = jwt.verify(&keys);
-            if let (Err(JwtError::UnknownKey), Some(Source::Url(url))) = (&verified, &self.source) {
-                if let Err(error) = self.refresh_remote(url, true, keys).await {
-                    crate::observability::record(
-                        crate::observability::OAuthJwksMissRefreshFailedEvent {
-                            error: error.to_string(),
-                        },
-                    );
-                }
-                let refreshed = self
-                    .keys
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
-                jwt.verify(&refreshed)
-                    .map_err(|error| Rejected(error.reason()))?;
-            } else {
-                verified.map_err(|error| Rejected(error.reason()))?;
-            }
-        }
-        let claims = jwt.claims;
-        let issuer = claims.iss.as_deref().unwrap_or_default();
-        let issuer_ok = match self.mode {
-            Mode::Jwks => self
-                .issuers
-                .iter()
-                .any(|accepted| accepted.trim_end_matches('/') == issuer.trim_end_matches('/')),
-            _ => entra_issuer(issuer),
+        const DISABLED: Rejected = Rejected("bearer tokens are disabled (--oauth off)");
+        let validator = match &self.validator {
+            Some(validator) if self.mode != Mode::Off => validator,
+            _ => return Err(DISABLED),
         };
-        if !issuer_ok {
-            return Err(Rejected("the token issuer is not accepted"));
-        }
-        if !claims
-            .aud
-            .values()
-            .iter()
-            .any(|value| self.audience_accepted(value, request))
+        let accept = |audience: &str| self.audience_accepted(audience, request);
+        let observed = self.generation.load(Ordering::Acquire);
+        let mut outcome = validator.validate_at_with(token, request.now, accept);
+        if let (Err(Refusal::Jwt(JwtError::UnknownKey)), Some(Source::Url(url))) =
+            (&outcome, &self.source)
         {
-            return Err(Rejected("the token audience is not accepted"));
+            if let Err(error) = self.refresh_remote(url, true, observed).await {
+                crate::observability::record(
+                    crate::observability::OAuthJwksMissRefreshFailedEvent {
+                        error: error.to_string(),
+                    },
+                );
+            }
+            outcome = validator.validate_at_with(token, request.now, accept);
         }
-        let now = request
-            .now
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| Rejected("the clock is before 1970"))?
-            .as_secs_f64();
-        let expiry = claims.exp.ok_or(Rejected("the token has no exp claim"))?;
-        if now > expiry + TOLERANCE_SECONDS {
-            return Err(Rejected("the token has expired"));
-        }
-        if claims
-            .nbf
-            .is_some_and(|start| now + TOLERANCE_SECONDS < start)
-        {
-            return Err(Rejected("the token is not valid yet"));
-        }
+        let verified = outcome.map_err(|refusal| Rejected(jwt::reason(refusal)))?;
+        let roles = verified.trusted_roles().map(<[String]>::to_vec);
         Ok(Principal {
-            oid: claims.oid,
-            tid: claims.tid,
-            roles: if self.mode == Mode::Jwks {
-                claims.roles
-            } else {
-                None
-            },
+            oid: verified.oid,
+            tid: verified.tid,
+            roles,
         })
     }
 
@@ -360,24 +325,6 @@ pub async fn refresh_keys(oauth: &OAuth, stop: CancellationToken) {
 
 fn normalize(value: &str) -> String {
     value.trim_end_matches('/').to_ascii_lowercase()
-}
-
-/// `https://sts.windows.net/{tenant}/` or `https://login.microsoftonline.com/{tenant}/v2.0`.
-fn entra_issuer(issuer: &str) -> bool {
-    let tenant = issuer
-        .strip_prefix("https://sts.windows.net/")
-        .and_then(|rest| rest.strip_suffix('/'))
-        .or_else(|| {
-            issuer
-                .strip_prefix("https://login.microsoftonline.com/")
-                .and_then(|rest| rest.strip_suffix("/v2.0"))
-        });
-    tenant.is_some_and(|tenant| {
-        !tenant.is_empty()
-            && tenant
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
-    })
 }
 
 fn source(value: &str) -> Result<Source> {

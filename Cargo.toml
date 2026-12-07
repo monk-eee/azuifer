@@ -69,6 +69,7 @@ azuifer-table = { version = "0.4.0", path = "crates/azuifer-table" }
 azuniverse-clock = "=0.2.0"
 azuniverse-faults = "=0.2.0"
 azuniverse-http = "=0.2.0"
+azuniverse-identity = "=0.2.0"
 azuniverse-runtime = "=0.2.0"
 azuniverse-seed = "=0.2.0"
 azuniverse-tls = "=0.2.0"
@@ -107,7 +108,6 @@ ring = "0.17"
 rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
-seatbelt = { version = "0.13", default-features = false, features = ["retry", "timeout"] }
 seismograph = { version = "0.6", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

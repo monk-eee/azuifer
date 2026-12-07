@@ -68,7 +68,7 @@ async fn an_unreachable_server_is_a_retried_transport_error_with_a_source() {
     ))
     .unwrap();
     drop(listener);
-    let error = jwks::fetch(&url).await.err().expect("fetch fails");
+    let error = jwks::fetch(&url).await.expect_err("fetch fails");
     assert!(matches!(error, jwks::FetchError::Transport(_)), "{error}");
     assert!(error.to_string().starts_with("could not fetch the JWKS"));
     assert!(error.source().is_some());
@@ -77,7 +77,7 @@ async fn an_unreachable_server_is_a_retried_transport_error_with_a_source() {
 #[tokio::test]
 async fn a_non_error_status_that_is_not_success_is_an_invalid_document_and_is_not_retried() {
     let upstream = Fixed::start(StatusCode::NOT_MODIFIED, Vec::new()).await;
-    let error = jwks::fetch(&upstream.url).await.err().expect("fetch fails");
+    let error = jwks::fetch(&upstream.url).await.expect_err("fetch fails");
     assert!(
         matches!(&error, jwks::FetchError::InvalidDocument(reason) if reason.contains("not successful")),
         "{error}"
@@ -88,7 +88,7 @@ async fn a_non_error_status_that_is_not_success_is_an_invalid_document_and_is_no
 #[tokio::test]
 async fn a_declared_length_above_the_limit_is_refused_without_reading_the_body() {
     let upstream = Fixed::start(StatusCode::OK, vec![b'x'; MAX_BYTES_FOR_TESTS + 1]).await;
-    let error = jwks::fetch(&upstream.url).await.err().expect("fetch fails");
+    let error = jwks::fetch(&upstream.url).await.expect_err("fetch fails");
     assert!(matches!(error, jwks::FetchError::TooLarge), "{error}");
     assert_eq!(upstream.calls.load(Ordering::SeqCst), 1);
 }
@@ -109,7 +109,47 @@ async fn a_well_formed_document_installs_and_verifies_a_token() {
             "",
         ),
     );
-    assert!(Jwt::parse(&token).unwrap().verify(&keys).is_ok());
+    let oauth = super::jwks_mode(&[]);
+    assert!(oauth.authenticate(&token, &request(at(0))).await.is_err());
+    oauth.install(keys);
+    assert!(oauth.authenticate(&token, &request(at(0))).await.is_ok());
+}
+
+/// `azuniverse-identity` reads `appid` and the EC fields `crv`, `x` and `y` as
+/// strings, so a token or JWKS that gives one another JSON type is refused rather
+/// than having the field ignored (ADR-0083 Track F, 0.2.0). Entra emits neither.
+#[tokio::test]
+async fn non_string_appid_or_jwk_coordinates_fail_closed() {
+    let oauth = super::jwks_mode(&[]);
+    let token = |extra| {
+        sign(
+            r#"{"alg":"RS256","kid":"k1"}"#,
+            &claims(
+                "https://issuer.test/",
+                r#""https://storage.azure.com""#,
+                60,
+                extra,
+            ),
+        )
+    };
+    assert!(
+        oauth
+            .authenticate(&token(r#","appid":"a""#), &request(at(0)))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        oauth
+            .authenticate(&token(r#","appid":5"#), &request(at(0)))
+            .await
+            .unwrap_err(),
+        Rejected("the token is not a well-formed JWT")
+    );
+    let with_ec = jwks("k1").replacen("]}", r#",{"kty":"EC","crv":7}]}"#, 1);
+    assert_eq!(
+        crate::jwt::parse_jwks(with_ec.as_bytes()).err(),
+        Some("invalid JWKS document")
+    );
 }
 
 #[tokio::test]
