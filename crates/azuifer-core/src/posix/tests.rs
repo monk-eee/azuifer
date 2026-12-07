@@ -377,3 +377,67 @@ fn ownership_needs_the_owners_object_id() {
     assert!(!attributes.owned_by(Some("other-oid")));
     assert!(!attributes.owned_by(None));
 }
+
+#[test]
+fn each_rights_triplet_parses_to_the_rights_it_names() {
+    for (text, rights) in [
+        ("---", Perms::NONE),
+        ("r--", Perms::READ),
+        ("-w-", Perms::WRITE),
+        ("--x", Perms::EXECUTE),
+        ("rw-", Perms::READ.union(Perms::WRITE)),
+        ("r-x", Perms::READ.union(Perms::EXECUTE)),
+        ("-wx", Perms::WRITE.union(Perms::EXECUTE)),
+        ("rwx", Perms::ALL),
+    ] {
+        assert_eq!(Perms::parse(text), Ok(rights), "{text}");
+    }
+    for bad in ["", "rw", "rwxr", "wrx", "r-w", "RWX", "rw?"] {
+        assert!(Perms::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_entry_limit_applies_to_each_scope_separately() {
+    let list = |scope: &str, n: usize| -> Vec<String> {
+        (0..n).map(|i| format!("{scope}user:u{i}:r--")).collect()
+    };
+    let join = |access: usize, default: usize| {
+        [list("", access), list("default:", default)]
+            .concat()
+            .join(",")
+    };
+    assert!(parse_entries(&join(MAX_ENTRIES, MAX_ENTRIES), Form::Full).is_ok());
+    assert!(parse_entries(&join(MAX_ENTRIES + 1, 0), Form::Full).is_err());
+    assert!(parse_entries(&join(MAX_ENTRIES + 1, MAX_ENTRIES), Form::Full).is_err());
+    assert!(parse_entries(&join(0, MAX_ENTRIES + 1), Form::Full).is_err());
+}
+
+#[test]
+fn only_an_acl_beyond_the_three_base_entries_is_extended() {
+    let file_with = |acl: &str| {
+        let mut attributes = Attributes::initial(PathKind::File);
+        attributes.replace_acl(&entries(acl), PathKind::File);
+        attributes
+    };
+    assert!(!Attributes::initial(PathKind::File).is_extended());
+    assert!(!Attributes::initial(PathKind::Directory).is_extended());
+    assert!(!file_with("user::rwx,group::r-x,other::---").is_extended());
+    for extended in [
+        file_with("user::rwx,group::r-x,mask::r--,other::---"),
+        file_with("user::rwx,user:u1:r--,group::r-x,other::---"),
+        file_with("user::rwx,group:g1:r--,group::r-x,other::---"),
+    ] {
+        assert!(extended.is_extended(), "{}", extended.acl_text());
+        assert!(
+            extended.acl_text().contains("mask::"),
+            "{}",
+            extended.acl_text()
+        );
+    }
+    let defaulted = directory_with("user::rwx,group::r-x,other::---,default:user::rwx");
+    assert!(defaulted.is_extended(), "{}", defaulted.acl_text());
+    let mut named = file_with("user::rwx,user:u1:r--,group::r-x,other::---");
+    named.remove_acl(&parse_entries("user:u1", Form::Removal).unwrap());
+    assert!(!named.is_extended(), "{}", named.acl_text());
+}

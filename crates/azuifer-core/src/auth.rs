@@ -390,4 +390,170 @@ mod tests {
         );
         assert_eq!(actual, expected);
     }
+
+    const DATE: &str = "Fri, 26 Jun 2015 23:39:12 GMT";
+
+    fn signed(account: &AccountName, key: &[u8], signed_path: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ms-date", HeaderValue::from_static(DATE));
+        let message =
+            canonical(account, &Method::GET, signed_path, &Query::new(), &headers).unwrap();
+        let mut mac = Hmac::<Sha256>::new_from_slice(key).unwrap();
+        mac.update(message.as_bytes());
+        let signature = STANDARD.encode(mac.finalize().into_bytes());
+        let value = format!("SharedKey {}:{signature}", account.as_str());
+        headers.insert("authorization", HeaderValue::from_str(&value).unwrap());
+        headers
+    }
+
+    #[test]
+    fn shared_key_verification_accepts_only_a_signature_of_the_request_path() {
+        let account = AccountName::parse("acct").unwrap();
+        let keys = [b"primary-key".to_vec(), b"rotated-key".to_vec()];
+        let now = httpdate::parse_http_date(DATE).unwrap();
+        let check = |headers: &HeaderMap, path: &str| {
+            verify(
+                &account,
+                &keys,
+                &Method::GET,
+                path,
+                &Query::new(),
+                headers,
+                now,
+            )
+        };
+        assert_eq!(
+            check(&signed(&account, b"primary-key", "/c/b"), "/c/b"),
+            Ok(())
+        );
+        assert_eq!(
+            check(&signed(&account, b"rotated-key", "/c/b"), "/c/b"),
+            Ok(())
+        );
+        assert_eq!(
+            check(&signed(&account, b"other-key", "/c/b"), "/c/b"),
+            Err(Error::AuthenticationFailed)
+        );
+        assert_eq!(
+            check(&signed(&account, b"primary-key", "/c/other"), "/c/b"),
+            Err(Error::AuthenticationFailed)
+        );
+        let mut bearer = signed(&account, b"primary-key", "/c/b");
+        bearer.insert("authorization", HeaderValue::from_static("Bearer token"));
+        assert_eq!(check(&bearer, "/c/b"), Err(Error::Unsupported));
+    }
+
+    #[test]
+    fn a_secondary_request_may_be_signed_with_its_primary_path() {
+        let account = AccountName::parse("acct").unwrap();
+        let keys = [b"key".to_vec()];
+        let now = httpdate::parse_http_date(DATE).unwrap();
+        let secondary = "/acct-secondary/c";
+        type Verifier = fn(
+            &AccountName,
+            &[Vec<u8>],
+            &Method,
+            &str,
+            &Query,
+            &HeaderMap,
+            SystemTime,
+        ) -> Result<()>;
+        let check = |verifier: Verifier, headers: &HeaderMap| {
+            verifier(
+                &account,
+                &keys,
+                &Method::GET,
+                secondary,
+                &Query::new(),
+                headers,
+                now,
+            )
+        };
+        let primary_signed = signed(&account, b"key", "/acct/c");
+        assert_eq!(check(verify_secondary, &primary_signed), Ok(()));
+        assert_eq!(
+            check(verify, &primary_signed),
+            Err(Error::AuthenticationFailed)
+        );
+        assert_eq!(
+            check(verify_secondary, &signed(&account, b"key", secondary)),
+            Ok(())
+        );
+        assert_eq!(
+            check(verify_secondary, &signed(&account, b"key", "/acct/other")),
+            Err(Error::AuthenticationFailed)
+        );
+    }
+
+    #[test]
+    fn the_request_date_may_be_exactly_fifteen_minutes_away_but_no_more() {
+        let date = httpdate::parse_http_date(DATE).unwrap();
+        let limit = Duration::from_secs(900);
+        let past_limit = Duration::from_secs(901);
+        assert_eq!(check_skew(DATE, date + limit), Ok(()));
+        assert_eq!(check_skew(DATE, date - limit), Ok(()));
+        assert_eq!(
+            check_skew(DATE, date + past_limit),
+            Err(Error::AuthenticationFailed)
+        );
+        assert_eq!(
+            check_skew(DATE, date - past_limit),
+            Err(Error::AuthenticationFailed)
+        );
+        assert_eq!(
+            check_skew("not a date", date),
+            Err(Error::AuthenticationFailed)
+        );
+    }
+
+    #[test]
+    fn a_nonzero_content_length_and_a_date_without_x_ms_date_are_signed() {
+        let account = AccountName::parse("acct").unwrap();
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("content-length", "5"),
+            ("content-type", "0"),
+            ("date", DATE),
+        ] {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        let text = canonical(&account, &Method::PUT, "/c", &Query::new(), &headers).unwrap();
+        let expected = format!("PUT\n\n\n5\n\n0\n{DATE}\n\n\n\n\n\n/acct/c");
+        assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn shared_key_lite_signs_md5_type_date_extension_headers_and_comp_only() {
+        let account = AccountName::parse("acct").unwrap();
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("content-md5", "bWQ1"),
+            ("content-type", "text/plain"),
+            ("content-length", "5"),
+            ("date", DATE),
+            ("x-ms-version", "2023-11-03"),
+        ] {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        let query = Query::from([
+            ("comp".into(), "metadata".into()),
+            ("restype".into(), "container".into()),
+        ]);
+        let lite = |headers: &HeaderMap| {
+            canonical_lite(&account, &Method::PUT, "/c", &query, headers).unwrap()
+        };
+        assert_eq!(
+            lite(&headers),
+            format!(
+                "PUT\nbWQ1\ntext/plain\n{DATE}\nx-ms-version:2023-11-03\n/acct/c?comp=metadata"
+            )
+        );
+        headers.insert("x-ms-date", HeaderValue::from_static(DATE));
+        assert_eq!(
+            lite(&headers),
+            format!(
+                "PUT\nbWQ1\ntext/plain\n\nx-ms-date:{DATE}\nx-ms-version:2023-11-03\n/acct/c?comp=metadata"
+            )
+        );
+    }
 }
