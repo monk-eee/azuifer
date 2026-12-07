@@ -508,10 +508,8 @@ dependencies = [
  "observed_destination_stdout",
  "opentelemetry",
  "opentelemetry_sdk",
- "p12-keystore",
  "percent-encoding",
  "quick-xml",
- "rcgen",
  "recoverable",
  "reqwest 0.12.28",
  "ring",
@@ -612,27 +610,27 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-clock"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bc3b29e2deb9b97f51904f61db73839639873df91f8e96a3b246d251e6214f9"
+checksum = "595c33253af4330e53d2c5b875cd4b8895463adc206a491ace86e5af6c25554e"
 dependencies = [
  "tick",
 ]
 
 [[package]]
 name = "azuniverse-faults"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce92d32a95dcb082d6abf9b457e90cddaf5a024d246af186bf817147917e61da"
+checksum = "1ac10dae8491f196a0a337262d7787c5ed2ae3d7f0338e807198ecb9dd8145be"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "azuniverse-http"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16e55caec3c5a066e2028677a3e8c495b02781d7d58e9faac0804876a8b68490"
+checksum = "ee169389a931910e20384a7ed87a9064b4696ab21b6fafdfee8205aa8e69334d"
 dependencies = [
  "anyspawn",
  "bytesbuf",
@@ -658,9 +656,9 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-seed"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d082868a46b2ad8a4f71018c21ef88af030cf228c922c52044ca1b57875525e5"
+checksum = "f8cfb2440ba29a52a87be99ce836d779da5f11ab0a974ed97e043f16b5b7dbc8"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -669,21 +667,20 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-store"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efc3c2d5ce61a475b132c93264560aa2b7acf6a8fd882c757294b124c3bf5038"
+checksum = "e77f3a113ebac9de2a47ff887950a29e0e54b5ebc7b5f103feb49609fa9a8434"
 dependencies = [
  "anyspawn",
  "rusqlite",
- "tokio",
  "uuid",
 ]
 
 [[package]]
 name = "azuniverse-tls"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6928f905f916509f42a00cafd7be86a69d3477513dd43449d48fa22789a24dc"
+checksum = "39adf36616b31f55ee4af481eadd48a3e6e5cff4687ee5a3a9aba67730f6c000"
 dependencies = [
  "base64 0.23.1",
  "p12-keystore",
