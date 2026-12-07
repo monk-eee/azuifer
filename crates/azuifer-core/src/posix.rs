@@ -44,14 +44,14 @@ impl Perms {
         let [r, w, x] = text.as_bytes() else {
             return Err(Error::InvalidHeader);
         };
-        let bit = |byte: u8, letter: u8, value: u8| match byte {
-            b'-' => Ok(0),
-            b if b == letter => Ok(value),
+        let slot = |byte: u8, letter: u8, right: Self| match byte {
+            b'-' => Ok(Self::NONE),
+            b if b == letter => Ok(right),
             _ => Err(Error::InvalidHeader),
         };
-        Ok(Self(
-            bit(*r, b'r', 4)? | bit(*w, b'w', 2)? | bit(*x, b'x', 1)?,
-        ))
+        Ok(slot(*r, b'r', Self::READ)?
+            .union(slot(*w, b'w', Self::WRITE)?)
+            .union(slot(*x, b'x', Self::EXECUTE)?))
     }
 
     fn symbols(self) -> String {
@@ -278,10 +278,12 @@ pub fn parse_entries(text: &str, form: Form) -> Result<Vec<Entry>> {
         .split(',')
         .map(|part| Entry::parse(part, form))
         .collect::<Result<_>>()?;
-    for scope in [Scope::Access, Scope::Default] {
-        if entries.iter().filter(|entry| entry.scope == scope).count() > MAX_ENTRIES {
-            return Err(Error::InvalidHeader);
-        }
+    let defaults = entries
+        .iter()
+        .filter(|entry| matches!(entry.scope, Scope::Default))
+        .count();
+    if defaults > MAX_ENTRIES || entries.len() - defaults > MAX_ENTRIES {
+        return Err(Error::InvalidHeader);
     }
     Ok(entries)
 }
@@ -624,12 +626,10 @@ impl Attributes {
 
     /// The `x-ms-acl` value: access entries, then `default:` entries.
     /// True when the ACL holds more than the three base entries, which `x-ms-permissions` marks
-    /// with a trailing `+` (live, D-05).
+    /// with a trailing `+` (live, D-05). Named entries always carry a mask, so the mask alone
+    /// marks an extended access ACL.
     pub fn is_extended(&self) -> bool {
-        self.access.mask.is_some()
-            || !self.access.users.is_empty()
-            || !self.access.groups.is_empty()
-            || self.default.is_some()
+        self.access.mask.is_some() || self.default.is_some()
     }
 
     pub fn acl_text(&self) -> String {
