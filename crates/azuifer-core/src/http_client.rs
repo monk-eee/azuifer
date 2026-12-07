@@ -93,7 +93,7 @@ fn native_root_store() -> Arc<rustls::RootCertStore> {
 }
 
 fn build_tls_backend(cx: &CustomContext) -> TlsBackend {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::tls::crypto_provider();
     let roots = native_root_store();
 
     if !roots.is_empty()

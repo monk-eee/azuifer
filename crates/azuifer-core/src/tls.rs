@@ -40,6 +40,17 @@ const DEV_NAMES: [&str; 8] = [
     "*.file.localhost",
 ];
 
+/// The one rustls crypto provider for inbound and outbound TLS.
+///
+/// rustls 0.23.47 deprecates `ring::default_provider` because `ring` lacks
+/// post-quantum key exchange. Azuifer stays on `ring` so `cargo install` and every
+/// CI target build without CMake, NASM, or a C toolchain for `aws-lc-rs`, and so it
+/// shares one provider with `azuniverse-tls` and `fetch_tls`.
+#[allow(deprecated)]
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 #[derive(Args, Default)]
 pub struct TlsOptions {
     /// PEM certificate chain served by every service (with `--tls-key`).
@@ -161,13 +172,12 @@ fn build(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
             load_pem(&cert, &key)?
         }
     };
-    let mut config =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .context("could not select TLS protocol versions")?
-            .with_no_client_auth()
-            .with_single_cert(chain, key)
-            .context("the certificate and private key do not match or are not usable")?;
+    let mut config = ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .context("could not select TLS protocol versions")?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .context("the certificate and private key do not match or are not usable")?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Tls {
         acceptor: TlsAcceptor::from(Arc::new(config)),
@@ -410,13 +420,11 @@ mod tests {
             roots.add(certificate.unwrap()).unwrap();
         }
         Arc::new(
-            rustls::ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
+            rustls::ClientConfig::builder_with_provider(crypto_provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
         )
     }
 
