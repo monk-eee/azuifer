@@ -71,6 +71,8 @@ Install and start the native binary on Linux, macOS, or Windows runners (binds `
     args: --in-memory
 ```
 
+The repository root now also has a Marketplace-ready [`action.yml`](action.yml) that runs the same setup script. It is not part of `v0.4.0`. From the next release, `uses: monk-eee/azuifer@<tag>` works and that release can be listed on GitHub Marketplace. The `.github/actions/setup` path above remains supported; see [Integrations](docs/integrations.md#github-actions-native-binary).
+
 For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker Compose, and dev containers, see the [integration recipes](docs/integrations.md).
 
 ### CI and release pipelines

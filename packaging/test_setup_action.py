@@ -557,6 +557,78 @@ class ActionDefinitionTests(unittest.TestCase):
         self.assertRegex(self.text, r"(?m)^    - id: setup$")
 
 
+ROOT_ACTION = release.ROOT / "action.yml"
+MARKETPLACE_DESCRIPTION_LIMIT = 125
+# Colors GitHub accepts for `branding.color`; icons come from its Feather subset.
+BRANDING_COLORS = {"white", "black", "yellow", "blue", "green", "orange", "red", "purple", "gray-dark"}
+
+
+def top_level_scalar(text, name):
+    """Reads a top-level scalar, joining a `>-` folded block the way YAML does."""
+    match = re.search(rf"^{name}:[ \t]*(.*)\n((?:[ \t]+.*\n)*)", text, re.M)
+    if match is None:
+        return None
+    inline, block = match.group(1).strip(), match.group(2)
+    if inline and inline != ">-":
+        return inline
+    return " ".join(line.strip() for line in block.splitlines() if line.strip())
+
+
+def entries(text, section):
+    """Maps each `inputs`/`outputs` id to its fields; descriptions are compared verbatim too."""
+    body = re.search(rf"^{section}:\n((?:[ \t].*\n|\n)*)", text, re.M).group(1)
+    result = {}
+    for name, block in re.findall(r"^  ([A-Za-z_][\w-]*):\n((?:    .*\n|\n)*)", body, re.M):
+        result[name] = block.rstrip()
+    return result
+
+
+class RootActionTests(unittest.TestCase):
+    """The Marketplace manifest at the repository root must stay a thin twin of the setup action."""
+
+    def setUp(self):
+        self.root = ROOT_ACTION.read_text(encoding="utf-8")
+        self.nested = (ACTION_DIR / "action.yml").read_text(encoding="utf-8")
+
+    def test_it_carries_the_metadata_marketplace_requires(self):
+        self.assertEqual(top_level_scalar(self.root, "name"), "Set up Azuifer")
+        self.assertEqual(top_level_scalar(self.root, "author"), "monk-eee")
+        description = top_level_scalar(self.root, "description")
+        self.assertTrue(description)
+        self.assertLessEqual(len(description), MARKETPLACE_DESCRIPTION_LIMIT, description)
+        branding = re.search(r"^branding:\n((?:  .*\n)+)", self.root, re.M)
+        self.assertIsNotNone(branding)
+        self.assertRegex(branding.group(1), r"(?m)^  icon: database$")
+        color = re.search(r"(?m)^  color: (\S+)$", branding.group(1)).group(1)
+        self.assertIn(color, BRANDING_COLORS)
+
+    def test_it_runs_the_one_canonical_setup_script(self):
+        self.assertIn(
+            '"$python_bin" "$GITHUB_ACTION_PATH/.github/actions/setup/setup_azuifer.py"', self.root
+        )
+        self.assertTrue((ACTION_DIR / "setup_azuifer.py").is_file())
+        self.assertEqual(list(release.ROOT.glob("setup_azuifer.py")), [])
+
+    def test_inputs_and_outputs_match_the_setup_action(self):
+        for section in ("inputs", "outputs"):
+            root, nested = entries(self.root, section), entries(self.nested, section)
+            self.assertTrue(nested, section)
+            self.assertEqual(list(root), list(nested), section)
+            for name in nested:
+                self.assertEqual(root[name], nested[name], f"{section}.{name}")
+
+    def test_the_run_step_differs_only_in_the_script_path(self):
+        def runs(text):
+            return re.search(r"^runs:\n((?:[ \t].*\n|\n)*)", text, re.M).group(1)
+
+        self.assertEqual(
+            runs(self.root).replace(
+                "$GITHUB_ACTION_PATH/.github/actions/setup/", "$GITHUB_ACTION_PATH/"
+            ),
+            runs(self.nested),
+        )
+
+
 PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0")
 PLATFORMS = [
     ("Linux", "x86_64"),

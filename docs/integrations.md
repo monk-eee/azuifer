@@ -68,6 +68,8 @@ jobs:
 
 The server binds `127.0.0.1` on the default ports, so the public development key works and no secret is needed. Pin the action by tag or commit; the `version` input selects the release to install and is separate from the ref after `@`.
 
+**Root action and GitHub Marketplace.** The repository root also carries an [`action.yml`](../action.yml) with the same inputs, outputs and setup script, plus the Marketplace name and branding. It is not in `v0.4.0`. Starting with the first release after `v0.4.0`, `uses: monk-eee/azuifer@<tag>` works and the release can be listed on GitHub Marketplace as **Set up Azuifer**. Until then, use `monk-eee/azuifer/.github/actions/setup@v0.4.0`. That path stays supported in later releases, so existing pins keep working; a test keeps the two manifests' inputs and outputs identical.
+
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `version` | required | Release tag such as `v0.4.0`; a bare `0.4.0` also works. `latest` is refused. |

@@ -1,7 +1,10 @@
 name: Release smoke
 
 # Installs a published Azuifer release through the setup action on each hosted runner and
-# checks that it starts and reports ready. It runs only when started by hand, so a pull
+# checks that it starts and reports ready. The `root-action` job drives the Marketplace entry
+# point at the repository root (`uses: ./`); the `setup-action` job keeps the pinned
+# `.github/actions/setup` path working for existing callers. They run as separate jobs because
+# both install into the same tool-cache directory. It runs only when started by hand, so a pull
 # request never depends on downloading from GitHub; the deterministic checks live in
 # packaging/test_setup_action.py.
 on:
@@ -16,8 +19,35 @@ permissions:
   contents: read
 
 jobs:
+  root-action:
+    name: Root action (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - id: azuifer
+        uses: ./
+        with:
+          version: ${{ inputs.version }}
+          start: 'true'
+          args: --in-memory
+      - name: Check the installed release
+        shell: bash
+        env:
+          INSTALLED_VERSION: ${{ steps.azuifer.outputs.version }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$INSTALLED_VERSION" = "${REQUESTED_VERSION#v}"
+          azuifer --version | grep -F "azuifer $INSTALLED_VERSION"
+          azuifer status --ready
+          azuifer status
+
   setup-action:
-    name: Setup action (${{ matrix.os }})
+    name: Setup action path (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
