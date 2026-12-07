@@ -259,6 +259,33 @@ mod tests {
         );
     }
 
+    /// Inputs that `azuniverse-trace` 0.1.0 or 0.2.0 left partly unmasked (ADR-0083 Track H).
+    #[test]
+    fn credentials_shared_redactors_leaked_stay_masked() {
+        let redactor = Redactor::new([&b""[..]]).masking(["cachebust"]);
+        for (input, expected) in [
+            (
+                "Authorization: SharedKey <SECRET",
+                "Authorization: SharedKey REDACTED",
+            ),
+            ("bearer\tSharedKey SECRET", "bearer\tSharedKey REDACTED"),
+            ("%token=SECRET", "%token=REDACTED"),
+            ("%access_token:SECRET", "%access_token:REDACTED"),
+            (
+                "accountkey= :-SharedKeyLite SECRET",
+                "accountkey=REDACTED :-SharedKeyLite REDACTED",
+            ),
+            ("sig\t=cachebust:\tSECRET", "sig\t=cachebust:\tREDACTED"),
+            (
+                "pop%72eceipt=%bearer SECRET",
+                "pop%72eceipt=%bearer REDACTED",
+            ),
+        ] {
+            assert_eq!(redactor.text(input), expected, "{input:?}");
+            assert!(!redactor.query(input).contains("SECRET"), "{input:?}");
+        }
+    }
+
     #[test]
     fn leaves_ordinary_text_alone() {
         assert_eq!(

@@ -43,10 +43,8 @@ observed_destination_core.workspace = true
 observed_destination_stdout.workspace = true
 opentelemetry = { version = "0.33", default-features = false, features = ["logs"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs"] }
-p12-keystore.workspace = true
 percent-encoding.workspace = true
 quick-xml.workspace = true
-rcgen.workspace = true
 recoverable.workspace = true
 ring.workspace = true
 rusqlite.workspace = true

@@ -5,19 +5,21 @@
 //! self-signed ECDSA certificate for `localhost`, `127.0.0.1`, `::1`, and the
 //! `*.{blob,queue,table,dfs,file}.localhost` host-style names. The stack is
 //! rustls with the `ring` provider, so it builds without system OpenSSL.
+//!
+//! `azuniverse-tls` (ADR-0083) parses and selects the identity, builds the server
+//! configuration, and generates the development leaf. Azuifer reads and writes the
+//! files itself, so linked certificate mounts and the `tls/azuifer-dev.*` layout keep
+//! working, and maps the crate's errors to its own wording.
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use azuniverse_tls::{Identity, SelectionPolicy, SelfSignedLeaf, TlsError};
 use clap::Args;
-use rustls::{
-    ServerConfig,
-    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _},
-};
 use std::{
     io::Write as _,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -146,7 +148,7 @@ pub async fn prepare(settings: &Settings, location: Option<&Path>) -> Result<Tls
 fn build(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
     let mut scratch = None;
     let mut generated = None;
-    let (chain, key) = match settings {
+    let identity = match settings {
         Settings::Pem { cert, key } => load_pem(cert, key)?,
         Settings::Pfx { path, password } => load_pfx(path, password)?,
         Settings::Generate => {
@@ -172,12 +174,7 @@ fn build(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
             load_pem(&cert, &key)?
         }
     };
-    let mut config = ServerConfig::builder_with_provider(crypto_provider())
-        .with_safe_default_protocol_versions()
-        .context("could not select TLS protocol versions")?
-        .with_no_client_auth()
-        .with_single_cert(chain, key)
-        .context("the certificate and private key do not match or are not usable")?;
+    let mut config = identity.server_config().map_err(|_| anyhow!(MISMATCH))?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Tls {
         acceptor: TlsAcceptor::from(Arc::new(config)),
@@ -186,80 +183,57 @@ fn build(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
     })
 }
 
-type Identity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
+const MISMATCH: &str = "the certificate and private key do not match or are not usable";
 
+/// The certificate chain and the first private key in `key` that matches it.
 fn load_pem(cert: &Path, key: &Path) -> Result<Identity> {
-    let chain = CertificateDer::pem_file_iter(cert)
-        .context("could not read the certificate file")?
-        .collect::<Result<Vec<_>, _>>()
-        .context("the certificate file is not valid PEM")?;
-    ensure!(
-        !chain.is_empty(),
-        "the certificate file holds no certificate"
-    );
-    let key = PrivateKeyDer::from_pem_file(key)
+    let chain = std::fs::read(cert).context("could not read the certificate file")?;
+    let key = std::fs::read(key)
         .context("the private key file is missing or holds no PEM private key")?;
-    Ok((chain, key))
+    Identity::from_pem_with_policy(&chain, &key, SelectionPolicy::FirstValid).map_err(|error| {
+        anyhow!(match error {
+            TlsError::InvalidCertificate =>
+                "the certificate file is not valid PEM or holds no certificate",
+            TlsError::InvalidPrivateKey => {
+                "the private key file is missing or holds no PEM private key"
+            }
+            _ => MISMATCH,
+        })
+    })
 }
 
+/// The first private-key identity in the PFX whose key matches its certificate.
 fn load_pfx(path: &Path, password: &str) -> Result<Identity> {
     let data = std::fs::read(path).context("could not read the PFX file")?;
-    let store = p12_keystore::KeyStore::from_pkcs12(
-        &data,
-        password,
-        p12_keystore::Pkcs12ImportPolicy::Strict,
-    )
-    .map_err(|_| {
-        anyhow::anyhow!("the PFX file is not a valid PKCS#12 store or the password is wrong")
-    })?;
-    let (_, chain) = store
-        .private_key_chain()
-        .context("the PFX file holds no private key with a certificate")?;
-    let certificates = chain
-        .certs()
-        .iter()
-        .map(|certificate| CertificateDer::from(certificate.as_der().to_vec()))
-        .collect::<Vec<_>>();
-    ensure!(
-        !certificates.is_empty(),
-        "the PFX file holds no certificate"
-    );
-    let key = PrivateKeyDer::try_from(chain.key().as_der().to_vec())
-        .map_err(|_| anyhow::anyhow!("the PFX private key is not PKCS#8"))?;
-    Ok((certificates, key))
+    Identity::from_pfx_with_policy(&data, password, SelectionPolicy::FirstValid).map_err(|error| {
+        anyhow!(match error {
+            TlsError::InvalidPfx => {
+                "the PFX file is not a valid PKCS#12 store or the password is wrong"
+            }
+            TlsError::MissingPfxIdentity => "the PFX file holds no private key with a certificate",
+            TlsError::InvalidCertificate => "the PFX file holds no certificate",
+            TlsError::InvalidPrivateKey => "the PFX private key is not PKCS#8",
+            _ => MISMATCH,
+        })
+    })
 }
 
 fn write_development_certificate(cert: &Path, key: &Path) -> Result<()> {
-    let (certificate, private_key) = generate()?;
-    std::fs::write(cert, certificate).context("could not write the certificate")?;
-    write_private(key, &private_key)
+    let leaf = development_leaf()?;
+    std::fs::write(cert, leaf.certificate_pem()).context("could not write the certificate")?;
+    write_private(key, &leaf.identity().private_key_pem())
+}
+
+fn development_leaf() -> Result<SelfSignedLeaf> {
+    SelfSignedLeaf::generate(&DEV_NAMES, SystemTime::now())
+        .context("could not generate the development certificate")
 }
 
 /// A self-signed ECDSA P-256 certificate and its PKCS#8 key, both PEM.
 pub fn generate() -> Result<(String, String)> {
-    use rcgen::{DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose};
-    let mut params = rcgen::CertificateParams::new(DEV_NAMES.map(str::to_owned).to_vec())
-        .context("could not describe the development certificate")?;
-    params
-        .distinguished_name
-        .push(DnType::CommonName, "Azuifer development certificate");
-    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    let year = 1970
-        + i32::try_from(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs())
-                / 31_556_952,
-        )
-        .unwrap_or(0);
-    params.not_before = rcgen::date_time_ymd(year - 1, 1, 1);
-    params.not_after = rcgen::date_time_ymd(year + 10, 12, 31);
-    let key = KeyPair::generate().context("could not generate a TLS key")?;
-    let certificate = params
-        .self_signed(&key)
-        .context("could not sign the development certificate")?;
-    Ok((certificate.pem(), key.serialize_pem()))
+    let leaf = development_leaf()?;
+    let key = leaf.identity().private_key_pem();
+    Ok((leaf.certificate_pem().to_owned(), key.as_str().to_owned()))
 }
 
 fn write_private(path: &Path, contents: &str) -> Result<()> {
@@ -362,7 +336,7 @@ async fn accept_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustls::pki_types::ServerName;
+    use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject as _};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     fn options() -> TlsOptions {
@@ -501,6 +475,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pem_key_bundle_uses_the_first_key_that_matches_the_certificate() {
+        let directory = tempfile::tempdir().unwrap();
+        let (certificate, first) = generate().unwrap();
+        let (_, second) = generate().unwrap();
+        let cert = directory.path().join("cert.pem");
+        let key = directory.path().join("keys.pem");
+        std::fs::write(&cert, certificate).unwrap();
+        std::fs::write(&key, second.clone() + &first).unwrap();
+        let tls = prepare(
+            &Settings::Pem {
+                cert: cert.clone(),
+                key: key.clone(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(handshake(&tls, &cert, "localhost").await);
+
+        std::fs::write(&key, second).unwrap();
+        let mismatch = prepare(&Settings::Pem { cert, key }, None).await;
+        assert_eq!(mismatch.err().unwrap().to_string(), MISMATCH);
+    }
+
+    #[tokio::test]
     async fn pem_key_bundle_uses_the_first_key_for_the_handshake() {
         let directory = tempfile::tempdir().unwrap();
         let (certificate, first) = generate().unwrap();
@@ -542,18 +541,9 @@ mod tests {
         .unwrap();
         assert!(handshake(&pem, &cert, "localhost").await);
 
-        let (chain, private_key) = load_pem(&cert, &key).unwrap();
-        let mut store = p12_keystore::KeyStore::new();
-        store.add_entry(
-            "azuifer",
-            p12_keystore::KeyStoreEntry::PrivateKeyChain(p12_keystore::PrivateKeyChain::new(
-                b"1".to_vec(),
-                p12_keystore::PrivateKey::from_der(private_key.secret_der()).unwrap(),
-                [p12_keystore::Certificate::from_der(chain[0].as_ref()).unwrap()],
-            )),
-        );
         let pfx = directory.path().join("id.pfx");
-        std::fs::write(&pfx, store.writer("pw").write().unwrap()).unwrap();
+        let exported = load_pem(&cert, &key).unwrap().export_pfx("pw").unwrap();
+        std::fs::write(&pfx, exported.as_slice()).unwrap();
         let from_pfx = prepare(
             &Settings::Pfx {
                 path: pfx.clone(),
