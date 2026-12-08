@@ -7,14 +7,14 @@ branding:
   icon: database
   color: blue
 
-# Marketplace entry point. It mirrors .github/actions/setup/action.yml, which stays for callers
-# pinned to monk-eee/azuifer/.github/actions/setup@v0.4.0; both run the same setup_azuifer.py.
+# Marketplace entry point since v0.5.0. It mirrors .github/actions/setup/action.yml, which stays for
+# callers pinned to monk-eee/azuifer/.github/actions/setup@<tag>; both run the same setup_azuifer.py.
 # packaging/test_setup_action.py fails if their inputs or outputs drift apart.
 
 inputs:
   version:
     description: >-
-      Release tag to install, for example v0.4.0 (a bare 0.4.0 also works). The release must exist
+      Release tag to install, for example v0.5.0 (a bare 0.5.0 also works). The release must exist
       and carry the six native archives and SHA256SUMS. `latest` is not accepted.
     required: true
   repository:
