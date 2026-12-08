@@ -11,7 +11,7 @@
 # development key on a non-loopback bind. Ports are published on localhost only.
 services:
   azuifer:
-    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.4.0}
+    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.5.0}
     command: ["serve", "--bind", "0.0.0.0", "--location", "/data"]
     environment:
       AZUIFER_ACCOUNT_KEY: ${AZUIFER_ACCOUNT_KEY:?set AZUIFER_ACCOUNT_KEY to a Base64 key of 32 to 64 bytes}

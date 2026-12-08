@@ -2,7 +2,7 @@
 
 Run Azuifer as a throwaway container in integration tests. Each example starts the image with in-memory storage, waits for the readiness endpoint, and uploads a blob through the official Azure SDK.
 
-The examples below use the published multi-architecture Azure Linux image `ghcr.io/monk-eee/azuifer:0.4.0` (see [Releases](releases.md); no `latest` tag is published). To test an unreleased local checkout instead, build the image from the repository root and substitute `azuifer:local`:
+The examples below use the published multi-architecture Azure Linux image `ghcr.io/monk-eee/azuifer:0.5.0` (see [Releases](releases.md); no `latest` tag is published). To test an unreleased local checkout instead, build the image from the repository root and substitute `azuifer:local`:
 
 ```sh
 docker build -t azuifer:local .
@@ -46,7 +46,7 @@ byte[] bytes = new byte[32];
 new SecureRandom().nextBytes(bytes);
 String key = Base64.getEncoder().encodeToString(bytes);
 
-try (GenericContainer<?> azuifer = new GenericContainer<>(DockerImageName.parse("ghcr.io/monk-eee/azuifer:0.4.0"))
+try (GenericContainer<?> azuifer = new GenericContainer<>(DockerImageName.parse("ghcr.io/monk-eee/azuifer:0.5.0"))
         .withEnv("AZUIFER_ACCOUNT_KEY", key)
         .withCommand("serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check")
         .withExposedPorts(10000, 10001, 10002, 10003, 10004, 10005)
@@ -77,7 +77,7 @@ using DotNet.Testcontainers.Builders;
 var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
 await using var azuifer = new ContainerBuilder()
-    .WithImage("ghcr.io/monk-eee/azuifer:0.4.0")
+    .WithImage("ghcr.io/monk-eee/azuifer:0.5.0")
     .WithEnvironment("AZUIFER_ACCOUNT_KEY", key)
     .WithCommand("serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check")
     .WithPortBinding(10000, true)
@@ -108,7 +108,7 @@ import { BlobServiceClient, StorageSharedKeyCredential } from "@azure/storage-bl
 
 const key = randomBytes(32).toString("base64");
 
-const azuifer = await new GenericContainer("ghcr.io/monk-eee/azuifer:0.4.0")
+const azuifer = await new GenericContainer("ghcr.io/monk-eee/azuifer:0.5.0")
   .withEnvironment({ AZUIFER_ACCOUNT_KEY: key })
   .withCommand(["serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"])
   .withExposedPorts(10000, 10001, 10002, 10003, 10004, 10005)
@@ -145,7 +145,7 @@ from testcontainers.core.container import DockerContainer
 key = base64.b64encode(os.urandom(32)).decode()
 
 azuifer = (
-    DockerContainer("ghcr.io/monk-eee/azuifer:0.4.0")
+    DockerContainer("ghcr.io/monk-eee/azuifer:0.5.0")
     .with_env("AZUIFER_ACCOUNT_KEY", key)
     .with_command("serve --bind 0.0.0.0 --in-memory --skip-api-version-check")
     .with_exposed_ports(10000, 10001, 10002, 10003, 10004, 10005)
@@ -198,7 +198,7 @@ func main() {
 
 	azuifer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image: "ghcr.io/monk-eee/azuifer:0.4.0",
+			Image: "ghcr.io/monk-eee/azuifer:0.5.0",
 			Env:   map[string]string{"AZUIFER_ACCOUNT_KEY": key},
 			Cmd:   []string{"serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"},
 			ExposedPorts: []string{

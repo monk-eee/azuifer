@@ -13,12 +13,12 @@
 #
 # DFS, Files and the admin listener are not started or published: `azurite` runs Blob, Queue
 # and Table, and keeps the admin listener on the container's loopback for the healthcheck.
-# To add Data Lake and Files, use an image that has `--with-dfs` and `--with-files` (v0.4.0 or
-# later), add those two flags to `command`, publish 10003 and 10004 below, and set
+# To add Data Lake and Files (the pinned image has `--with-dfs` and `--with-files`, available from
+# v0.4.0), add those two flags to `command`, publish 10003 and 10004 below, and set
 # AZUIFER_HNS_ACCOUNTS=devstoreaccount1 for Data Lake filesystems (docs/migrating-from-azurite.md).
 services:
   azuifer:
-    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.4.0}
+    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.5.0}
     command:
       - azurite
       - --blobHost

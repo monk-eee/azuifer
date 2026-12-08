@@ -73,7 +73,7 @@ def release_tag(version):
     bare = value[1:] if value.startswith("v") else value
     if not VERSION.fullmatch(bare):
         raise SetupError(
-            f"version must be a release tag such as v0.4.0, got {version!r}; `latest` is not accepted"
+            f"version must be a release tag such as v0.5.0, got {version!r}; `latest` is not accepted"
         )
     return f"v{bare}", bare
 
@@ -303,7 +303,7 @@ def tool_directory(environ, tag, target):
 def run(environ):
     version = environ.get("INPUT_VERSION", "")
     if not version.strip():
-        raise SetupError("the version input is required, for example v0.4.0")
+        raise SetupError("the version input is required, for example v0.5.0")
     repository = environ.get("INPUT_REPOSITORY") or DEFAULT_REPOSITORY
     launch = boolean("start", environ.get("INPUT_START") or "false")
     wait = boolean("wait-ready", environ.get("INPUT_WAIT_READY") or "true")
