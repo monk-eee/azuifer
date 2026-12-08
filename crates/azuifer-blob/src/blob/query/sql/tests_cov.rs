@@ -51,6 +51,100 @@ fn a_timestamp_compares_only_with_timestamps_and_iso_text() {
         eval(&format!("'2019-01-01T00:00:00Z' < {TS}")),
         Ok(Value::Bool(true))
     );
+    // Text that sorts after the timestamp's rendering but is the same instant.
+    assert_eq!(
+        eval(&format!("'2020-01-01T10:00:00+10:00' = {TS}")),
+        Ok(Value::Bool(true))
+    );
+}
+
+#[test]
+fn a_timestamp_against_a_non_text_value_is_unknown_on_either_side() {
+    let row = Row::Json(serde_json::json!({"b": true, "f": 1.5, "n": 7}));
+    for other in ["b", "f", "n"] {
+        for expr in [
+            format!("{TS} = {other}"),
+            format!("{other} = {TS}"),
+            format!("{TS} < {other}"),
+            format!("{other} > {TS}"),
+        ] {
+            assert_eq!(eval_row(&expr, &row), Ok(Value::Null), "{expr}");
+        }
+    }
+}
+
+#[test]
+fn integers_beyond_f64_precision_compare_exactly() {
+    // 2^53 + 1 and 2^53 + 2 are the same f64 but distinct i64 values.
+    let row = Row::Json(
+        serde_json::json!({"a": 9_007_199_254_740_993_i64, "b": 9_007_199_254_740_994_i64}),
+    );
+    assert_eq!(eval_row("a < b", &row), Ok(Value::Bool(true)));
+    assert_eq!(eval_row("a = b", &row), Ok(Value::Bool(false)));
+    assert_eq!(eval_row("b > a", &row), Ok(Value::Bool(true)));
+    assert_eq!(eval_row("a = a", &row), Ok(Value::Bool(true)));
+}
+
+#[test]
+fn like_matches_wildcards_escapes_and_unicode() {
+    let cases = [
+        // Empty text and pattern.
+        ("''", "''", true),
+        ("'a'", "''", false),
+        ("''", "'a'", false),
+        ("''", "'_'", false),
+        // Consecutive and trailing `%`.
+        ("''", "'%%'", true),
+        ("'abc'", "'%%%'", true),
+        ("'abc'", "'a%%c'", true),
+        ("'abc'", "'abc%%'", true),
+        ("'ab'", "'abc%'", false),
+        // `_` consumes exactly one character.
+        ("'abc'", "'___'", true),
+        ("'ab'", "'___'", false),
+        ("'abcd'", "'___'", false),
+        ("'a'", "'%_'", true),
+        ("''", "'%_'", false),
+        ("'ba'", "'%a_'", false),
+        ("'bac'", "'%a_'", true),
+        // Literals are exact and case sensitive.
+        ("'abd'", "'abc'", false),
+        ("'abc'", "'ab'", false),
+        ("'ABC'", "'abc'", false),
+        // Backtracking over a `%` that first matched too little.
+        ("'aab'", "'%ab'", true),
+        ("'abcab'", "'%ab'", true),
+        ("'abcabcabd'", "'%abd'", true),
+        ("'aaab'", "'%a%b'", true),
+        ("'mississippi'", "'m%iss%ppi'", true),
+        ("'mississippi'", "'m%iss%x'", false),
+        ("'aXb'", "'%X%X%'", false),
+        ("'xaby'", "'%ab%'", true),
+        ("'xay'", "'%ab%'", false),
+        // Multi-byte UTF-8 is matched by character, not byte.
+        ("'héllo'", "'h_llo'", true),
+        ("'日本語'", "'日_語'", true),
+        ("'日本語'", "'__'", false),
+        ("'\u{1f600}x'", "'_x'", true),
+        ("'xü'", "'%ü'", true),
+    ];
+    for (text, pattern, expected) in cases {
+        let expr = format!("{text} LIKE {pattern}");
+        assert_eq!(eval(&expr), Ok(Value::Bool(expected)), "{expr}");
+    }
+    let escaped = [
+        ("'a_b'", "'a!_b'", true),
+        ("'axb'", "'a!_b'", false),
+        ("'a%'", "'%!%'", true),
+        ("'a'", "'%!%'", false),
+        ("'a!'", "'a!!'", true),
+        ("'x%%y'", "'x!%!%y'", true),
+        ("'x%y'", "'x!%!%y'", false),
+    ];
+    for (text, pattern, expected) in escaped {
+        let expr = format!("{text} LIKE {pattern} ESCAPE '!'");
+        assert_eq!(eval(&expr), Ok(Value::Bool(expected)), "{expr}");
+    }
 }
 
 #[test]
