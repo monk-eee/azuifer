@@ -74,6 +74,7 @@ azuniverse-runtime = "=0.2.0"
 azuniverse-seed = "=0.2.0"
 azuniverse-tls = "=0.2.0"
 azuniverse-store = "=0.2.0"
+azuniverse-testkit = "=0.2.1"
 base64 = "0.23"
 bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
@@ -166,6 +167,7 @@ azuifer-blob = { path = "crates/azuifer-blob", features = ["test-util"] }
 azuifer-core = { path = "crates/azuifer-core", features = ["test-util"] }
 azuifer-files = { path = "crates/azuifer-files", features = ["test-util"] }
 azuifer-table = { path = "crates/azuifer-table", features = ["test-util"] }
+azuniverse-testkit.workspace = true
 bolero = "0.13"
 crc.workspace = true
 hmac.workspace = true

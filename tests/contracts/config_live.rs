@@ -21,9 +21,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    fs,
     io::ErrorKind,
-    path::Path,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -75,39 +73,11 @@ impl ConfigCassette {
     }
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
-        ensure!(
-            self.responses.len() == actual.responses.len(),
-            "exchange count mismatch: reviewed {}, actual {}",
-            self.responses.len(),
-            actual.responses.len()
-        );
-        for (expected, got) in self.responses.iter().zip(&actual.responses) {
-            ensure!(
-                expected == got,
-                "step {} drifted:\n  expected: {}\n  actual:   {}",
-                expected.step,
-                serde_json::to_string(expected)?,
-                serde_json::to_string(got)?,
-            );
-        }
-        Ok(())
+        super::replay::compare_exchanges("config", &self.responses, &actual.responses)
     }
 
     pub(super) fn save_fixture(&self, stem: &str) -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("contracts")
-            .join("cassettes")
-            .join(format!("{stem}.json"));
-        let mut json = serde_json::to_string_pretty(self)?;
-        json.push('\n');
-        fs::write(&path, json).with_context(|| format!("write {}", path.display()))?;
-        println!(
-            "Wrote {} ({} exchanges)",
-            path.display(),
-            self.responses.len()
-        );
-        Ok(())
+        super::replay::save_fixture(stem, self)
     }
 }
 

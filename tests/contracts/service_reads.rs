@@ -208,18 +208,7 @@ impl ServiceReadCassette {
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
         ensure!(self.case == actual.case, "unexpected service-read case");
-        let diffs: Vec<_> = self
-            .responses
-            .iter()
-            .zip(&actual.responses)
-            .filter(|(a, b)| a != b)
-            .collect();
-        ensure!(
-            diffs.is_empty(),
-            "{}: differing exchanges (reviewed, observed):\n{diffs:#?}",
-            self.case.file_stem()
-        );
-        Ok(())
+        super::replay::compare_exchanges(self.case.file_stem(), &self.responses, &actual.responses)
     }
 }
 

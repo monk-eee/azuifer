@@ -1,3 +1,4 @@
+use azuniverse_testkit::ProjectedCassette;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
@@ -97,11 +98,10 @@ fn json_export_counts_reviewed_cassettes_without_upgrading_operations() {
     for entry in fs::read_dir(cassettes).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|ext| ext == "json") {
-            let fixture: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            recorded += fixture["exchanges"]
-                .as_array()
-                .or_else(|| fixture["responses"].as_array())
-                .map_or_else(|| usize::from(!fixture["response"].is_null()), Vec::len);
+            recorded += ProjectedCassette::<Value>::read(path)
+                .unwrap()
+                .exchanges
+                .len();
             count += 1;
         }
     }
