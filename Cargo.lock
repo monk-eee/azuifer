@@ -408,6 +408,7 @@ dependencies = [
  "azuifer-table",
  "azuniverse-runtime",
  "azuniverse-seed",
+ "azuniverse-testkit",
  "base64 0.23.1",
  "bolero",
  "clap",
@@ -713,6 +714,19 @@ dependencies = [
  "anyspawn",
  "rusqlite",
  "uuid",
+]
+
+[[package]]
+name = "azuniverse-testkit"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16daccea124a51e0cda18e4e8baba744e27bd8ce372d98b691befceb77432f71"
+dependencies = [
+ "httpdate",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]

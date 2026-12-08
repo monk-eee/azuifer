@@ -153,13 +153,7 @@ impl AccountCassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.responses == actual.responses,
-            "{CASE}: expected {:#?}, observed {:#?}",
-            self.responses,
-            actual.responses
-        );
-        Ok(())
+        super::replay::compare_exchanges(CASE, &self.responses, &actual.responses)
     }
 }
 

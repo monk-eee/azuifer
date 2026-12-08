@@ -245,14 +245,7 @@ impl QueryCassette {
 
     pub(super) fn compare(&self, actual: &Self) -> Result<()> {
         self.validate()?;
-        for (reviewed, observed) in self.responses.iter().zip(&actual.responses) {
-            ensure!(
-                reviewed == observed,
-                "{:?}: expected {reviewed:#?}, observed {observed:#?}",
-                reviewed.step
-            );
-        }
-        Ok(())
+        super::replay::compare_exchanges(CASE, &self.responses, &actual.responses)
     }
 }
 

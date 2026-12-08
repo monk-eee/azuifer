@@ -284,8 +284,7 @@ pub(super) fn save(cassette: Record<'_>, directory: &Path) -> Result<PathBuf> {
     let name = format!("{scenario}-{}.json", Uuid::new_v4().simple());
     let target = directory.join(name);
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer_pretty(file.as_file_mut(), &cassette)?;
-    writeln!(file)?;
+    file.write_all(&super::replay::encode_fixture(&cassette)?)?;
     file.as_file().sync_all()?;
     file.persist_noclobber(&target)
         .context("could not save the normalized Azure cassette")?;

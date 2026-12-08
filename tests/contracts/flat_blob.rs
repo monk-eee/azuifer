@@ -296,19 +296,14 @@ impl Cassette {
         ensure!(
             self.case == actual.case
                 && self.schema_version == actual.schema_version
-                && self.api_version == actual.api_version
-                && self.exchanges.len() == actual.exchanges.len(),
+                && self.api_version == actual.api_version,
             "flat Blob cassette identity differs"
         );
-        for (expected, observed) in self.exchanges.iter().zip(&actual.exchanges) {
-            ensure!(
-                expected == observed,
-                "{:?}/{:?}: expected {expected:#?}, observed {observed:#?}",
-                self.case,
-                expected.step
-            );
-        }
-        Ok(())
+        super::replay::compare_exchanges(
+            format_args!("{:?}", self.case),
+            &self.exchanges,
+            &actual.exchanges,
+        )
     }
 }
 

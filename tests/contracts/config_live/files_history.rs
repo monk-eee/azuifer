@@ -395,17 +395,8 @@ fn replay_config_files_history_cassette() -> Result<()> {
     )?;
     let actual = observe_f11_share_history(&local)?;
     ensure!(
-        expected.responses.len() == actual.responses.len() && actual.responses.len() == 9,
+        actual.responses.len() == 9,
         "unexpected F-11 exchange count"
     );
-    for (want, got) in expected.responses.iter().zip(&actual.responses) {
-        ensure!(
-            want == got,
-            "F-11 step {} drifted:\n  azure:   {}\n  azuifer: {}",
-            want.step,
-            serde_json::to_string(want)?,
-            serde_json::to_string(got)?,
-        );
-    }
-    Ok(())
+    expected.compare(&actual)
 }
