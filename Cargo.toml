@@ -66,15 +66,16 @@ azuifer-core = { version = "0.4.0", path = "crates/azuifer-core" }
 azuifer-files = { version = "0.4.0", path = "crates/azuifer-files" }
 azuifer-queue = { version = "0.4.0", path = "crates/azuifer-queue" }
 azuifer-table = { version = "0.4.0", path = "crates/azuifer-table" }
-azuniverse-clock = "=0.2.0"
-azuniverse-faults = "=0.2.0"
-azuniverse-http = "=0.2.0"
-azuniverse-identity = "=0.2.0"
-azuniverse-runtime = "=0.2.0"
-azuniverse-seed = "=0.2.0"
-azuniverse-tls = "=0.2.0"
-azuniverse-store = "=0.2.0"
+azuniverse-clock = "=0.2.1"
+azuniverse-faults = "=0.2.1"
+azuniverse-http = "=0.2.1"
+azuniverse-identity = "=0.2.1"
+azuniverse-runtime = "=0.2.1"
+azuniverse-seed = "=0.2.1"
+azuniverse-tls = "=0.2.1"
+azuniverse-store = "=0.2.1"
 azuniverse-testkit = "=0.2.1"
+azuniverse-trace = "=0.2.1"
 base64 = "0.23"
 bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
@@ -136,6 +137,7 @@ azuifer-queue.workspace = true
 azuifer-table.workspace = true
 azuniverse-runtime.workspace = true
 azuniverse-seed.workspace = true
+azuniverse-trace.workspace = true
 base64.workspace = true
 clap.workspace = true
 fs4 = "1"

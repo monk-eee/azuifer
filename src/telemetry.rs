@@ -36,7 +36,7 @@ use std::{
     io::IsTerminal as _,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tracing::Instrument as _;
 use tracing_subscriber::{
@@ -264,13 +264,17 @@ impl Telemetry {
             .with(otel_layer)
             .with(settings.level_filter())
             .try_init();
+        // `observe` hands the log text it has already redacted, so the log's own redactor is empty.
+        let log = (config.request_log_size > 0)
+            .then(|| RequestLog::new(config.request_log_size, Redactor::default()).map(Arc::new))
+            .transpose()
+            .context("could not start the request log")?;
         Ok(Self {
             observer: Arc::new(Observer {
                 metrics,
                 redactor,
                 instruments,
-                log: (config.request_log_size > 0)
-                    .then(|| Arc::new(RequestLog::new(config.request_log_size))),
+                log,
             }),
             prometheus: settings.prometheus,
             providers,
@@ -513,18 +517,22 @@ async fn observe(
     let elapsed = started.elapsed();
     observer.finish(service, status.as_u16(), elapsed, request_bytes);
     if let (Some(log), Some((path, query, client_request_id))) = (&observer.log, &logged) {
-        log.record(&Seen {
-            service,
-            operation: &operation,
-            method: method.as_str(),
-            path,
-            query,
-            request_id,
-            client_request_id,
-            status: status.as_u16(),
-            error_code: header_text(response.headers(), "x-ms-error-code"),
-            elapsed,
-        });
+        // Only a time outside years 0000 to 9999 or a poisoned lock refuses; the request is unaffected.
+        let _ = log.record_redacted(
+            &Seen {
+                service: service.name(),
+                operation: &operation,
+                method: method.as_str(),
+                path,
+                query,
+                request_id,
+                client_request_id,
+                status: status.as_u16(),
+                error_code: header_text(response.headers(), "x-ms-error-code"),
+                elapsed,
+            },
+            SystemTime::now(),
+        );
     }
 
     if method == Method::HEAD {

@@ -13,6 +13,8 @@ The admin listener ([ADR-0063](0063-opt-in-admin-live-reset.md), [ADR-0042](0042
 
 ## Decision and scope
 
+> **Amended by [ADR-0083](0083-adopt-azuniverse-foundation-crates.md) Wave 4 Track K.** The ring buffer, entry and report shape and the `service`, `status` and `limit` filter now come from `azuniverse-trace = "=0.2.1"`'s `RequestLog`, which stores Azuifer's already-redacted text with `record_redacted`. `src/request_log.rs` keeps the route and Azuifer's refusal wording. The response, filters and limits in this record are unchanged.
+
 **Opt-in flag.**
 
 - Add `--request-log-size N` (`AZUIFER_REQUEST_LOG_SIZE`, TOML `request_log_size`), with the standard precedence (CLI over environment over TOML over default). `N` is the number of most recent requests kept. The default is `0`, which disables the feature: no buffer, no route and no recording work.
