@@ -24,6 +24,7 @@ azuniverse-identity.workspace = true
 azuniverse-runtime.workspace = true
 azuniverse-tls.workspace = true
 azuniverse-store.workspace = true
+azuniverse-trace.workspace = true
 base64.workspace = true
 bytesbuf.workspace = true
 clap.workspace = true
