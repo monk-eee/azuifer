@@ -70,3 +70,14 @@ let-chain operator), not observed infrastructure failures.
 These mutations were not suppressed or annotated away. Further campaigns
 should retain native outcomes and promote real defects into deterministic
 regressions, rather than optimize an aggregate score.
+
+## Nightly memory cap
+
+On Linux, the nightly campaign (`scripts/nightly_quality.py mutants`) runs each
+test binary through a Cargo target runner that sets a 4096 MiB address-space
+limit (`MUTATION_TEST_MEMORY_MB` overrides it). Cargo, `rustc` and the CI runner
+are not limited. A mutant that turns a loop into unbounded allocation therefore
+aborts its own test process and is recorded as caught; before the cap, such a
+mutant in the table filter lexer exhausted the hosted runner's memory and the
+job died with exit code 143. Hangs that do not allocate still report as
+timeouts.

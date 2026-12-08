@@ -16,6 +16,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,11 +48,12 @@ MODULES = (
 )
 
 
-def run(command: list[str], log: Path) -> int:
+def run(command: list[str], log: Path, env: dict[str, str] | None = None) -> int:
     print("+ " + " ".join(command), flush=True)
     with log.open("w", encoding="utf-8") as output:
         result = subprocess.run(
-            command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, check=False
+            command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, check=False,
+            env=env,
         )
     print(log.read_text(encoding="utf-8", errors="replace"), flush=True)
     return result.returncode
@@ -335,12 +337,56 @@ def mutant_counts(path: Path) -> dict[str, int]:
     return counts
 
 
+def mutation_memory_mb() -> int:
+    value = os.environ.get("MUTATION_TEST_MEMORY_MB", "4096")
+    if not re.fullmatch(r"[1-9][0-9]*", value) or not 512 <= int(value) <= 65536:
+        raise ValueError("MUTATION_TEST_MEMORY_MB must be between 512 and 65536")
+    return int(value)
+
+
+def capped_test_env(memory_mb: int, platform: str = sys.platform) -> dict[str, str] | None:
+    """Cap each mutant's test binary (never cargo, rustc or the CI runner) on Linux.
+
+    A mutant that turns a loop into unbounded allocation then aborts its own test
+    process, which cargo-mutants records as caught, instead of exhausting the host.
+    """
+    if not platform.startswith("linux"):
+        return None
+    info = subprocess.run(["rustc", "-vV"], cwd=ROOT, stdout=subprocess.PIPE,
+                          encoding="utf-8", check=True).stdout
+    host = next((line[len("host:"):].strip() for line in info.splitlines()
+                 if line.startswith("host:")), "")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", host):
+        raise ValueError("Could not determine the Rust host target")
+    runner = [sys.executable, str(Path(__file__).resolve()), "run-capped", str(memory_mb)]
+    if any(char.isspace() for part in runner for char in part):
+        raise ValueError("Cargo splits runner commands on whitespace; use paths without spaces")
+    key = "CARGO_TARGET_" + re.sub(r"[-.]", "_", host).upper() + "_RUNNER"
+    return {**os.environ, key: " ".join(runner)}
+
+
+def run_capped(memory_mb: str, command: list[str]) -> None:
+    """Exec `command` under an address-space limit; keeps the PID for timeout kills."""
+    import resource  # POSIX-only; capped_test_env selects this runner only on Linux.
+
+    if not command:
+        raise ValueError("run-capped needs a test binary to execute")
+    limit = int(memory_mb) * 1024 * 1024
+    _, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if hard != resource.RLIM_INFINITY:
+        limit = min(limit, hard)
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    os.execv(command[0], command)
+
+
 def mutants(folder: Path) -> int:
     shard = os.environ.get("MUTATION_SHARD", "0/1")
     module = mutation_scope(
         os.environ.get("MUTATION_MODULE", ""), shard,
         datetime.now(timezone.utc).date().toordinal(),
     )
+    memory_mb = mutation_memory_mb()
+    env = capped_test_env(memory_mb)
     output = Path(tempfile.mkdtemp(
         prefix=module.removesuffix(".rs").replace("/", "-") + "-", dir=folder,
     ))
@@ -352,6 +398,7 @@ def mutants(folder: Path) -> int:
             "--build-timeout", "600", "--output", str(output),
         ],
         output / "run.log",
+        env,
     )
     outcome = output / "mutants.out" / "outcomes.json"
     counts = mutant_counts(outcome) if outcome.is_file() else None
@@ -365,15 +412,20 @@ def mutants(folder: Path) -> int:
         )
     result = {
         "module": module, "shard": shard, "exit_code": code,
+        "test_memory_mb": memory_mb if env else None,
         "counts": counts, "error": error,
     }
     row = (
         " | ".join(str(counts[key]) for key in ("caught", "missed", "timeout", "unviable"))
         if counts else "- | - | - | -"
     )
+    cap = (
+        f"each test binary is limited to {memory_mb} MiB of address space"
+        if env else "no test memory cap (Linux only)"
+    )
     publish(
         folder, result,
-        f"## Scoped mutation testing\n\nShard: `{shard}`; tool exit: `{code}`.\n\n"
+        f"## Scoped mutation testing\n\nShard: `{shard}`; tool exit: `{code}`; {cap}.\n\n"
         "| Module | Caught | Missed | Timeout | Unviable |\n| --- | ---: | ---: | ---: | ---: |\n"
         f"| `{module}` | {row} |\n\n"
         + (f"ERROR: {error}\n" if error else "See native `outcomes.json`, diffs and logs in the artifact.\n")
@@ -386,6 +438,9 @@ def mutants(folder: Path) -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["run-capped"]:
+        # Cargo invokes this as `CARGO_TARGET_<host>_RUNNER <test binary> <args>`.
+        run_capped(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", choices=("bolero", "mutants", "seed-fuzz-corpus", "prepare-fuzz-cache", "report-fuzz-issue"))
     args = parser.parse_args()
