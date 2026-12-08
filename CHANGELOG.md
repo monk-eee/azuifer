@@ -3,7 +3,8 @@
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.5.0...HEAD
+[v0.5.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.0
 [v0.4.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.4.0
 [v0.3.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.3.1
 [v0.3.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.3.0
@@ -14,6 +15,23 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
+
+## [v0.5.0]
+
+What's new: Azuifer now serves requests thread-per-core on every CPU core, with opt-in runtime telemetry through `--seismograph-monitor`; a root `action.yml` lets workflows install it with `uses: monk-eee/azuifer@v0.5.0`. Shared clock, fault, seed, HTTP, TLS, store, runtime, identity and request-log redaction plumbing now comes from the published `Azuniverse` 0.2.1 crates, with no change to the CLI, admin API or wire behavior.
+What's fixed: `serde_json` 1.0.157 closes RUSTSEC-2026-0649 and RUSTSEC-2026-0650, `rustls` moves to 0.23.48, and Blob/Data Lake block-list commits retire replaced blocks atomically, with their unlinks moved off the writer.
+Upgrade notes: drop-in for data directories written by v0.1.0 through v0.4.0. Linux release archives still need glibc 2.36 or newer, and the container image still runs on Azure Linux 3.0 distroless.
+Compatibility: no live-Azure recordings or wire-ledger entries changed since v0.4.0; this is not a claim of full Azure parity, and every recorded difference stays in the wire ledger.
+
+### Details
+
+- Azuifer runs thread-per-core on `arty` across all cores: HTTP connections, spawned and balanced work run on `azuifer-async-*` workers, blocking SQLite and filesystem work runs on `azuifer-blocking-*` threads, and Tokio only drives the socket and timer reactor. The Seismograph runtime monitor is off by default; enable it with `--seismograph-monitor` or `AZUIFER_SEISMOGRAPH_MONITOR=true` ([ADR-0082](docs/adr.d/0082-thread-per-core-arty-execution.md)).
+- Nine published `Azuniverse` crates sit behind Azuifer's existing core seams, pinned exactly (`=0.2.1`) from crates.io: `azuniverse-clock`, `azuniverse-faults`, `azuniverse-seed`, `azuniverse-http`, `azuniverse-tls`, `azuniverse-store`, `azuniverse-runtime`, `azuniverse-identity` and `azuniverse-trace`. The request inspector's redactor and log now come from `azuniverse-trace`; a 2M-input differential run found no credential Azuifer masked that it keeps, and it masks chained and quoted values more strictly. `azuniverse-testkit` (`=0.2.1`) is a dev-only dependency: it decodes all 187 reviewed cassettes unchanged and backstops fixtures before they are written ([ADR-0083](docs/adr.d/0083-adopt-azuniverse-foundation-crates.md)).
+- The root [action.yml](action.yml) is GitHub Actions Marketplace-ready and shares `.github/actions/setup/setup_azuifer.py` with the in-repo setup action, so both keep identical inputs and outputs.
+- Blob and Data Lake block-list retirement is atomic, replaced-block unlinks move off the writer, and download overhead drops; the 64 KiB staging and commit-tail measurements are recorded in [ADR-0080](docs/adr.d/0080-concurrent-blob-dfs-storage-engine.md).
+- crates.io packaging and the OIDC Trusted Publishing workflow (`publish-crates.yml`) and the `monk-eee/homebrew-tap` sync workflow (`sync-homebrew-tap.yml`) are in place but stay off until a maintainer completes the one-time bootstrap; Azuifer is not on crates.io or the tap yet ([ADR-0081](docs/adr.d/0081-crates-io-trusted-publishing-and-homebrew-tap.md)).
+- Reliability work: Query Blob tests decode Avro records instead of scanning raw bytes for sync markers, the nightly mutation run's 33 missed SAS, auth and POSIX mutants are now killed, each Linux mutant test binary runs under a 4 GiB `RLIMIT_AS` cap, the Table filter lexer walks a `Peekable<Chars>` so no mutant can loop allocating without bound, Java SDK CI caches Maven and retries Central `429` responses, and Gate 4 consolidations removed duplicated test helpers and shaved oversized modules.
+- A yanked `pin-project-lite` was replaced, and `fs4` and `sha2` were bumped alongside `rustls`.
 
 ## [v0.4.0]
 

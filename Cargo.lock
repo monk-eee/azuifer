@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-blob"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "anyspawn",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-files"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-queue"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-table"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
