@@ -11,11 +11,15 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
 import nightly_quality as quality
+
+CAPPED_TEST_ENV = quality.capped_test_env
 
 
 class QualityTests(unittest.TestCase):
@@ -27,6 +31,10 @@ class QualityTests(unittest.TestCase):
         fuzz_root = patch.object(quality, "FUZZ_ROOT", self.fuzz)
         fuzz_root.start()
         self.addCleanup(fuzz_root.stop)
+        # Campaign tests must not depend on the host toolchain or OS.
+        capped = patch.object(quality, "capped_test_env", return_value=None)
+        capped.start()
+        self.addCleanup(capped.stop)
         self.env = patch.dict(os.environ, {}, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -269,7 +277,7 @@ class QualityTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in gh.call_args_list], ["api"])
 
     def test_mutation_native_counts_and_failure_exit_are_preserved(self) -> None:
-        def fake_run(command: list[str], log: Path) -> int:
+        def fake_run(command: list[str], log: Path, env=None) -> int:
             self.assertIn("crates/azuifer-core/src/conditions.rs", command)
             self.assertIn("--cargo-arg=--locked", command)
             shard_idx = command.index("--shard")
@@ -297,7 +305,7 @@ class QualityTests(unittest.TestCase):
         self.assertIn("ERROR:", (self.folder / "summary.md").read_text())
 
     def test_empty_campaign_fails_and_a_retry_does_not_read_old_outcomes(self) -> None:
-        def fake_run(command: list[str], log: Path) -> int:
+        def fake_run(command: list[str], log: Path, env=None) -> int:
             output = log.parent / "mutants.out"
             output.mkdir()
             (output / "outcomes.json").write_text(json.dumps({
@@ -315,6 +323,42 @@ class QualityTests(unittest.TestCase):
             self.assertEqual(quality.mutants(self.folder), 4)
         report = json.loads((self.folder / "summary.json").read_text())
         self.assertIsNone(report["counts"])
+
+    def test_linux_mutant_test_binaries_run_under_a_memory_cap(self) -> None:
+        rustc = Mock(stdout="rustc 1.100.0\nhost: x86_64-unknown-linux-gnu\n")
+        with patch.object(quality.subprocess, "run", return_value=rustc):
+            env = CAPPED_TEST_ENV(2048, "linux")
+            self.assertIsNone(CAPPED_TEST_ENV(2048, "darwin"))
+            self.assertIsNone(CAPPED_TEST_ENV(2048, "win32"))
+        runner = env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"].split()
+        self.assertEqual(runner[-2:], ["run-capped", "2048"])
+        self.assertEqual(Path(runner[-3]).name, "nightly_quality.py")
+
+        def fake_run(command: list[str], log: Path, env=None) -> int:
+            self.assertEqual(env, {"CARGO_TARGET_X_RUNNER": "capped"})
+            return 4
+
+        quality.capped_test_env.return_value = {"CARGO_TARGET_X_RUNNER": "capped"}
+        with patch.object(quality, "run", side_effect=fake_run):
+            self.assertEqual(quality.mutants(self.folder), 4)
+        quality.capped_test_env.assert_called_with(4096)
+        report = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual(report["test_memory_mb"], 4096)
+        self.assertIn("limited to 4096 MiB", (self.folder / "summary.md").read_text())
+        for bad in ("0", "511", "65537", "4g", "-1"):
+            os.environ["MUTATION_TEST_MEMORY_MB"] = bad
+            with self.assertRaises(ValueError, msg=bad):
+                quality.mutants(self.folder)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "RLIMIT_AS is enforced on Linux")
+    def test_capped_runner_fails_only_the_runaway_process(self) -> None:
+        def capped(code: str) -> int:
+            command = [sys.executable, str(Path(quality.__file__).resolve()), "run-capped", "512",
+                       sys.executable, "-c", code]
+            return subprocess.run(command, stderr=subprocess.DEVNULL, check=False).returncode
+
+        self.assertEqual(capped("bytearray(64 << 20)"), 0)
+        self.assertNotEqual(capped("bytearray(2 << 30)"), 0)
 
 
 if __name__ == "__main__":

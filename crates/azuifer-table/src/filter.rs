@@ -61,107 +61,70 @@ enum Token {
     Typed(String, String),
 }
 
+type Cursor<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+// Every loop below consumes input on each iteration, so no edit to the lexer can
+// make it spin in place or grow a token list without bound.
 fn lex(text: &str) -> Result<Vec<Token>> {
-    let chars: Vec<char> = text.chars().collect();
+    let mut chars = text.chars().peekable();
     let mut tokens = Vec::new();
-    let mut at = 0;
-    while let Some(&c) = chars.get(at) {
-        match c {
-            c if c.is_whitespace() => at += 1,
-            '(' => {
-                tokens.push(Token::Open);
-                at += 1;
+    while let Some(c) = chars.next() {
+        let token = match c {
+            c if c.is_whitespace() => continue,
+            '(' => Token::Open,
+            ')' => Token::Close,
+            '\'' => Token::Str(quoted(&mut chars)?),
+            '-' if chars.clone().take(3).eq("INF".chars()) => {
+                chars.nth(2);
+                Token::Word("-INF".into())
             }
-            ')' => {
-                tokens.push(Token::Close);
-                at += 1;
-            }
-            '\'' => {
-                let (value, next) = quoted(&chars, at)?;
-                tokens.push(Token::Str(value));
-                at = next;
-            }
-            c if c.is_ascii_digit() || c == '-' => {
-                let start = at;
-                at += 1;
-                if c == '-' && chars.get(at) == Some(&'I') {
-                    let word: String = chars[at..].iter().take(3).collect();
-                    if word == "INF" {
-                        tokens.push(Token::Word("-INF".into()));
-                        at += 3;
-                        continue;
-                    }
-                }
-                while let Some(&d) = chars.get(at) {
-                    let exponent_sign = matches!(d, '+' | '-')
-                        && at > start
-                        && matches!(chars.get(at - 1), Some('e' | 'E'));
-                    if d.is_ascii_digit() || matches!(d, '.' | 'e' | 'E') || exponent_sign {
-                        at += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let digits: String = chars[start..at].iter().collect();
-                let suffix = chars
-                    .get(at)
-                    .copied()
-                    .filter(|s| matches!(s, 'L' | 'l' | 'd' | 'D' | 'f' | 'F'));
-                if suffix.is_some() {
-                    at += 1;
-                }
-                if chars.get(at).is_some_and(|c| c.is_alphanumeric()) {
-                    return Err(invalid("malformed number"));
-                }
-                tokens.push(Token::Number(digits, suffix));
-            }
-            c if c.is_alphabetic() || c == '_' => {
-                let start = at;
-                while chars
-                    .get(at)
-                    .is_some_and(|c| c.is_alphanumeric() || *c == '_')
-                {
-                    at += 1;
-                }
-                let word: String = chars[start..at].iter().collect();
-                if chars.get(at) == Some(&'\'') {
-                    if !matches!(word.as_str(), "datetime" | "guid" | "binary" | "X") {
-                        return Err(invalid("unsupported literal prefix"));
-                    }
-                    let (value, next) = quoted(&chars, at)?;
-                    tokens.push(Token::Typed(word, value));
-                    at = next;
-                } else if chars.get(at) == Some(&'(') {
-                    if word == "startswith" {
-                        return Err(TableError::new(Kind::NotImplemented));
-                    }
-                    return Err(invalid("functions are not supported"));
-                } else {
-                    tokens.push(Token::Word(word));
-                }
-            }
+            c if c.is_ascii_digit() || c == '-' => number_token(c, &mut chars)?,
+            c if c.is_alphabetic() || c == '_' => word_token(c, &mut chars)?,
             _ => return Err(invalid("unexpected character")),
-        }
+        };
+        tokens.push(token);
     }
     Ok(tokens)
 }
 
-/// Reads a single-quoted literal starting at `start`, where `''` is an escaped quote.
-fn quoted(chars: &[char], start: usize) -> Result<(String, usize)> {
+/// Takes every character that can belong to a number; `number` validates the text.
+fn number_token(first: char, chars: &mut Cursor<'_>) -> Result<Token> {
+    let mut digits = String::from(first);
+    while let Some(d) =
+        chars.next_if(|d| d.is_ascii_digit() || matches!(d, '.' | 'e' | 'E' | '+' | '-'))
+    {
+        digits.push(d);
+    }
+    let suffix = chars.next_if(|s| matches!(s, 'L' | 'l' | 'd' | 'D' | 'f' | 'F'));
+    if chars.peek().is_some_and(|c| c.is_alphanumeric()) {
+        return Err(invalid("malformed number"));
+    }
+    Ok(Token::Number(digits, suffix))
+}
+
+fn word_token(first: char, chars: &mut Cursor<'_>) -> Result<Token> {
+    let mut word = String::from(first);
+    while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
+        word.push(c);
+    }
+    if chars.next_if_eq(&'\'').is_some() {
+        return Ok(Token::Typed(word, quoted(chars)?));
+    }
+    match chars.peek() {
+        Some('(') if word == "startswith" => Err(TableError::new(Kind::NotImplemented)),
+        // Any other call is rejected by the parser as a word followed by a parenthesis.
+        _ => Ok(Token::Word(word)),
+    }
+}
+
+/// Reads a single-quoted literal after its opening quote, where `''` is an escaped quote.
+fn quoted(chars: &mut Cursor<'_>) -> Result<String> {
     let mut value = String::new();
-    let mut at = start + 1;
     loop {
-        match chars.get(at) {
+        match chars.next() {
             None => return Err(invalid("unterminated string")),
-            Some('\'') if chars.get(at + 1) == Some(&'\'') => {
-                value.push('\'');
-                at += 2;
-            }
-            Some('\'') => return Ok((value, at + 1)),
-            Some(c) => {
-                value.push(*c);
-                at += 1;
-            }
+            Some('\'') if chars.next_if_eq(&'\'').is_none() => return Ok(value),
+            Some(c) => value.push(c),
         }
     }
 }
@@ -252,9 +215,6 @@ impl Parser<'_> {
             Some("ge") => Op::Ge,
             Some("lt") => Op::Lt,
             Some("le") => Op::Le,
-            Some("add" | "sub" | "mul" | "div" | "mod") => {
-                return Err(invalid("arithmetic is not supported"));
-            }
             _ => {
                 return match left {
                     Operand::Property(name) => Ok(Expr::Truthy(name)),
@@ -315,8 +275,7 @@ fn number(text: &str, suffix: Option<char>) -> Result<Value> {
     let integer = text.strip_prefix('-').unwrap_or(text);
     let is_integer = !integer.is_empty() && integer.bytes().all(|b| b.is_ascii_digit());
     match suffix {
-        Some('L' | 'l') if is_integer => Ok(Value::Int64(text.parse().map_err(|_| bad())?)),
-        Some('L' | 'l') => Err(bad()),
+        Some('L' | 'l') => Ok(Value::Int64(text.parse().map_err(|_| bad())?)),
         Some(_) => Ok(Value::Double(text.parse().map_err(|_| bad())?)),
         None if is_integer => {
             let value: i64 = text.parse().map_err(|_| bad())?;
@@ -541,6 +500,7 @@ mod tests {
         }
         assert!(eval("B eq false", &[("B", Value::Boolean(false))]));
         assert!(!eval("B eq false", &[("B", Value::Boolean(true))]));
+        assert!(eval("_p1 eq 1", &[("_p1", Value::Int32(1))]));
     }
 
     #[test]
@@ -579,6 +539,7 @@ mod tests {
             "A eq guid'not-a-guid'",
             "A eq datetime'garbage'",
             "A eq X'ABC'",
+            "A eq X'+1'",
             "A eq 12L3",
             "A eq 1.5L",
             "A eq 1INF",
@@ -588,6 +549,8 @@ mod tests {
             "A eq time'x'",
             "A eq $",
             "'x'",
+            "$ eq 1",
+            "length(A) eq 1",
         ] {
             let error = parse(bad).unwrap_err();
             assert_eq!(error.kind(), Kind::InvalidInput, "{bad}");
