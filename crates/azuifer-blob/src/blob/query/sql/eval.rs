@@ -126,10 +126,9 @@ fn compare(left: &Value, right: &Value) -> Option<Ordering> {
         (Value::Str(a), Value::Timestamp(b)) => Timestamp::parse_iso8601(a)
             .ok()
             .map(|a| a.unix_ms.cmp(&b.unix_ms)),
-        (Value::Timestamp(_), _) | (_, Value::Timestamp(_)) => None,
         (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
         (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
-        (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
+        // A timestamp has no number and is not text, so it falls through to `None` here.
         _ => match (number(left), number(right)) {
             (Some(Number::Int(a)), Some(Number::Int(b))) => Some(a.cmp(&b)),
             (Some(a), Some(b)) => as_f64(a).partial_cmp(&as_f64(b)),
@@ -175,39 +174,36 @@ fn like(text: &str, pattern: &str, escape: Option<char>) -> Result<bool, SqlErro
             });
         }
     }
-    let text: Vec<char> = text.chars().collect();
-    let (mut t, mut p) = (0, 0);
-    let (mut star, mut mark) = (None, 0);
-    while t < text.len() {
-        match atoms.get(p) {
-            Some(LikeAtom::AnyOne) => {
-                t += 1;
-                p += 1;
+    let chars: Vec<char> = text.chars().collect();
+    Ok(like_atoms(&atoms, &chars))
+}
+
+/// Greedy wildcard match with single-star backtracking, O(text × pattern). Every step
+/// consumes an atom or shortens the text the latest `%` is retried at, so it terminates.
+fn like_atoms(mut atoms: &[LikeAtom], mut text: &[char]) -> bool {
+    // The atoms after the latest `%` and the text it is currently assumed to start at.
+    let mut retry: Option<(&[LikeAtom], &[char])> = None;
+    loop {
+        match (atoms.split_first(), text.split_first()) {
+            (Some((LikeAtom::AnySeq, rest)), _) => {
+                retry = Some((rest, text));
+                atoms = rest;
             }
-            Some(LikeAtom::Literal(c)) if *c == text[t] => {
-                t += 1;
-                p += 1;
+            (Some((LikeAtom::AnyOne, rest)), Some((_, tail))) => (atoms, text) = (rest, tail),
+            (Some((LikeAtom::Literal(c), rest)), Some((t, tail))) if c == t => {
+                (atoms, text) = (rest, tail);
             }
-            Some(LikeAtom::AnySeq) => {
-                star = Some(p);
-                mark = t;
-                p += 1;
-            }
+            (None, None) => return true,
             _ => {
-                if let Some(position) = star {
-                    p = position + 1;
-                    mark += 1;
-                    t = mark;
-                } else {
-                    return Ok(false);
-                }
+                let Some((after, Some((_, next)))) = retry.map(|(a, t)| (a, t.split_first()))
+                else {
+                    return false;
+                };
+                retry = Some((after, next));
+                (atoms, text) = (after, next);
             }
         }
     }
-    while matches!(atoms.get(p), Some(LikeAtom::AnySeq)) {
-        p += 1;
-    }
-    Ok(p == atoms.len())
 }
 
 fn arithmetic(op: Op, left: &Value, right: &Value) -> Result<Value, SqlError> {
