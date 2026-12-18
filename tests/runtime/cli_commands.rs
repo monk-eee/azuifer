@@ -18,6 +18,8 @@ mod azurite_compat;
 mod compat;
 #[path = "cli_commands/doctor_edges.rs"]
 mod doctor_edges;
+#[path = "cli_commands/host_reg.rs"]
+mod host_reg;
 #[path = "cli_commands/init.rs"]
 mod init;
 #[path = "cli_commands/seeding.rs"]

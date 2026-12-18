@@ -20,9 +20,9 @@ mod service;
 pub(crate) use service::Service;
 use service::check_service_limits;
 
-const DEV_ACCOUNT: &str = "devstoreaccount1";
+pub(crate) const DEV_ACCOUNT: &str = "devstoreaccount1";
 // Public emulator interoperability fixture, never permitted on a non-loopback bind.
-const PUBLIC_DEV_KEY: &str =
+pub(crate) const PUBLIC_DEV_KEY: &str =
     "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 const MIB: u64 = 1024 * 1024;
 pub(crate) const CONFORMANCE: &str = include_str!("../specs/conformance/blob.json");
@@ -224,6 +224,8 @@ pub struct Config {
     /// The Blob baseline, for the services and helpers that report it.
     pub(crate) api_version: ApiVersion,
     pub(crate) telemetry: telemetry::Settings,
+    /// Optional supervising `azuniverse` host admin URL (`AZUNIVERSE_ADMIN_URL`).
+    pub(crate) host_admin_url: Option<String>,
 }
 
 impl Config {
@@ -490,6 +492,14 @@ impl Config {
             "--request-log-size is at most {}",
             crate::request_log::MAX_ENTRIES
         );
+        let host_admin_url = match get_env(crate::host_reg::ADMIN_URL_ENV) {
+            Ok(Some(value)) if !value.trim().is_empty() => Some(value),
+            Ok(_) => None,
+            Err(error) => {
+                tracing::warn!(error = %error, "ignoring non-UTF-8 AZUNIVERSE_ADMIN_URL");
+                None
+            }
+        };
         let versions =
             azuifer_core::versions::Versions::load(pick!(skip_api_version_check, false)).app()?;
         let api_version = ApiVersion::parse(versions.baseline(Service::Blob).as_str())
@@ -552,6 +562,7 @@ impl Config {
                 },
             )
             .app()?,
+            host_admin_url,
         })
     }
 }
@@ -581,6 +592,21 @@ fn env_value(name: &str) -> Result<Option<String>> {
 mod tests;
 
 impl Config {
+    /// Whether the built-in `devstoreaccount1` account is configured with the well-known public
+    /// development Shared Key (never true when only custom account keys are configured).
+    pub(crate) fn has_public_dev_account(&self) -> bool {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let Ok(account) = AccountName::parse(DEV_ACCOUNT) else {
+            return false;
+        };
+        let Ok(dev_key) = STANDARD.decode(PUBLIC_DEV_KEY) else {
+            return false;
+        };
+        self.accounts
+            .get(&account)
+            .is_some_and(|keys| keys.iter().any(|key| key == &dev_key))
+    }
+
     /// `https` when the listeners terminate TLS, otherwise `http`.
     pub(crate) fn scheme(&self) -> &'static str {
         if self.tls.is_some() { "https" } else { "http" }
