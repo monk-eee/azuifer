@@ -18,7 +18,9 @@ pub fn command(extra_env_prefixes: &[&str]) -> Command {
 pub fn clear_env(command: &mut Command, extra_env_prefixes: &[&str]) {
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
-        if upper.starts_with("AZUIFER_") || extra_env_prefixes.iter().any(|p| upper.starts_with(p))
+        if upper.starts_with("AZUIFER_")
+            || upper == "AZUNIVERSE_ADMIN_URL"
+            || extra_env_prefixes.iter().any(|p| upper.starts_with(p))
         {
             command.env_remove(name);
         }

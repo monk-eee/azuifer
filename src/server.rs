@@ -109,6 +109,7 @@ pub(crate) async fn serve_until(
     let namespace = namespace.0.clone();
     let mut services = Vec::new();
     let mut bound = Vec::new();
+    let mut bound_endpoints = Vec::new();
     let mut queue_store = None;
     let mut table_store = None;
     let mut files_store = None;
@@ -210,6 +211,7 @@ pub(crate) async fn serve_until(
             name: service.name().to_owned(),
             url: format!("{}://{address}", config.scheme()),
         });
+        bound_endpoints.push((service, address));
         let acceptor = tls.as_ref().map(|tls| tls.acceptor.clone());
         let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
         let router = if let Some(cp) = &checkpoints {
@@ -256,12 +258,18 @@ pub(crate) async fn serve_until(
             admin_router = cp.gate.attach(admin_router).merge(cp.router(handles));
         }
     }
-    azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
-        service: "admin",
-        address: admin_address.to_string(),
-    });
-    announce("admin_url", &format!("http://{admin_address}"));
     services.push((admin, admin_router, None));
+    let mut bound_listeners = Vec::with_capacity(services.len());
+    for (listener, router, acceptor) in services {
+        let listener = match acceptor {
+            Some(acceptor) => BoundListener::Tls(
+                TlsListener::new(listener, acceptor)
+                    .into_app_err("could not initialize TLS listener")?,
+            ),
+            None => BoundListener::Plain(listener),
+        };
+        bound_listeners.push((listener, router));
+    }
     azuifer_core::exec::spawn({
         let config = config.clone();
         let stop = stop.clone();
@@ -269,31 +277,55 @@ pub(crate) async fn serve_until(
     });
     // The platform's token stops background work; `draining` stops the accept loops.
     let draining = Shutdown::new();
-    let tasks = futures_util::future::try_join_all(services.into_iter().map(
-        |(listener, router, acceptor)| {
-            let draining = draining.clone();
-            async move {
-                match acceptor {
-                    Some(acceptor) => {
-                        let listener = TlsListener::new(listener, acceptor)?;
-                        crate::serve_arty::serve(listener, router, draining).await;
-                    }
-                    None => crate::serve_arty::serve(listener, router, draining).await,
+    let mut handles = Vec::with_capacity(bound_listeners.len());
+    for (listener, router) in bound_listeners {
+        let draining = draining.clone();
+        handles.push(azuifer_core::exec::spawn(async move {
+            match listener {
+                BoundListener::Plain(listener) => {
+                    crate::serve_arty::serve(listener, router, draining).await;
                 }
-                Ok::<_, std::io::Error>(())
+                BoundListener::Tls(listener) => {
+                    crate::serve_arty::serve(listener, router, draining).await;
+                }
             }
-        },
-    ));
-    let signal = async {
-        shutdown.await?;
-        stop.cancel();
-        draining.trigger();
-        Ok(())
+        }));
+    }
+    let host_reg = match config.host_admin_url.as_deref() {
+        Some(url) => {
+            crate::host_reg::HostRegistration::register(
+                url,
+                admin_address,
+                &bound_endpoints,
+                config.scheme(),
+                &config,
+            )
+            .await
+        }
+        None => None,
     };
-    let served = tokio::try_join!(tasks, signal);
+    azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
+        service: "admin",
+        address: admin_address.to_string(),
+    });
+    announce("admin_url", &format!("http://{admin_address}"));
+    let shutdown_result = shutdown.await;
+    if let Some(reg) = &host_reg {
+        reg.deregister().await;
+    }
+    stop.cancel();
+    draining.trigger();
+    for handle in handles {
+        let _ = handle.await;
+    }
     telemetry.shutdown().await;
-    served.into_app_err("HTTP server exited unexpectedly")?;
+    shutdown_result.into_app_err("HTTP server exited unexpectedly")?;
     Ok(())
+}
+
+enum BoundListener {
+    Plain(TcpListener),
+    Tls(TlsListener),
 }
 
 fn blob_router(
