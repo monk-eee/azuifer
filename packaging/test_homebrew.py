@@ -163,7 +163,7 @@ class HomebrewFormulaTests(unittest.TestCase):
             self.assertIn("class Azuifer < Formula\n", first)
             self.assertIn('desc "Local Azure Storage data-plane emulator"\n', first)
             self.assertIn('homepage "https://github.com/monk-eee/azuifer"\n', first)
-            self.assertIn(f'version "{value}"\n', first)
+            self.assertNotIn('version "', first)
             self.assertIn('license any_of: ["MIT", "Apache-2.0"]\n', first)
             self.assertIn('bin.install "azuifer"\n', first)
             self.assertIn(
@@ -220,7 +220,8 @@ class HomebrewFormulaTests(unittest.TestCase):
                 ]
             )
             written = output_path.read_text(encoding="utf-8")
-            self.assertIn(f'version "{value}"', written)
+            self.assertNotIn('version "', written)
+            self.assertIn(f"releases/download/v{value}/azuifer-{value}-", written)
             self.assertNotIn("\r\n", output_path.read_bytes().decode("utf-8"))
 
             stdout = io.StringIO()

@@ -77,7 +77,10 @@ class HomebrewTapTests(unittest.TestCase):
         self.sync("0.5.0")
         with self.assertRaisesRegex(ValueError, "refusing to downgrade"):
             self.sync("0.4.0")
-        self.assertIn('version "0.5.0"', (self.tap / "Formula" / "azuifer.rb").read_text(encoding="utf-8"))
+        self.assertEqual(
+            homebrew_tap.formula_version((self.tap / "Formula" / "azuifer.rb").read_text(encoding="utf-8")),
+            "0.5.0",
+        )
 
     def test_validation_rejects_a_formula_that_does_not_match_the_release(self):
         formula, checksums = self.release("0.4.0")

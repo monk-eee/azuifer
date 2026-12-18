@@ -20,6 +20,7 @@ else:
 FORMULA_PATH = Path("Formula") / "azuifer.rb"
 DEFAULT_AUTHOR = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
 VERSION_LINE = re.compile(r'^  version "([^"\\]+)"$', re.M)
+URL_VERSION = re.compile(r'/releases/download/v([^/"\\]+)/azuifer-\1-')
 URL_SHA_PAIR = re.compile(r'^      url "([^"\\]+)"\n      sha256 "([0-9a-f]{64})"$', re.M)
 
 
@@ -34,9 +35,15 @@ def homebrew_assets(release_version):
 
 def formula_version(text):
     found = VERSION_LINE.findall(text)
-    if len(found) != 1:
+    if len(found) > 1:
         raise ValueError("formula must declare exactly one version")
-    return found[0]
+    if len(found) == 1:
+        return found[0]
+    url_versions = URL_VERSION.findall(text)
+    unique = set(url_versions)
+    if len(unique) != 1:
+        raise ValueError("formula must declare exactly one version")
+    return next(iter(unique))
 
 
 def validate_formula(text, release_version, checksums, repository=homebrew.DEFAULT_REPO):
