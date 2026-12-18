@@ -3,7 +3,8 @@
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.5.3...HEAD
+[v0.5.3]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.3
 [v0.5.2]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.2
 [v0.5.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.0
 [v0.4.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.4.0
@@ -16,6 +17,12 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
+
+## [v0.5.3]
+
+- **Opt-in `AZUNIVERSE_ADMIN_URL` host discovery registration (`#284`):** `azuifer serve` automatically registers all active storage endpoints (`blob`, `queue`, `table`, `dfs`, `files`) and its admin port with a supervising loopback `azuniverse` host on startup and deregisters cleanly on shutdown, lighting up the Azuniverse Workbench UI Storage Explorer out of the box without affecting standalone startup.
+- **Homebrew `brew audit`-clean formula generation (`#282`):** Omitted the redundant explicit `version` line from generated `azuifer.rb` formulas and updated `packaging/homebrew_tap.py` to derive versions from release URLs.
+- **Documentation (`#283`):** Refreshed `README.md` with standalone Homebrew/crates.io/GHCR usage, Azuniverse interoperability (Azguard JWKS + Azcipher CSE + family table), and copy-pasteable GitHub Actions + Azure DevOps Pipelines CI recipes.
 
 ## [v0.5.1] - 2026-12-18
 
