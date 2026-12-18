@@ -58,7 +58,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/monk-eee/azuifer"
 
 [workspace.dependencies]
-anyspawn = { version = "0.12", default-features = false, features = ["arty", "observed", "tokio"] }
+anyspawn = { version = "0.13", default-features = false, features = ["arty", "observed", "tokio"] }
 anyhow = "1"
 axum = "0.8"
 azuifer-blob = { version = "0.5.0", path = "crates/azuifer-blob" }
@@ -66,16 +66,16 @@ azuifer-core = { version = "0.5.0", path = "crates/azuifer-core" }
 azuifer-files = { version = "0.5.0", path = "crates/azuifer-files" }
 azuifer-queue = { version = "0.5.0", path = "crates/azuifer-queue" }
 azuifer-table = { version = "0.5.0", path = "crates/azuifer-table" }
-azuniverse-clock = "=0.2.1"
-azuniverse-faults = "=0.2.1"
-azuniverse-http = "=0.2.1"
-azuniverse-identity = "=0.2.1"
-azuniverse-runtime = "=0.2.1"
-azuniverse-seed = "=0.2.1"
-azuniverse-tls = "=0.2.1"
-azuniverse-store = "=0.2.1"
-azuniverse-testkit = "=0.2.1"
-azuniverse-trace = "=0.2.1"
+azuniverse-clock = "=0.3.0"
+azuniverse-faults = "=0.3.0"
+azuniverse-http = "=0.3.0"
+azuniverse-identity = "=0.3.0"
+azuniverse-runtime = "=0.3.0"
+azuniverse-seed = "=0.3.0"
+azuniverse-tls = "=0.3.0"
+azuniverse-store = "=0.3.0"
+azuniverse-testkit = "=0.3.0"
+azuniverse-trace = "=0.3.0"
 base64 = "0.23"
 bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
@@ -110,14 +110,14 @@ ring = "0.17"
 rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
-seismograph = { version = "0.6", default-features = false }
+seismograph = { version = "0.7", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
-arty = { version = "0.7", default-features = false, features = ["rt", "macros"] }
+arty = { version = "0.8", default-features = false, features = ["rt", "macros"] }
 templated_uri = { version = "0.7", default-features = false }
-tick = { version = "0.10", default-features = false, features = ["tokio"] }
+tick = { version = "0.11", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["io"] }
