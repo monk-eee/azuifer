@@ -135,11 +135,16 @@ fn build_tls_backend(cx: &CustomContext) -> TlsBackend {
 fn build_hyper_transport(cx: CustomContext, policy: DialPolicy) -> fetch_hyper::HyperTransport {
     let tls_backend = build_tls_backend(&cx);
     let connector = TcpConnector { policy };
-    HyperTransportBuilder::new(connector, Spawner::new_tokio(None), cx.clock, cx.options)
-        .body_builder(cx.body_builder)
-        .pool_index(cx.pool_index)
-        .meter(cx.meter)
-        .build(tls_backend)
+    HyperTransportBuilder::new(
+        connector,
+        Spawner::new_tokio(None),
+        cx.clock,
+        cx.body_builder,
+        cx.options,
+        cx.sink,
+    )
+    .pool_index(cx.pool_index)
+    .build(tls_backend)
 }
 
 /// Creates a `fetch::HttpClientBuilder` wired to Azuifer's `ring`-backed Hyper transport.
@@ -157,6 +162,7 @@ fn builder_with_policy(clock: &tick::Clock, policy: DialPolicy) -> HttpClientBui
     let deps = CustomDeps {
         clock: clock.clone(),
         memory: OpaqueMemory::new(GlobalPool::new()),
+        sink: observed::Sink::noop(),
         extras: (),
     };
     create_builder(

@@ -24,10 +24,7 @@ pub use tokio_util::io::ReaderStream;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arty::runtime::{
-        Runtime,
-        policy::{MonitorPolicy, WorkersPolicy},
-    };
+    use arty::runtime::{Runtime, ThreadPool, policy::MonitorPolicy};
     use std::{collections::BTreeSet, time::Duration};
 
     fn thread_name() -> String {
@@ -55,7 +52,7 @@ mod tests {
     fn installed_arty_workers_run_spawned_balanced_and_blocking_work() {
         let runtime = Runtime::builder()
             .name("exec-test")
-            .workers(WorkersPolicy::exactly(2))
+            .thread_pool(ThreadPool::new().async_workers(2))
             .monitor(MonitorPolicy::disabled())
             .build()
             .unwrap();

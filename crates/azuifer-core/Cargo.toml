@@ -70,7 +70,7 @@ arty.workspace = true
 future_assert.workspace = true
 observed_destination_memory.workspace = true
 reqwest.workspace = true
-tick = { version = "0.10", default-features = false, features = ["test-util"] }
+tick = { version = "0.11", default-features = false, features = ["test-util"] }
 
 [lints]
 workspace = true
