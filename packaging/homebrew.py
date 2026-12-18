@@ -127,7 +127,6 @@ def render_formula(release_version, checksums, repository=DEFAULT_REPO):
         "class Azuifer < Formula",
         f"  desc {ruby_string(description)}",
         f"  homepage {ruby_string(f'https://github.com/{repo}')}",
-        f"  version {ruby_string(ver)}",
         f"  {license_line}",
         "",
     ]
