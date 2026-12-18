@@ -1,9 +1,10 @@
-﻿# Changelog
+# Changelog
 
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.5.1...HEAD
+[v0.5.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.1
 [v0.5.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.0
 [v0.4.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.4.0
 [v0.3.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.3.1
@@ -15,6 +16,11 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
+
+## [v0.5.1] - 2026-12-18
+
+- **Azuniverse =0.3.0 & Microsoft Oxidizer lockstep (#279):** Upgraded all 10 pinned zuniverse-* platform crates to =0.3.0 alongside rty 0.8, nyspawn 0.13, ytesbuf 0.16, etch 0.23, etch_hyper 0.14, http_extensions 0.17, observed 0.32, seismograph 0.7, 	emplated_uri 0.8, and 	ick 0.11.
+- **Blob SQL LIKE & comparison hardening (#278):** Made LIKE evaluation structurally terminating and expanded regression tests killing SQL compare/LIKE mutants.
 
 ## [v0.5.0]
 
