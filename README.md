@@ -12,13 +12,13 @@
 [![GHCR](https://img.shields.io/badge/ghcr.io-monk--eee%2Fazuifer-blue?logo=docker&logoColor=white)](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
-**Run Azure Storage clients locally.** Azuifer is a high-fidelity Azure Storage emulator for Blob, Data Lake Storage Gen2 (DFS), Azure Files FileREST, Queue, and Table.
+**Run Azure Storage clients locally.** Azuifer is a high-fidelity Azure Storage emulator for Blob, Data Lake Storage Gen2 (DFS), Azure Files FileREST, Queue, and Table — part of the **[Azuniverse](https://github.com/monk-eee/azuniverse)** `az*` local Azure emulator family. It runs completely standalone without an Azuniverse host process.
 
 **Wire compatibility is the goal.** The [conformance manifests](specs/conformance/) distinguish locally implemented operations, known differences, and the scenarios matched against real Azure. A matched scenario does not make an entire operation `exact`.
 
 All five services run from one binary: Blob on port `10000`, Queue `10001`, Table `10002`, DFS `10003`, and Azure Files `10004`, with health, readiness, and metrics on `10005`. Use `--services` to run a subset. The primary runtime is a non-root Azure Linux container.
 
-[Packages & CI](#packages-and-ci) | [Docker quickstart](#run-locally) | [Connect an SDK](#connect-an-sdk) | [Supported operations](#what-works) | [Compatibility evidence](#verify-compatibility)
+[Standalone usage](#run-locally) | [Interoperability & Azuniverse](#interoperability-with-azuniverse) | [GitHub Actions & Azure DevOps CI](#packages-and-ci) | [Connect an SDK](#connect-an-sdk) | [Supported operations](#what-works) | [Compatibility evidence](#verify-compatibility)
 
 ## Replace Azurite
 
@@ -27,7 +27,7 @@ In an existing Azurite Compose file, change the image and keep Azurite's own fla
 ```yaml
 services:
   azurite:
-    image: ghcr.io/monk-eee/azuifer:0.5.0 # was mcr.microsoft.com/azure-storage/azurite
+    image: ghcr.io/monk-eee/azuifer:0.5.2 # was mcr.microsoft.com/azure-storage/azurite
     command: ["azurite", "-l", "/data", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0", "--loose"]
 ```
 
@@ -37,43 +37,110 @@ Data Lake and Files are opt-in extras that Azurite does not have, available from
 
 ## Packages and CI
 
-Versioned packages are published from tagged releases (currently [`v0.5.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.5.0)). No `latest` container tag is published; pin a version tag.
+Versioned packages are published from tagged releases (currently [`v0.5.2`](https://github.com/monk-eee/azuifer/releases/tag/v0.5.2)). No `latest` container tag is published; pin a version tag.
 
 | Distribution / CI channel | Artifact or entry point | Platforms & verification |
 | --- | --- | --- |
-| **Container image (GHCR)** | [`ghcr.io/monk-eee/azuifer:0.5.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) | Multi-arch (`linux/amd64`, `linux/arm64`) distroless non-root Azure Linux 3.0 image with BuildKit SBOM, provenance, and signed GitHub build provenance |
-| **GitHub Actions (native binary)** | [`monk-eee/azuifer@v0.5.0`](action.yml) (or [`monk-eee/azuifer/.github/actions/setup@v0.5.0`](.github/actions/setup/action.yml)) | Downloads the pinned release archive, enforces `SHA256SUMS`, adds `azuifer` to `PATH`, and optionally starts it and waits for `/readyz` (Linux, macOS, Windows on x64 & ARM64) |
-| **GitHub Actions (service container), Testcontainers, .NET Aspire, Compose & dev containers** | `ghcr.io/monk-eee/azuifer:0.5.0`, [packaging/compose.yaml](packaging/compose.yaml), [packaging/compose.azurite.yaml](packaging/compose.azurite.yaml) | Supports both native `serve` and drop-in `azurite` command modes; see [Integrations](docs/integrations.md) and [Testcontainers](docs/testcontainers.md) |
-| **Standalone release archives** | [GitHub Releases (`v0.5.0`)](https://github.com/monk-eee/azuifer/releases/tag/v0.5.0) | Linux glibc 2.36+ (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`), macOS (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`), plus `SHA256SUMS`, Cargo SPDX 2.3 SBOM (`azuifer-0.5.0-cargo.spdx.json`), and signed build provenance |
-| **`cargo-binstall`** | `cargo binstall --git https://github.com/monk-eee/azuifer azuifer` | Installs the matching GitHub Release archive via `[package.metadata.binstall]` in [Cargo.toml](Cargo.toml) without compiling from source (not on crates.io until the [ADR-0081](docs/adr.d/0081-crates-io-trusted-publishing-and-homebrew-tap.md) rollout publishes it) |
-| **Homebrew formula** | [`azuifer.rb`](https://github.com/monk-eee/azuifer/releases/download/v0.5.0/azuifer.rb) | Generated from `SHA256SUMS` and attached to every release for macOS and Linux (`arm64` and `x86_64`), covered by GitHub build provenance |
+| **Homebrew (macOS & Linux)** | `brew install monk-eee/tap/azuifer` ([`azuifer.rb`](https://github.com/monk-eee/azuifer/releases/download/v0.5.2/azuifer.rb)) | Verified native binary for macOS and Linux (`arm64` and `x86_64`), audited in [`monk-eee/homebrew-tap`](https://github.com/monk-eee/homebrew-tap) |
+| **crates.io & `cargo-binstall`** | `cargo install azuifer --locked` or `cargo binstall azuifer` | Published on [crates.io](https://crates.io/crates/azuifer) (`0.5.2`); `cargo-binstall` downloads the matching GitHub Release archive without compiling |
+| **Container image (GHCR)** | [`ghcr.io/monk-eee/azuifer:0.5.2`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) | Multi-arch (`linux/amd64`, `linux/arm64`) distroless non-root Azure Linux 3.0 image with BuildKit SBOM, provenance, and signed GitHub build provenance |
+| **GitHub Actions (native binary)** | [`monk-eee/azuifer@v0.5.2`](action.yml) (or [`monk-eee/azuifer/.github/actions/setup@v0.5.2`](.github/actions/setup/action.yml)) | Downloads the pinned release archive, enforces `SHA256SUMS`, adds `azuifer` to `PATH`, and optionally starts it and waits for `/readyz` (Linux, macOS, Windows on x64 & ARM64) |
+| **GitHub Actions / ADO service container, Testcontainers, .NET Aspire, Compose & dev containers** | `ghcr.io/monk-eee/azuifer:0.5.2`, [packaging/compose.yaml](packaging/compose.yaml), [packaging/compose.azurite.yaml](packaging/compose.azurite.yaml) | Supports both native `serve` and drop-in `azurite` command modes; see [Integrations](docs/integrations.md) and [Testcontainers](docs/testcontainers.md) |
+| **Standalone release archives** | [GitHub Releases (`v0.5.2`)](https://github.com/monk-eee/azuifer/releases/tag/v0.5.2) | Linux glibc 2.36+ (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`), macOS (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`), plus `SHA256SUMS`, Cargo SPDX 2.3 SBOM (`azuifer-0.5.2-cargo.spdx.json`), and signed build provenance |
 | **Docker Hub (opt-in)** | Configured via `DOCKERHUB_IMAGE` in [release.yml](.github/workflows/release.yml) | Optional mirror for forks/deployments; see [Releases](docs/releases.md#opt-in-to-docker-hub) |
 
 ### Verify a published package
 
 ```sh
 # Verify the multi-arch GHCR container image provenance
-gh attestation verify oci://ghcr.io/monk-eee/azuifer:0.5.0 --repo monk-eee/azuifer
+gh attestation verify oci://ghcr.io/monk-eee/azuifer:0.5.2 --repo monk-eee/azuifer
 
 # Verify a downloaded release archive or Homebrew formula
-gh attestation verify azuifer-0.5.0-x86_64-unknown-linux-gnu.tar.gz --repo monk-eee/azuifer
+gh attestation verify azuifer-0.5.2-x86_64-unknown-linux-gnu.tar.gz --repo monk-eee/azuifer
 ```
 
 ### Use in GitHub Actions
 
-Install and start the native binary on Linux, macOS, or Windows runners (binds `127.0.0.1`, so `UseDevelopmentStorage=true` works with no secret). Set the repository variable `AZUIFER_RELEASE` to a published binary tag (for example `v0.5.0`, which admits current GA storage SDK versions without `--skip-api-version-check`). The action ref and the binary tag are independent.
+**Option A — native binary (fastest, works on Linux, macOS, and Windows):** binds `127.0.0.1` so `UseDevelopmentStorage=true` works with no secret.
 
 ```yaml
-- uses: monk-eee/azuifer@v0.5.0
-  with:
-    version: ${{ vars.AZUIFER_RELEASE }}
-    start: true
-    args: --in-memory
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: monk-eee/azuifer@v0.5.2
+        with:
+          version: v0.5.2
+          start: true
+          args: --in-memory
+      - name: Run integration tests
+        env:
+          AZURE_STORAGE_CONNECTION_STRING: UseDevelopmentStorage=true
+        run: pytest tests/
 ```
 
-The root [`action.yml`](action.yml) ships from `v0.5.0` and can be listed on GitHub Marketplace. The older `monk-eee/azuifer/.github/actions/setup@<tag>` path runs the same setup script with identical inputs and outputs and remains supported, so existing pins such as `@v0.4.0` keep working; see [Integrations](docs/integrations.md#github-actions-native-binary).
+**Option B — GHCR service container (Linux):**
 
-For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker Compose, and dev containers, see the [integration recipes](docs/integrations.md).
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      azuifer:
+        image: ghcr.io/monk-eee/azuifer:0.5.2
+        ports:
+          - 10000:10000
+          - 10001:10001
+          - 10002:10002
+          - 10005:10005
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for Azuifer
+        run: curl --noproxy 127.0.0.1 --fail --retry 10 --retry-connrefused http://127.0.0.1:10005/readyz
+      - name: Run integration tests
+        env:
+          AZURE_STORAGE_CONNECTION_STRING: UseDevelopmentStorage=true
+        run: pytest tests/
+```
+
+The root [`action.yml`](action.yml) and older `monk-eee/azuifer/.github/actions/setup@<tag>` path run the same setup script with identical inputs and outputs; see [Integrations](docs/integrations.md#github-actions-native-binary).
+
+### Use in Azure DevOps Pipelines
+
+Run Azuifer as a sidecar service container on Microsoft-hosted Ubuntu agents (`azure-pipelines.yml`):
+
+```yaml
+trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+resources:
+  containers:
+    - container: azuifer
+      image: ghcr.io/monk-eee/azuifer:0.5.2
+      ports:
+        - 10000:10000
+        - 10001:10001
+        - 10002:10002
+        - 10005:10005
+
+services:
+  azuifer: azuifer
+
+steps:
+  - script: |
+      curl --noproxy 127.0.0.1 --fail --retry 10 --retry-connrefused http://127.0.0.1:10005/readyz
+    displayName: Wait for Azuifer
+  - script: dotnet test
+    displayName: Run integration tests
+    env:
+      AZURE_STORAGE_CONNECTION_STRING: UseDevelopmentStorage=true
+```
+
+For Testcontainers, .NET Aspire, Docker Compose, and dev containers, see the [integration recipes](docs/integrations.md).
 
 ### CI and release pipelines
 
@@ -84,20 +151,29 @@ For GitHub Actions `services:` containers, Testcontainers, .NET Aspire, Docker C
 
 ## Run locally
 
-### 1. Start the container
+### 1. Install and start standalone
 
-Run these Bash commands with Docker, OpenSSL and Azure CLI (`az`). No repository clone, Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
+**Native binary (no Docker required):**
+
+```sh
+brew install monk-eee/tap/azuifer
+# or: cargo install azuifer --locked
+azuifer serve --in-memory
+curl --noproxy 127.0.0.1 --fail http://127.0.0.1:10005/readyz
+```
+
+**Or start the container** with Docker, OpenSSL and Azure CLI (`az`). No repository clone, Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.
 
 ```sh
 export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
 docker run --detach --rm --name azuifer-quickstart --read-only \
   -p 127.0.0.1:10000:10000 -p 127.0.0.1:10005:10005 \
-  -e AZUIFER_ACCOUNT_KEY ghcr.io/monk-eee/azuifer:0.5.0 \
+  -e AZUIFER_ACCOUNT_KEY ghcr.io/monk-eee/azuifer:0.5.2 \
   serve --bind 0.0.0.0 --in-memory
 curl --noproxy 127.0.0.1 --fail --retry 5 --retry-connrefused http://127.0.0.1:10005/readyz
 ```
 
-To test an unreleased checkout instead, run `docker build -t azuifer:local .` from the repository root and substitute `azuifer:local` for `ghcr.io/monk-eee/azuifer:0.5.0`.
+To test an unreleased checkout instead, run `docker build -t azuifer:local .` from the repository root and substitute `azuifer:local` for `ghcr.io/monk-eee/azuifer:0.5.2`.
 
 The readiness endpoint returns `ready`. Blob listens on port `10000`; health, readiness, and status are on `10005`. Both ports are published only on localhost. To reach Queue, Table, DFS, or Azure Files from the host, publish `10001` through `10004` the same way. Check the running instance with `docker exec azuifer-quickstart /azuifer status`.
 
@@ -148,6 +224,32 @@ with BlobServiceClient.from_connection_string(os.environ["AZURE_STORAGE_CONNECTI
 
 Stop the container with `docker stop azuifer-quickstart` when you're done.
 
+## Interoperability with Azuniverse
+
+Azuifer is built on the shared **[Azuniverse](https://github.com/monk-eee/azuniverse)** platform crates (`=0.3.0`) and composes with the rest of the `az*` family over standard Azure wire protocols — no shared database, no private Rust calls, and no mandatory orchestrator:
+
+- **Entra ID RS256 OAuth + RBAC with [Azguard](https://github.com/monk-eee/azguard):** Point Azuifer at Azguard's live JWKS endpoint so unmodified Azure Storage SDKs using `DefaultAzureCredential` authenticate with real RS256 bearer tokens and auto-refresh across key rotations:
+
+```sh
+azuifer serve --in-memory --tls-generate \
+  --oauth jwks \
+  --oauth-jwks http://127.0.0.1:10050/contoso.local/discovery/v2.0/keys \
+  --oauth-issuer "http://127.0.0.1:10050/<tenant-id>/,http://127.0.0.1:10050/<tenant-id>/v2.0" \
+  --oauth-audience <storage-audience>
+```
+
+- **Client-side encryption with [Azcipher](https://github.com/monk-eee/azcipher):** Official Azure Storage Blob SDKs encrypt payloads locally and wrap/unwrap data keys against Azcipher's Key Vault REST API — see [Storage client-side encryption](https://github.com/monk-eee/azcipher/tree/main/examples/storage-cse).
+- **One-command multi-service stack & Workbench UI:** Launch Azuifer alongside Azcipher, Azbus, Azguard, Azcrate, and the optional `azuniverse` Workbench UI (`http://127.0.0.1:10010/ui`, with synchronized `TestClock`, Fault Studio, and Storage Explorer) using the [Azuniverse local stack guide](https://github.com/monk-eee/azuniverse/blob/main/docs/local-stack.md).
+
+| Product | Azure service | Default ports | Latest |
+| --- | --- | --- | --- |
+| **[Azuniverse](https://github.com/monk-eee/azuniverse)** | Optional shared host, local CA, `TestClock` fan-out & Workbench `/ui` | `10010` admin/UI, `10011` identity | `v0.3.0` |
+| **Azuifer** *(this repo)* | Azure Storage (Blob, Queue, Table, DFS, Files) | `10000`–`10004` data, `10005` admin | `v0.5.2` |
+| **[Azcipher](https://github.com/monk-eee/azcipher)** | Azure Key Vault (Secrets, Keys, Certificates) | `10020` HTTPS, `10021` admin | `v0.2.0` |
+| **[Azbus](https://github.com/monk-eee/azbus)** | Azure Service Bus (AMQP 1.0, AtomPub, WebSockets) | `10040` AMQP, `10041` HTTP, `10042` admin | `v0.1.2` |
+| **[Azguard](https://github.com/monk-eee/azguard)** | Microsoft Entra ID (OIDC, OAuth 2.0, Managed Identity, MISE) | `10050` OIDC, `10051` admin | `v0.1.3` |
+| **[Azcrate](https://github.com/monk-eee/azcrate)** | Azure Container Registry (OCI v2 & `/acr/v1/*`) | `10060` HTTPS, `10061` admin | `v0.1.2` |
+
 ## What works
 
 Azuifer implements **157 of 159 recognized operations**. Blob Rename Container and Table Atom payloads are recognized rejection boundaries, not implemented features.
@@ -176,7 +278,7 @@ The [Azure contract harness](docs/compatibility/azure-contracts.md) has **187 re
 From the built binary, run `azuifer conformance export --format markdown` for the operation states and the matching evidence by service, operation, and auth mode. The default format is JSON. From the published container image:
 
 ```sh
-docker run --rm ghcr.io/monk-eee/azuifer:0.5.0 conformance export --format markdown
+docker run --rm ghcr.io/monk-eee/azuifer:0.5.2 conformance export --format markdown
 ```
 
 ## Build natively
