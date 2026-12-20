@@ -17,15 +17,13 @@ const SACL_PRESENT: u16 = 0x0010;
 const SACL_AUTO_INHERIT_REQ: u16 = 0x0200;
 const SACL_AUTO_INHERITED: u16 = 0x0800;
 const SACL_PROTECTED: u16 = 0x2000;
-const KNOWN_CONTROL: u16 = SELF_RELATIVE
-    | DACL_PRESENT
-    | DACL_AUTO_INHERIT_REQ
-    | DACL_AUTO_INHERITED
-    | DACL_PROTECTED
-    | SACL_PRESENT
-    | SACL_AUTO_INHERIT_REQ
-    | SACL_AUTO_INHERITED
-    | SACL_PROTECTED;
+/// Bitwise union of `SELF_RELATIVE | DACL_PRESENT | DACL_AUTO_INHERIT_REQ | DACL_AUTO_INHERITED
+/// | DACL_PROTECTED | SACL_PRESENT | SACL_AUTO_INHERIT_REQ | SACL_AUTO_INHERITED | SACL_PROTECTED`.
+const KNOWN_CONTROL: u16 = 0xbf14;
+/// Bitwise union of `SELF_RELATIVE | DACL_PRESENT`.
+const BASE_CONTROL: u16 = 0x8004;
+/// Bitwise union of every bit in [`ACE_FLAGS`].
+const KNOWN_ACE_FLAGS: u8 = 0xdf;
 const HEADER: usize = 20;
 const MAX_ACES: usize = 1000;
 
@@ -108,9 +106,7 @@ fn read_sid(bytes: &[u8], at: usize) -> Result<(String, usize)> {
     let raw = bytes
         .get(at..at + length)
         .ok_or(Error::FileInvalidPermission)?;
-    let authority = raw[2..8]
-        .iter()
-        .fold(0u64, |all, byte| (all << 8) | u64::from(*byte));
+    let authority = u64::from_be_bytes([0, 0, raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]);
     let mut text = if authority < 1 << 32 {
         format!("S-1-{authority}")
     } else {
@@ -173,15 +169,14 @@ fn parse_rights(text: &str) -> Result<u32> {
     if let Some(hex) = text.strip_prefix("0x") {
         return u32::from_str_radix(hex, 16).map_err(|_| Error::FileInvalidPermission);
     }
-    if text.is_empty() || !text.len().is_multiple_of(2) || !text.is_ascii() {
+    if text.is_empty() {
         return invalid();
     }
     let mut mask = 0;
     for pair in text.as_bytes().chunks(2) {
-        let name = std::str::from_utf8(pair).map_err(|_| Error::FileInvalidPermission)?;
         let (_, value) = RIGHTS
             .iter()
-            .find(|(alias, _)| *alias == name)
+            .find(|(alias, _)| alias.as_bytes() == pair)
             .ok_or(Error::FileInvalidPermission)?;
         mask |= value;
     }
@@ -200,7 +195,7 @@ fn read_acl(bytes: &[u8], at: usize, audit: bool) -> Result<String> {
     let body = bytes
         .get(at..at + size)
         .ok_or(Error::FileInvalidPermission)?;
-    let known: u8 = ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit);
+    let known = KNOWN_ACE_FLAGS;
     let mut text = String::new();
     let mut at = 8;
     for _ in 0..count {
@@ -427,7 +422,7 @@ pub(super) fn binary_from_sddl(sddl: &str) -> Result<String> {
         Some(at) => (&rest[..at], Some(&rest[at + 2..])),
         None => (rest, None),
     };
-    let mut control = SELF_RELATIVE | DACL_PRESENT;
+    let mut control = BASE_CONTROL;
     let dacl = write_acl(
         take_flags(
             dacl,
@@ -520,6 +515,78 @@ mod tests {
         let binary = STANDARD.encode(simple_binary());
         assert_eq!(sddl_from_binary(&binary).as_deref(), Ok(SIMPLE));
         assert_eq!(binary_from_sddl(SIMPLE), Ok(binary));
+    }
+
+    #[test]
+    fn control_masks_rights_sacl_offsets_and_sacl_start_boundaries_hold() {
+        assert_eq!(
+            KNOWN_CONTROL,
+            SELF_RELATIVE
+                | DACL_PRESENT
+                | DACL_AUTO_INHERIT_REQ
+                | DACL_AUTO_INHERITED
+                | DACL_PROTECTED
+                | SACL_PRESENT
+                | SACL_AUTO_INHERIT_REQ
+                | SACL_AUTO_INHERITED
+                | SACL_PROTECTED
+        );
+        assert_eq!(BASE_CONTROL, SELF_RELATIVE | DACL_PRESENT);
+        assert_eq!(
+            KNOWN_ACE_FLAGS,
+            ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit)
+        );
+
+        // Two-byte non-ASCII rights string has even length but must still be rejected.
+        assert_eq!(parse_rights("\u{00e9}"), Err(Error::FileInvalidPermission));
+
+        // sacl_start must ignore "S:" occurring inside parenthesized ACE text.
+        assert_eq!(sacl_start("(A;;FA;;;S:fake)S:(AU;SA;FA;;;WD)"), Some(16));
+        assert_eq!(sacl_start("(A;;FA;;;S:fake)"), None);
+
+        // Binary SACL right at offset HEADER (20) must succeed, while offset 19 (< HEADER) must fail.
+        let original = simple_binary();
+        let dacl = &original[20..48];
+        let sid = &original[48..60];
+        let mut sacl_acl = dacl.to_vec();
+        sacl_acl[8] = 2; // AU ACE
+        sacl_acl[9] = 0x40; // SA flag
+        let control = SELF_RELATIVE | DACL_PRESENT | SACL_PRESENT;
+
+        // Place SACL at offset HEADER (20), DACL at 48, owner at 76, group at 88.
+        let mut sacl_at_header = vec![1, 0];
+        sacl_at_header.extend(control.to_le_bytes());
+        sacl_at_header.extend(76u32.to_le_bytes());
+        sacl_at_header.extend(88u32.to_le_bytes());
+        sacl_at_header.extend(20u32.to_le_bytes());
+        sacl_at_header.extend(48u32.to_le_bytes());
+        sacl_at_header.extend(&sacl_acl);
+        sacl_at_header.extend(dacl);
+        sacl_at_header.extend(sid);
+        sacl_at_header.extend(sid);
+        assert_eq!(
+            sddl_from_binary(&STANDARD.encode(&sacl_at_header)).as_deref(),
+            Ok("O:SYG:SYD:(A;;FA;;;SY)S:(AU;SA;FA;;;SY)")
+        );
+
+        // Overlap a syntactically valid empty ACL [2, 0, 8, 0, 0, 0, 0, 0] at offset 16
+        // (dacl = 0x0008_0002 = 524290, followed by 4 zero bytes) so removing or weakening
+        // `sacl < HEADER` would otherwise decode as Ok.
+        let dacl_at: usize = 0x0008_0002;
+        let mut sacl_in_header = vec![0u8; dacl_at + dacl.len()];
+        sacl_in_header[0..2].copy_from_slice(&[1, 0]);
+        sacl_in_header[2..4].copy_from_slice(&control.to_le_bytes());
+        sacl_in_header[4..8].copy_from_slice(&24u32.to_le_bytes());
+        sacl_in_header[8..12].copy_from_slice(&36u32.to_le_bytes());
+        sacl_in_header[12..16].copy_from_slice(&16u32.to_le_bytes());
+        sacl_in_header[16..20].copy_from_slice(&(dacl_at as u32).to_le_bytes());
+        sacl_in_header[24..36].copy_from_slice(sid);
+        sacl_in_header[36..48].copy_from_slice(sid);
+        sacl_in_header[dacl_at..dacl_at + dacl.len()].copy_from_slice(dacl);
+        assert_eq!(
+            sddl_from_binary(&STANDARD.encode(&sacl_in_header)),
+            Err(Error::FileInvalidPermission)
+        );
     }
 
     #[test]
