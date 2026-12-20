@@ -17,15 +17,13 @@ const SACL_PRESENT: u16 = 0x0010;
 const SACL_AUTO_INHERIT_REQ: u16 = 0x0200;
 const SACL_AUTO_INHERITED: u16 = 0x0800;
 const SACL_PROTECTED: u16 = 0x2000;
-const KNOWN_CONTROL: u16 = SELF_RELATIVE
-    | DACL_PRESENT
-    | DACL_AUTO_INHERIT_REQ
-    | DACL_AUTO_INHERITED
-    | DACL_PROTECTED
-    | SACL_PRESENT
-    | SACL_AUTO_INHERIT_REQ
-    | SACL_AUTO_INHERITED
-    | SACL_PROTECTED;
+/// Bitwise union of `SELF_RELATIVE | DACL_PRESENT | DACL_AUTO_INHERIT_REQ | DACL_AUTO_INHERITED
+/// | DACL_PROTECTED | SACL_PRESENT | SACL_AUTO_INHERIT_REQ | SACL_AUTO_INHERITED | SACL_PROTECTED`.
+const KNOWN_CONTROL: u16 = 0xbf14;
+/// Bitwise union of `SELF_RELATIVE | DACL_PRESENT`.
+const BASE_CONTROL: u16 = 0x8004;
+/// Bitwise union of every bit in [`ACE_FLAGS`].
+const KNOWN_ACE_FLAGS: u8 = 0xdf;
 const HEADER: usize = 20;
 const MAX_ACES: usize = 1000;
 
@@ -108,9 +106,7 @@ fn read_sid(bytes: &[u8], at: usize) -> Result<(String, usize)> {
     let raw = bytes
         .get(at..at + length)
         .ok_or(Error::FileInvalidPermission)?;
-    let authority = raw[2..8]
-        .iter()
-        .fold(0u64, |all, byte| (all << 8) | u64::from(*byte));
+    let authority = u64::from_be_bytes([0, 0, raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]);
     let mut text = if authority < 1 << 32 {
         format!("S-1-{authority}")
     } else {
@@ -173,15 +169,14 @@ fn parse_rights(text: &str) -> Result<u32> {
     if let Some(hex) = text.strip_prefix("0x") {
         return u32::from_str_radix(hex, 16).map_err(|_| Error::FileInvalidPermission);
     }
-    if text.is_empty() || !text.len().is_multiple_of(2) || !text.is_ascii() {
+    if text.is_empty() {
         return invalid();
     }
     let mut mask = 0;
     for pair in text.as_bytes().chunks(2) {
-        let name = std::str::from_utf8(pair).map_err(|_| Error::FileInvalidPermission)?;
         let (_, value) = RIGHTS
             .iter()
-            .find(|(alias, _)| *alias == name)
+            .find(|(alias, _)| alias.as_bytes() == pair)
             .ok_or(Error::FileInvalidPermission)?;
         mask |= value;
     }
@@ -200,7 +195,7 @@ fn read_acl(bytes: &[u8], at: usize, audit: bool) -> Result<String> {
     let body = bytes
         .get(at..at + size)
         .ok_or(Error::FileInvalidPermission)?;
-    let known: u8 = ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit);
+    let known = KNOWN_ACE_FLAGS;
     let mut text = String::new();
     let mut at = 8;
     for _ in 0..count {
@@ -427,7 +422,7 @@ pub(super) fn binary_from_sddl(sddl: &str) -> Result<String> {
         Some(at) => (&rest[..at], Some(&rest[at + 2..])),
         None => (rest, None),
     };
-    let mut control = SELF_RELATIVE | DACL_PRESENT;
+    let mut control = BASE_CONTROL;
     let dacl = write_acl(
         take_flags(
             dacl,

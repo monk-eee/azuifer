@@ -155,3 +155,71 @@ fn audit_flag_bits_convert_in_both_directions() {
         assert_eq!(sddl(&binary(&text)), Ok(text));
     }
 }
+
+#[test]
+fn control_masks_rights_sacl_offsets_and_sacl_start_boundaries_hold() {
+    assert_eq!(
+        KNOWN_CONTROL,
+        SELF_RELATIVE
+            | DACL_PRESENT
+            | DACL_AUTO_INHERIT_REQ
+            | DACL_AUTO_INHERITED
+            | DACL_PROTECTED
+            | SACL_PRESENT
+            | SACL_AUTO_INHERIT_REQ
+            | SACL_AUTO_INHERITED
+            | SACL_PROTECTED
+    );
+    assert_eq!(BASE_CONTROL, SELF_RELATIVE | DACL_PRESENT);
+    assert_eq!(
+        KNOWN_ACE_FLAGS,
+        ACE_FLAGS.iter().fold(0, |all, (_, bit)| all | bit)
+    );
+
+    // Two-byte non-ASCII rights string has even length but must still be rejected.
+    assert_eq!(parse_rights("\u{00e9}"), Err(Error::FileInvalidPermission));
+
+    // sacl_start must ignore "S:" occurring inside parenthesized ACE text.
+    assert_eq!(sacl_start("(A;;FA;;;S:fake)S:(AU;SA;FA;;;WD)"), Some(16));
+    assert_eq!(sacl_start("(A;;FA;;;S:fake)"), None);
+
+    // Binary SACL right at offset HEADER (20) must succeed.
+    let original = binary("O:SYG:SYD:(A;;FA;;;SY)");
+    let dacl = &original[20..48];
+    let sid = &original[48..60];
+    let mut sacl_acl = dacl.to_vec();
+    sacl_acl[8] = 2;
+    sacl_acl[9] = 0x40;
+    let ctrl = SELF_RELATIVE | DACL_PRESENT | SACL_PRESENT;
+
+    let mut sacl_at_header = vec![1, 0];
+    sacl_at_header.extend(ctrl.to_le_bytes());
+    sacl_at_header.extend(76u32.to_le_bytes());
+    sacl_at_header.extend(88u32.to_le_bytes());
+    sacl_at_header.extend(20u32.to_le_bytes());
+    sacl_at_header.extend(48u32.to_le_bytes());
+    sacl_at_header.extend(&sacl_acl);
+    sacl_at_header.extend(dacl);
+    sacl_at_header.extend(sid);
+    sacl_at_header.extend(sid);
+    assert_eq!(
+        sddl(&sacl_at_header).as_deref(),
+        Ok("O:SYG:SYD:(A;;FA;;;SY)S:(AU;SA;FA;;;SY)")
+    );
+
+    // Overlap a syntactically valid empty ACL [2, 0, 8, 0, 0, 0, 0, 0] at offset 16
+    // (dacl = 0x0008_0002 = 524290, followed by 4 zero bytes) so removing or weakening
+    // `sacl < HEADER` would otherwise decode as Ok.
+    let dacl_at: usize = 0x0008_0002;
+    let mut sacl_in_header = vec![0u8; dacl_at + dacl.len()];
+    sacl_in_header[0..2].copy_from_slice(&[1, 0]);
+    sacl_in_header[2..4].copy_from_slice(&ctrl.to_le_bytes());
+    sacl_in_header[4..8].copy_from_slice(&24u32.to_le_bytes());
+    sacl_in_header[8..12].copy_from_slice(&36u32.to_le_bytes());
+    sacl_in_header[12..16].copy_from_slice(&16u32.to_le_bytes());
+    sacl_in_header[16..20].copy_from_slice(&(dacl_at as u32).to_le_bytes());
+    sacl_in_header[24..36].copy_from_slice(sid);
+    sacl_in_header[36..48].copy_from_slice(sid);
+    sacl_in_header[dacl_at..dacl_at + dacl.len()].copy_from_slice(dacl);
+    assert_eq!(sddl(&sacl_in_header), Err(Error::FileInvalidPermission));
+}
