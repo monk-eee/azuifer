@@ -11,12 +11,12 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
   <dependencies>
-    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-blob</artifactId><version>12.37.2</version></dependency>
-    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-blob-batch</artifactId><version>12.33.2</version></dependency>
-    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-queue</artifactId><version>12.32.2</version></dependency>
-    <dependency><groupId>com.azure</groupId><artifactId>azure-data-tables</artifactId><version>12.6.1</version></dependency>
-    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-file-share</artifactId><version>12.33.2</version></dependency>
-    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-file-datalake</artifactId><version>12.30.2</version></dependency>
+    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-blob</artifactId><version>12.37.3</version></dependency>
+    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-blob-batch</artifactId><version>12.33.3</version></dependency>
+    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-queue</artifactId><version>12.32.3</version></dependency>
+    <dependency><groupId>com.azure</groupId><artifactId>azure-data-tables</artifactId><version>12.6.2</version></dependency>
+    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-file-share</artifactId><version>12.33.3</version></dependency>
+    <dependency><groupId>com.azure</groupId><artifactId>azure-storage-file-datalake</artifactId><version>12.30.3</version></dependency>
     <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-nop</artifactId><version>2.0.20</version></dependency>
   </dependencies>
   <build>
@@ -24,7 +24,7 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
-        <version>3.7.0</version>
+        <version>3.8.0</version>
         <configuration><mainClass>probe.Probe</mainClass></configuration>
       </plugin>
     </plugins>
