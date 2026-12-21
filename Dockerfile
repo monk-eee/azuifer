@@ -9,7 +9,7 @@ RUN cargo build --locked --release && mkdir /data
 FROM scratch AS linux-binary
 COPY --from=build /build/target/release/azuifer /azuifer
 
-FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:84b96d08965f8a5ecd638076e9dc2e3e11ba306b980a6ab8882dd8110b08170a
+FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:785a3d183fc52f45827cd2fcccdb629362a3df9126f45db637942e59130fef7b
 COPY --from=linux-binary /azuifer /azuifer
 COPY --from=build --chown=65532:65532 /data /data
 COPY LICENSE-MIT LICENSE-APACHE /licenses/
