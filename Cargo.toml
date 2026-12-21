@@ -67,15 +67,15 @@ azuifer-files = { version = "0.5.3", path = "crates/azuifer-files" }
 azuifer-queue = { version = "0.5.3", path = "crates/azuifer-queue" }
 azuifer-table = { version = "0.5.3", path = "crates/azuifer-table" }
 azuniverse-clock = "=0.3.0"
-azuniverse-faults = "=0.3.0"
+azuniverse-faults = "=0.3.1"
 azuniverse-http = "=0.3.0"
 azuniverse-identity = "=0.3.0"
 azuniverse-runtime = "=0.3.0"
-azuniverse-seed = "=0.3.0"
-azuniverse-tls = "=0.3.0"
-azuniverse-store = "=0.3.0"
-azuniverse-testkit = "=0.3.0"
-azuniverse-trace = "=0.3.0"
+azuniverse-seed = "=0.3.1"
+azuniverse-tls = "=0.3.1"
+azuniverse-store = "=0.3.1"
+azuniverse-testkit = "=0.3.1"
+azuniverse-trace = "=0.3.1"
 base64 = "0.23"
 bytesbuf = { version = "0.16", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
