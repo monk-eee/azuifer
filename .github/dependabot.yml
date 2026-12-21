@@ -4,6 +4,10 @@ version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
+    # Drop the duplicate ../Cargo.toml that shadows the root manifest in groups.
+    # GitHub drops literal ".." patterns. Remove after dependabot/dependabot-core#17352.
+    exclude-paths:
+      - ".?/Cargo.toml"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
