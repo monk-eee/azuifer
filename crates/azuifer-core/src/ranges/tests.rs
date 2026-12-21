@@ -384,9 +384,10 @@ impl Model {
         ranges
     }
 
-    fn expand(segments: &[Segment<u32>]) -> Vec<Option<(u32, u64)>> {
+    fn expand(start: u64, segments: &[Segment<u32>]) -> Vec<Option<(u32, u64)>> {
         let mut bytes = Vec::new();
         for segment in segments {
+            assert_eq!(segment.offset(), start + bytes.len() as u64);
             for step in 0..segment.length() {
                 bytes.push(match segment {
                     Segment::Data {
@@ -466,7 +467,16 @@ fn random_operations_match_a_byte_model() {
                 "seed {seed} step {step}"
             );
             let all = map.resolve(0, u64::MAX / 2).unwrap();
-            assert_eq!(Model::expand(&all), model.bytes, "seed {seed} step {step}");
+            assert_eq!(
+                map.is_empty(),
+                model.bytes.is_empty(),
+                "seed {seed} step {step}"
+            );
+            assert_eq!(
+                Model::expand(0, &all),
+                model.bytes,
+                "seed {seed} step {step}"
+            );
             assert_eq!(map.allocated_ranges(), model.ranges(), "seed {seed}");
             assert_eq!(
                 map.allocated_ranges_in(offset, length),
@@ -506,7 +516,11 @@ fn random_operations_match_a_byte_model() {
                 .take(length as usize)
                 .copied()
                 .collect();
-            assert_eq!(Model::expand(&window), expected, "seed {seed} window");
+            assert_eq!(
+                Model::expand(offset, &window),
+                expected,
+                "seed {seed} window"
+            );
             let stored: Vec<_> = map.mappings().map(|(o, m)| (o, m.clone())).collect();
             assert_eq!(Map::from_mappings(map.len(), stored).unwrap(), map);
             let mut previous = None;
