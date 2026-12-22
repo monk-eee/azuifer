@@ -7,9 +7,7 @@
 use super::{
     Store, Uploaded, blob_params,
     blobs::{guard_write, touch},
-    check_memory_quota, container_encryption, db_error, internal,
-    pages::stage_extent,
-    require_blob, snapshots, sqlite_int,
+    container_encryption, db_error, internal, require_blob, snapshots, sqlite_int,
 };
 use crate::{
     blob::encryption::{BlobEncryption, check_existing_write},
@@ -57,7 +55,6 @@ impl Store {
             let committed = committed + 1;
             let version = snapshots::begin_write(
                 &tx,
-                mode,
                 &key,
                 Some(&old),
                 snapshots::Change::Properties,
@@ -65,7 +62,6 @@ impl Store {
             )?;
             let id = upload.data.id();
             let [account, container, name] = blob_params(&key);
-            stage_extent(&tx, mode, id, &upload.data, size)?;
             tx.execute(
                 "INSERT INTO blob_ranges (account, container, name, offset, length, extent, extent_offset)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
@@ -81,7 +77,6 @@ impl Store {
                 params![sqlite_int(end)?, sqlite_int(committed)?, account, container, name],
             )
             .map_err(db_error)?;
-            check_memory_quota(&tx, mode, 0, 0)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             upload.data.persist(mode, id)?;
@@ -101,7 +96,7 @@ impl Store {
 
     /// Seal makes an append blob read-only. Sealing a sealed blob changes nothing.
     pub(crate) async fn seal_blob(&self, key: BlobKey, write: AppendWrite) -> Result<Entity> {
-        self.run(move |db, mode, now| {
+        self.run(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             let old = require_blob(&tx, &key, now)?;
             let BlobKind::Append { sealed, .. } = old.info.kind else {
@@ -112,14 +107,8 @@ impl Store {
             if sealed {
                 return Ok(old.info.entity);
             }
-            let version = snapshots::begin_write(
-                &tx,
-                mode,
-                &key,
-                Some(&old),
-                snapshots::Change::Properties,
-                now,
-            )?;
+            let version =
+                snapshots::begin_write(&tx, &key, Some(&old), snapshots::Change::Properties, now)?;
             let [account, container, name] = blob_params(&key);
             tx.execute(
                 "UPDATE blobs SET sealed=1 WHERE account=?1 AND container=?2 AND name=?3",

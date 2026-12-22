@@ -309,8 +309,7 @@ fn check_not_read_only(node: &NodeInfo) -> Result<()> {
 
 /// Commits a transaction, then removes the extents that lost their last reference.
 fn finish(tx: rusqlite::Transaction<'_>, env: &Env, reclaim: content::Reclaim) -> Result<()> {
-    let free = reclaim.finish(&tx, &env.mode)?;
-    content::check_memory_quota(&tx, &env.mode)?;
+    let free = reclaim.finish(&tx)?;
     tx.commit().map_err(db_error)?;
     content::discard(env, &free);
     Ok(())

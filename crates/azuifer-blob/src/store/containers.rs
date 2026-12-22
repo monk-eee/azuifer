@@ -148,15 +148,14 @@ pub(super) fn erase(
         Vec::new()
     };
     let history_ranges = super::page_history::container_extents(tx, account, name)?;
-    reclaimed.extend(super::pages::retire_container(tx, mode, account, name)?);
+    reclaimed.extend(super::pages::retire_container(tx, account, name)?);
     let retained = snapshots::history_ids(tx, account, name)?;
     tx.execute(
         "DELETE FROM containers WHERE account=?1 AND name=?2",
         values,
     )
     .map_err(db_error)?;
-    reclaimed.extend(super::page_history::free(tx, mode, history_ranges)?);
-    let _ = super::dfs_data::free_extents(tx, mode, std::iter::empty())?;
+    reclaimed.extend(super::page_history::free(tx, history_ranges)?);
     Ok(Erased {
         reclaimed,
         retained,

@@ -1,6 +1,6 @@
 use super::{
-    Mode, Payload, Store, Uploaded, UploadedData, block_content, internal, io_error, open_extent,
-    pages::open_body, read_memory_slice, snapshots, staging_file,
+    Mode, Payload, Store, Uploaded, UploadedData, block_content, internal, io_error, memory_slice,
+    open_extent, pages::open_body, snapshots, staging_file, upload::reserve,
 };
 use crate::{blob::snapshot::Selector, domain::BlobInfo};
 use azuifer_core::conditions::Guard;
@@ -8,7 +8,7 @@ use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ByteRange, ContentLength, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
-    sqlite::MAX_VALUE_BYTES,
+    memory,
 };
 use rusqlite::Connection;
 use std::io::Write as _;
@@ -61,7 +61,6 @@ impl Store {
                 None => 0..info.length.0,
             };
             let length = window.end - window.start;
-            check_fits(mode, length)?;
             let id = info.entity.id;
             let content = if !info.kind.is_block() {
                 let window = window.clone();
@@ -80,8 +79,8 @@ impl Store {
                     Mode::Disk { extents, .. } => {
                         Payload::Disk(open_extent(extents, id, info.length.0, window.start)?)
                     }
-                    Mode::Memory { .. } => {
-                        Payload::Memory(read_memory_slice(db, source, id, window.start, length)?)
+                    Mode::Memory { contents, .. } => {
+                        Payload::Memory(memory_slice(contents, id, window.start, length)?)
                     }
                 }
             };
@@ -99,14 +98,6 @@ impl Store {
     }
 }
 
-fn check_fits(mode: &Mode, length: u64) -> Result<()> {
-    match mode {
-        Mode::Memory { .. } if length > MAX_VALUE_BYTES => Err(Error::MemoryValueTooLarge),
-        Mode::Memory { limit, .. } if length > *limit => Err(Error::QuotaExceeded),
-        _ => Ok(()),
-    }
-}
-
 fn stage(mode: &Mode, length: u64, content: Payload) -> Result<Uploaded> {
     let mut hasher = Hasher::new();
     let data = match mode {
@@ -118,14 +109,19 @@ fn stage(mode: &Mode, length: u64, content: Payload) -> Result<Uploaded> {
             })?;
             UploadedData::Disk(staged)
         }
-        Mode::Memory { .. } => {
-            let mut bytes = Vec::new();
+        // The copy shares the memory of its source.
+        Mode::Memory { .. } if let Payload::Memory(bytes) = &content => {
+            hasher.update(bytes);
+            UploadedData::Memory(bytes.clone())
+        }
+        Mode::Memory { contents, .. } => {
+            let (mut bytes, held) = reserve(contents.budget(), length)?;
             content.copy_into(length, |chunk| {
                 hasher.update(chunk);
                 bytes.extend_from_slice(chunk);
                 Ok(())
             })?;
-            UploadedData::Memory(bytes)
+            UploadedData::Memory(memory::content(bytes, held))
         }
     };
     Ok(Uploaded {

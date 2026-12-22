@@ -113,7 +113,7 @@ async fn read(store: &Store) -> Vec<u8> {
     };
     match download.payload.unwrap() {
         Payload::Ranges(body) => body.into_vec().unwrap(),
-        Payload::Memory(bytes) => bytes,
+        Payload::Memory(bytes) => bytes.to_vec(),
         Payload::Disk(mut file) => {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).unwrap();

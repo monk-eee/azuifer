@@ -1,11 +1,8 @@
 use super::{
-    Content, ContentSource, Mode, RowWrite, Store, Uploaded, UploadedData, blob, blob_params,
+    RowWrite, Store, Uploaded, blob, blob_params,
     blobs::{check_overwrite, guard_write},
-    block_content, check_memory_quota, container, container_encryption, db_error, internal,
-    io_error, namespace, open_extent,
-    pages::block_length,
-    read_memory_slice, reclaim, remove_staged, row_uint, save_blob, save_row, snapshots,
-    sqlite_int,
+    block_content, container, container_encryption, db_error, internal, namespace, reclaim,
+    remove_staged, row_uint, save_row, snapshots, sqlite_int,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
@@ -21,10 +18,7 @@ use azuifer_core::{
     lease::{LeaseId, LeaseNeed, LeaseOwner},
 };
 use rusqlite::{Connection, OptionalExtension as _, params};
-use std::{
-    collections::HashMap,
-    io::{Read as _, Write},
-};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const MAX_STAGED_BLOCKS: u32 = 100_000;
@@ -37,7 +31,6 @@ struct BlockRange {
     extent_length: u64,
     offset: u64,
     length: u64,
-    source: ContentSource,
     cpk_sha256: Option<String>,
 }
 
@@ -96,17 +89,16 @@ impl Store {
             if existing.is_none() && count >= MAX_STAGED_BLOCKS {
                 return Err(Error::BlockCountExceeded);
             }
-            check_memory_quota(&tx, mode, existing.map_or(0, |(_, length)| length), upload.length.0)?;
             let id = upload.data.id();
             tx.execute(
                 "INSERT INTO staged_blocks
-                    (account, container, name, block_id, width, id, length, bytes, encryption_scope, cpk_sha256)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+                    (account, container, name, block_id, width, id, length, encryption_scope, cpk_sha256)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
                  ON CONFLICT(account,container,name,block_id) DO UPDATE SET
-                    id=excluded.id, length=excluded.length, bytes=excluded.bytes,
+                    id=excluded.id, length=excluded.length,
                     encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256",
                 params![account, container, name, block.as_str(), block.width as u32, id,
-                        sqlite_int(upload.length.0)?, upload.data.bytes(),
+                        sqlite_int(upload.length.0)?,
                         effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
             upload.data.persist(mode, id)?;
@@ -181,77 +173,41 @@ impl Store {
                     .ok_or(Error::TooLarge)?;
                 resolved.push((id, offset, range));
             }
-            let retired = staged.values().map(|block| block.length).sum::<u64>()
-                + old.as_ref().map_or(0, |row| block_length(&row.info));
-            check_memory_quota(&tx, mode, retired, total)?;
-            let version = snapshots::begin_write(
+            let version =
+                snapshots::begin_write(&tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
+            crate::blob::page::check_tier(crate::blob::page::BlobKind::Block, options.tier)?;
+            let mut slices = Vec::new();
+            for (_, offset, block) in &resolved {
+                let end = block
+                    .offset
+                    .checked_add(block.length)
+                    .ok_or_else(|| internal("block range overflow"))?;
+                for (source_offset, mapping) in block_content::slices(
+                    &tx,
+                    block.extent,
+                    block.extent_length,
+                    block.offset..end,
+                )? {
+                    slices.push((offset + (source_offset - block.offset), mapping));
+                }
+            }
+            let id = Uuid::new_v4();
+            block_content::save(&tx, mode, id, total, slices)?;
+            let entity = save_row(
                 &tx,
-                mode,
                 &key,
-                old.as_ref(),
-                snapshots::Change::Content,
+                RowWrite {
+                    id,
+                    options: &options,
+                    encryption: &encryption,
+                    length: ContentLength(total),
+                    computed_md5: None,
+                },
                 now,
             )?;
-            let entity = match mode {
-                Mode::Disk { .. } => {
-                    crate::blob::page::check_tier(
-                        crate::blob::page::BlobKind::Block,
-                        options.tier,
-                    )?;
-                    let mut slices = Vec::new();
-                    for (_, offset, block) in &resolved {
-                        let end = block
-                            .offset
-                            .checked_add(block.length)
-                            .ok_or_else(|| internal("block range overflow"))?;
-                        for (source_offset, mapping) in block_content::slices(
-                            &tx,
-                            block.extent,
-                            block.extent_length,
-                            block.offset..end,
-                        )? {
-                            slices.push((offset + (source_offset - block.offset), mapping));
-                        }
-                    }
-                    let id = Uuid::new_v4();
-                    block_content::save(&tx, mode, id, total, slices)?;
-                    save_row(
-                        &tx,
-                        &key,
-                        RowWrite {
-                            id,
-                            options: &options,
-                            encryption: &encryption,
-                            length: ContentLength(total),
-                            bytes: None,
-                            computed_md5: None,
-                        },
-                        now,
-                    )?
-                }
-                Mode::Memory { .. } => {
-                    let mut data = UploadedData::Memory(Vec::new());
-                    for (_, _, block) in &resolved {
-                        copy_block(&tx, mode, block, data.writer()?)?;
-                    }
-                    save_blob(
-                        &tx,
-                        mode,
-                        &key,
-                        &options,
-                        &encryption,
-                        Content {
-                            length: ContentLength(total),
-                            data,
-                            computed_md5: None,
-                        },
-                        now,
-                    )?
-                }
-            };
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
-            let discard = remove_staged(&tx, mode, &key)?;
+            let discard = remove_staged(&tx, &key)?;
             {
                 let [account, container, name] = blob_params(&key);
                 let mut insert = tx
@@ -273,10 +229,10 @@ impl Store {
             }
             let mut files = Vec::new();
             if let Some(old) = old {
-                super::readers::retire(&tx, mode, old.info.entity.id, &mut files)?;
+                super::readers::retire(&tx, old.info.entity.id, &mut files)?;
             }
             for id in discard {
-                super::readers::retire(&tx, mode, id, &mut files)?;
+                super::readers::retire(&tx, id, &mut files)?;
             }
             metadata.finish("list_metadata");
             let commit = super::commit_tail::Timer::start(mode);
@@ -372,7 +328,6 @@ fn staged(db: &Connection, key: &BlobKey) -> Result<Vec<(String, BlockRange)>> {
                     length,
                     extent_length: length,
                     offset: 0,
-                    source: ContentSource::StagedBlock,
                     cpk_sha256: (!cpk.is_empty()).then_some(cpk),
                 },
             ))
@@ -404,7 +359,6 @@ fn committed(
                     extent_length,
                     offset: row_uint(row, 1)?,
                     length: row_uint(row, 2)?,
-                    source: ContentSource::Blob,
                     cpk_sha256: cpk_sha256.clone(),
                 },
             ))
@@ -412,35 +366,4 @@ fn committed(
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)
-}
-
-fn copy_block(
-    db: &Connection,
-    mode: &Mode,
-    block: &BlockRange,
-    dest: &mut dyn Write,
-) -> Result<()> {
-    if block
-        .offset
-        .checked_add(block.length)
-        .is_none_or(|end| end > block.extent_length)
-    {
-        return Err(internal("block range exceeds extent length"));
-    }
-    match mode {
-        Mode::Disk { extents, .. } => {
-            let mut file = open_extent(extents, block.extent, block.extent_length, block.offset)?
-                .take(block.length);
-            let copied = std::io::copy(&mut file, dest).map_err(io_error)?;
-            if copied != block.length {
-                return Err(internal("block changed during assembly"));
-            }
-        }
-        Mode::Memory { .. } => {
-            let bytes =
-                read_memory_slice(db, block.source, block.extent, block.offset, block.length)?;
-            dest.write_all(&bytes).map_err(io_error)?;
-        }
-    }
-    Ok(())
 }

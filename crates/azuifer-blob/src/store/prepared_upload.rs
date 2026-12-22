@@ -10,17 +10,22 @@ use std::fs::File;
 use std::{fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
+/// Removes the content again unless a committed transaction refers to it.
 pub(super) struct PendingExtent {
     owner: Arc<Inner>,
-    path: Arc<Path>,
+    id: Uuid,
     _pins: ReadBody,
     committed: bool,
 }
 
 impl PendingExtent {
+    /// Call this right after the commit, before anything that can fail.
     pub(super) fn commit(mut self) {
-        if let Mode::Disk { readers, .. } = &self.owner.mode {
-            readers.retain(&self.path);
+        if let Mode::Disk {
+            readers, extents, ..
+        } = &self.owner.mode
+        {
+            readers.retain(&extent(extents, self.id));
         }
         self.committed = true;
     }
@@ -28,11 +33,18 @@ impl PendingExtent {
 
 impl Drop for PendingExtent {
     fn drop(&mut self) {
-        if !self.committed
-            && let Err(error) = fs::remove_file(&self.path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            io_error(error);
+        if self.committed {
+            return;
+        }
+        match &self.owner.mode {
+            Mode::Disk { extents, .. } => {
+                if let Err(error) = fs::remove_file(extent(extents, self.id))
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    io_error(error);
+                }
+            }
+            Mode::Memory { contents, .. } => contents.remove(self.id),
         }
     }
 }
@@ -42,11 +54,20 @@ impl Store {
         &self,
         upload: Uploaded,
     ) -> Result<(Uploaded, Option<PendingExtent>)> {
-        if matches!(self.0.mode, Mode::Memory { .. }) {
-            return match upload.data {
-                UploadedData::Memory(_) => Ok((upload, None)),
-                _ => Err(internal("upload backend mismatch")),
+        if let Mode::Memory { contents, .. } = &self.0.mode {
+            let UploadedData::Memory(bytes) = upload.data else {
+                return Err(internal("upload backend mismatch"));
             };
+            let id = Uuid::new_v4();
+            contents.insert(id, bytes);
+            let pending = PendingExtent {
+                owner: self.0.clone(),
+                id,
+                _pins: ReadBody::default(),
+                committed: false,
+            };
+            let data = UploadedData::Prepared { id, path: None };
+            return Ok((Uploaded { data, ..upload }, Some(pending)));
         }
         let owner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
@@ -80,7 +101,7 @@ impl Store {
                 .map_err(|error| io_error(error.error))?;
             let pending = PendingExtent {
                 owner: owner.clone(),
-                path: path.clone(),
+                id,
                 _pins: pins,
                 committed: false,
             };
@@ -98,7 +119,10 @@ impl Store {
                 Uploaded {
                     length,
                     checksums,
-                    data: UploadedData::Prepared { id, path },
+                    data: UploadedData::Prepared {
+                        id,
+                        path: Some(path),
+                    },
                 },
                 Some(pending),
             ))
@@ -213,7 +237,10 @@ mod tests {
         release.send(()).unwrap();
         blocker.join().unwrap();
         let (prepared, pending) = prepared.unwrap().unwrap();
-        let UploadedData::Prepared { path, .. } = prepared.data else {
+        let UploadedData::Prepared {
+            path: Some(path), ..
+        } = prepared.data
+        else {
             panic!("expected a prepared disk extent");
         };
         assert_eq!(fs::read(&path).unwrap(), b"durable private bytes");

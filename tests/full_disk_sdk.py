@@ -69,14 +69,12 @@ class Run:
         """Leaves about `spare` bytes free."""
         free = os.statvfs(self.disk)
         available = free.f_bavail * free.f_frsize - spare
-        with open(self.filler, "ab") as file:
-            try:
+        try:
+            with open(self.filler, "ab", buffering=0) as file:
                 while available > 0:
-                    file.write(bytes(min(available, 1 << 16)))
-                    file.flush()
-                    available -= 1 << 16
-            except OSError:
-                pass
+                    available -= file.write(bytes(min(available, 1 << 16)))
+        except OSError:
+            pass
 
     def attempt(self, name, action):
         try:

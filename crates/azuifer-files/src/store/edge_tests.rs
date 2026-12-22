@@ -65,13 +65,9 @@ async fn fixture_quota_failure_rolls_back_the_file_as_well_as_its_extent() {
         let store = &store;
         async move {
             let file = blank_file(bytes.len() as u64, SmbProperties::for_create());
+            let staged = tests::try_stage(store, bytes).await?;
             store
-                .ensure_file(
-                    share_ref("docs"),
-                    path(name),
-                    file,
-                    tests::stage(store, bytes).await,
-                )
+                .ensure_file(share_ref("docs"), path(name), file, staged)
                 .await
         }
     };

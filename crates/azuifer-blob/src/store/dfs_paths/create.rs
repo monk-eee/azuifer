@@ -201,9 +201,9 @@ pub(in crate::store) fn create_file(
             now,
         )?;
     }
-    let mut discard = remove_staged(tx, mode, &key)?;
+    let mut discard = remove_staged(tx, &key)?;
     if let Some(old) = &old {
-        discard.extend(pages::retire(tx, mode, &key, old.info.kind)?);
+        discard.extend(pages::retire(tx, &key, old.info.kind)?);
         discard.push(old.info.entity.id);
     }
     let attributes = match located(tx, &key.container, name)? {
@@ -231,20 +231,7 @@ pub(in crate::store) fn create_file(
         data: empty_upload(mode)?.data,
         computed_md5: None,
     };
-    let version = snapshots::begin_write(
-        tx,
-        mode,
-        &key,
-        old.as_ref(),
-        snapshots::Change::Content,
-        now,
-    )?;
-    crate::store::check_memory_quota(
-        tx,
-        mode,
-        old.as_ref().map_or(0, |row| pages::block_length(&row.info)),
-        0,
-    )?;
+    let version = snapshots::begin_write(tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
     let entity = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
     let entity = snapshots::finish_write(
         tx,

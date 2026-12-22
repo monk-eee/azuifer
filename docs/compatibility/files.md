@@ -45,7 +45,7 @@ Preflight File Request (`OPTIONS` on any file URL; a refusal carries the request
 - File content is a range map from offset to immutable extent ([ADR-0015](../adr.d/0015-map-mutable-ranges-over-immutable-extents.md)) held by the reusable [`ranges`](../../crates/azuifer-core/src/ranges.rs) module. Create sets only the logical size. Each Put Range streams into a new extent, which is verified, synced, and published with the map change in one transaction; on SMB shares clearing deallocates completely covered 512-byte sectors and zero-fills partly covered sectors so they stay allocated (row F-39), while holes read as zeros. An extent is deleted only when no file or snapshot references it.
 - A disk download opens only its current extent. It retains the original extents if the file is overwritten or deleted during the response. Unreferenced extents are reclaimed when the last download closes, including on Windows.
 - `--location ./data` keeps FileREST state in `./data/file/` (`metadata.sqlite3`, `content/`, `azuifer.lock`), separate from Blob. Startup removes abandoned staging files and unreferenced extents. A second process on the directory fails to start.
-- `--in-memory` keeps extents in memory and fails with `507 InsufficientStorage` when they exceed `--memory-limit`, by default half of the machine's memory; overwritten extents are freed in the same transaction.
+- `--in-memory` keeps extents in memory and fails with `507 InsufficientStorage` past `--memory-limit`, by default half of the machine's memory and shared by all services; overwritten extents are freed once the write commits.
 - Share quota (GiB) is enforced on allocated bytes with `ShareSizeLimitReached` (403), and `Get Share Stats` reports the same figure.
 
 ## Leases

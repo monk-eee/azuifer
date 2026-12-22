@@ -1,9 +1,10 @@
 use super::{Staged, slot};
 use crate::store::{Mode, Store, UploadedData, snapshots, staging_file};
 use anyhow::{Result, ensure};
+use axum::body::Bytes;
 use azuifer_core::{
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength},
-    extent_readers::Readers,
+    extent_readers::ExtentHome,
 };
 use rusqlite::Connection;
 use std::{
@@ -20,12 +21,12 @@ pub struct HeldCopy {
     pub length: u64,
 }
 
-pub type HeldEntry<'a> = (HeldCopy, Option<&'a [u8]>, Option<&'a Path>);
+pub type HeldEntry<'a> = (HeldCopy, Option<&'a Bytes>, Option<&'a Path>);
 
 impl Store {
     pub fn with_checkpoint_source(
         &self,
-        f: impl FnOnce(&Connection, Option<&Path>, &[HeldEntry<'_>]) -> Result<()>,
+        f: impl FnOnce(&Connection, ExtentHome<'_>, &[HeldEntry<'_>]) -> Result<()>,
     ) -> Result<()> {
         let db = self
             .0
@@ -33,8 +34,8 @@ impl Store {
             .lock()
             .map_err(|_| anyhow::anyhow!("namespace lock poisoned"))?;
         let extents = match &self.0.mode {
-            Mode::Disk { extents, .. } => Some(extents.as_path()),
-            Mode::Memory { .. } => None,
+            Mode::Disk { extents, .. } => ExtentHome::Disk(extents, None),
+            Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
         };
         let copies = self
             .0
@@ -52,9 +53,9 @@ impl Store {
                     length: staged.length.0,
                 };
                 match &staged.data {
-                    UploadedData::Memory(bytes) => (item, Some(bytes.as_slice()), None),
+                    UploadedData::Memory(bytes) => (item, Some(bytes), None),
                     UploadedData::Disk(file) => (item, None, Some(file.path())),
-                    UploadedData::Prepared { path, .. } => (item, None, Some(path.as_ref())),
+                    UploadedData::Prepared { path, .. } => (item, None, path.as_deref()),
                 }
             })
             .collect();
@@ -65,9 +66,9 @@ impl Store {
         &self,
         versioned: &HashSet<AccountName>,
         held_items: impl IntoIterator<Item = HeldCopy>,
-        mut read_held_bytes: impl FnMut(usize) -> Result<Vec<u8>>,
+        mut read_held_bytes: impl FnMut(usize) -> Result<Bytes>,
         mut copy_held_file: impl FnMut(usize, &mut File) -> Result<u64>,
-        restore_db: impl FnOnce(&mut Connection, Option<(&Path, Option<&Readers>)>) -> Result<()>,
+        restore_db: impl FnOnce(&mut Connection, ExtentHome<'_>) -> Result<()>,
     ) -> Result<()> {
         let mut db = self
             .0
@@ -126,12 +127,10 @@ impl Store {
         let dir = match &self.0.mode {
             Mode::Disk {
                 extents, readers, ..
-            } => Some((extents.as_path(), Some(readers.as_ref()))),
-            Mode::Memory { .. } => None,
+            } => ExtentHome::Disk(extents, Some(readers)),
+            Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
         };
         restore_db(&mut db, dir)?;
-        crate::store::memory_quota::initialize(&db, &self.0.mode)
-            .map_err(|error| anyhow::anyhow!("could not restore memory quota: {error:?}"))?;
         // The copied versioning table mirrors startup options, not client-written state.
         snapshots::set_versioned_accounts(&mut db, versioned.iter().map(AccountName::as_str))?;
         *copies = replacement;

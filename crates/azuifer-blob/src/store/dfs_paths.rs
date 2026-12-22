@@ -262,7 +262,7 @@ pub(super) fn touch_path(
 fn empty_upload(mode: &Mode) -> Result<Uploaded> {
     let data = match mode {
         Mode::Disk { extents, .. } => UploadedData::Disk(staging_file(extents).map_err(io_error)?),
-        Mode::Memory { .. } => UploadedData::Memory(Vec::new()),
+        Mode::Memory { .. } => UploadedData::Memory(Default::default()),
     };
     Ok(Uploaded {
         length: ContentLength(0),
@@ -454,7 +454,7 @@ impl Store {
         update: PropertyUpdate,
         encryption: EncryptionRequest,
     ) -> PathResult<(Entity, BlobEncryption)> {
-        self.run_path(move |db, mode, now| {
+        self.run_path(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             container(&tx, &key.container)?;
             let container_enc = container_encryption(&tx, &key.container)?;
@@ -502,7 +502,6 @@ impl Store {
                 )?;
                 let version = snapshots::begin_write(
                     &tx,
-                    mode,
                     &key,
                     Some(&old),
                     snapshots::Change::Properties,

@@ -8,8 +8,7 @@
 
 use super::{
     BLOB_COLUMN_COUNT, BlobRow, ContentSource, Download, Mode, Store, blob, blob_params, blob_row,
-    blobs::read_row, check_memory_quota, container, db_error, internal, page_history, pages,
-    require_blob, tags,
+    blobs::read_row, container, db_error, internal, page_history, require_blob, tags,
 };
 use crate::{
     blob::immutability::{PolicyMode, Protection},
@@ -202,22 +201,22 @@ struct Archived {
 }
 
 /// Copies the current blob row (and its block list) into a history row. The row
-/// shares the blob's extent; the in-memory backend copies the bytes.
-fn archive(db: &Connection, mode: &Mode, key: &BlobKey, entry: Archived) -> Result<()> {
+/// shares the blob's extent.
+fn archive(db: &Connection, key: &BlobKey, entry: Archived) -> Result<()> {
     let [account, container, name] = blob_params(key);
     db.execute(
         "INSERT INTO blob_history
             (account, container, name, kind, state_id, content_id, modified, etag, created, length,
              content_type, content_encoding, content_language, content_disposition, cache_control,
              md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, copy_completed,
-             bytes, deleted_at, expires_at, blob_type, sequence_number, append_count, sealed,
+             deleted_at, expires_at, blob_type, sequence_number, append_count, sealed,
              immutable_until, immutability_mode, legal_hold, encryption_scope, cpk_sha256)
          SELECT account, container, name, ?4, ?5, id, modified, COALESCE(etag, id),
                 CASE WHEN created=0 THEN modified ELSE created END, length,
                 content_type, content_encoding, content_language, content_disposition, cache_control,
                 md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, copy_completed,
-                CASE WHEN ?6 THEN bytes END, ?7, ?8, blob_type, sequence_number, append_count, sealed,
-                ?9, ?10, ?11, encryption_scope, cpk_sha256
+                ?6, ?7, blob_type, sequence_number, append_count, sealed,
+                ?8, ?9, ?10, encryption_scope, cpk_sha256
          FROM blobs WHERE account=?1 AND container=?2 AND name=?3",
         params![
             account,
@@ -225,7 +224,6 @@ fn archive(db: &Connection, mode: &Mode, key: &BlobKey, entry: Archived) -> Resu
             name,
             entry.kind.code(),
             entry.state.0,
-            matches!(mode, Mode::Memory { .. }),
             entry.tombstone.map(|t| t.deleted_at),
             entry.tombstone.map(|t| t.expires_at),
             entry.protection.until,
@@ -246,16 +244,10 @@ fn archive(db: &Connection, mode: &Mode, key: &BlobKey, entry: Archived) -> Resu
 }
 
 /// Snapshots the current blob: a history row sharing its content. Returns the snapshot time.
-pub(super) fn snapshot_current(
-    db: &Connection,
-    mode: &Mode,
-    key: &BlobKey,
-    now: i64,
-) -> Result<Ticks> {
+pub(super) fn snapshot_current(db: &Connection, key: &BlobKey, now: i64) -> Result<Ticks> {
     let time = unique_ticks(db, key, Ticks::from_millis(now), None)?;
     archive(
         db,
-        mode,
         key,
         Archived {
             kind: Kind::Snapshot,
@@ -307,7 +299,6 @@ pub(super) enum Change {
 /// hierarchical-namespace parents before this, in the same transaction.
 pub(super) fn begin_write(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     old: Option<&BlobRow>,
     change: Change,
@@ -331,7 +322,6 @@ pub(super) fn begin_write(
         };
         archive(
             db,
-            mode,
             key,
             Archived {
                 kind: Kind::Version,
@@ -352,7 +342,6 @@ pub(super) fn begin_write(
         };
         archive(
             db,
-            mode,
             key,
             Archived {
                 kind: Kind::Snapshot,
@@ -562,7 +551,7 @@ impl Store {
     ) -> Result<Snapshot> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let released = purge_expired(&tx, mode, now)?;
+            let released = purge_expired(&tx, now)?;
             let container_enc = super::container_encryption(&tx, &key.container)?;
             let row = require_blob(&tx, &key, now)?;
             let effective = crate::blob::encryption::check_existing_write(
@@ -574,11 +563,9 @@ impl Store {
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             guard.conditions.check(Some(row.info.entity), false)?;
             guard.conditions.check_tags(Some(&row.info.tags))?;
-            check_memory_quota(&tx, mode, 0, pages::block_length(&row.info))?;
             let time = unique_ticks(&tx, &key, Ticks::from_millis(now), None)?;
             archive(
                 &tx,
-                mode,
                 &key,
                 Archived {
                     kind: Kind::Snapshot,

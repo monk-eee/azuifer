@@ -76,7 +76,7 @@ async fn payload_bytes(payload: Option<Payload>) -> Vec<u8> {
             file.read_to_end(&mut bytes).unwrap();
             bytes
         }
-        Some(Payload::Memory(bytes)) => bytes,
+        Some(Payload::Memory(bytes)) => bytes.to_vec(),
         Some(Payload::Ranges(body)) => body.into_vec().unwrap(),
         None => Vec::new(),
     }

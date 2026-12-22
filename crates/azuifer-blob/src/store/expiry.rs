@@ -236,7 +236,7 @@ pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
             continue;
         };
         match blob(&tx, &key, now)? {
-            Some(row) => snapshots::expire(&tx, mode, &key, &row, now, &mut released)?,
+            Some(row) => snapshots::expire(&tx, &key, &row, now, &mut released)?,
             None => clear(&tx, &key)?,
         }
     }

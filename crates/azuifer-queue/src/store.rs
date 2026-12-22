@@ -6,6 +6,7 @@ use azuifer_core::clock::Clock;
 use azuifer_core::sqlite::require_database;
 use azuifer_core::{
     domain::AccountName,
+    memory::{self, Budget},
     runtime_metrics::{self, Failure, Gauges, Probe},
     sqlite,
 };
@@ -53,6 +54,7 @@ pub struct QueueReset {
 struct Inner {
     db: Mutex<Connection>,
     clock: Clock,
+    memory: Option<memory::Metadata>,
     _lock: Option<sqlite::DirectoryLock>,
 }
 
@@ -77,6 +79,15 @@ pub(super) struct QueueListing {
 
 impl Store {
     pub fn open(location: Option<&Path>, clock: Clock) -> anyhow::Result<Self> {
+        Self::open_within(location, &Budget::from(u64::MAX), clock)
+    }
+
+    /// `memory` bounds the store when it has no location.
+    pub fn open_within(
+        location: Option<&Path>,
+        memory: &Budget,
+        clock: Clock,
+    ) -> anyhow::Result<Self> {
         let (db, lock) = if let Some(root) = location {
             let dir = root.join("queue");
             let lock = sqlite::lock_directory(
@@ -101,6 +112,7 @@ impl Store {
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             clock,
+            memory: lock.is_none().then(|| memory::Metadata::new(memory)),
             _lock: lock,
         });
         runtime_metrics::register(Arc::downgrade(&inner) as std::sync::Weak<dyn Probe>);
@@ -122,10 +134,18 @@ impl Store {
                     internal()
                 })?;
             let now = inner.clock.now_millis();
+            if let Some(memory) = &inner.memory {
+                memory.bound(&db)?;
+            }
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let value = action(&tx, now)?;
-            tx.commit()?;
-            Ok(value)
+            let value = action(&tx, now).and_then(|value| {
+                tx.commit()?;
+                Ok(value)
+            });
+            if let Some(memory) = &inner.memory {
+                memory.settle(&db)?;
+            }
+            value
         })
         .await
         .map_err(|_| {

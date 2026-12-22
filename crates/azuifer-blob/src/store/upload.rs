@@ -7,10 +7,10 @@ use axum::body::{Body, Bytes};
 use azuifer_core::{
     checksum::{Checksum, Checksums, Hasher},
     domain::{ContentLength, Error, Result},
-    receive::{BodyError, Incoming, Receiver, Reservation},
-    sqlite::MAX_VALUE_BYTES,
+    memory::{self, Budget, Reservation},
+    receive::{BodyError, Incoming, Receiver},
 };
-use std::{fs::File, io::Write, path::Path, sync::Arc, time::Duration};
+use std::{fs::File, path::Path, sync::Arc, time::Duration};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
@@ -33,8 +33,12 @@ pub struct Uploaded {
 
 pub(super) enum UploadedData {
     Disk(NamedTempFile),
-    Prepared { id: Uuid, path: Arc<Path> },
-    Memory(Vec<u8>),
+    /// Already where readers look for it, under this ID; `path` is `None` in memory.
+    Prepared {
+        id: Uuid,
+        path: Option<Arc<Path>>,
+    },
+    Memory(Bytes),
 }
 
 pub(crate) fn body_error(error: BodyError) -> Error {
@@ -76,14 +80,9 @@ impl Store {
                 let (file, path) = temp.into_parts();
                 Sink::Disk(Receiver::to_disk(file, digests).map_err(io_error)?, path)
             }
-            Mode::Memory { limit, in_flight } => {
-                if length.0 > MAX_VALUE_BYTES {
-                    return Err(Error::MemoryValueTooLarge);
-                }
-                let held = in_flight
-                    .reserve(length.0, *limit)
-                    .ok_or(Error::QuotaExceeded)?;
-                Sink::Memory(Receiver::new(Vec::new(), digests), held)
+            Mode::Memory { contents, .. } => {
+                let (buffer, held) = reserve(contents.budget(), length.0)?;
+                Sink::Memory(Receiver::new(buffer, digests), held)
             }
         };
         Ok(Upload {
@@ -123,9 +122,9 @@ impl Upload {
                     hash,
                 )
             }
-            Sink::Memory(receiver, _held) => {
+            Sink::Memory(receiver, held) => {
                 let (bytes, hash) = receiver.finish().await.map_err(io_error)?;
-                (UploadedData::Memory(bytes), hash)
+                (UploadedData::Memory(memory::content(bytes, held)), hash)
             }
         };
         Ok(Uploaded {
@@ -144,21 +143,6 @@ impl UploadedData {
         }
     }
 
-    pub(super) fn bytes(&self) -> Option<&[u8]> {
-        match self {
-            Self::Memory(bytes) => Some(bytes),
-            Self::Disk(_) | Self::Prepared { .. } => None,
-        }
-    }
-
-    pub(super) fn writer(&mut self) -> Result<&mut dyn Write> {
-        match self {
-            Self::Memory(bytes) => Ok(bytes),
-            Self::Disk(file) => Ok(file.as_file_mut()),
-            Self::Prepared { .. } => Err(internal("prepared content is immutable")),
-        }
-    }
-
     pub(super) fn persist(self, mode: &Mode, id: Uuid) -> Result<()> {
         match (self, mode) {
             (Self::Disk(temp), Mode::Disk { extents, .. }) => {
@@ -172,15 +156,21 @@ impl UploadedData {
                     .map_err(io_error)?;
                 Ok(())
             }
-            (Self::Prepared { id: prepared, path }, Mode::Disk { extents, .. })
-                if prepared == id && path.as_ref() == extent(extents, id).as_path() =>
-            {
+            (Self::Prepared { id: prepared, .. }, _) if prepared == id => Ok(()),
+            (Self::Memory(bytes), Mode::Memory { contents, .. }) => {
+                contents.insert(id, bytes);
                 Ok(())
             }
-            (Self::Memory(_), Mode::Memory { .. }) => Ok(()),
             _ => Err(internal("upload backend mismatch")),
         }
     }
+}
+
+/// Room for `length` bytes in memory, paid for from the budget.
+pub(super) fn reserve(budget: &Budget, length: u64) -> Result<(Vec<u8>, Reservation)> {
+    let held = budget.reserve(length).ok_or(Error::QuotaExceeded)?;
+    let buffer = memory::buffer(length).ok_or(Error::QuotaExceeded)?;
+    Ok((buffer, held))
 }
 
 pub(super) fn staging_file(dir: &Path) -> std::io::Result<NamedTempFile> {

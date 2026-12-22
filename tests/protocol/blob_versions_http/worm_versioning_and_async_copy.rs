@@ -334,7 +334,7 @@ fn a_pending_copy_fails_when_the_server_restarts_because_its_bytes_were_only_in_
 }
 
 #[test]
-fn a_due_copy_that_exceeds_memory_quota_fails_without_delivering_partial_bytes() {
+fn a_held_copy_shares_the_memory_of_its_source_and_outlives_it() {
     let server = Emulator::start(
         None,
         &[
@@ -348,44 +348,20 @@ fn a_due_copy_that_exceeds_memory_quota_fails_without_delivering_partial_bytes()
     server.create_container();
     assert_eq!(server.put("source", &[], b"hello").status(), 201);
     let id = start_copy(&server, "copy", &[("x-ms-meta-origin", "held")]);
-    let pending_etag = head(&server, "copy").headers()["etag"].clone();
+    let deleted = server.send(Method::DELETE, &blob("source"), &[], b"");
+    assert_eq!(deleted.status(), 202);
+    assert_eq!(server.put("other", &[], b"x").status(), 507);
 
     server.advance(60);
-    let failed = server.get(&blob("copy"));
-    assert_eq!(failed.status(), 200);
-    let headers = failed.headers();
-    assert_eq!(headers["x-ms-copy-id"], id);
-    assert_eq!(headers["x-ms-copy-status"], "failed");
-    assert_eq!(headers["x-ms-copy-progress"], "0/5");
-    assert_eq!(
-        headers["x-ms-copy-status-description"],
-        "The destination could not hold the copied bytes."
-    );
-    assert!(headers.contains_key("x-ms-copy-completion-time"));
-    assert_eq!(headers["etag"], pending_etag);
-    assert_eq!(headers["x-ms-meta-origin"], "held");
-    assert!(failed.bytes().unwrap().is_empty());
-    assert_eq!(
-        server.get(&blob("source")).bytes().unwrap().as_ref(),
-        b"hello"
-    );
-
-    assert_eq!(
-        server
-            .send(Method::DELETE, &blob("source"), &[], b"")
-            .status(),
-        202
-    );
-    server.advance(60);
-    assert_eq!(
-        head(&server, "copy").headers()["x-ms-copy-status"],
-        "failed"
-    );
-    assert_eq!(server.put("copy", &[], b"retry").status(), 201);
-    assert_eq!(
-        server.get(&blob("copy")).bytes().unwrap().as_ref(),
-        b"retry"
-    );
+    let copied = server.get(&blob("copy"));
+    assert_eq!(copied.status(), 200);
+    assert_eq!(copied.headers()["x-ms-copy-id"], id);
+    assert_eq!(copied.headers()["x-ms-copy-status"], "success");
+    assert_eq!(copied.headers()["x-ms-meta-origin"], "held");
+    assert_eq!(copied.bytes().unwrap().as_ref(), b"hello");
+    let deleted = server.send(Method::DELETE, &blob("copy"), &[], b"");
+    assert_eq!(deleted.status(), 202);
+    assert_eq!(server.put("other", &[], b"every").status(), 201);
 }
 
 #[test]

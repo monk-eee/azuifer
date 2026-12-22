@@ -1,6 +1,9 @@
 //! Read plans keep immutable extent files alive after the metadata lock is released.
 
-use crate::runtime_metrics::{self, Failure, Removal};
+use crate::{
+    memory::Contents,
+    runtime_metrics::{self, Failure, Removal},
+};
 use axum::body::Bytes;
 use futures_util::{
     StreamExt as _,
@@ -107,8 +110,9 @@ impl Drop for Pins {
         if !doomed.is_empty() {
             let readers = self.readers.clone();
             let cleanup = move || readers.finish_reclaim(&doomed);
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn_blocking(cleanup);
+            if tokio::runtime::Handle::try_current().is_ok() {
+                // Not Tokio's own pool: a thread it starts from a worker keeps to that worker's core.
+                drop(crate::exec::spawn_blocking(cleanup));
             } else {
                 cleanup();
             }
@@ -130,11 +134,17 @@ fn remove(path: &Path) {
     }
 }
 
+/// Where a store keeps its extents, for a checkpoint to save or restore them.
+pub enum ExtentHome<'a> {
+    Disk(&'a Path, Option<&'a Readers>),
+    Memory(&'a Contents),
+}
+
 pub enum Piece {
     Disk(ExtentSlice),
     /// The next bytes of a file that is already open.
     Open(File, u64),
-    Memory(Vec<u8>),
+    Memory(Bytes),
     Zeros(u64),
 }
 
@@ -221,7 +231,7 @@ impl ReadBody {
                     source: Source::Open(file),
                     _pins: None,
                 }),
-                Piece::Memory(bytes) => stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
+                Piece::Memory(bytes) => stream::once(async move { Ok(bytes) }).boxed(),
                 Piece::Zeros(length) => stream::unfold(length, |left| async move {
                     let len = left.min(CHUNK as u64) as usize;
                     (len != 0).then(|| (Ok(Bytes::from(vec![0; len])), left - len as u64))

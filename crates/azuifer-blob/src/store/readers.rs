@@ -17,17 +17,17 @@ pub(super) fn referenced(db: &Connection, id: Uuid) -> Result<bool> {
 /// manifest can own slices of legacy content or of staged blocks shared by other manifests and
 /// readers.
 ///
-/// The change is already durable, so nothing here may fail the request: what cannot be freed now,
+/// The change is already committed, so nothing here may fail the request: what cannot be freed now,
 /// for example because the disk is full, waits for [`retry_leftovers`] or the next start.
 pub(super) fn reclaim(db: &Connection, mode: &Mode, id: Uuid) {
-    if let Err(error) = try_reclaim(db, mode, id)
-        && let Mode::Disk { leftovers, .. } = mode
-    {
+    if let Err(error) = try_reclaim(db, mode, id) {
         tracing::warn!(?error, "could not free unused content; trying again later");
-        leftovers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(id);
+        if let Mode::Disk { leftovers, .. } = mode {
+            leftovers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(id);
+        }
     }
 }
 
@@ -35,14 +35,14 @@ fn try_reclaim(db: &Connection, mode: &Mode, id: Uuid) -> Result<()> {
     // All or nothing, so that a retry still finds the slices of a manifest.
     let tx = db.unchecked_transaction().map_err(db_error)?;
     let mut files = Vec::new();
-    retire(&tx, mode, id, &mut files)?;
+    retire(&tx, id, &mut files)?;
     tx.commit().map_err(db_error)?;
-    if let Mode::Disk {
-        extents, read_pool, ..
-    } = mode
-    {
-        for id in files {
-            read_pool.reclaim(&extent(extents, id));
+    for id in files {
+        match mode {
+            Mode::Disk {
+                extents, read_pool, ..
+            } => read_pool.reclaim(&extent(extents, id)),
+            Mode::Memory { contents, .. } => contents.remove(id),
         }
     }
     Ok(())
@@ -64,8 +64,8 @@ pub(super) fn retry_leftovers(db: &Connection, mode: &Mode) {
 }
 
 /// Remove unreachable metadata under the writer; never unlink until commit.
-pub(super) fn retire(db: &Connection, mode: &Mode, id: Uuid, files: &mut Vec<Uuid>) -> Result<()> {
-    if matches!(mode, Mode::Memory { .. }) || referenced(db, id)? {
+pub(super) fn retire(db: &Connection, id: Uuid, files: &mut Vec<Uuid>) -> Result<()> {
+    if referenced(db, id)? {
         return Ok(());
     }
     let mut statement = db
@@ -94,13 +94,14 @@ pub(super) fn retire(db: &Connection, mode: &Mode, id: Uuid, files: &mut Vec<Uui
 }
 
 pub(super) fn unlink(mode: &Mode, files: Vec<Uuid>) {
-    if let Mode::Disk {
-        extents, read_pool, ..
-    } = mode
-    {
-        read_pool.unlink(extents, files);
+    match mode {
+        Mode::Disk {
+            extents, read_pool, ..
+        } => read_pool.unlink(extents, files),
+        Mode::Memory { contents, .. } => files.into_iter().for_each(|id| contents.remove(id)),
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

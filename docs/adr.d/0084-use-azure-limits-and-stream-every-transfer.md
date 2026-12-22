@@ -31,7 +31,11 @@ The existing flags, environment variables and TOML keys keep working and lower t
 
 **Memory.** Bodies are written and hashed on the blocking pool while the next batch arrives. MD5 runs beside the write, and only for requests that store or return one. Written bytes are sent on to the disk every 64 MiB, so the final sync has little left to do. Downloads read one 256 KiB chunk ahead. A Data Lake flush publishes a manifest of the appended extents, as a block list does; it copies only when the pieces average less than 64 KiB, where one file per piece would cost more than the copy. Query Blob reads, evaluates and answers a piece at a time. Rows before a malformed JSON record are now returned ahead of the error, because they have already been sent. Copy sources are read without the metadata lock, and Files makes a range durable before taking its lock.
 
-**In-memory mode keeps a bound**, because its content is process memory and the alternative is being killed by the operating system. The default is half of the machine's memory, or of the container's, instead of 64 MiB; bodies in flight count against the same limit. One block blob, block or append can hold 998,951,424 bytes, because each is a single SQLite row and SQLite stops at 1,000,000,000. Both cases answer `507 InsufficientStorage` with a message that names the setting to change.
+**In-memory mode keeps a bound**, because its content is process memory and the alternative is being killed by the operating system. The default is half of the machine's memory, or of the container's, instead of 64 MiB. All services share one budget, and stored content, uploads in flight and most metadata count against it. An upload reserves its bytes when it starts, so an overwrite needs room for the old and the new content until it commits. Content is kept outside SQLite, so one blob can use the whole budget. A full store answers `507 InsufficientStorage` with a message that names the setting to change.
+
+**After a commit, clean-up can no longer fail a request.** New content is marked as kept as soon as its metadata is committed. If removing the replaced content then fails, the request still succeeds, and the removal is retried by a later request or at the next start.
+
+**Shutdown takes at most 5 seconds more.** Azuifer stops accepting connections, gives open requests 5 seconds and closes the rest, so one slow upload cannot hold it open. `docker stop` kills a container after 10.
 
 This replaces only the size cap in ADR-0027 and the assembled flush in ADR-0080. Two dependencies are added: `sysinfo`, because the standard library cannot read the machine's or container's memory and `unsafe` is forbidden, and `rlimit` on Unix for the open-file limit.
 
@@ -40,7 +44,7 @@ This replaces only the size cap in ADR-0027 and the assembled flush in ADR-0080.
 - **Raise the numbers and keep the structure.** Query Blob would then buffer 5,000 MiB several times over, and a flush would stop every other request while it copied the file.
 - **Enforce Azure's own operation timeouts** (10 minutes per MiB for writes). They are generous enough that a stalled client would hold a connection for days. A silent client is the case worth ending.
 - **More permits.** Any number is a guess about someone else's machine. The disk and the connection already apply backpressure.
-- **Split in-memory content across rows** to pass 1 GB. It would change the storage layout, quota and checkpoints for a mode meant for small data; `--location` has no such bound.
+- **Keep in-memory content in SQLite rows.** A row stops at 1 GB, and content in SQLite was counted apart from uploads in flight, so together they could pass the limit and get the process killed.
 
 A client can now start more work than the machine can finish quickly, and it slows down instead of failing. A data directory written by this version can hold Data Lake files as manifests; the schema already had them for block blobs, so it does not change.
 
@@ -48,7 +52,8 @@ Azuifer still accepts some copies Azure refuses: Copy Blob From URL above 256 Mi
 
 ## Verification criteria
 
-- `tests/protocol/blob_http.rs` and `tests/protocol/dfs_http.rs`: a request of exactly the default limit is accepted and one byte more is `413`; a 640 MiB blob commits and reads back; an upload that trickles past the timeout succeeds and a silent one fails; 64 stalled uploads do not delay other requests; both in-memory refusals name the setting.
+- `tests/protocol/blob_http.rs` and `tests/protocol/dfs_http.rs`: a request of exactly the default limit is accepted and one byte more is `413`; a 640 MiB blob commits and reads back; an upload that trickles past the timeout succeeds and a silent one fails; 64 stalled uploads do not delay other requests; the in-memory refusal names the setting, and a slow upload cannot hold up a shutdown.
+- `crates/azuifer-blob/src/store/cleanup_tests.rs`: with clean-up made to fail, committed content survives, the request succeeds and the leftovers go later.
 - `crates/azuifer-core/src/receive.rs`: digests and bytes match for every body shape, and a blocked disk stops the reader after two batches.
 - `crates/azuifer-blob/src/store/prepared_upload.rs`: a flush keeps one extent per large append, survives reopening, and an overwrite frees them.
 - `crates/azuifer-blob/src/blob/query/`: the same rows and errors wherever the blob is cut.

@@ -624,7 +624,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Creates a snapshot that shares the blob's extent; metadata override, conditions, x-ms-if-tags, and lease id are honored. The in-memory backend copies the bytes. A snapshot does not receive its own version id."
+      "notes": "Creates a snapshot that shares the blob's extent; metadata override, conditions, x-ms-if-tags, and lease id are honored. A snapshot does not receive its own version id."
     },
     {
       "name": "Static website request",

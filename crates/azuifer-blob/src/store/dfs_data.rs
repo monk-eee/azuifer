@@ -13,7 +13,7 @@ mod assemble;
 use super::{
     BlobRow, Mode, Store, Uploaded, blob_params,
     blobs::touch,
-    block_content, check_memory_quota, container, container_encryption, db_error,
+    block_content, container, container_encryption, db_error,
     dfs_paths::{PathError, PathResult, PropertyUpdate},
     expiry, internal, namespace,
     prepared_upload::PendingExtent,
@@ -162,7 +162,7 @@ fn drop_stale(db: &Connection, key: &BlobKey, content: Uuid) -> Result<Vec<Uuid>
 
 /// Removes every staged row of a file that is being replaced or removed, and returns
 /// the extents nothing else references.
-pub(super) fn drop_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid>> {
+pub(super) fn drop_staged(db: &Connection, key: &BlobKey) -> Result<Vec<Uuid>> {
     let [account, container, name] = blob_params(key);
     let mut delete = db
         .prepare_cached(
@@ -174,25 +174,15 @@ pub(super) fn drop_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
-    free_extents(db, mode, dropped)
+    free_extents(db, dropped)
 }
 
-/// Of the extents that lost a reference, those no staged row still uses. In memory
-/// mode their bytes go too, so the quota sees the space again.
+/// The staged extents that no staged range uses any more.
 pub(super) fn free_extents(
     db: &Connection,
-    mode: &Mode,
     candidates: impl IntoIterator<Item = Uuid>,
 ) -> Result<Vec<Uuid>> {
     let mut free = Vec::new();
-    if matches!(mode, Mode::Memory { .. }) {
-        // Staged rows that left with a deleted file leave their bytes behind.
-        db.execute(
-            "DELETE FROM dfs_staged_bytes WHERE extent NOT IN (SELECT extent FROM dfs_staged)",
-            [],
-        )
-        .map_err(db_error)?;
-    }
     for id in candidates.into_iter().collect::<BTreeSet<_>>() {
         let used: bool = db
             .query_row(
@@ -202,10 +192,6 @@ pub(super) fn free_extents(
             )
             .map_err(db_error)?;
         if !used {
-            if matches!(mode, Mode::Memory { .. }) {
-                db.execute("DELETE FROM dfs_staged_bytes WHERE extent=?1", [id])
-                    .map_err(db_error)?;
-            }
             free.push(id);
         }
     }
@@ -367,7 +353,6 @@ fn append(
     let mut candidates = drop_stale(&tx, &key, content)?;
     let id = upload.data.id();
     if length > 0 {
-        check_memory_quota(&tx, mode, 0, length)?;
         let rows = staged(&tx, &key, content, position, end)?;
         let span = rows
             .iter()
@@ -383,13 +368,6 @@ fn append(
             .map_err(|_| internal("staged range overflow"))?;
         save_window(&tx, &key, content, &before, &after)?;
         candidates.extend(before.extents().copied());
-        if let (Mode::Memory { .. }, Some(bytes)) = (mode, upload.data.bytes()) {
-            tx.execute(
-                "INSERT INTO dfs_staged_bytes (extent, bytes) VALUES (?1, ?2)",
-                params![id, bytes],
-            )
-            .map_err(db_error)?;
-        }
         upload.data.persist(mode, id)?;
     }
     if flush {
@@ -427,7 +405,7 @@ fn append(
         });
     }
     let reported = plan.finish(&tx, &key, &row.lease, now)?;
-    let free = free_extents(&tx, mode, candidates)?;
+    let free = free_extents(&tx, candidates)?;
     tx.commit().map_err(db_error)?;
     if let Some(pending) = pending {
         pending.commit();
@@ -591,7 +569,7 @@ fn publish(
     let mut released: Vec<Uuid> = Vec::new();
     if chain.is_empty() {
         let version =
-            snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Properties, now)?;
+            snapshots::begin_write(tx, key, Some(old), snapshots::Change::Properties, now)?;
         let touched = touch(tx, key, now)?;
         entity = snapshots::finish_write(tx, key, touched, version, None)?;
         tx.execute(
@@ -615,12 +593,9 @@ fn publish(
         )
         .map_err(db_error)?;
     } else {
-        let removed = committed + chain.iter().map(|(_, m)| m.length).sum::<u64>();
-        check_memory_quota(tx, mode, removed, position)?;
         let id = Uuid::new_v4();
         let assembled = assemble(tx, mode, old, committed, &chain)?;
-        let version =
-            snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Content, now)?;
+        let version = snapshots::begin_write(tx, key, Some(old), snapshots::Change::Content, now)?;
         let saved = save_row(
             tx,
             key,
@@ -629,7 +604,6 @@ fn publish(
                 options: &options,
                 encryption: &old.info.encryption,
                 length: ContentLength(position),
-                bytes: assembled.bytes(),
                 computed_md5: None,
             },
             now,
@@ -689,7 +663,7 @@ fn publish(
         .map_err(db_error)?;
     }
     let lease = plan.finish(tx, key, &old.lease, now)?;
-    released.extend(free_extents(tx, mode, candidates)?);
+    released.extend(free_extents(tx, candidates)?);
     Ok(Published {
         entity,
         released,

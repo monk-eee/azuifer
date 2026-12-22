@@ -144,7 +144,6 @@ pub(super) fn publish_range(
     new.write(offset, extent.length, extent.id.clone(), 0)
         .map_err(|_| Error::InvalidRange)?;
     check_quota(&tx, share, new.allocated_bytes(), old.allocated_bytes())?;
-    extent.store(&tx)?;
     content::save_map(&tx, share.id, node.file_id, &old, &new)?;
     let mut reclaim = content::Reclaim::default();
     reclaim.add_map(&old);
@@ -199,7 +198,7 @@ impl Store {
                             .map_err(|_| Error::InvalidRange)?;
                     }
                     check_quota(&tx, &share, new.allocated_bytes(), old.allocated_bytes())?;
-                    content::publish_zeros(&tx, &env.mode, &extent, extent_len)?;
+                    content::publish_zeros(&env.mode, &extent, extent_len)?;
                     created_extent = Some(extent);
                 }
             }
@@ -209,8 +208,7 @@ impl Store {
                 reclaim.add_map(&old);
                 stamp_write(&mut node, last_write, now);
                 save_node(&tx, share.id, &node)?;
-                let free = reclaim.finish(&tx, &env.mode)?;
-                content::check_memory_quota(&tx, &env.mode)?;
+                let free = reclaim.finish(&tx)?;
                 Ok(free)
             })();
             match result {
@@ -289,8 +287,7 @@ impl Store {
                 });
             }
             let map = content::load_window(db, share.id, node.file_id, node.length, span.clone())?;
-            let mut body =
-                content::FileBody::open(db, env, &map, span.start, span.end - span.start)?;
+            let mut body = content::FileBody::open(env, &map, span.start, span.end - span.start)?;
             let mut md5 = None;
             if want_md5 {
                 let bytes = body.into_vec()?;

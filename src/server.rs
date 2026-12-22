@@ -143,16 +143,22 @@ pub(crate) async fn serve_until(
                 }
             }
             Service::Queue => {
-                let store = queue::open_store(config.location.clone(), clock.clone())
-                    .await
-                    .app()?;
+                let store = queue::open_store(
+                    config.location.clone(),
+                    config.memory.clone(),
+                    clock.clone(),
+                )
+                .await
+                .app()?;
                 crate::seed::seed_queues(&store, &config).await?;
                 queue_store = Some(store.clone());
                 queue::router_with_store(config.service_runtime(), address, clock.clone(), store)
                     .app()?
             }
             Service::Table => {
-                let store = table::open_store(config.location.clone()).await.app()?;
+                let store = table::open_store(config.location.clone(), config.memory.clone())
+                    .await
+                    .app()?;
                 crate::seed::seed_tables(&store, &config, clock.now()).await?;
                 table_store = Some(store.clone());
                 table::router_with_store(config.service_runtime(), address, clock.clone(), store)
@@ -160,7 +166,7 @@ pub(crate) async fn serve_until(
             Service::File => {
                 let store = files::open_store(
                     config.location.clone(),
-                    config.memory_limit,
+                    config.memory.clone(),
                     config.share_retention_days,
                     clock.clone(),
                 )
@@ -297,13 +303,28 @@ pub(crate) async fn serve_until(
     }
     stop.cancel();
     draining.trigger();
-    for handle in handles {
-        let _ = handle.await;
+    let closed = async {
+        for handle in handles {
+            let _ = handle.await;
+        }
+    };
+    if azuifer_core::exec::timeout(SHUTDOWN_GRACE, closed)
+        .await
+        .is_err()
+    {
+        // Returning stops the runtime, which closes the connections. A commit that is already
+        // running finishes first, and a success is only ever answered after its commit.
+        tracing::warn!("closing the connections that are still open after the shutdown signal");
     }
     telemetry.shutdown().await;
     shutdown_result.into_app_err("HTTP server exited unexpectedly")?;
     Ok(())
 }
+
+/// How long requests may go on after the shutdown signal. `docker stop` kills a container after 10
+/// seconds by default, so this leaves time to stop the runtime and close the databases before that.
+/// Without it one slow upload would keep the server up for as long as its bytes trickle in.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 enum BoundListener {
     Plain(TcpListener),

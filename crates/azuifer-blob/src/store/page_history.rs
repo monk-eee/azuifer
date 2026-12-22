@@ -10,7 +10,7 @@
 use super::{
     Store, blob, blob_params,
     blobs::{check_overwrite, ensure_parents, guard_write},
-    check_memory_quota, db_error,
+    db_error,
     pages::{
         Copied, PageRanges, RangeSource, Reclaim, discard, load_source_window, page_blob,
         save_window, set_kind,
@@ -84,14 +84,10 @@ pub(super) fn extents_where(
 
 /// The extents among `candidates` that nothing references any more. Their bytes
 /// leave an in-memory instance at once; the caller removes extent files after commit.
-pub(super) fn free(
-    db: &Connection,
-    mode: &super::Mode,
-    candidates: Vec<Uuid>,
-) -> Result<Vec<Uuid>> {
+pub(super) fn free(db: &Connection, candidates: Vec<Uuid>) -> Result<Vec<Uuid>> {
     let mut reclaim = Reclaim::default();
     reclaim.add_ids(candidates);
-    reclaim.finish(db, mode)
+    reclaim.finish(db)
 }
 
 /// The extents the history rows of a container hold, for Delete Container.
@@ -278,7 +274,6 @@ impl Store {
             let rows = load_source_window(&tx, &source, content.into(), 0, length.0, length.0)?;
             let version = snapshots::begin_write(
                 &tx,
-                mode,
                 &dest,
                 old.as_ref(),
                 snapshots::Change::Properties,
@@ -294,7 +289,6 @@ impl Store {
                     options: &options,
                     encryption: &encryption,
                     length,
-                    bytes: None,
                     computed_md5: None,
                 },
                 now,
@@ -302,7 +296,7 @@ impl Store {
             set_kind(&tx, &dest, src.info.kind)?;
             let entity = snapshots::finish_write(&tx, &dest, entity, version, None)?;
             save_window(&tx, &dest, &RangeMap::new(length.0), &rows)?;
-            let time = snapshots::snapshot_current(&tx, mode, &dest, now)?;
+            let time = snapshots::snapshot_current(&tx, &dest, now)?;
             super::expiry::write_incremental(
                 &tx,
                 &dest,
@@ -311,8 +305,7 @@ impl Store {
                     destination: time,
                 },
             )?;
-            let free = reclaim.finish(&tx, mode)?;
-            check_memory_quota(&tx, mode, 0, 0)?;
+            let free = reclaim.finish(&tx)?;
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);

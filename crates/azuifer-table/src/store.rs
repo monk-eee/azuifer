@@ -13,6 +13,7 @@ use super::{
 };
 use azuifer_core::{
     domain::AccountName,
+    memory::{Budget, Metadata},
     runtime_metrics,
     sqlite::{self, require_database},
 };
@@ -58,6 +59,7 @@ pub struct TableReset {
 
 struct Inner {
     db: Mutex<Db>,
+    memory: Option<Metadata>,
     _lock: Option<sqlite::DirectoryLock>,
 }
 
@@ -128,6 +130,11 @@ impl Store {
 
     /// Opens the Table store in `<location>/table`, or in memory when `location` is `None`.
     pub fn open(location: Option<&Path>) -> anyhow::Result<Self> {
+        Self::open_within(location, &Budget::from(u64::MAX))
+    }
+
+    /// `memory` bounds the store when it has no location.
+    pub fn open_within(location: Option<&Path>, memory: &Budget) -> anyhow::Result<Self> {
         let (conn, lock) = if let Some(root) = location {
             let dir = root.join("table");
             let lock = sqlite::lock_directory(
@@ -154,6 +161,7 @@ impl Store {
                 conn,
                 last: Ticks::new(0).unwrap_or_else(|| Ticks::from_system(std::time::UNIX_EPOCH)),
             }),
+            memory: lock.is_none().then(|| Metadata::new(memory)),
             _lock: lock,
         })))
     }
@@ -167,7 +175,14 @@ impl Store {
         azuifer_core::exec::spawn_blocking(move || {
             let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &inner.db)
                 .map_err(|_| internal("poisoned Table metadata lock"))?;
-            action(&mut db)
+            if let Some(memory) = &inner.memory {
+                memory.bound(&db.conn).map_err(db_error)?;
+            }
+            let result = action(&mut db);
+            if let Some(memory) = &inner.memory {
+                memory.settle(&db.conn).map_err(db_error)?;
+            }
+            result
         })
         .await
         .map_err(|_| internal("Table metadata operation did not complete"))?
