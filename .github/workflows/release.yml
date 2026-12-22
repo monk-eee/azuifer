@@ -90,6 +90,15 @@ jobs:
         run: rustup target add ${{ matrix.target }}
       - if: runner.os != 'Linux'
         run: cargo test --locked --workspace --all-features --target ${{ matrix.target }}
+      # The shared checks use an Intel Mac, so repeat their built-binary tests on Apple silicon.
+      - name: Test the benchmark and setup action on Apple silicon before packaging
+        if: matrix.target == 'aarch64-apple-darwin'
+        env:
+          AZUIFER_BENCHMARK_BINARY: target/aarch64-apple-darwin/debug/azuifer
+          AZUIFER_SETUP_BINARY: target/aarch64-apple-darwin/debug/azuifer
+        run: |
+          python -B -m unittest scripts.test_benchmark.BenchmarkSmokeTest
+          python -m unittest discover -s packaging
       - if: runner.os != 'Linux'
         run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Smoke-test the Linux executable across distributions

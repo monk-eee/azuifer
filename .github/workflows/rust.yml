@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push cancels older checks on the same PR. Every other run gets its own group,
+# including a release that calls this workflow: it sees the release's event and run ID.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     name: Rust checks (${{ matrix.os }})
@@ -16,7 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # Intel Macs start sooner. The job keeps its macos-latest name because main requires it.
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
     env:
       RUSTFLAGS: -D warnings
     steps:

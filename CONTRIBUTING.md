@@ -39,6 +39,7 @@ python scripts/audit-docs.py
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-These run in CI on Linux, macOS, and Windows. The wire ledger audit and its tests
+These run in CI on Linux, macOS (Intel), and Windows. A newer push to a PR cancels
+that PR's older checks only. The wire ledger audit and its tests
 are also available through the [local pre-commit hooks](.pre-commit-config.yaml)
 with `pre-commit run --all-files`.
