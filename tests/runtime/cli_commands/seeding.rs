@@ -39,7 +39,7 @@ fn config_validate_checks_fixture_paths_types_and_limits_even_for_inactive_servi
         (blob("file = 'aux.txt'"), "relative path"),
         (blob("file = 'C:\\\\outside'"), "relative path"),
         (blob("file = 'missing.bin'"), "fixture file"),
-        (blob("file = 'large.bin'"), "size limit"),
+        (blob("file = 'large.bin'"), "`large.bin` does not fit in the 4194304 bytes of memory"),
         (blob("content = 'PRIVATE_FIXTURE', file = 'large.bin'"), "exactly one"),
         (blob("tags = { ok = 'tag' }"), "exactly one"),
         (blob("content = '', tags = { 'bad#tag' = 'x' }"), "tags"),
@@ -55,7 +55,10 @@ fn config_validate_checks_fixture_paths_types_and_limits_even_for_inactive_servi
         ("tables = [{name='Users', entities=[{PartitionKey='p', RowKey='r', Count='no', 'Count@odata.type'='Edm.Int32'}]}]".into(), "entity"),
         ("tables = [{name='Users', entities=[{PartitionKey='p',RowKey='r'}, {PartitionKey='p',RowKey='r'}]}]".into(), "duplicate"),
     ] {
-        let out = validate(&config(&entry), &["--services", "queue"]);
+        let out = validate(
+            &config(&entry),
+            &["--services", "queue", "--memory-limit", "4194304"],
+        );
         let err = stderr(&out);
         assert!(!out.status.success() && err.contains(why), "{entry}: {err}");
         assert!(!err.contains(&k) && !err.contains("PRIVATE_FIXTURE"), "{err}");

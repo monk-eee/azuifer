@@ -54,6 +54,14 @@ impl Budget {
         })
     }
 
+    /// A reservation of nothing, to [grow](Reservation::grow).
+    pub fn empty(&self) -> Reservation {
+        Reservation {
+            budget: self.clone(),
+            length: 0,
+        }
+    }
+
     pub fn limit(&self) -> u64 {
         self.0.limit
     }
@@ -71,6 +79,15 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    /// Adds `length` bytes, or returns false and changes nothing when they do not fit.
+    pub fn grow(&mut self, length: u64) -> bool {
+        let Some(mut more) = self.budget.reserve(length) else {
+            return false;
+        };
+        self.length += std::mem::take(&mut more.length);
+        true
+    }
+
     /// Follows something that has already grown or shrunk.
     fn resize(&mut self, length: u64) {
         let held = &self.budget.0.held;
@@ -162,10 +179,7 @@ pub struct Metadata(Mutex<Reservation>);
 
 impl Metadata {
     pub fn new(budget: &Budget) -> Self {
-        Self(Mutex::new(Reservation {
-            budget: budget.clone(),
-            length: 0,
-        }))
+        Self(Mutex::new(budget.empty()))
     }
 
     /// Before an action: what the database may grow to. An action that needs more fails with
