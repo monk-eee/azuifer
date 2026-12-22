@@ -220,9 +220,11 @@ fn failed_reseed_reports_the_store_and_can_be_retried_without_touching_other_ser
         let retained = other.snapshot(&server);
         store.snapshot(&server);
         let db = store.reject(root.path(), "INSERT");
-        assert_eq!(
-            store.reset(&server, "&reseed=true", 500),
-            json!({"error": format!("failed to reseed {}", store.seed_label)})
+        let answer = store.reset(&server, "&reseed=true", 500);
+        let error = answer["error"].as_str().unwrap();
+        assert!(
+            error.starts_with(&format!("failed to reseed {}", store.seed_label)),
+            "{error}"
         );
         assert_eq!(
             store.get(&server).status(),

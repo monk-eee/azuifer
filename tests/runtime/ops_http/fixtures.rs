@@ -325,3 +325,52 @@ shares=[{name='docs',protocol='NFS',files=[{path='added/empty',content=''}]}]
     );
     assert!(!peek(&signer, &k).contains("<QueueMessage>"));
 }
+
+#[test]
+fn running_out_of_memory_for_fixtures_names_the_way_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = key(8);
+    let doc = format!(
+        r#"
+[[accounts]]
+name = "fixtureacct"
+keys = ["{k}"]
+containers = [{{ name = "uploads", blobs = [{{ name = "large.bin", content = "{}" }}] }}]
+"#,
+        "x".repeat(300_000)
+    );
+    let config = write_config(dir.path(), "azuifer.toml", &doc);
+    let args = ["--services", "blob", "--config", &config];
+
+    // Once for the reset and once in the store does not fit.
+    let refused = crate::common::server::command(&[])
+        .args(["serve", "--port", "0", "--admin-port", "0", "--in-memory"])
+        .args(["--memory-limit", "500000"])
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success());
+    assert!(
+        text.contains("large.bin") && text.contains("--memory-limit"),
+        "{text}"
+    );
+
+    // A checkpoint keeps the data from before the reset, so there is no room for a third copy.
+    let limits = [
+        "--memory-limit",
+        "800000",
+        "--admin-reset",
+        "--admin-checkpoints",
+    ];
+    let server = Server::start(&[&args[..], &limits].concat(), &[]);
+    let admin = server.url("admin");
+    let post = |path: &str| client().post(format!("{admin}{path}")).send().unwrap();
+    ok(post("/_admin/checkpoints/before"), 201);
+    let failed = ok(post("/_admin/reset?reseed=true"), 500).text().unwrap();
+    assert!(failed.contains("delete the checkpoint"), "{failed}");
+    ok(post("/_admin/checkpoints/before/restore"), 204);
+    let signer = Signer::new(&server);
+    let blob = get(&signer, &k, "blob", "/uploads/large.bin");
+    assert_eq!(blob.bytes().unwrap().len(), 300_000);
+}

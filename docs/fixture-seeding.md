@@ -50,7 +50,7 @@ Restarting rereads the configuration. Missing blobs, files and entities are inse
 
 Queue messages are the exception: the ordered batch is inserted **only when the queue is created**. Consumed or expired messages do not come back on restart, and duplicate message bodies are valid.
 
-`POST /_admin/reset?reseed=true` restores the configuration captured when the process started, even if a source file has since changed. Use `service=queue&reseed=true` to refill only the queues, for example. A reset without `reseed=true` leaves the selected services empty. Reset is disabled unless you opt in with `--admin-reset`; see [ADR-0063](adr.d/0063-opt-in-admin-live-reset.md) and [the fixture decision](adr.d/0071-declarative-fixture-seeding.md).
+`POST /_admin/reset?reseed=true` restores the configuration captured when the process started, even if a source file has since changed. With `--in-memory` this can run out of memory while a checkpoint exists, because the checkpoint keeps the old data. The reset then answers `500` and says so, and the services it had already reached are empty or partly filled. Restore the checkpoint to get the old state back, or delete it and reset again. Use `service=queue&reseed=true` to refill only the queues, for example. A reset without `reseed=true` leaves the selected services empty. Reset is disabled unless you opt in with `--admin-reset`; see [ADR-0063](adr.d/0063-opt-in-admin-live-reset.md) and [the fixture decision](adr.d/0071-declarative-fixture-seeding.md).
 
 ## Export a data directory as fixtures
 

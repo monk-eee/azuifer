@@ -80,7 +80,7 @@ async fn seeding_propagates_parent_and_storage_errors_without_publishing_a_file(
     let metadata = Metadata::new();
     let file = SeedFile {
         path: &path,
-        bytes: b"data",
+        bytes: &Bytes::from_static(b"data"),
         content_type: None,
         metadata: &metadata,
     };
