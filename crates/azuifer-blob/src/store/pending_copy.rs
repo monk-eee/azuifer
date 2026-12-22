@@ -197,8 +197,9 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
         ],
     )
     .map_err(db_error)?;
-    data.persist(mode, entity.id)?;
+    let stored = data.persist(mode, entity.id)?;
     tx.commit().map_err(db_error)?;
+    stored.keep();
     reclaim(db, mode, row.info.entity.id);
     Ok(())
 }

@@ -17,7 +17,9 @@ use super::{
     dfs_paths::{PathError, PathResult, PropertyUpdate},
     expiry, internal, namespace,
     prepared_upload::PendingExtent,
-    reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int, write_lease,
+    reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int,
+    upload::Stored,
+    write_lease,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
@@ -352,6 +354,7 @@ fn append(
     let content = row.info.entity.id;
     let mut candidates = drop_stale(&tx, &key, content)?;
     let id = upload.data.id();
+    let mut stored = None;
     if length > 0 {
         let rows = staged(&tx, &key, content, position, end)?;
         let span = rows
@@ -368,7 +371,7 @@ fn append(
             .map_err(|_| internal("staged range overflow"))?;
         save_window(&tx, &key, content, &before, &after)?;
         candidates.extend(before.extents().copied());
-        upload.data.persist(mode, id)?;
+        stored = Some(upload.data.persist(mode, id)?);
     }
     if flush {
         // The data and its publication commit together: any failure above or in the
@@ -390,6 +393,10 @@ fn append(
             candidates,
         )?;
         tx.commit().map_err(db_error)?;
+        [stored, published.merged]
+            .into_iter()
+            .flatten()
+            .for_each(Stored::keep);
         if let Some(pending) = pending {
             pending.commit();
             // A flush that copied small pieces leaves nothing pointing at the incoming extent.
@@ -407,6 +414,9 @@ fn append(
     let reported = plan.finish(&tx, &key, &row.lease, now)?;
     let free = free_extents(&tx, candidates)?;
     tx.commit().map_err(db_error)?;
+    if let Some(stored) = stored {
+        stored.keep();
+    }
     if let Some(pending) = pending {
         pending.commit();
     }
@@ -477,6 +487,9 @@ fn flush(
         Vec::new(),
     )?;
     tx.commit().map_err(db_error)?;
+    if let Some(merged) = published.merged {
+        merged.keep();
+    }
     for id in published.released {
         reclaim(db, mode, id);
     }
@@ -492,8 +505,10 @@ struct Publish<'a> {
     limit: u64,
 }
 
-struct Published {
+struct Published<'a> {
     entity: Entity,
+    /// The copy a flush of small pieces made, to keep once the transaction commits.
+    merged: Option<Stored<'a>>,
     /// Extents the transaction freed, to reclaim once it commits.
     released: Vec<Uuid>,
     lease: Option<LeaseId>,
@@ -502,15 +517,15 @@ struct Published {
 /// Publishes the staged ranges contiguous with the committed bytes up to `position` as
 /// the file's content, inside `tx`, which the caller commits. `old` is the file's row
 /// as `plan` began on it; `candidates` are extents the caller already freed.
-fn publish(
+fn publish<'a>(
     tx: &rusqlite::Transaction<'_>,
-    mode: &Mode,
+    mode: &'a Mode,
     now: i64,
     request: &Publish<'_>,
     old: &BlobRow,
     plan: LeasePlan,
     mut candidates: Vec<Uuid>,
-) -> PathResult<Published> {
+) -> PathResult<Published<'a>> {
     let Publish {
         key,
         position,
@@ -566,6 +581,7 @@ fn publish(
         encryption: Default::default(),
     };
     let entity;
+    let mut merged = None;
     let mut released: Vec<Uuid> = Vec::new();
     if chain.is_empty() {
         let version =
@@ -626,7 +642,7 @@ fn publish(
         }
         match assembled {
             Assembled::Manifest(pieces) => block_content::save(tx, mode, id, position, pieces)?,
-            Assembled::Built(data) => data.persist(mode, id)?,
+            Assembled::Built(data) => merged = Some(data.persist(mode, id)?),
         }
         released.push(old.info.entity.id);
     }
@@ -666,6 +682,7 @@ fn publish(
     released.extend(free_extents(tx, candidates)?);
     Ok(Published {
         entity,
+        merged,
         released,
         lease,
     })

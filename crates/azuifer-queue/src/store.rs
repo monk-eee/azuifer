@@ -143,7 +143,7 @@ impl Store {
                 Ok(value)
             });
             if let Some(memory) = &inner.memory {
-                memory.settle(&db)?;
+                memory.settle(&db);
             }
             value
         })

@@ -143,7 +143,13 @@ impl UploadedData {
         }
     }
 
-    pub(super) fn persist(self, mode: &Mode, id: Uuid) -> Result<()> {
+    /// Puts the content where readers look for it, inside the transaction that refers to it.
+    pub(super) fn persist(self, mode: &Mode, id: Uuid) -> Result<Stored<'_>> {
+        if matches!(&self, Self::Prepared { id: prepared, .. } if *prepared == id) {
+            // `PendingExtent` looks after it.
+            return Ok(Stored(None));
+        }
+        let stored = Stored(Some((mode, id)));
         match (self, mode) {
             (Self::Disk(temp), Mode::Disk { extents, .. }) => {
                 let committed = temp
@@ -154,15 +160,46 @@ impl UploadedData {
                 File::open(extents)
                     .and_then(|directory| directory.sync_all())
                     .map_err(io_error)?;
-                Ok(())
             }
-            (Self::Prepared { id: prepared, .. }, _) if prepared == id => Ok(()),
             (Self::Memory(bytes), Mode::Memory { contents, .. }) => {
                 contents.insert(id, bytes);
-                Ok(())
             }
-            _ => Err(internal("upload backend mismatch")),
+            _ => return Err(internal("upload backend mismatch")),
         }
+        Ok(stored)
+    }
+}
+
+/// Content stored inside a transaction. It is removed again unless the transaction commits.
+#[must_use = "dropping this removes the content"]
+pub(super) struct Stored<'a>(Option<(&'a Mode, Uuid)>);
+
+impl Stored<'_> {
+    /// Call this right after the commit, before anything that can fail.
+    pub(super) fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Stored<'_> {
+    fn drop(&mut self) {
+        if let Some((mode, id)) = self.0 {
+            remove_unpublished(mode, id);
+        }
+    }
+}
+
+/// Removes content that no committed row has ever referred to.
+pub(super) fn remove_unpublished(mode: &Mode, id: Uuid) {
+    match mode {
+        Mode::Disk { extents, .. } => {
+            if let Err(error) = std::fs::remove_file(extent(extents, id))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                io_error(error);
+            }
+        }
+        Mode::Memory { contents, .. } => contents.remove(id),
     }
 }
 

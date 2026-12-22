@@ -3,7 +3,6 @@
 use super::{Mode, db_error, extent};
 use azuifer_core::domain::Result;
 use rusqlite::Connection;
-use std::sync::PoisonError;
 use uuid::Uuid;
 
 pub(super) fn referenced(db: &Connection, id: Uuid) -> Result<bool> {
@@ -18,16 +17,11 @@ pub(super) fn referenced(db: &Connection, id: Uuid) -> Result<bool> {
 /// readers.
 ///
 /// The change is already committed, so nothing here may fail the request: what cannot be freed now,
-/// for example because the disk is full, waits for [`retry_leftovers`] or the next start.
+/// for example because the disk or memory is full, waits for [`retry_leftovers`] or the next start.
 pub(super) fn reclaim(db: &Connection, mode: &Mode, id: Uuid) {
     if let Err(error) = try_reclaim(db, mode, id) {
         tracing::warn!(?error, "could not free unused content; trying again later");
-        if let Mode::Disk { leftovers, .. } = mode {
-            leftovers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(id);
-        }
+        mode.leftovers().push(id);
     }
 }
 
@@ -48,13 +42,10 @@ fn try_reclaim(db: &Connection, mode: &Mode, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Frees what an earlier [`reclaim`] could not. Stops at the first failure, so a disk that is
-/// still full costs each request one attempt.
+/// Frees what an earlier [`reclaim`] could not. Stops at the first failure, so while the
+/// disk or memory is still full it costs each request one attempt.
 pub(super) fn retry_leftovers(db: &Connection, mode: &Mode) {
-    let Mode::Disk { leftovers, .. } = mode else {
-        return;
-    };
-    let mut leftovers = leftovers.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut leftovers = mode.leftovers();
     while let Some(id) = leftovers.last() {
         if try_reclaim(db, mode, *id).is_err() {
             return;

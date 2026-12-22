@@ -101,9 +101,10 @@ impl Store {
                         sqlite_int(upload.length.0)?,
                         effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
-            upload.data.persist(mode, id)?;
+            let stored = upload.data.persist(mode, id)?;
             let commit = super::commit_tail::Timer::start(mode);
             tx.commit().map_err(db_error)?;
+            stored.keep();
             commit.finish("stage_commit");
             if let Some(pending) = pending {
                 pending.commit();

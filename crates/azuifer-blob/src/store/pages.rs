@@ -463,10 +463,11 @@ impl Store {
             let free = reclaim.finish(&tx)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
-            if let Some((id, data)) = staged {
-                data.persist(mode, id)?;
-            }
+            let stored = staged.map(|(id, data)| data.persist(mode, id)).transpose()?;
             tx.commit().map_err(db_error)?;
+            if let Some(stored) = stored {
+                stored.keep();
+            }
             if let Some(pending) = pending {
                 pending.commit();
             }

@@ -180,7 +180,7 @@ impl Store {
             }
             let result = action(&mut db);
             if let Some(memory) = &inner.memory {
-                memory.settle(&db.conn).map_err(db_error)?;
+                memory.settle(&db.conn);
             }
             result
         })

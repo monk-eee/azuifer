@@ -328,7 +328,12 @@ class Workloads:
         require(bool(live) == persistent, "extent files do not match the selected storage mode")
         body, create_ns = self.admin_call("POST", checkpoint, 201)
         image = json.loads(body)
-        require(image["name"] == "bench" and image["extent_count"] == len(live),
+        if persistent:
+            inventory = (len(live), sum(path.stat().st_size for path in live))
+        else:
+            # The reset left only what was just written: the blob and the file's one range.
+            inventory = (2, len(SMALL_BLOB) + len(BLOCK))
+        require(image["name"] == "bench" and (image["extent_count"], image["extent_bytes"]) == inventory,
                 "checkpoint report does not match the live extent inventory")
         saved = set(root.rglob("extent-*"))
         self.call("blob", "PUT", blob, 201, headers=BLOB_TYPE, body=b"changed")

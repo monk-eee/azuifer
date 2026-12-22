@@ -170,7 +170,7 @@ def main():
     try:
         for index in range(options.requests):
             if index % 10 == 0:
-                run.fill(run.rng.choice((0, 0, 50_000, 300_000)))
+                run.fill(run.rng.choice((0, 50_000, 150_000, 300_000, 1_000_000)))
             run.request(index)
             if index % 25 == 24:
                 run.check(f"disk full, request {index}")

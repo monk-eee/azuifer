@@ -117,7 +117,7 @@ pub(super) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
     let tx = db.transaction().map_err(db_error)?;
     let mut erased = Vec::new();
     for (account, hidden) in due {
-        erased.push(erase(&tx, mode, &account, &hidden)?);
+        erased.push(erase(&tx, &account, &hidden)?);
         tx.execute(
             "DELETE FROM deleted_containers WHERE account=?1 AND hidden=?2",
             params![account, hidden],

@@ -7,7 +7,7 @@ use azuifer_core::{
 };
 #[cfg(unix)]
 use std::fs::File;
-use std::{fs, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
 /// Removes the content again unless a committed transaction refers to it.
@@ -36,16 +36,7 @@ impl Drop for PendingExtent {
         if self.committed {
             return;
         }
-        match &self.owner.mode {
-            Mode::Disk { extents, .. } => {
-                if let Err(error) = fs::remove_file(extent(extents, self.id))
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    io_error(error);
-                }
-            }
-            Mode::Memory { contents, .. } => contents.remove(self.id),
-        }
+        super::upload::remove_unpublished(&self.owner.mode, self.id);
     }
 }
 
@@ -144,7 +135,7 @@ mod tests {
             PublicAccess,
         },
     };
-    use std::{sync::mpsc, time::Duration};
+    use std::{fs, sync::mpsc, time::Duration};
 
     fn key() -> BlobKey {
         BlobKey {

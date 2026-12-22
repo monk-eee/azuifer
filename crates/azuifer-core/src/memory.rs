@@ -184,8 +184,15 @@ impl Metadata {
         )
     }
 
-    /// After an action.
-    pub fn settle(&self, db: &Connection) -> rusqlite::Result<()> {
+    /// After an action, whose changes are already committed: a failure here may not fail it. The
+    /// next action tries again.
+    pub fn settle(&self, db: &Connection) {
+        if let Err(error) = self.try_settle(db) {
+            tracing::warn!(%error, "could not give back unused metadata memory; trying again later");
+        }
+    }
+
+    fn try_settle(&self, db: &Connection) -> rusqlite::Result<()> {
         // SQLite keeps the pages of deleted rows. Once they are most of a large database, give the
         // memory back; doing it sooner would move pages around for little.
         let (mut pages, size) = pages(db)?;
@@ -248,7 +255,7 @@ mod tests {
         let add = |size: i64| {
             metadata.bound(&db).unwrap();
             let added = db.execute("INSERT INTO items VALUES (zeroblob(?1))", [size]);
-            metadata.settle(&db).unwrap();
+            metadata.settle(&db);
             added
         };
         add(3 << 20).unwrap();
@@ -267,7 +274,7 @@ mod tests {
         add(2 << 20).unwrap();
         metadata.bound(&db).unwrap();
         db.execute("DELETE FROM items", []).unwrap();
-        metadata.settle(&db).unwrap();
+        metadata.settle(&db);
         assert!(budget.reserve(8 << 20).is_some(), "deleted rows give back");
         drop(metadata);
         assert!(budget.reserve(8 << 20).is_some());

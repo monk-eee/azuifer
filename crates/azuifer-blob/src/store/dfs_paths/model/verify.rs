@@ -335,16 +335,14 @@ impl Run {
             }
         }
 
-        // 6. Exact disk extent accounting: zero leaked extents, zero prematurely freed extents.
+        // 6. Exact accounting on disk and in memory: nothing leaked, nothing freed too early.
         if let Some(root) = &self.root {
-            let (actual_extents, incoming) = disk_extents(root.path());
+            let (_, incoming) = disk_extents(root.path());
             assert_eq!(incoming, 0, "leftover incoming-* staging file {at}");
-            let expected = self.world.expected_extents().len();
-            assert_eq!(
-                actual_extents, expected,
-                "disk extent count mismatch (actual={actual_extents}, expected={expected}) {at}"
-            );
         }
+        let actual = crate::store::cleanup_tests::held(&self.store);
+        let expected = self.world.expected_extents().len();
+        assert_eq!(actual, expected, "stored contents {at}");
     }
 }
 

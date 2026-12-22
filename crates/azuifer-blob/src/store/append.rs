@@ -79,8 +79,9 @@ impl Store {
             .map_err(db_error)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
-            upload.data.persist(mode, id)?;
+            let stored = upload.data.persist(mode, id)?;
             tx.commit().map_err(db_error)?;
+            stored.keep();
             if let Some(pending) = pending {
                 pending.commit();
             }

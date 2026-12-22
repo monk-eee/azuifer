@@ -15,8 +15,9 @@ pub(super) const PUT_BLOCK: u64 = 4000 * MIB;
 /// Put Block List, and so a Data Lake file: 50,000 blocks of 4,000 MiB, about 190.7 TiB.
 pub(super) const ASSEMBLED_BLOB: u64 = 50_000 * PUT_BLOCK;
 
-/// What `--in-memory` keeps by default: half of the machine's memory, or of the container's when a
-/// cgroup sets less. This is not an Azure limit. The content is the process's own memory, so
+/// What `--in-memory` keeps by default: a quarter of the machine's memory, or of the container's when
+/// a cgroup sets less. The rest is for requests in progress, SQLite and what the allocator holds
+/// back; at half, small containers were killed under load (`tests/memory_limit_sdk.py`). This is not an Azure limit. The content is the process's own memory, so
 /// without a bound a large upload would end with the process killed instead of a clear `507`.
 /// Azurite bounds its in-memory store the same way.
 pub(super) fn memory() -> Result<u64> {
@@ -38,7 +39,7 @@ pub(super) fn memory() -> Result<u64> {
         .flatten()
         .map(|limits| limits.total_memory)
         .fold(system.total_memory(), u64::min);
-    Ok((limit / 2).max(64 * MIB))
+    Ok(limit / 4)
 }
 
 /// Refuses zero, which would turn a limit into a refusal of everything.
@@ -54,7 +55,7 @@ mod tests {
     #[test]
     fn the_default_memory_limit_follows_the_machine() {
         let limit = memory().unwrap();
-        assert!(limit >= 64 * MIB);
+        assert!(limit > 0);
         assert_eq!(
             limit,
             memory().unwrap(),

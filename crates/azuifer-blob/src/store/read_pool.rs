@@ -257,7 +257,7 @@ impl Inner {
         };
         metadata.bound(&db).map_err(db_error)?;
         let result = action(&mut db, &self.mode, now);
-        metadata.settle(&db).map_err(db_error)?;
+        metadata.settle(&db);
         result
     }
 }

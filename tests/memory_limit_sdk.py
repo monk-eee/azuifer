@@ -2,13 +2,13 @@
 """Fill an --in-memory Azuifer inside a memory limit and check that it refuses work instead of dying.
 
     python tests/memory_limit_sdk.py --binary target/release/azuifer --image ubuntu:latest \
-        --memory 1g [--seconds 60]
+        --memory 1g [--seconds 60] [--memory-limit BYTES]
 
 It runs the binary in a container with that much memory and no swap, and does not tell Azuifer about
 it: `--memory-limit` has to come from the cgroup, version 1 or 2. Clients of all five services then
 write, overwrite, download and delete at once until everything answers `507 InsufficientStorage`.
 The container must survive, every other answer must be a success, and once the data is deleted there
-must be room again.
+must be room again, up to a quarter of the container's memory: the default, not the machine's.
 """
 
 import argparse
@@ -141,7 +141,7 @@ def main():
     parser.add_argument("--image", default="ubuntu:latest")
     parser.add_argument("--memory", default="1g")
     parser.add_argument("--seconds", type=int, default=60)
-    parser.add_argument("--memory-limit", help="override what Azuifer works out for itself")
+    parser.add_argument("--memory-limit", type=int, help="override what Azuifer works out for itself")
     parser.add_argument("--keep-going", action="store_true", help="report without failing")
     options = parser.parse_args()
     ports = {"blob": 10000, "queue": 10001, "table": 10002, "dfs": 10003, "file": 10004}
@@ -149,7 +149,7 @@ def main():
     docker("run", "--detach", "--name", name, "--network", "host", "--memory", options.memory,
            "--memory-swap", options.memory, "--volume", f"{options.binary}:/azuifer:ro", options.image,
            "/azuifer", "serve", "--in-memory", "--services", "blob,queue,table,dfs,file",
-           "--hns-accounts", ACCOUNT, *(("--memory-limit", options.memory_limit) if options.memory_limit else ()))
+           "--hns-accounts", ACCOUNT, *(("--memory-limit", str(options.memory_limit)) if options.memory_limit else ()))
     failed = []
     try:
         services = clients(ports)
@@ -167,7 +167,13 @@ def main():
         load.run(options.seconds)
 
         def alive():
+            # Docker notices a kill a moment late, so ask Azuifer too.
+            time.sleep(2)
             state = docker("inspect", "--format", "{{.State.Status}} {{.State.OOMKilled}}", name)
+            try:
+                services["blob"].get_service_properties()
+            except AzureError as error:
+                state += f", {type(error).__name__}"
             return state == "running false", state
         running, state = alive()
         if not running:
@@ -188,12 +194,14 @@ def main():
             services["blob"].create_container("again")
             room = 0
             again = services["blob"].get_container_client("again")
-            while load.attempt("refill", lambda: again.upload_blob(f"b{room}", DATA)) == "ok":
+            piece = DATA[: 4 * MIB]
+            while load.attempt("refill", lambda: again.upload_blob(f"b{room}", piece)) == "ok":
                 room += 1
-            stored = room * len(DATA)
-            print(f"room after deleting everything: {stored / MIB:.0f} MiB")
-            if stored < limit * 0.4:
-                failed.append("deleted data still takes up memory")
+            stored = room * len(piece)
+            budget = options.memory_limit or limit // 4
+            print(f"room after deleting everything: {stored / MIB:.0f} of {budget / MIB:.0f} MiB")
+            if not budget * 0.8 <= stored <= budget:
+                failed.append("deleted data still takes up memory, or the limit is not the expected one")
             running, state = alive()
             if not running:
                 failed.append(f"the container did not survive the refill: {state}")

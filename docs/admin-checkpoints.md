@@ -17,7 +17,7 @@ curl -fsS -X POST "$admin/_admin/checkpoints/before-import?overwrite=true"
 curl -fsS -X DELETE "$admin/_admin/checkpoints/before-import"
 ```
 
-Create and overwrite return `201` with the name, UTC creation time, service names, SQLite bytes, and external extent count and bytes. List returns the same entries by name in `{"checkpoints":[...]}`; extent bytes are logical sizes, not a measure of free space. Restore and delete return `204`. Check `GET /status` for the effective settings:
+Create and overwrite return `201` with the name, UTC creation time, service names, SQLite bytes, and external extent count and bytes. List returns the same entries by name in `{"checkpoints":[...]}`; extent bytes are logical sizes, not a measure of free space. With `--in-memory` the extents are the content the checkpoint shares with the running stores. Restore and delete return `204`. Check `GET /status` for the effective settings:
 
 | CLI flag | Environment variable | TOML key | Default |
 | --- | --- | --- | --- |

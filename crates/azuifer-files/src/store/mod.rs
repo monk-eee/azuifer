@@ -270,7 +270,7 @@ impl Store {
             };
             metadata.bound(&db).map_err(db_error)?;
             let result = action(&mut db, &inner.env, extent);
-            metadata.settle(&db).map_err(db_error)?;
+            metadata.settle(&db);
             result
         })
         .await

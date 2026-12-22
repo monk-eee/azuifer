@@ -1,6 +1,6 @@
 //! The walk: random operations against the store and the oracle, and every comparison.
 
-use super::super::tests::{extents, key, options, removal};
+use super::super::tests::{key, options, removal};
 use super::super::*;
 use super::*;
 use crate::{
@@ -531,10 +531,8 @@ impl Run {
             usize::from(self.world.live.is_some()),
             "{at}: live container"
         );
-        if let Some(root) = &self.root {
-            let held = extents(root.path());
-            assert_eq!(held, self.world.retained().len(), "{at}: extent files");
-        }
+        let held = crate::store::cleanup_tests::held(&self.store);
+        assert_eq!(held, self.world.retained().len(), "{at}: stored contents");
     }
 }
 

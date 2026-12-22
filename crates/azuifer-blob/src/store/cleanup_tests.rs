@@ -1,7 +1,7 @@
 //! Failures after a commit must not lose the committed content or fail the request (ADR-0084).
 
 use super::{
-    Append, LeaseUse, PathRead, Payload, Store, Uploaded, dfs_paths::PathResult,
+    Append, CreatePath, LeaseUse, Mode, PathRead, Payload, Store, Uploaded, dfs_paths::PathResult,
     snapshots::Deletion,
 };
 use crate::{
@@ -18,6 +18,8 @@ use azuifer_core::{
         AccountName, BlobKey, BlobPath, BlockId, BlockSelection, BlockSource, ContainerKey,
         ContainerName, ContentLength, PublicAccess,
     },
+    lease::LeaseDuration,
+    posix::PathKind,
 };
 use std::{collections::HashSet, io::Read as _, path::Path};
 
@@ -60,9 +62,11 @@ fn reopen(root: &Path) -> Store {
     Store::open(Some(root), 0, Clock::new(), hns).unwrap()
 }
 
-/// A store with an empty file.
 async fn open(root: &Path) -> Store {
-    let store = reopen(root);
+    with_empty_file(reopen(root)).await
+}
+
+async fn with_empty_file(store: Store) -> Store {
     let create = ContainerCreate {
         metadata: Default::default(),
         public_access: PublicAccess::Private,
@@ -246,4 +250,117 @@ async fn a_committed_write_succeeds_when_its_clean_up_fails() {
     store.put_blob(key(), options(), data).await.unwrap();
     drop(store);
     assert_eq!(files(root), 1);
+}
+
+#[tokio::test]
+async fn in_memory_content_that_could_not_be_freed_is_freed_later() {
+    const LIMIT: u64 = 1000;
+    let hns = HashSet::from([key().container.account]);
+    let store = Store::open(None, LIMIT, Clock::new(), hns).unwrap();
+    let store = with_empty_file(store).await;
+    let old = upload(&store, &[1; 600]).await;
+    store.put_blob(key(), options(), old).await.unwrap();
+    sql(&store, BREAK);
+    let new = upload(&store, &[2; 400]).await;
+    store.put_blob(key(), options(), new).await.unwrap();
+    assert!(
+        store.begin_upload(ContentLength(1)).await.is_err(),
+        "the replaced bytes are still in memory"
+    );
+    sql(&store, REPAIR);
+    store.container(key().container, None).await.unwrap();
+    assert!(store.begin_upload(ContentLength(600)).await.is_ok());
+    assert_eq!(read(&store).await, [2; 400]);
+}
+
+/// The content files or in-memory extents a store holds, whether or not anything refers to them.
+pub(super) fn held(store: &Store) -> usize {
+    match &store.0.mode {
+        Mode::Disk { extents, .. } => std::fs::read_dir(extents).unwrap().count(),
+        Mode::Memory { contents, .. } => contents.len(),
+    }
+}
+
+/// Merging small pieces and creating a file store content of their own inside the transaction.
+#[tokio::test]
+async fn a_request_that_fails_after_storing_content_leaves_none_behind() {
+    let directory = tempfile::tempdir().unwrap();
+    let hns = HashSet::from([key().container.account]);
+    let memory = Store::open(None, 1000, Clock::new(), hns).unwrap();
+    for store in [open(directory.path()).await, with_empty_file(memory).await] {
+        append(&store, 0, b"kept", true).await.unwrap();
+        let before = held(&store);
+        for _ in 0..3 {
+            // Renewing needs a lease ID, which is only noticed after the pieces were merged.
+            let request = Append {
+                key: key(),
+                position: 4,
+                upload: upload(&store, b"refused").await,
+                guard: Guard::default(),
+                lease: LeaseUse::AutoRenew,
+                limit: 1 << 30,
+                flush: true,
+                encryption: EncryptionRequest::default(),
+            };
+            assert!(store.append_path(request).await.is_err());
+        }
+        assert_eq!(held(&store), before, "after a refused flush");
+
+        sql(
+            &store,
+            "CREATE TEMP TRIGGER refuse BEFORE UPDATE OF lease_state ON main.blobs
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        );
+        let request = CreatePath {
+            key: key(),
+            kind: PathKind::File,
+            guard: Guard::default(),
+            headers: Default::default(),
+            properties: Default::default(),
+            creation: Default::default(),
+            default_owner: None,
+            lease: Some((LeaseDuration::Infinite, None)),
+            expiry: None,
+            encryption: EncryptionRequest::default(),
+        };
+        assert!(store.create_path(request).await.is_err());
+        sql(&store, "DROP TRIGGER refuse");
+        assert_eq!(held(&store), before, "after a refused create");
+        assert_eq!(read(&store).await, b"kept");
+        append(&store, 4, b", and more", true).await.unwrap();
+        assert_eq!(read(&store).await, b"kept, and more");
+        assert_eq!(held(&store), before, "one file, one content");
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_container_or_resetting_the_store_frees_all_its_content() {
+    let hns = HashSet::from([key().container.account]);
+    let directory = tempfile::tempdir().unwrap();
+    let memory = Store::open(None, 1 << 20, Clock::new(), hns).unwrap();
+    for store in [reopen(directory.path()), memory] {
+        for reset in [false, true] {
+            let store = with_empty_file(store.clone()).await;
+            append(&store, 0, &[1; 100], true).await.unwrap();
+            append(&store, 100, &[2; 100], false).await.unwrap();
+            let block = BlockId::parse("YQ==").unwrap();
+            let data = upload(&store, &[3; 100]).await;
+            let encryption = EncryptionRequest::default();
+            store
+                .put_block(key(), block, data, None, false, encryption)
+                .await
+                .unwrap();
+            assert!(held(&store) >= 3);
+            if reset {
+                store.reset().await.unwrap();
+            } else {
+                let guard = Guard::default();
+                store
+                    .delete_container(key().container, guard)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(held(&store), 0, "reset: {reset}");
+        }
+    }
 }

@@ -198,7 +198,10 @@ impl Store {
                             .map_err(|_| Error::InvalidRange)?;
                     }
                     check_quota(&tx, &share, new.allocated_bytes(), old.allocated_bytes())?;
-                    content::publish_zeros(&env.mode, &extent, extent_len)?;
+                    if let Err(error) = content::publish_zeros(&env.mode, &extent, extent_len) {
+                        content::discard(env, &[extent]);
+                        return Err(error);
+                    }
                     created_extent = Some(extent);
                 }
             }

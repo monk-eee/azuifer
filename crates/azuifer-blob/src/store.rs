@@ -56,7 +56,7 @@ use std::{
     io::{Seek as _, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 use uuid::Uuid;
 
@@ -104,13 +104,23 @@ enum Mode {
         /// Extents that downloads in flight still read.
         readers: Arc<Readers>,
         read_pool: Box<read_pool::ReadPool>,
-        /// Unused content that could not be freed yet.
-        leftovers: Mutex<Vec<Uuid>>,
+        leftovers: Leftovers,
     },
     Memory {
         contents: Contents,
         metadata: Metadata,
+        leftovers: Leftovers,
     },
+}
+
+/// Unused content that could not be freed yet.
+type Leftovers = Mutex<Vec<Uuid>>;
+
+impl Mode {
+    fn leftovers(&self) -> std::sync::MutexGuard<'_, Vec<Uuid>> {
+        let (Self::Disk { leftovers, .. } | Self::Memory { leftovers, .. }) = self;
+        leftovers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// Where the page ranges of a blob are found.
@@ -191,6 +201,7 @@ impl Store {
                 Mode::Memory {
                     metadata: Metadata::new(&budget),
                     contents: Contents::new(budget),
+                    leftovers: Mutex::default(),
                 },
             )
         };
@@ -314,15 +325,15 @@ struct RowWrite<'a> {
     computed_md5: Option<[u8; 16]>,
 }
 
-fn save_blob(
+fn save_blob<'a>(
     db: &Connection,
-    mode: &Mode,
+    mode: &'a Mode,
     key: &BlobKey,
     options: &crate::domain::BlobWrite,
     encryption: &crate::blob::encryption::BlobEncryption,
     content: Content,
     now: i64,
-) -> Result<Entity> {
+) -> Result<(Entity, upload::Stored<'a>)> {
     let Content {
         length,
         data,
@@ -341,8 +352,8 @@ fn save_blob(
         },
         now,
     )?;
-    data.persist(mode, entity.id)?;
-    Ok(entity)
+    let stored = data.persist(mode, entity.id)?;
+    Ok((entity, stored))
 }
 
 /// Publishes the blob row and resets its type to a block blob; page and append

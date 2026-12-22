@@ -317,10 +317,11 @@ impl Store {
                 data: upload.data,
                 computed_md5: upload.checksums.md5,
             };
-            let entity = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
+            let (entity, stored) = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;
+            stored.keep();
             if let Some(pending) = pending {
                 pending.commit();
             }
