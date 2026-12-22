@@ -3,7 +3,8 @@
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.0...HEAD
+[v0.6.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.0
 [v0.5.3]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.3
 [v0.5.2]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.2
 [v0.5.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.0
@@ -18,16 +19,37 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
-- **Large uploads work with the default settings.** A single Put Blob used to stop at 256 MiB, a committed blob or Data Lake file at 512 MiB, and a Data Lake append at 100 MiB. The defaults are now Azure's: 5,000 MiB, about 190.7 TiB and 4,000 MiB. Put Block now stops at Azure's 4,000 MiB; it used to accept 5,000.
-- **Slow uploads finish.** An upload was cut off after 60 seconds even while it was still sending. `--upload-timeout-seconds` now counts only the time in which nothing arrives, and it can be longer than 600.
+## [v0.6.0]
+
+**Copy your data folder before upgrading if you might want to go back.** v0.6.0 upgrades the Blob and Data Lake database the first time it opens a folder, and that can't be undone. If you then start v0.5.3 or older on the same folder, it stops with "written by a newer Azuifer (schema 15; this build reads up to 13)". That isn't damage: nothing in the folder is changed or lost. Start v0.6.0 on it again, or use v0.5.3 with your copy. Folders from v0.1.0 onwards can be upgraded, and `--in-memory` isn't affected.
+
+- **What's new:** uploads up to Azure's own sizes work without any settings, slow uploads are no longer cut off after 60 seconds, and `--in-memory` holds a quarter of the machine's or container's memory instead of 64 MiB.
+- **What may break a setup that works today:** on accounts with a hierarchical namespace, Put Block and Put Block List can no longer replace a file made through the Data Lake API. Azure refuses this too. Tests that provoke `413` through the old small limits need `--max-blob-bytes` or `--max-assembled-blob-bytes`.
+- **What v0.5.3 could lose:** a Data Lake append that wasn't flushed yet, if the client sent it again and the database reported an error right after saving it. Data that had been flushed was safe in our tests.
+
+### New and changed
+
+- **Large uploads work with the default settings.** A single Put Blob used to stop at 256 MiB, a committed blob or Data Lake file at 512 MiB, and a Data Lake append at 100 MiB. The defaults are now Azure's: 5,000 MiB, about 190.7 TiB and 4,000 MiB. Put Block goes down from 5,000 to Azure's 4,000 MiB.
+- **Slow uploads finish.** `--upload-timeout-seconds` now counts only the time in which nothing arrives, and it can be longer than 600.
 - **Busy servers no longer answer `503 ServerBusy`.** Only 16 Blob, Data Lake or Files requests ran at once, so a few slow uploads could block everything else. That cap is gone.
-- **`--in-memory` holds more.** It keeps up to a quarter of the memory of the machine, or of its container, instead of 64 MiB, and a full store says which setting to change. You can raise `--memory-limit`, but at a third or more a busy small container can be killed. All services now share that one limit, and uploads in progress count too, so overwriting needs room for both versions until it finishes.
-- **Fixed: v0.5.3 could lose a Data Lake append that wasn't flushed yet.** If you sent such an append again and the database reported an error right after the commit, both versions were gone. Flushed data was safe in our tests. Other writes could answer `500` although they had been saved; that's fixed too. A flush or a new file that Azuifer refused, for example over a missing lease ID, no longer leaves unused content behind.
-- **A full disk answers `507 InsufficientStorage`.**
-- **Shutdown takes at most 5 seconds for open requests.** An upload still running after that is cut off, and its client gets a connection error.
-- **Faster large transfers in the same memory.** A Data Lake flush no longer copies the file, uploads reach the disk while they arrive, downloads read ahead, and Query Blob works through a blob in pieces. See the [measurements](docs/benchmarks.md#large-transfers) and [ADR-0084](docs/adr.d/0084-use-azure-limits-and-stream-every-transfer.md).
-- **Fixtures can be larger than 4 MiB.** A blob or file in `azuifer.toml` could hold 4 MiB, and a whole configuration 16 MiB and 1,024 fixtures; `seed export` skipped anything bigger. They now count against `--memory-limit`, by default a quarter of the memory of the machine or its container, because Azuifer keeps them in memory for resets. A fixture that does not fit is named in the error.
-- **Upgrading:** scripts that relied on the old, smaller limits to provoke `413` need `--max-blob-bytes` or `--max-assembled-blob-bytes`. A Query Blob over malformed JSON now returns the rows before the bad record, then the error.
+- **`--in-memory` has one limit for everything.** All services and uploads in progress share it, so replacing a blob needs room for both versions until it finishes. When it is full, clients get `507 InsufficientStorage` and the message says which setting to change. You can raise `--memory-limit`, but at a third of the memory or more a busy small container can be killed.
+- **Large transfers are faster in the same memory.** Data Lake flushes no longer copy the file, uploads reach the disk while they arrive, downloads read ahead, and Query Blob works through a blob in pieces. See the [measurements](docs/benchmarks.md#large-transfers) and [ADR-0084](docs/adr.d/0084-use-azure-limits-and-stream-every-transfer.md).
+- **Blocks no longer replace Data Lake files, as in Azure.** The answer is `409 BlobOperationNotSupported`. Upload with the Data Lake SDK, or with a single Put Blob. Files already in your folder keep accepting blocks until the Data Lake API creates them again. See the [Data Lake notes](docs/compatibility/dfs.md#replacing-data-lake-files-through-the-blob-api).
+- **Abandoned uploads are cleaned up.** Blocks that were never committed used to stay forever. They are now removed a week after the last Put Block on that blob, as in Azure. Blocks already in your folder get a week from the first start of this version. See [ADR-0086](docs/adr.d/0086-expire-uncommitted-blocks.md).
+- **Fixtures can be larger than 4 MiB.** They now count against `--memory-limit`, because Azuifer keeps them in memory for resets. With `--in-memory` they take twice their size. An error names the fixture that doesn't fit and what to do.
+- **A Query Blob over malformed JSON** returns the rows before the bad record, then the error.
+
+### Fixed
+
+- Replacing an append that wasn't flushed yet could lose both versions, as described above. Other writes could answer `500` although they had been saved.
+- A Data Lake flush with `retainUncommittedData=true` could delete the data it was told to keep. A later flush of that data then failed with `400`.
+- A script that started Azuifer with a pipe for its log and never read it soon got no more answers; on Windows after about five requests. Log lines that nobody takes are now dropped, and the log says how many.
+- Clients on Windows often saw a dropped connection when Azuifer refused an upload over 1 MiB. They now see the error.
+- A full disk answers `507 InsufficientStorage`.
+- Stopping Azuifer waits at most 5 seconds for open requests, so one slow upload can't hold it up. Uploads still running then are cut off, and their clients get a connection error.
+- Some Data Lake renames failed with `500` when unfinished uploads used the same block ID under both names.
+- `commit_block_list([])` in the Python SDK works and creates an empty blob.
+- Requests that Azuifer refused could leave unused content behind, on disk until the next start.
 
 ## [v0.5.3]
 
