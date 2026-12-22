@@ -272,16 +272,17 @@ pub fn parse_block_list(body: &[u8]) -> Result<Vec<BlockSelection>> {
     };
     let mut selections = Vec::new();
     let mut sources = HashMap::new();
+    // Space before the closing bracket is part of what `attributes_raw` returns, and SDKs write it.
     match root {
         Event::Empty(root)
-            if root.name().as_ref() == "BlockList" && root.attributes_raw().is_empty() => {}
+            if root.name().as_ref() == "BlockList" && root.attributes_raw().trim().is_empty() => {}
         Event::Start(root)
-            if root.name().as_ref() == "BlockList" && root.attributes_raw().is_empty() =>
+            if root.name().as_ref() == "BlockList" && root.attributes_raw().trim().is_empty() =>
         {
             loop {
                 match reader.read_event().map_err(|_| Error::InvalidXml)? {
                     Event::End(end) if end.name().as_ref() == "BlockList" => break,
-                    Event::Start(tag) if tag.attributes_raw().is_empty() => {
+                    Event::Start(tag) if tag.attributes_raw().trim().is_empty() => {
                         if selections.len() == MAX_COMMITTED_BLOCKS {
                             return Err(Error::BlockListTooLong);
                         }
