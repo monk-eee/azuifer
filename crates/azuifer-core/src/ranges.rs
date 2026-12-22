@@ -191,9 +191,7 @@ impl<E: Clone + Eq> RangeMap<E> {
 
     /// Sets the logical length, trimming mappings past it or extending with a hole.
     pub fn resize(&mut self, length: u64) {
-        if length < self.length {
-            self.remove(length, self.length);
-        }
+        self.remove(length, self.length);
         self.length = length;
     }
 
