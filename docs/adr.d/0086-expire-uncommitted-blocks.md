@@ -1,0 +1,30 @@
+# ADR-0086: Discard uncommitted blocks after a week
+
+- **Status:** Proposed
+
+## Context
+
+An upload that stops before Put Block List leaves its blocks behind. Azure removes them: "Any uncommitted blocks are also garbage collected if there are no successful calls to `Put Block` or `Put Block List` on the same blob within a week following the last successful `Put Block` operation" ([Put Block](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block#remarks), [Put Block List](https://learn.microsoft.com/en-us/rest/api/storageservices/put-block-list#remarks)). Azuifer kept them until the blob was committed, overwritten or deleted, so abandoned uploads filled the disk, or the memory limit with `--in-memory`. Since [ADR-0084](0084-use-azure-limits-and-stream-every-transfer.md) one of them can be very large.
+
+## Decision and scope
+
+- **One deadline per blob.** The new table `staged_blobs` holds a row for each blob with uncommitted blocks. Every successful Put Block or Put Block From URL sets its deadline to seven days from now, so earlier blocks of a slow upload stay. A commit, overwrite or delete removes the row together with the blocks. A Data Lake rename moves it, and it follows a container into soft delete.
+- **The injected clock decides** ([ADR-0012](0012-inject-time-through-one-clock.md)), so a test can pass the week with `--test-clock`. Expired blocks are gone at exactly seven days. Learn does not give the instant, and Azure's collector probably runs later; code should not depend on either.
+- **Clean-up is lazy.** As with expired blobs, the first Blob or Data Lake request after the deadline removes the blocks before it does anything else, and their files with them. An idle server keeps the files until then.
+- **Schema.** Version 15 adds the table. Earlier releases did not record when a block arrived, so blocks already in a data directory get a week from the first start of this version.
+
+Only blocks are covered. Learn does not say that Azure discards Data Lake appends that were never flushed, so Azuifer keeps those.
+
+## Alternatives and consequences
+
+- **A timestamp on each block.** Azure's rule depends on the newest block, so finding the expired blobs would compare all blocks of each candidate, or each Put Block would update every earlier row.
+- **A background timer.** It would add a task that wakes an idle process, and tests would have to wait for it.
+- **Date existing blocks from their files.** Copying or restoring a data directory changes file times, and an upload in progress could disappear at the upgrade.
+
+An older Azuifer refuses a data directory with this schema and leaves it untouched ([ADR-0034](0034-refuse-newer-schemas-and-linked-storage.md)). There is no way back for that directory, so copy it before the upgrade if you may need the old version. Contents that fixtures can hold also survive through `azuifer seed export` ([ADR-0073](0073-exportable-seed-bundles.md)).
+
+## Verification criteria
+
+- `crates/azuifer-blob/src/store/uncommitted/tests.rs`: blocks exist one millisecond before the deadline and are gone at it; a later Put Block keeps the earlier ones; a commit ends the deadline; disk files and in-memory quota are released; a rename takes the deadline along; blocks from the previous schema get one week, and a restart does not extend it.
+- `tests/protocol/blob_http.rs`: the same over HTTP with `--test-clock`, where a read alone triggers the clean-up.
+- The [upgrade rehearsal](../../tests/upgrade_rehearsal_sdk.py) opens a data directory written by the released v0.5.3 and finds every byte and property unchanged.

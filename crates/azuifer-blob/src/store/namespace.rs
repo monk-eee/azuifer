@@ -345,6 +345,11 @@ pub(super) fn remove_empty_directory(db: &Connection, key: &BlobKey) -> Result<V
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
     db.execute(
+        "DELETE FROM staged_blobs WHERE account=?1 AND container=?2 AND (name=?3 OR (name>=?4 AND name<?5))",
+        params![account, container, path, prefix, upper],
+    )
+    .map_err(db_error)?;
+    db.execute(
         "DELETE FROM directories WHERE account=?1 AND container=?2 AND name=?3",
         [account, container, path],
     )

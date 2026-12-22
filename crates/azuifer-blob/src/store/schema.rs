@@ -272,6 +272,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(12, super::snapshots::roots::SCHEMA),
     Migration::sql(13, super::block_content::SCHEMA),
     Migration::sql(14, V14),
+    Migration::sql(15, super::uncommitted::SCHEMA),
 ];
 
 const SCHEMA: Schema = sqlite::schema("Blob and DFS", MIGRATIONS);
@@ -287,11 +288,11 @@ pub(super) fn migrate(db: &mut Connection) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Brings `db` to the schema an older release left: `BASE` and every migration below `below`.
-    fn migrate_below(db: &mut Connection, below: i64) {
+    pub(in crate::store) fn migrate_below(db: &mut Connection, below: i64) {
         let older = MIGRATIONS
             .iter()
             .filter(|step| i64::from(step.version()) < below)

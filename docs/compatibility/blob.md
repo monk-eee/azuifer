@@ -37,6 +37,10 @@ Snapshots, versions, and soft delete apply to page and append blobs as they do t
 
 Known differences: Put Blob From URL refuses `x-ms-source-content-crc64` with `NotImplemented`. Put Blob From URL and Put Block From URL accept only block blob destinations, and a page blob source is read densely (holes become zeros), so reading a very large sparse source this way is costly. Premium tiers are stored and reported but do not change behavior. A partly overwritten extent stays allocated until every range using it is replaced, so storage can exceed the live data. With soft delete and no versioning, a Put Page does not retain the overwritten pages (only Put Blob, Put Block List, Copy Blob, and delete do); with versioning each Put Page, Append Block, resize, seal, and property change retires the previous state as a version, which copies the blob's range rows.
 
+### Uncommitted blocks
+
+Blocks wait for Put Block List for a week after the last successful Put Block on the same blob, and then they are discarded, as in Azure. Another Put Block gives all of them a new week. A blob that has only expired blocks no longer exists: Get Block List answers 404 `BlobNotFound`, and Put Block List that names them 400 `InvalidBlockList`. Use `--test-clock` to pass the week in a test. Azuifer drops the blocks at exactly seven days; Learn does not say when in or after the week Azure does, and no recording covers it ([ADR-0086](../adr.d/0086-expire-uncommitted-blocks.md)).
+
 ### Properties, metadata, conditions
 
 Put Blob and Put Block List store `x-ms-blob-content-type`, `-encoding`, `-language`, `-disposition`, `-cache-control`, and `-md5` (Put Blob also accepts the plain `Content-Type`, `Content-Encoding`, `Content-Language`, `Content-Disposition`, and `Cache-Control`), `x-ms-meta-*`, and `x-ms-access-tier`. Get and Head return them, with creation time, lease, copy, and tier headers. Set Blob Properties replaces all six content properties when any is sent. Metadata names are lowercase: the HTTP layer folds header case, so `x-ms-meta-Owner` reads back as `owner`.

@@ -44,7 +44,7 @@ This replaces only the size cap in ADR-0027 and the assembled flush in ADR-0080.
 
 A client can now start more work than the machine can finish quickly, and it slows down instead of failing. A data directory written by this version can hold Data Lake files as manifests; the schema already had them for block blobs, so it does not change.
 
-Azuifer still accepts some copies Azure refuses: Copy Blob From URL above 256 MiB, Put Blob From URL above 5,000 MiB, and Put Block From URL above its limit, which Learn gives as both 100 MiB and 4,000 MiB on one page. It also keeps uncommitted blocks until they are committed, overwritten or deleted, where Azure discards them a week after the last Put Block. None of the size limits here has been checked against live Azure.
+Azuifer still accepts some copies Azure refuses: Copy Blob From URL above 256 MiB, Put Blob From URL above 5,000 MiB, and Put Block From URL above its limit, which Learn gives as both 100 MiB and 4,000 MiB on one page. Uncommitted blocks used to stay until they were committed, overwritten or deleted; [ADR-0086](0086-expire-uncommitted-blocks.md) discards them after a week, as Azure does. None of the size limits here has been checked against live Azure.
 
 ## Verification criteria
 

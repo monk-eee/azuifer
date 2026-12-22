@@ -229,6 +229,7 @@ fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
         "SELECT EXISTS(SELECT 1 FROM blob_lifecycle
                        WHERE expires_at IS NOT NULL AND expires_at<=?1 AND instr(container, '~')=0)
              OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
+             OR EXISTS(SELECT 1 FROM staged_blobs WHERE expires_at<=?1)
              OR EXISTS(SELECT 1 FROM deleted_version_roots WHERE expires_at<=?1)",
         [now],
         |row| row.get(0),

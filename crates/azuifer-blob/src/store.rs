@@ -29,6 +29,7 @@ mod schema;
 mod service;
 mod snapshots;
 mod tags;
+mod uncommitted;
 mod upload;
 
 use crate::domain::BlobInfo;
@@ -192,6 +193,8 @@ impl Store {
             )
         };
         schema::migrate(&mut db).context("could not migrate metadata")?;
+        uncommitted::date_unknown(&db, clock.now_millis())
+            .context("could not date uncommitted blocks")?;
         namespace::restore_parents(&mut db, &hns_accounts, clock.now_millis())?;
         block_content::purge_unreferenced(&db).context("could not recover block manifests")?;
         if let Mode::Disk { extents, .. } = &mode {
@@ -303,6 +306,7 @@ fn remove_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
+    uncommitted::forget(db, key)?;
     dropped.extend(dfs_data::drop_staged(db, mode, key)?);
     Ok(dropped)
 }

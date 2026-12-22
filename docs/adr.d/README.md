@@ -93,6 +93,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0083: Adopt `Azuniverse` foundation crates in phased waves](0083-adopt-azuniverse-foundation-crates.md) | Accepted |
 | [ADR-0084: Use Azure's size limits and stream every transfer](0084-use-azure-limits-and-stream-every-transfer.md) | Proposed |
 | [ADR-0085: Refuse block uploads over files Data Lake created](0085-refuse-block-uploads-over-data-lake-files.md) | Proposed |
+| [ADR-0086: Discard uncommitted blocks after a week](0086-expire-uncommitted-blocks.md) | Proposed |
 
 ## Multi-PR delivery: Tracks & Dependencies
 

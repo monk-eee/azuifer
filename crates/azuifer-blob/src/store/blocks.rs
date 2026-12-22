@@ -5,7 +5,7 @@ use super::{
     io_error, namespace, open_extent,
     pages::block_length,
     read_memory_slice, reclaim, remove_staged, row_uint, save_blob, save_row, snapshots,
-    sqlite_int,
+    sqlite_int, uncommitted,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
@@ -112,6 +112,7 @@ impl Store {
                         sqlite_int(upload.length.0)?, upload.data.bytes(),
                         effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
+            uncommitted::extend(&tx, &key, now)?;
             upload.data.persist(mode, id)?;
             let commit = super::commit_tail::Timer::start(mode);
             tx.commit().map_err(db_error)?;

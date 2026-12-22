@@ -27,10 +27,11 @@ mod tests;
 
 /// The tables that key rows by container path. Child tables of `blobs` and `blob_history`
 /// either cascade the rename or are rewritten with the foreign keys deferred.
-const PATH_TABLES: [&str; 8] = [
+const PATH_TABLES: [&str; 9] = [
     "blobs",
     "directories",
     "staged_blocks",
+    "staged_blobs",
     "committed_blocks",
     "blob_history",
     "history_blocks",
@@ -258,9 +259,16 @@ fn rename(
         .map_err(db_error)?;
     let (low, high) = subtree(from);
     for table in PATH_TABLES {
+        // Blocks can already wait under a new name that is still free. They join the renamed ones,
+        // under one deadline.
+        let conflict = if table == "staged_blobs" {
+            "OR REPLACE"
+        } else {
+            ""
+        };
         tx.execute(
             &format!(
-                "UPDATE {table} SET name = ?3 || substr(name, length(?4)+1)
+                "UPDATE {conflict} {table} SET name = ?3 || substr(name, length(?4)+1)
                  WHERE account=?1 AND container=?2 AND (name=?4 OR (name>=?5 AND name<?6))"
             ),
             params![
