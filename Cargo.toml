@@ -102,7 +102,7 @@ p12-keystore = "0.4.1"
 percent-encoding = "2"
 routerama = { version = "0.3.2", features = ["query"] }
 quick-xml = "0.42"
-rallocator = "0.5"
+rallocator = "0.6"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 recoverable = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
