@@ -62,15 +62,14 @@ pub(crate) struct App {
 
 pub async fn open_store(
     location: Option<PathBuf>,
-    memory_limit: u64,
+    memory: azuifer_core::memory::Budget,
     share_retention_days: u32,
     clock: Clock,
 ) -> anyhow::Result<Store> {
-    let store = azuifer_core::exec::spawn_blocking(move || {
-        Store::open(location.as_deref(), memory_limit, clock)
-    })
-    .await
-    .context("file storage initialization did not complete")??;
+    let store =
+        azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref(), memory, clock))
+            .await
+            .context("file storage initialization did not complete")??;
     store.set_share_retention_days(share_retention_days);
     Ok(store)
 }

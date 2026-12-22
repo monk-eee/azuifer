@@ -3,7 +3,6 @@
 use super::{Mode, Store, db_error, extent};
 use azuifer_core::domain::Result;
 use serde::Serialize;
-use std::collections::HashSet;
 use uuid::Uuid;
 
 pub const EXTENT_IDS: &str =
@@ -23,24 +22,20 @@ impl Store {
     /// soft-deleted items, tags, lifecycle policies, and service properties in one metadata
     /// transaction while preserving startup `versioned_accounts` configuration.
     ///
-    /// Disk extents are reclaimed through `Readers::reclaim` after commit so any download
-    /// stream still in flight completes safely before unlinking.
+    /// Content is freed after the commit, and a download still in flight keeps what it reads.
     pub async fn reset(&self) -> Result<NamespaceReset> {
         self.run(|db, mode, _now| {
             let _readers = match mode {
                 Mode::Disk { read_pool, .. } => Some(read_pool.pause()?),
                 Mode::Memory { .. } => None,
             };
-            let mut extents = HashSet::<Uuid>::new();
-            if matches!(mode, Mode::Disk { .. }) {
-                let mut query = db.prepare(EXTENT_IDS).map_err(db_error)?;
-                let rows = query
-                    .query_map([], |row| row.get::<_, Uuid>(0))
-                    .map_err(db_error)?;
-                for row in rows {
-                    extents.insert(row.map_err(db_error)?);
-                }
-            }
+            let extents: Vec<Uuid> = db
+                .prepare(EXTENT_IDS)
+                .map_err(db_error)?
+                .query_map([], |row| row.get(0))
+                .map_err(db_error)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(db_error)?;
 
             let tx = db.transaction().map_err(db_error)?;
             let count = |sql: &str| -> Result<u64> {
@@ -55,8 +50,6 @@ impl Store {
             // `versioned_accounts` holds startup configuration, not user data, and stays intact.
             for sql in [
                 "DELETE FROM block_contents",
-                "DELETE FROM dfs_staged_bytes",
-                "DELETE FROM blob_extents",
                 "DELETE FROM deleted_containers",
                 "DELETE FROM account_settings",
                 "DELETE FROM directories",
@@ -66,14 +59,12 @@ impl Store {
             }
             tx.commit().map_err(db_error)?;
 
-            if let Mode::Disk {
-                extents: dir,
-                read_pool,
-                ..
-            } = mode
-            {
-                for id in extents {
-                    read_pool.reclaim(&extent(dir, id));
+            for id in extents {
+                match mode {
+                    Mode::Disk {
+                        extents, read_pool, ..
+                    } => read_pool.reclaim(&extent(extents, id)),
+                    Mode::Memory { contents, .. } => contents.remove(id),
                 }
             }
             Ok(cleared)

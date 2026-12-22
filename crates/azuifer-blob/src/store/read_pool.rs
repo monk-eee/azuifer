@@ -249,10 +249,17 @@ impl Inner {
         )
         .map_err(|_| internal("poisoned metadata lock"))?;
         wait.finish("writer_wait");
+        super::readers::retry_leftovers(&db, &self.mode);
         let now = self.clock.now_millis();
         super::expiry::sweep(&mut db, &self.mode, now)?;
         super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;
-        action(&mut db, &self.mode, now)
+        let Mode::Memory { metadata, .. } = &self.mode else {
+            return action(&mut db, &self.mode, now);
+        };
+        metadata.bound(&db).map_err(db_error)?;
+        let result = action(&mut db, &self.mode, now);
+        metadata.settle(&db);
+        result
     }
 }
 

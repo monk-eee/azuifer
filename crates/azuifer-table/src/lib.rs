@@ -53,8 +53,11 @@ struct App {
 #[derive(Clone, Copy)]
 struct NoDataServiceVersion;
 
-pub async fn open_store(location: Option<PathBuf>) -> anyhow::Result<Store> {
-    azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref()))
+pub async fn open_store(
+    location: Option<PathBuf>,
+    memory: azuifer_core::memory::Budget,
+) -> anyhow::Result<Store> {
+    azuifer_core::exec::spawn_blocking(move || Store::open_within(location.as_deref(), &memory))
         .await
         .context("Table storage initialization did not complete")?
 }

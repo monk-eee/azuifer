@@ -45,6 +45,7 @@ pub enum QueueError {
     CorsPreflightFailure,
     NotImplemented,
     Busy,
+    StorageFull,
     Internal,
 }
 
@@ -208,6 +209,11 @@ impl QueueError {
                 "The requested operation or option is not implemented.",
             ),
             Self::Busy => (S::SERVICE_UNAVAILABLE, "ServerBusy", "The server is busy."),
+            Self::StorageFull => (
+                S::INSUFFICIENT_STORAGE,
+                "InsufficientStorage",
+                azuifer_core::sqlite::STORAGE_FULL,
+            ),
             Self::Internal => (
                 S::INTERNAL_SERVER_ERROR,
                 "InternalError",
@@ -302,6 +308,9 @@ impl From<rusqlite::Error> for QueueError {
             azuifer_core::runtime_metrics::Store::Queue,
             &error,
         );
+        if azuifer_core::sqlite::is_full(&error) {
+            return Self::StorageFull;
+        }
         Self::Internal
     }
 }

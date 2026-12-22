@@ -84,7 +84,7 @@ pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
         .map_err(db_error)?;
     let mut files = Vec::new();
     for id in dropped {
-        readers::retire(&tx, mode, id, &mut files)?;
+        readers::retire(&tx, id, &mut files)?;
     }
     tx.commit().map_err(db_error)?;
     readers::unlink(mode, files);

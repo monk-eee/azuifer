@@ -1,8 +1,6 @@
 //! Materializes sparse range windows for downloads and staged copies.
 
-use super::super::{
-    Mode, db_error, extent, internal, io_error, require_file_if_present, sqlite_int,
-};
+use super::super::{Mode, extent, internal, io_error, memory_slice, require_file_if_present};
 use super::{RangeSource, load_source_window};
 use axum::body::Bytes;
 use azuifer_core::{
@@ -11,7 +9,7 @@ use azuifer_core::{
     ranges::{RangeMap, Segment},
 };
 use futures_util::stream::BoxStream;
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use std::{ops::Range, sync::Arc};
 use uuid::Uuid;
 
@@ -20,7 +18,6 @@ pub(crate) struct RangeBody(ReadBody);
 
 impl RangeBody {
     pub(in crate::store) fn open(
-        db: &Connection,
         mode: &Mode,
         map: &RangeMap<Uuid>,
         offset: u64,
@@ -52,18 +49,8 @@ impl RangeBody {
                             length,
                         })
                     }
-                    Mode::Memory { .. } => {
-                        let bytes: Vec<u8> = db
-                            .query_row(
-                                "SELECT substr(bytes, ?2, ?3) FROM blob_extents WHERE id=?1",
-                                params![id, sqlite_int(extent_offset + 1)?, sqlite_int(length)?],
-                                |row| row.get(0),
-                            )
-                            .map_err(db_error)?;
-                        if bytes.len() as u64 != length {
-                            return Err(internal("in-memory extent is shorter than its range"));
-                        }
-                        Piece::Memory(bytes)
+                    Mode::Memory { contents, .. } => {
+                        Piece::Memory(memory_slice(contents, id, extent_offset, length)?)
                     }
                 },
             });
@@ -102,5 +89,5 @@ pub(in crate::store) fn open_body(
     window: Range<u64>,
 ) -> Result<RangeBody> {
     let map = load_source_window(db, key, source, window.start, window.end, length)?;
-    RangeBody::open(db, mode, &map, window.start, window.end - window.start)
+    RangeBody::open(mode, &map, window.start, window.end - window.start)
 }

@@ -1853,7 +1853,7 @@ fn memory_mode_fails_predictably_at_its_limit_and_writes_nothing_to_disk() {
     let emulator = Emulator::start(None, &["--memory-limit", "4096"]);
     share(&emulator, "tiny");
     file(&emulator, "tiny", "f.bin", 100_000);
-    put(&emulator, "tiny", "f.bin", 0, &[1; 3000]);
+    put(&emulator, "tiny", "f.bin", 0, &[1; 2000]);
     emulator
         .send(
             "PUT",
@@ -1862,12 +1862,13 @@ fn memory_mode_fails_predictably_at_its_limit_and_writes_nothing_to_disk() {
             &[2; 3000],
         )
         .expect_error(507, "InsufficientStorage");
+    // The replaced bytes are given back each time.
     for _ in 0..3 {
-        put(&emulator, "tiny", "f.bin", 0, &[3; 3000]);
+        put(&emulator, "tiny", "f.bin", 0, &[3; 2000]);
     }
     assert_eq!(
-        get(&emulator, "tiny", "f.bin", Some("bytes=0-2999")).body,
-        [3; 3000]
+        get(&emulator, "tiny", "f.bin", Some("bytes=0-1999")).body,
+        [3; 2000]
     );
     assert!(
         std::fs::read_dir(directory.path())

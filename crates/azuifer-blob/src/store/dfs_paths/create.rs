@@ -10,7 +10,7 @@
 
 use crate::store::{
     Content, Mode, blob, blob_params, blobs::guard_write, container, db_error, namespace, pages,
-    remove_staged, save_blob, snapshots, write_lease,
+    remove_staged, save_blob, snapshots, upload::Stored, write_lease,
 };
 use crate::{blob::lifecycle::Lifecycle, blob::tags::Tags, domain::BlobWrite};
 use azuifer_core::conditions::Guard;
@@ -159,12 +159,12 @@ fn explicit(mut attributes: Attributes, creation: &Creation, kind: PathKind) -> 
     attributes
 }
 
-pub(in crate::store) fn create_file(
+pub(in crate::store) fn create_file<'a>(
     tx: &Connection,
-    mode: &Mode,
+    mode: &'a Mode,
     request: CreatePath,
     now: i64,
-) -> PathResult<(Created, Vec<Uuid>)> {
+) -> PathResult<(Created, Vec<Uuid>, Stored<'a>)> {
     let CreatePath {
         key,
         guard,
@@ -201,9 +201,9 @@ pub(in crate::store) fn create_file(
             now,
         )?;
     }
-    let mut discard = remove_staged(tx, mode, &key)?;
+    let mut discard = remove_staged(tx, &key)?;
     if let Some(old) = &old {
-        discard.extend(pages::retire(tx, mode, &key, old.info.kind)?);
+        discard.extend(pages::retire(tx, &key, old.info.kind)?);
         discard.push(old.info.entity.id);
     }
     let attributes = match located(tx, &key.container, name)? {
@@ -231,21 +231,8 @@ pub(in crate::store) fn create_file(
         data: empty_upload(mode)?.data,
         computed_md5: None,
     };
-    let version = snapshots::begin_write(
-        tx,
-        mode,
-        &key,
-        old.as_ref(),
-        snapshots::Change::Content,
-        now,
-    )?;
-    crate::store::check_memory_quota(
-        tx,
-        mode,
-        old.as_ref().map_or(0, |row| pages::block_length(&row.info)),
-        0,
-    )?;
-    let entity = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
+    let version = snapshots::begin_write(tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
+    let (entity, stored) = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
     let entity = snapshots::finish_write(
         tx,
         &key,
@@ -280,5 +267,6 @@ pub(in crate::store) fn create_file(
             encryption,
         },
         discard,
+        stored,
     ))
 }

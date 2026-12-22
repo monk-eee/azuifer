@@ -444,7 +444,10 @@ fn rejects_unsigned_stale_and_tampered_requests_and_enforces_content_limits() {
     server
         .request(Method::GET, other, &[], b"")
         .expect_error(404, "BlobNotFound");
-    server.put(BLOB, &[], b"five!").expect(201);
+    // Until an overwrite commits, the old and the new content are both in memory.
+    server
+        .put(BLOB, &[], b"12")
+        .expect_error(507, "InsufficientStorage");
     server.request(Method::DELETE, BLOB, &[], b"").expect(202);
     server.put(other, &[], b"12").expect(201);
 }
@@ -585,6 +588,53 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
     let restarted = Emulator::start(Some(&location), &[]);
     let saved = restarted.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(saved.bytes().unwrap().as_ref(), b"abcdef");
+}
+
+#[test]
+fn a_slow_upload_cannot_hold_up_a_shutdown() {
+    let location = tempfile::tempdir().unwrap();
+    let mut server = Emulator::start(Some(location.path()), &["--upload-timeout-seconds", "600"]);
+    server.create_container();
+    server.put(BLOB, &[], b"committed").expect(201);
+    let (slow, brief) = (
+        "/testaccount/container/slow",
+        "/testaccount/container/brief",
+    );
+    let mut trickle = server.start_partial_upload(slow, 1_000_000, b"first");
+    let mut ending = server.start_partial_upload(brief, 5, b"fir");
+    let trickling = std::thread::spawn(move || {
+        while trickle.write_all(b"x").is_ok() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let answer = std::thread::spawn(move || {
+        // Well after the shutdown signal below, and well within its grace period.
+        std::thread::sleep(Duration::from_millis(1500));
+        ending.write_all(b"st").unwrap();
+        let mut reply = String::new();
+        ending.read_to_string(&mut reply).unwrap();
+        reply
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    assert!(server.process.shutdown(), "the server stops cleanly");
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(4),
+        "open requests get time: {took:?}"
+    );
+    trickling.join().unwrap();
+    let answer = answer.join().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 201 "), "{answer}");
+
+    let restarted = Emulator::start(Some(location.path()), &[]);
+    for (path, bytes) in [(BLOB, b"committed".as_slice()), (brief, b"first")] {
+        let saved = restarted.request(Method::GET, path, &[], b"").expect(200);
+        assert_eq!(saved.bytes().unwrap().as_ref(), bytes);
+    }
+    restarted
+        .request(Method::GET, slow, &[], b"")
+        .expect_error(404, "BlobNotFound");
 }
 
 #[test]
@@ -953,15 +1003,6 @@ fn a_full_memory_store_says_which_setting_to_change() {
     let full = small.put(BLOB, &[], b"12345").expect(507).text().unwrap();
     assert!(full.contains("--memory-limit"), "{full}");
     assert!(full.contains("--location"), "{full}");
-
-    // Room for the content, but SQLite cannot hold this much in one row.
-    let roomy = Emulator::start(None, &["--memory-limit", "8000000000"]);
-    roomy.create_container();
-    assert_eq!(announce(&roomy, BLOB, 998_951_424), None);
-    let row = announce(&roomy, BLOB, 998_951_425).expect("an answer");
-    assert!(row.starts_with("HTTP/1.1 507 "), "{row}");
-    assert!(row.contains("998,951,424"), "{row}");
-    assert!(row.contains("--location"), "{row}");
 }
 
 #[test]
@@ -1157,7 +1198,6 @@ fn rejected_block_requests_leave_staged_bytes_and_quota_intact() {
             b"<BlockList><Latest>Qg==</Latest><Latest>Qg==</Latest></BlockList>",
         )
         .expect_error(413, "RequestBodyTooLarge");
-    server.request(Method::PUT, &list, &[], b"<BlockList><Latest>Qg==</Latest><Latest>QQ==</Latest><Latest>QQ==</Latest></BlockList>").expect_error(507, "InsufficientStorage");
     let oversized_list = format!(
         "<BlockList>{}</BlockList>",
         "<Latest>QQ==</Latest>".repeat(50_001)
@@ -1169,7 +1209,8 @@ fn rejected_block_requests_leave_staged_bytes_and_quota_intact() {
         server.request(Method::GET, &all, &[], b"").text().unwrap(),
         staged
     );
-    let ordered = b"<BlockList><Uncommitted>QQ==</Uncommitted><Latest>Qg==</Latest></BlockList>";
+    // Longer than the limit, but a repeated block is in memory only once.
+    let ordered = b"<BlockList><Uncommitted>QQ==</Uncommitted><Latest>Qg==</Latest><Uncommitted>QQ==</Uncommitted></BlockList>";
     server.request(Method::PUT, &list, &[], ordered).expect(201);
     assert_eq!(
         server
@@ -1177,7 +1218,7 @@ fn rejected_block_requests_leave_staged_bytes_and_quota_intact() {
             .bytes()
             .unwrap()
             .as_ref(),
-        b"\x11bcdef"
+        b"\x11bcdef\x11"
     );
 }
 

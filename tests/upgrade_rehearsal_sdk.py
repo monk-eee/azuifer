@@ -99,11 +99,13 @@ def digest(data):
 
 # ---- the release archive -------------------------------------------------------------------
 
-def release_target():
+def release_target(release):
     machine = platform.machine().lower()
     arm = machine in ("arm64", "aarch64")
     if sys.platform.startswith("linux"):
-        return ("aarch64" if arm else "x86_64") + "-unknown-linux-musl", "tar.gz"
+        # Linux archives were musl builds up to v0.3.0 and are glibc builds in v0.5.3.
+        libc = "gnu" if release == "v0.5.3" else "musl"
+        return ("aarch64" if arm else "x86_64") + f"-unknown-linux-{libc}", "tar.gz"
     if sys.platform == "darwin":
         return ("aarch64" if arm else "x86_64") + "-apple-darwin", "tar.gz"
     if sys.platform == "win32":
@@ -121,7 +123,7 @@ def pinned_checksum(asset, release):
 
 
 def fetch_old_binary(cache, release):
-    target, suffix = release_target()
+    target, suffix = release_target(release)
     asset = f"azuifer-{release[1:]}-{target}.{suffix}"
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / asset

@@ -236,7 +236,6 @@ fn rename(
             };
             snapshots::delete_current(
                 &tx,
-                mode,
                 &destination,
                 &guard,
                 DeleteSnapshots::Include,
@@ -311,7 +310,7 @@ fn rename(
         }
     }
     tx.commit().map_err(db_error)?;
-    snapshots::release(db, mode, &released)?;
+    snapshots::release(db, mode, &released);
     Ok((entity, effective))
 }
 
@@ -342,7 +341,6 @@ fn delete_tree(
         }
         if let Some(retention) = retention {
             let ctx = soft_delete::ArchiveContext {
-                mode,
                 parent_deletion_id: "",
                 now,
                 retention,
@@ -365,7 +363,6 @@ fn delete_tree(
             }
             snapshots::delete_current(
                 &tx,
-                mode,
                 key,
                 guard,
                 DeleteSnapshots::Include,
@@ -452,7 +449,6 @@ fn delete_tree(
                 None => soft_delete::unique_deletion_id(&tx, &key.container, path, now)?,
             };
             let child_ctx = soft_delete::ArchiveContext {
-                mode,
                 parent_deletion_id: &dir_deletion_id,
                 now,
                 retention,
@@ -476,7 +472,6 @@ fn delete_tree(
             }
             if !remaining {
                 let root_ctx = soft_delete::ArchiveContext {
-                    mode,
                     parent_deletion_id: "",
                     now,
                     retention,
@@ -506,11 +501,10 @@ fn delete_tree(
                         ],
                     )
                     .map_err(db_error)?;
-                    released.extend(remove_staged(&tx, mode, &child)?);
+                    released.extend(remove_staged(&tx, &child)?);
                 } else {
                     snapshots::delete_current(
                         &tx,
-                        mode,
                         &child,
                         &Guard::default(),
                         DeleteSnapshots::Include,
@@ -526,7 +520,7 @@ fn delete_tree(
         }
     }
     tx.commit().map_err(db_error)?;
-    snapshots::release(db, mode, &released)?;
+    snapshots::release(db, mode, &released);
     Ok(DeleteOutcome {
         continuation: remaining.then(|| path.to_owned()),
         deletion_id,

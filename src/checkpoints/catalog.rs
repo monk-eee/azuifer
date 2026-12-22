@@ -6,6 +6,7 @@ use super::{
 use crate::error::FromAnyhow as _;
 use crate::error::{Result, ensure, within};
 use crate::{admin_reset::ResetHandles, config::Service, store_guard as guard};
+use azuifer_core::extent_readers::ExtentHome;
 use ohno::IntoAppError as _;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -196,7 +197,10 @@ impl Disk {
             image.restore(
                 *engine,
                 db,
-                layout.content.as_deref().map(|dir| (dir, None)),
+                layout
+                    .content
+                    .as_deref()
+                    .map(|dir| ExtentHome::Disk(dir, None)),
             )?;
         }
         self.journal(None)?;
@@ -256,7 +260,7 @@ impl Catalog {
             if let Some(s) = &h.namespace {
                 s.with_checkpoint_source(|db, extents, held| {
                     within(|| {
-                        image.capture(Engine::Namespace, db, extents)?;
+                        image.capture(Engine::Namespace, db, Some(extents))?;
                         for (item, bytes, path) in held {
                             image.save_held(
                                 super::image::Held {
@@ -285,7 +289,7 @@ impl Catalog {
             }
             if let Some(s) = &h.files {
                 s.with_checkpoint_source(|db, extents| {
-                    within(|| image.capture(Engine::Files, db, extents))
+                    within(|| image.capture(Engine::Files, db, Some(extents)))
                 })
                 .app()?;
             }
@@ -330,7 +334,7 @@ impl Catalog {
         }
         let summary = image.meta.summary.clone();
         if let Some(old) = self.named.insert(name, image) {
-            discard(old)?;
+            clean_up(old);
         }
         Ok(summary)
     }
@@ -344,7 +348,7 @@ impl Catalog {
             index.names.remove(name);
             disk.publish(index)?;
         }
-        discard(self.named.remove(name).ok_or(ApiError::Missing)?)?;
+        clean_up(self.named.remove(name).ok_or(ApiError::Missing)?);
         Ok(())
     }
 
@@ -387,7 +391,7 @@ impl Catalog {
             disk.journal(None)?;
         }
         *healthy = true;
-        discard(before)?;
+        clean_up(before);
         Ok(result?)
     }
 }
@@ -409,7 +413,7 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
             held,
             |i| within(|| image.held_bytes(i)),
             |i, dst| within(|| Ok(std::io::copy(&mut image.held_file(i)?, dst)?)),
-            |db, dir| within(|| image.restore(Engine::Namespace, db, dir)),
+            |db, dir| within(|| image.restore(Engine::Namespace, db, Some(dir))),
         )
         .app()?;
     }
@@ -423,7 +427,7 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
     }
     if let Some(s) = &h.files {
         s.with_checkpoint_target(|db, extents| {
-            within(|| image.restore(Engine::Files, db, extents))
+            within(|| image.restore(Engine::Files, db, Some(extents)))
         })
         .app()?;
     }
@@ -434,6 +438,14 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         h.clock.set_offset(offset);
     }
     Ok(())
+}
+
+/// Removes an image that nothing names any more. The change that dropped it is already published, so
+/// a failure must not fail the request; opening the catalog removes what is left over.
+fn clean_up(image: Image) {
+    if let Err(error) = discard(image) {
+        tracing::warn!(%error, "could not remove an unused checkpoint; the next start will");
+    }
 }
 
 fn discard(image: Image) -> Result<()> {

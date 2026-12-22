@@ -12,12 +12,13 @@ pub use azuniverse_store::{DirectoryLock, Migration, Schema, is_link};
 use rusqlite::Connection;
 use std::{fs, io, path::Path};
 
-/// The largest content the in-memory stores keep in one row. SQLite holds at most 1,000,000,000
-/// bytes in a row (`SQLITE_MAX_LENGTH`); the reserve leaves room for the row's other columns.
-pub const MAX_VALUE_BYTES: u64 = 1_000_000_000 - (1 << 20);
+/// What every service answers when there is no room for more.
+pub const STORAGE_FULL: &str = "Storage is full. With --in-memory, raise --memory-limit or store data on disk with --location. With --location, free some disk space.";
 
-/// What every service answers when `--in-memory` content reaches its limit.
-pub const MEMORY_FULL: &str = "In-memory storage is full: --memory-limit bounds the content --in-memory keeps. Raise it, or store data on disk with --location.";
+/// The disk is full, or an in-memory database reached the memory budget.
+pub fn is_full(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+}
 
 /// The product named in a newer-schema refusal.
 const PRODUCT: &str = "Azuifer";
@@ -97,6 +98,8 @@ pub fn open_disk(path: &Path, opening: &'static str, refusal: &'static str) -> R
 
 pub fn open_memory() -> Result<Connection> {
     let db = Connection::open_in_memory()?;
+    // Only possible before the first table; `memory::Metadata` gives unused pages back.
+    db.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     Ok(db)
 }
