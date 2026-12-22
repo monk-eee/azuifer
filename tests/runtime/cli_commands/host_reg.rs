@@ -51,9 +51,9 @@ impl StubHost {
                         } else {
                             "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         };
+                        recorded.lock().unwrap().push(req);
                         let _ = stream.write_all(response.as_bytes());
                         let _ = stream.flush();
-                        recorded.lock().unwrap().push(req);
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
