@@ -1700,10 +1700,10 @@ fn memory_quota_counts_page_and_append_extents_not_logical_length() {
         507,
         "InsufficientStorage",
     );
-    assert_eq!(
-        server.write_pages(PAGE, 0, &[2u8; 4096], &[]).status(),
-        201,
-        "an overwrite frees the replaced extent"
+    error(
+        server.write_pages(PAGE, 0, &[2u8; 512], &[]),
+        507,
+        "InsufficientStorage",
     );
     assert_eq!(server.clear_pages(PAGE, 0, 4096, &[]).status(), 201);
     assert_eq!(server.write_pages(PAGE, 0, &[3u8; 512], &[]).status(), 201);
@@ -1750,10 +1750,11 @@ fn memory_quota_counts_page_and_append_extents_not_logical_length() {
     );
     assert_eq!(server.write_pages(PAGE, 0, &[1u8; 512], &[]).status(), 201);
     assert_eq!(
-        server.put_block_blob(PAGE, &[6u8; 4096]).status(),
+        server.put_block_blob(PAGE, &[6u8; 3584]).status(),
         201,
-        "replacing a page blob frees its extents first"
+        "the replaced page blob counts until the commit"
     );
+    assert_eq!(server.put_block_blob(BLOCK, &[7u8; 512]).status(), 201);
 }
 
 #[test]

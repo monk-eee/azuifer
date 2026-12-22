@@ -153,7 +153,7 @@ pub(super) fn save(
     let map = RangeMap::from_mappings(length, slices)
         .map_err(|_| internal("new block manifest is inconsistent"))?;
     // Validate durable files before publishing references, without copying their bytes.
-    RangeBody::open(db, mode, &map, 0, length)?;
+    RangeBody::open(mode, &map, 0, length)?;
     db.execute(
         "INSERT INTO block_contents (id, length) VALUES (?1, ?2)",
         params![id, sqlite_int(length)?],
@@ -187,7 +187,7 @@ pub(super) fn body(
     window: Range<u64>,
 ) -> Result<RangeBody> {
     let map = load_window(db, id, length, window.clone())?;
-    RangeBody::open(db, mode, &map, window.start, window.end - window.start)
+    RangeBody::open(mode, &map, window.start, window.end - window.start)
 }
 
 pub(super) fn purge_unreferenced(db: &Connection) -> rusqlite::Result<()> {

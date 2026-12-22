@@ -1,8 +1,8 @@
 use super::{
     BlobRow, Content, ContentSource, Download, Mode, PathRead, Payload, Store, Uploaded, blob,
-    blob_params, check_memory_quota, container_encryption, db_error, internal, io_error, namespace,
-    new_entity, open_extent, pages, read_memory_slice, reclaim, remove_staged, require_blob,
-    save_blob, snapshots, sqlite_int, write_lease,
+    blob_params, container_encryption, db_error, internal, io_error, memory_slice, namespace,
+    new_entity, open_extent, pages, reclaim, remove_staged, require_blob, save_blob, snapshots,
+    sqlite_int, write_lease,
 };
 use crate::{
     blob::encryption::{
@@ -192,7 +192,6 @@ pub(super) fn read_row(
     let mut payload = None;
     if options.with_body
         && info.kind.is_block()
-        && matches!(mode, Mode::Disk { .. })
         && super::block_content::contains(db, info.entity.id, info.length.0)?
     {
         let window = range.clone().unwrap_or(0..info.length.0);
@@ -219,11 +218,11 @@ pub(super) fn read_row(
             Mode::Disk { extents, .. } => {
                 Payload::Disk(open_extent(extents, info.entity.id, info.length.0, offset)?)
             }
-            Mode::Memory { .. } => {
+            Mode::Memory { contents, .. } => {
                 let size = range
                     .as_ref()
                     .map_or(info.length.0, |range| range.end - range.start);
-                Payload::Memory(read_memory_slice(db, source, info.entity.id, offset, size)?)
+                Payload::Memory(memory_slice(contents, info.entity.id, offset, size)?)
             }
         });
     }
@@ -248,7 +247,7 @@ pub(super) fn read_row(
             RangeChecksum::Md5 => checksums.source_response(None),
             RangeChecksum::Crc64 => checksums.response(None),
         });
-        payload = Some(Payload::Memory(bytes));
+        payload = Some(Payload::Memory(bytes.into()));
     }
     Ok(Download {
         info,
@@ -306,42 +305,31 @@ impl Store {
             }
             guard_write(&options.guard, old.as_ref(), true, now)?;
             let protection = options.protection.resolve(now)?;
-            let mut discard = remove_staged(&tx, mode, &key)?;
+            let mut discard = remove_staged(&tx, &key)?;
             // A snapshot or version keeps the old ranges, so retire them only after it archived.
-            let version = snapshots::begin_write(
-                &tx,
-                mode,
-                &key,
-                old.as_ref(),
-                snapshots::Change::Content,
-                now,
-            )?;
+            let version =
+                snapshots::begin_write(&tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
             if let Some(old) = &old {
-                discard.extend(pages::retire(&tx, mode, &key, old.info.kind)?);
+                discard.extend(pages::retire(&tx, &key, old.info.kind)?);
             }
-            check_memory_quota(
-                &tx,
-                mode,
-                old.as_ref().map_or(0, |row| pages::block_length(&row.info)),
-                upload.length.0,
-            )?;
             let content = Content {
                 length: upload.length,
                 data: upload.data,
                 computed_md5: upload.checksums.md5,
             };
-            let entity = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
+            let (entity, stored) = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;
+            stored.keep();
             if let Some(pending) = pending {
                 pending.commit();
             }
             if let Some(old) = old {
-                reclaim(db, mode, old.info.entity.id)?;
+                reclaim(db, mode, old.info.entity.id);
             }
             for id in discard {
-                reclaim(db, mode, id)?;
+                reclaim(db, mode, id);
             }
             Ok((entity, encryption))
         })
@@ -403,7 +391,7 @@ impl Store {
                     let discard = namespace::remove_empty_directory(&tx, &directory_key)?;
                     tx.commit().map_err(db_error)?;
                     for id in discard {
-                        reclaim(db, mode, id)?;
+                        reclaim(db, mode, id);
                     }
                     Ok(true)
                 })
@@ -432,15 +420,9 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             let old = require_blob(&tx, &key, now)?;
             guard_write(&guard, Some(&old), false, now)?;
-            let version = snapshots::begin_write(
-                &tx,
-                mode,
-                &key,
-                Some(&old),
-                snapshots::Change::Properties,
-                now,
-            )?;
-            let (sequence, free) = pages::apply_change(&tx, mode, &key, &old.info, change)?;
+            let version =
+                snapshots::begin_write(&tx, &key, Some(&old), snapshots::Change::Properties, now)?;
+            let (sequence, free) = pages::apply_change(&tx, &key, &old.info, change)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             if replace {
@@ -466,7 +448,7 @@ impl Store {
                 .map_err(db_error)?;
             }
             tx.commit().map_err(db_error)?;
-            pages::discard(db, mode, &free)?;
+            pages::discard(db, mode, &free);
             Ok((entity, sequence))
         })
         .await
@@ -479,7 +461,7 @@ impl Store {
         guard: Guard,
         encryption: EncryptionRequest,
     ) -> Result<(Entity, BlobEncryption)> {
-        self.run(move |db, mode, now| {
+        self.run(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let old = require_blob(&tx, &key, now)?;
@@ -488,14 +470,8 @@ impl Store {
             guard_ignoring_copy(&guard, Some(&old), false, now)?;
             let json = serde_json::to_string(&metadata)
                 .map_err(|_| internal("could not encode metadata"))?;
-            let version = snapshots::begin_write(
-                &tx,
-                mode,
-                &key,
-                Some(&old),
-                snapshots::Change::Properties,
-                now,
-            )?;
+            let version =
+                snapshots::begin_write(&tx, &key, Some(&old), snapshots::Change::Properties, now)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             let [account, container, name] = blob_params(&key);

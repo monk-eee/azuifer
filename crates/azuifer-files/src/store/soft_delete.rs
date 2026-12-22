@@ -123,7 +123,7 @@ pub(super) fn sweep(db: &mut Connection, env: &super::Env, now: i64) -> Result<(
         )
         .map_err(db_error)?;
     }
-    let free = reclaim.finish(&tx, &env.mode)?;
+    let free = reclaim.finish(&tx)?;
     tx.commit().map_err(db_error)?;
     content::discard(env, &free);
     Ok(())

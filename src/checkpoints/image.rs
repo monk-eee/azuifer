@@ -2,8 +2,12 @@
 
 use crate::error::{Result, ensure};
 use crate::{config::Service, store_guard as guard};
-use azuifer_core::extent_readers::Readers;
+use axum::body::Bytes;
 use azuifer_core::faults::SavedRules;
+use azuifer_core::{
+    extent_readers::{ExtentHome, Readers},
+    memory::Contents,
+};
 use ohno::IntoAppError as _;
 use rusqlite::{
     Connection, OpenFlags,
@@ -11,7 +15,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -113,7 +117,9 @@ pub(crate) struct Image {
     pub(super) meta: Manifest,
     pub(super) dir: Option<PathBuf>,
     databases: BTreeMap<Engine, Connection>,
-    held_bytes: Vec<Vec<u8>>,
+    /// Content that an in-memory checkpoint shares with the stores.
+    contents: BTreeMap<Engine, HashMap<Uuid, Bytes>>,
+    held_bytes: Vec<Bytes>,
 }
 
 fn copy_db(source: &Connection, dest: &mut Connection) -> Result<()> {
@@ -186,6 +192,7 @@ impl Image {
         Self {
             dir,
             databases: BTreeMap::new(),
+            contents: BTreeMap::new(),
             held_bytes: Vec::new(),
             meta: Manifest {
                 version: 1,
@@ -213,6 +220,7 @@ impl Image {
             dir: Some(dir),
             meta,
             databases: BTreeMap::new(),
+            contents: BTreeMap::new(),
             held_bytes: Vec::new(),
         })
     }
@@ -231,7 +239,7 @@ impl Image {
         &mut self,
         engine: Engine,
         db: &Connection,
-        extents: Option<&Path>,
+        extents: Option<ExtentHome<'_>>,
     ) -> Result<()> {
         let mut dest = match &self.dir {
             Some(dir) => Connection::open(dir.join(format!("{}.sqlite3", engine.name())))?,
@@ -250,7 +258,7 @@ impl Image {
                 .write(true)
                 .open(dir.join(format!("{}.sqlite3", engine.name())))?
                 .sync_all()?;
-            if let Some(live) = extents {
+            if let Some(ExtentHome::Disk(live, _)) = extents {
                 guard::require_directory(live)?;
                 let saved = dir.join(engine.name());
                 fs::create_dir(&saved)?;
@@ -263,6 +271,17 @@ impl Image {
                 guard::sync_directory(&saved)?;
             }
         } else {
+            if let Some(ExtentHome::Memory(live)) = extents {
+                let mut saved = HashMap::new();
+                for id in engine.extents(db)? {
+                    let id = Uuid::parse_str(&id)?;
+                    let bytes = live.get(id).into_app_err("in-memory content is missing")?;
+                    self.meta.summary.extent_bytes += bytes.len() as u64;
+                    self.meta.summary.extent_count += 1;
+                    saved.insert(id, bytes);
+                }
+                self.contents.insert(engine, saved);
+            }
             self.databases.insert(engine, dest);
         }
         Ok(())
@@ -272,7 +291,7 @@ impl Image {
         &self,
         engine: Engine,
         db: &mut Connection,
-        extents: Option<(&Path, Option<&Readers>)>,
+        extents: Option<ExtentHome<'_>>,
     ) -> Result<()> {
         let disk;
         let source = if let Some(dir) = &self.dir {
@@ -293,7 +312,10 @@ impl Image {
             guard::user_version(source)? == guard::user_version(db)?,
             "checkpoint database schema version differs from the active store"
         );
-        let (Some(dir), Some((live, readers))) = (&self.dir, extents) else {
+        if let Some(ExtentHome::Memory(live)) = extents {
+            return self.restore_memory(engine, source, db, live);
+        }
+        let (Some(dir), Some(ExtentHome::Disk(live, readers))) = (&self.dir, extents) else {
             return copy_db(source, db);
         };
         let saved = dir.join(engine.name());
@@ -333,10 +355,41 @@ impl Image {
         Ok(())
     }
 
+    fn restore_memory(
+        &self,
+        engine: Engine,
+        source: &Connection,
+        db: &mut Connection,
+        live: &Contents,
+    ) -> Result<()> {
+        let saved = self
+            .contents
+            .get(&engine)
+            .into_app_err("checkpoint lacks in-memory content")?;
+        let mut old = HashSet::new();
+        for id in engine.extents(db)? {
+            old.insert(Uuid::parse_str(&id)?);
+        }
+        for (id, bytes) in saved {
+            live.insert(*id, bytes.clone());
+        }
+        // Until the copy commits, the old rows own the old content.
+        let restored = copy_db(source, db);
+        let (kept, dropped): (HashSet<Uuid>, _) = if restored.is_ok() {
+            (saved.keys().copied().collect(), old)
+        } else {
+            (old, saved.keys().copied().collect())
+        };
+        for id in dropped.difference(&kept) {
+            live.remove(*id);
+        }
+        restored
+    }
+
     pub(crate) fn save_held(
         &mut self,
         held: Held,
-        memory: Option<&[u8]>,
+        memory: Option<&Bytes>,
         file: Option<&Path>,
     ) -> Result<()> {
         match (&self.dir, memory, file) {
@@ -348,7 +401,7 @@ impl Image {
                 );
                 fs::OpenOptions::new().write(true).open(dest)?.sync_all()?;
             }
-            (None, Some(bytes), None) => self.held_bytes.push(bytes.to_vec()),
+            (None, Some(bytes), None) => self.held_bytes.push(bytes.clone()),
             _ => ohno::bail!("pending copy backend mismatch"),
         }
         self.meta.held.push(held);
@@ -359,7 +412,7 @@ impl Image {
         self.meta.held.iter().enumerate()
     }
 
-    pub(crate) fn held_bytes(&self, i: usize) -> Result<Vec<u8>> {
+    pub(crate) fn held_bytes(&self, i: usize) -> Result<Bytes> {
         self.held_bytes
             .get(i)
             .cloned()
@@ -475,15 +528,20 @@ mod tests {
         let payload = dir.path().join("payload");
         fs::write(&payload, b"abc").unwrap();
 
-        assert!(disk.save_held(held(3), Some(b"abc"), None).is_err());
+        assert!(
+            disk.save_held(held(3), Some(&Bytes::from_static(b"abc")), None)
+                .is_err()
+        );
         assert!(memory.save_held(held(3), None, Some(&payload)).is_err());
         assert!(disk.save_held(held(4), None, Some(&payload)).is_err());
         assert!(disk.meta.held.is_empty() && memory.meta.held.is_empty());
 
         disk.save_held(held(3), None, Some(&payload)).unwrap();
-        memory.save_held(held(3), Some(b"abc"), None).unwrap();
+        memory
+            .save_held(held(3), Some(&Bytes::from_static(b"abc")), None)
+            .unwrap();
         assert_eq!(fs::read(dir.path().join("held-0")).unwrap(), b"abc");
-        assert_eq!(memory.held_bytes(0).unwrap(), b"abc");
+        assert_eq!(memory.held_bytes(0).unwrap(), b"abc".as_slice());
         assert!(memory.held_bytes(1).is_err());
         assert!(
             memory.held_file(0).is_err(),

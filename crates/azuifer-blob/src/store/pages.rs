@@ -6,10 +6,10 @@
 //! it any more, so same-instance copies can share extents.
 
 use super::{
-    BlobRow, ContentSource, Mode, RowWrite, Store, Uploaded, UploadedData, blob, blob_params,
+    BlobRow, ContentSource, Mode, RowWrite, Store, Uploaded, blob, blob_params,
     blobs::{check_overwrite, ensure_parents, guard_write, touch},
-    check_memory_quota, container_encryption, db_error, internal, remove_staged, require_blob,
-    row_uint, save_row, snapshots, sqlite_int,
+    container_encryption, db_error, internal, remove_staged, require_blob, row_uint, save_row,
+    snapshots, sqlite_int,
 };
 use crate::{
     blob::encryption::{BlobEncryption, check_existing_write, resolve_create},
@@ -33,15 +33,6 @@ mod body;
 
 pub(crate) use body::RangeBody;
 pub(super) use body::open_body;
-
-/// Bytes a block blob holds in memory-mode quota; page and append blobs count their extents.
-pub(super) fn block_length(info: &BlobInfo) -> u64 {
-    if info.kind.is_block() {
-        info.length.0
-    } else {
-        0
-    }
-}
 
 /// The outcome of a Put Page.
 pub(crate) struct PageWritten {
@@ -258,9 +249,8 @@ impl Reclaim {
         Ok(())
     }
 
-    /// Returns the unreferenced extents. In memory mode their bytes are removed here,
-    /// inside the transaction, so the quota check sees the freed space.
-    pub(super) fn finish(self, db: &Connection, mode: &Mode) -> Result<Vec<Uuid>> {
+    /// Returns the unreferenced extents.
+    pub(super) fn finish(self, db: &Connection) -> Result<Vec<Uuid>> {
         let mut free = Vec::new();
         for id in self.0 {
             let referenced: bool = db
@@ -272,10 +262,6 @@ impl Reclaim {
                 )
                 .map_err(db_error)?;
             if !referenced {
-                if matches!(mode, Mode::Memory { .. }) {
-                    db.execute("DELETE FROM blob_extents WHERE id=?1", [id])
-                        .map_err(db_error)?;
-                }
                 free.push(id);
             }
         }
@@ -283,65 +269,34 @@ impl Reclaim {
     }
 }
 
-/// Removes extent files after the transaction that dropped their last reference committed.
-pub(super) fn discard(db: &Connection, mode: &Mode, ids: &[Uuid]) -> Result<()> {
+/// Removes extents after the transaction that dropped their last reference committed.
+pub(super) fn discard(db: &Connection, mode: &Mode, ids: &[Uuid]) {
     for id in ids {
-        super::reclaim(db, mode, *id)?;
+        super::reclaim(db, mode, *id);
     }
-    Ok(())
 }
 
 /// Drops the content of a blob that is being replaced or deleted. Block blobs
 /// have no range rows, so only page and append blobs do any work.
-pub(super) fn retire(
-    db: &Connection,
-    mode: &Mode,
-    key: &BlobKey,
-    kind: BlobKind,
-) -> Result<Vec<Uuid>> {
+pub(super) fn retire(db: &Connection, key: &BlobKey, kind: BlobKind) -> Result<Vec<Uuid>> {
     if kind.is_block() {
         return Ok(Vec::new());
     }
     let mut reclaim = Reclaim::default();
     reclaim.add_blob(db, key)?;
-    reclaim.finish(db, mode)
+    reclaim.finish(db)
 }
 
-pub(super) fn retire_container(
-    db: &Connection,
-    mode: &Mode,
-    account: &str,
-    name: &str,
-) -> Result<Vec<Uuid>> {
+pub(super) fn retire_container(db: &Connection, account: &str, name: &str) -> Result<Vec<Uuid>> {
     let mut reclaim = Reclaim::default();
     reclaim.add_container(db, account, name)?;
-    reclaim.finish(db, mode)
-}
-
-/// In memory mode, stores the extent's bytes in the transaction. On disk the
-/// extent is published by [`UploadedData::persist`] just before the commit.
-pub(super) fn stage_extent(
-    db: &Connection,
-    mode: &Mode,
-    id: Uuid,
-    data: &UploadedData,
-    length: u64,
-) -> Result<()> {
-    if let (Mode::Memory { .. }, Some(bytes)) = (mode, data.bytes()) {
-        db.execute(
-            "INSERT INTO blob_extents (id, length, bytes) VALUES (?1, ?2, ?3)",
-            params![id, sqlite_int(length)?, bytes],
-        )
-        .map_err(db_error)?;
-    }
-    Ok(())
+    reclaim.finish(db)
 }
 
 /// Applies a page blob's resize and sequence-number change inside Set Blob Properties.
 /// Returns the sequence number and the extents to remove once the transaction commits.
 pub(super) fn apply_change(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     info: &BlobInfo,
     change: PropertyChange,
@@ -373,7 +328,7 @@ pub(super) fn apply_change(
             let mut reclaim = Reclaim::default();
             reclaim.add_map(&before);
             save_window(db, key, &before, &after)?;
-            free = reclaim.finish(db, mode)?;
+            free = reclaim.finish(db)?;
         }
         db.execute(
             "UPDATE blobs SET length=?1 WHERE account=?2 AND container=?3 AND name=?4",
@@ -411,17 +366,11 @@ impl Store {
             ensure_parents(&tx, &key, hierarchical, now)?;
             let kind = creation.kind();
             check_tier(kind, options.tier)?;
-            let version = snapshots::begin_write(
-                &tx,
-                mode,
-                &key,
-                old.as_ref(),
-                snapshots::Change::Content,
-                now,
-            )?;
+            let version =
+                snapshots::begin_write(&tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
             let mut reclaim = Reclaim::default();
             reclaim.add_blob(&tx, &key)?;
-            let mut discard = remove_staged(&tx, mode, &key)?;
+            let mut discard = remove_staged(&tx, &key)?;
             let length = ContentLength(creation.length());
             let entity = save_row(
                 &tx,
@@ -431,7 +380,6 @@ impl Store {
                     options: &options,
                     encryption: &encryption,
                     length,
-                    bytes: None,
                     computed_md5: None,
                 },
                 now,
@@ -439,13 +387,12 @@ impl Store {
             set_kind(&tx, &key, kind)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
-            discard.extend(reclaim.finish(&tx, mode)?);
-            check_memory_quota(&tx, mode, 0, 0)?;
+            discard.extend(reclaim.finish(&tx)?);
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                super::reclaim(db, mode, old.info.entity.id)?;
+                super::reclaim(db, mode, old.info.entity.id);
             }
-            self::discard(db, mode, &discard)?;
+            self::discard(db, mode, &discard);
             Ok((entity, encryption))
         })
         .await
@@ -490,7 +437,6 @@ impl Store {
             }
             let version = snapshots::begin_write(
                 &tx,
-                mode,
                 &key,
                 Some(&old),
                 snapshots::Change::Properties,
@@ -507,7 +453,6 @@ impl Store {
                     after
                         .write(write.range.start, size, id, 0)
                         .map_err(|_| internal("page range overflow"))?;
-                    stage_extent(&tx, mode, id, &upload.data, size)?;
                     staged = Some((id, upload.data));
                 }
                 None => after
@@ -515,18 +460,18 @@ impl Store {
                     .map_err(|_| internal("page range overflow"))?,
             }
             save_window(&tx, &key, &before, &after)?;
-            let free = reclaim.finish(&tx, mode)?;
-            check_memory_quota(&tx, mode, 0, 0)?;
+            let free = reclaim.finish(&tx)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
-            if let Some((id, data)) = staged {
-                data.persist(mode, id)?;
-            }
+            let stored = staged.map(|(id, data)| data.persist(mode, id)).transpose()?;
             tx.commit().map_err(db_error)?;
+            if let Some(stored) = stored {
+                stored.keep();
+            }
             if let Some(pending) = pending {
                 pending.commit();
             }
-            discard(db, mode, &free)?;
+            discard(db, mode, &free);
             Ok(PageWritten {
                 entity,
                 sequence,
@@ -609,17 +554,11 @@ impl Store {
                 src.info.length.0,
                 src.info.length.0,
             )?;
-            let version = snapshots::begin_write(
-                &tx,
-                mode,
-                &dest,
-                old.as_ref(),
-                snapshots::Change::Content,
-                now,
-            )?;
+            let version =
+                snapshots::begin_write(&tx, &dest, old.as_ref(), snapshots::Change::Content, now)?;
             let mut reclaim = Reclaim::default();
             reclaim.add_blob(&tx, &dest)?;
-            let mut discard = remove_staged(&tx, mode, &dest)?;
+            let mut discard = remove_staged(&tx, &dest)?;
             let entity = save_row(
                 &tx,
                 &dest,
@@ -628,7 +567,6 @@ impl Store {
                     options: &options,
                     encryption: &encryption,
                     length: src.info.length,
-                    bytes: None,
                     computed_md5: None,
                 },
                 now,
@@ -637,13 +575,12 @@ impl Store {
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &dest, entity, version, Some(created))?;
             save_window(&tx, &dest, &RangeMap::new(src.info.length.0), &rows)?;
-            discard.extend(reclaim.finish(&tx, mode)?);
-            check_memory_quota(&tx, mode, 0, 0)?;
+            discard.extend(reclaim.finish(&tx)?);
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                super::reclaim(db, mode, old.info.entity.id)?;
+                super::reclaim(db, mode, old.info.entity.id);
             }
-            self::discard(db, mode, &discard)?;
+            self::discard(db, mode, &discard);
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
             Ok(Some(Copied {
                 entity,

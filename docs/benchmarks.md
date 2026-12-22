@@ -37,7 +37,7 @@ Each mode starts a fresh process with a synthetic local account key, fixed API v
 
 `admin.reset_reseed` runs after the data-plane workloads because a reset empties all five services. Before each timed reset, an untimed step writes a blob, a queue message, a table entity and a file into the seeded resources. The timed request is the reset only. Afterwards, untimed checks require the report (`status` `ok`, `reseeded` true, all five services), that each seeded resource still answers `200` and is empty, and that the written blob is gone. The first reset also frees the large streaming blob; the warmup passes absorb that work, and `--warmup 0` would not.
 
-`admin.checkpoint_restore` uses the empty seeded resources after each reset. It writes a 1 KiB blob and a file with a 64 KiB range, creates a checkpoint, overwrites the blob, deletes the file, and restores the checkpoint. **One sample is the sum of the create and first restore HTTP durations**, so throughput means create/restore pairs per second. The mutations, a second restore of the same name, and validation are untimed. After each restore the runner compares both payloads and the exact set of extent paths to the saved baseline. After it deletes the checkpoint and both objects, no extent file may remain. The separate [five-SDK workflow](../tests/v030_ops_sdk.py) checks checkpoint behavior with real clients; it is not timed.
+`admin.checkpoint_restore` uses the empty seeded resources after each reset. It writes a 1 KiB blob and a file with a 64 KiB range, creates a checkpoint, overwrites the blob, deletes the file, and restores the checkpoint. **One sample is the sum of the create and first restore HTTP durations**, so throughput means create/restore pairs per second. The mutations, a second restore of the same name, and validation are untimed. The report has to name the exact number and size of the stored contents: the extent files on disk, or with `--in-memory` the blob and the file range. Up to v0.5.3 in-memory content was counted as SQLite bytes instead, so measure such a binary with the script from its own tag. After each restore the runner compares both payloads and the exact set of extent paths to the saved baseline. After it deletes the checkpoint and both objects, no extent file may remain. The separate [five-SDK workflow](../tests/v030_ops_sdk.py) checks checkpoint behavior with real clients; it is not timed.
 
 Time is measured with `perf_counter_ns()` from sending the request until the body has been consumed. The Blob stream uses 64 KiB client chunks without buffering the payload, and the timed GET hashes the received bytes. `ops_per_second` is sample count divided by the summed request durations, not total workflow throughput or load at saturation. `mib_per_second` uses the transferred payload size and those same durations for streaming PUT and GET; it is `null` for other operations. Latencies are nearest-rank p50, p95 and p99 in milliseconds. A small sample set makes tail percentiles discrete: with ten samples the p95 and p99 are both the maximum.
 
@@ -53,19 +53,19 @@ python scripts/benchmark_transfers.py --binary target/release/azuifer --data-roo
 
 Add `--scale 64` for a quick look and `--only put_blob_1gib` for one workload. The [Large transfers workflow](../.github/workflows/transfers.yml) builds two commits and measures both on one GitHub runner; start it by hand when a change touches how content is received, stored or sent.
 
-These are the results for [ADR-0084](adr.d/0084-use-azure-limits-and-stream-every-transfer.md), from one run on a 4-core GitHub `ubuntu-latest` runner on 22 December 2026. "Before" is v0.5.3 with its size and time limits raised by flags; with its defaults every row except Files failed. "Disk" is the direct write.
+These are the results for [ADR-0084](adr.d/0084-use-azure-limits-and-stream-every-transfer.md), from one run on a 4-core GitHub `ubuntu-latest` runner on 22 December 2026. "Before" is `main` at `5bc20fa` (v0.5.3 with newer dependencies and two small fixes) with its size and time limits raised by flags; with its defaults every row except Files failed. "Disk" is the direct write.
 
 | Transfer | Upload before | Upload after | Disk | Download before | Download after | Peak memory before | Peak memory after |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 GiB in one Put Blob | 127 MiB/s | 317 MiB/s | 399 MiB/s | 1,432 MiB/s | 2,992 MiB/s | 29 MiB | 32 MiB |
-| 5 GiB in 8 MiB blocks, 8 at a time | 394 MiB/s | 397 MiB/s | 391 MiB/s | 1,609 MiB/s | 2,977 MiB/s | 48 MiB | 56 MiB |
-| 2 GiB Data Lake file, 8 MiB appends | 115 MiB/s | 401 MiB/s | 386 MiB/s | 1,483 MiB/s | 3,383 MiB/s | 31 MiB | 34 MiB |
-| 2 GiB Azure Files file, 8 ranges at a time | 393 MiB/s | 394 MiB/s | 389 MiB/s | 1,612 MiB/s | 3,084 MiB/s | 46 MiB | 58 MiB |
-| 32 Put Blobs of 128 MiB at once | failed (`503`) | 330 MiB/s | 402 MiB/s | failed | 3,332 MiB/s | failed | 126 MiB |
+| 1 GiB in one Put Blob | 117 MiB/s | 291 MiB/s | 405 MiB/s | 1,731 MiB/s | 2,758 MiB/s | 29 MiB | 31 MiB |
+| 5 GiB in 8 MiB blocks, 8 at a time | 382 MiB/s | 396 MiB/s | 392 MiB/s | 1,626 MiB/s | 2,749 MiB/s | 48 MiB | 57 MiB |
+| 2 GiB Data Lake file, 8 MiB appends | 105 MiB/s | 397 MiB/s | 392 MiB/s | 1,597 MiB/s | 2,934 MiB/s | 30 MiB | 34 MiB |
+| 2 GiB Azure Files file, 8 ranges at a time | 396 MiB/s | 398 MiB/s | 390 MiB/s | 1,788 MiB/s | 3,001 MiB/s | 47 MiB | 57 MiB |
+| 32 Put Blobs of 128 MiB at once | failed (`503`) | 327 MiB/s | 399 MiB/s | failed | 4,055 MiB/s | failed | 128 MiB |
 
-Most uploads now run at the speed of that disk, using 0.6 to 1.6 cores. With the files in memory instead, where the disk is no limit, 32 uploads used 3.8 of the 4 cores and reached 982 MiB/s. A single Put Blob then stops at 333 MiB/s: Azure stores an MD5 for it, and MD5 cannot be split across cores. Uploading in blocks avoids that.
+Most uploads now run at the speed of that disk, using 0.6 to 1.7 cores. With the files in memory instead, where the disk is no limit, 32 uploads used 3.8 of the 4 cores and reached 908 MiB/s. A single Put Blob then stops at 303 MiB/s: Azure stores an MD5 for it, and MD5 cannot be split across cores. Uploading in blocks avoids that.
 
-Runners differ. On others the disk wrote only 190 to 260 MiB/s and the uploads followed it. In one of those runs Files uploads were slower after the change (172 to 151 MiB/s); in the other three they were level.
+Runners differ. In earlier runs of this change the disk of some wrote only 190 to 260 MiB/s and the uploads followed it. In one of those runs Files uploads were slower after the change (172 to 151 MiB/s); in the other three they were level.
 
 ## Peak memory and the JSON report
 

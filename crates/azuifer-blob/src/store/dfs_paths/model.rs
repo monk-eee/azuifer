@@ -649,7 +649,7 @@ impl World {
         Ok(())
     }
 
-    /// Exact set of distinct extent ids that must exist on disk after the last operation.
+    /// Exact set of distinct extent ids that must exist after the last operation.
     fn expected_extents(&self) -> BTreeSet<ExtentId> {
         let mut live = BTreeSet::new();
         for node in self.nodes.values() {

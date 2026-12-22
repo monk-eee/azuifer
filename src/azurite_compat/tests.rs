@@ -126,7 +126,7 @@ fn azurite_cli_maps_aspire_and_testcontainers_flags_to_config() {
     assert_eq!(config.table.to_string(), "127.0.0.1:11002");
     assert_eq!(config.admin.to_string(), "127.0.0.1:10005");
     assert_eq!(config.location, None);
-    assert_eq!(config.memory_limit, 128 * 1024 * 1024);
+    assert_eq!(config.memory.limit(), 128 * 1024 * 1024);
     assert!(config.disable_product_style_url);
     assert!(config.dev_key_on_non_loopback);
     assert_eq!(

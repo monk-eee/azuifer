@@ -192,7 +192,8 @@ pub struct Config {
     pub(crate) file: SocketAddr,
     pub(crate) admin: SocketAddr,
     pub(crate) location: Option<PathBuf>,
-    pub(crate) memory_limit: u64,
+    /// What `--in-memory` may keep, across every service.
+    pub(crate) memory: azuifer_core::memory::Budget,
     pub(crate) max_blob_bytes: u64,
     pub(crate) max_block_bytes: u64,
     pub(crate) max_assembled_blob_bytes: u64,
@@ -516,7 +517,7 @@ impl Config {
             services,
             admin: admin_addr,
             location,
-            memory_limit,
+            memory: memory_limit.into(),
             max_blob_bytes,
             max_block_bytes,
             max_assembled_blob_bytes,

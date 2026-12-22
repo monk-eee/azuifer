@@ -273,10 +273,8 @@ pub enum Error {
     ConditionNotMet,
     NotModified,
     InvalidRange(u64),
-    /// `--in-memory` content would exceed `--memory-limit`.
+    /// The disk is full, or `--in-memory` content would exceed `--memory-limit`.
     QuotaExceeded,
-    /// One `--in-memory` object is larger than a SQLite row can hold.
-    MemoryValueTooLarge,
     Timeout,
     Internal,
     ResourceNotFound,

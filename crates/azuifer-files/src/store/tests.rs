@@ -26,9 +26,13 @@ pub(super) fn path(value: &str) -> EntryPath {
 }
 
 pub(super) async fn stage(store: &Store, bytes: &[u8]) -> Staged {
-    let mut upload = store.begin_upload(bytes.len() as u64).await.unwrap();
-    upload.append(bytes).await.unwrap();
-    upload.finish(None).await.unwrap()
+    try_stage(store, bytes).await.unwrap()
+}
+
+pub(super) async fn try_stage(store: &Store, bytes: &[u8]) -> Result<Staged> {
+    let mut upload = store.begin_upload(bytes.len() as u64).await?;
+    upload.append(bytes).await?;
+    upload.finish(None).await
 }
 
 /// A new file of `length` zero bytes with default properties apart from `smb`.
@@ -55,7 +59,7 @@ async fn new_file(store: &Store, share: &str, name: &str, length: u64) {
 }
 
 async fn write(store: &Store, share: &str, name: &str, offset: u64, bytes: &[u8]) -> Result<()> {
-    let staged = stage(store, bytes).await;
+    let staged = try_stage(store, bytes).await?;
     store
         .put_range(
             share_ref(share),
@@ -524,15 +528,25 @@ async fn memory_mode_enforces_its_quota_and_frees_overwritten_bytes() {
     let store = Store::open(None, 1000, Clock::new()).unwrap();
     create_share(&store, "quota").await;
     new_file(&store, "quota", "a.bin", 4000).await;
-    write(&store, "quota", "a.bin", 0, &[1; 600]).await.unwrap();
+    write(&store, "quota", "a.bin", 0, &[1; 400]).await.unwrap();
     assert_eq!(
-        write(&store, "quota", "a.bin", 1000, &[2; 600]).await,
+        write(&store, "quota", "a.bin", 1000, &[2; 601]).await,
         Err(Error::InsufficientStorage)
     );
-    for _ in 0..5 {
-        write(&store, "quota", "a.bin", 0, &[3; 600]).await.unwrap();
+    for byte in 3..8 {
+        write(&store, "quota", "a.bin", 0, &[byte; 400])
+            .await
+            .unwrap();
     }
-    assert_eq!(read(&store, "quota", "a.bin").await[..600], [3; 600]);
+    assert_eq!(read(&store, "quota", "a.bin").await[..400], [7; 400]);
+    write(&store, "quota", "a.bin", 1000, &[2; 600])
+        .await
+        .unwrap();
+    assert_eq!(
+        write(&store, "quota", "a.bin", 0, &[9; 400]).await,
+        Err(Error::InsufficientStorage),
+        "both contents are in memory until an overwrite commits"
+    );
     assert_eq!(
         store.begin_upload(1001).await.err(),
         Some(Error::InsufficientStorage)
