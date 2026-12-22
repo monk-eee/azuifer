@@ -26,6 +26,7 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 - **A full disk answers `507 InsufficientStorage`.**
 - **Shutdown takes at most 5 seconds for open requests.** An upload still running after that is cut off, and its client gets a connection error.
 - **Faster large transfers in the same memory.** A Data Lake flush no longer copies the file, uploads reach the disk while they arrive, downloads read ahead, and Query Blob works through a blob in pieces. See the [measurements](docs/benchmarks.md#large-transfers) and [ADR-0084](docs/adr.d/0084-use-azure-limits-and-stream-every-transfer.md).
+- **Fixtures can be larger than 4 MiB.** A blob or file in `azuifer.toml` could hold 4 MiB, and a whole configuration 16 MiB and 1,024 fixtures; `seed export` skipped anything bigger. They now count against `--memory-limit`, by default a quarter of the memory of the machine or its container, because Azuifer keeps them in memory for resets. A fixture that does not fit is named in the error.
 - **Upgrading:** scripts that relied on the old, smaller limits to provoke `413` need `--max-blob-bytes` or `--max-assembled-blob-bytes`. A Query Blob over malformed JSON now returns the rows before the bad record, then the error.
 
 ## [v0.5.3]
