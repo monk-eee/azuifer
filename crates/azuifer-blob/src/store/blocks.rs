@@ -117,7 +117,7 @@ impl Store {
                 pending.commit();
             }
             if let Some((old, _)) = existing {
-                reclaim(db, mode, old)?;
+                reclaim(db, mode, old);
             }
             Ok(effective)
         }).await

@@ -315,9 +315,9 @@ impl Store {
             check_memory_quota(&tx, mode, 0, 0)?;
             tx.commit().map_err(db_error)?;
             if let Some(old) = old {
-                super::reclaim(db, mode, old.info.entity.id)?;
+                super::reclaim(db, mode, old.info.entity.id);
             }
-            discard(db, mode, &free)?;
+            discard(db, mode, &free);
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
             Ok(Copied {
                 entity,

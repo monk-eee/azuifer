@@ -374,7 +374,7 @@ impl Store {
                     let (created, discard) = create_file(&tx, mode, request, now)?;
                     tx.commit().map_err(db_error)?;
                     for id in discard {
-                        super::reclaim(db, mode, id)?;
+                        super::reclaim(db, mode, id);
                     }
                     return Ok(created);
                 }

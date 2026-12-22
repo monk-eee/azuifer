@@ -16,7 +16,7 @@ use super::{
     block_content, check_memory_quota, container, container_encryption, db_error,
     dfs_paths::{PathError, PathResult, PropertyUpdate},
     expiry, internal, namespace,
-    readers::referenced,
+    prepared_upload::PendingExtent,
     reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int, write_lease,
 };
 use crate::{
@@ -318,25 +318,8 @@ impl Store {
             (request.upload, None)
         };
         let request = Append { upload, ..request };
-        self.run_path(move |db, mode, now| {
-            let mut persisted = None;
-            let outcome = append(db, mode, now, request, &mut persisted);
-            // A request that failed after its bytes reached disk leaves no file behind.
-            if outcome.is_err()
-                && let Some(id) = persisted
-            {
-                reclaim(db, mode, id)?;
-            }
-            // A flush that copied small pieces leaves nothing pointing at the incoming extent.
-            if outcome.is_ok()
-                && let (Some(pending), Some(id)) = (pending, persisted)
-                && referenced(db, id)?
-            {
-                pending.commit();
-            }
-            outcome
-        })
-        .await
+        self.run_path(move |db, mode, now| append(db, mode, now, request, pending))
+            .await
     }
 
     /// Flush Data: publishes the staged data contiguous with the committed bytes up to
@@ -355,7 +338,7 @@ fn append(
     mode: &Mode,
     now: i64,
     request: Append,
-    persisted: &mut Option<Uuid>,
+    pending: Option<PendingExtent>,
 ) -> PathResult<AppendOutcome> {
     let Append {
         key,
@@ -408,7 +391,6 @@ fn append(
             .map_err(db_error)?;
         }
         upload.data.persist(mode, id)?;
-        *persisted = Some(id);
     }
     if flush {
         // The data and its publication commit together: any failure above or in the
@@ -430,8 +412,13 @@ fn append(
             candidates,
         )?;
         tx.commit().map_err(db_error)?;
+        if let Some(pending) = pending {
+            pending.commit();
+            // A flush that copied small pieces leaves nothing pointing at the incoming extent.
+            reclaim(db, mode, id);
+        }
         for id in published.released {
-            reclaim(db, mode, id)?;
+            reclaim(db, mode, id);
         }
         return Ok(AppendOutcome {
             lease: published.lease,
@@ -442,8 +429,11 @@ fn append(
     let reported = plan.finish(&tx, &key, &row.lease, now)?;
     let free = free_extents(&tx, mode, candidates)?;
     tx.commit().map_err(db_error)?;
+    if let Some(pending) = pending {
+        pending.commit();
+    }
     for id in free {
-        reclaim(db, mode, id)?;
+        reclaim(db, mode, id);
     }
     Ok(AppendOutcome {
         lease: reported,
@@ -510,7 +500,7 @@ fn flush(
     )?;
     tx.commit().map_err(db_error)?;
     for id in published.released {
-        reclaim(db, mode, id)?;
+        reclaim(db, mode, id);
     }
     Ok((published.entity, position, effective))
 }

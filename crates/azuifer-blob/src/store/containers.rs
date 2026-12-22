@@ -116,11 +116,10 @@ pub(super) struct Erased {
 }
 
 impl Erased {
-    pub(super) fn finish(self, db: &Connection, mode: &super::Mode) -> Result<()> {
+    pub(super) fn finish(self, db: &Connection, mode: &super::Mode) {
         for id in self.reclaimed.into_iter().chain(self.retained) {
-            reclaim(db, mode, id)?;
+            reclaim(db, mode, id);
         }
-        Ok(())
     }
 }
 
@@ -347,7 +346,7 @@ impl Store {
             }
             let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;
-            erased.finish(db, mode)?;
+            erased.finish(db, mode);
             Ok(())
         })
         .await
@@ -375,7 +374,7 @@ impl Store {
             }
             let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;
-            erased.finish(db, mode)?;
+            erased.finish(db, mode);
             Ok(())
         })
         .await

@@ -338,10 +338,10 @@ impl Store {
                 pending.commit();
             }
             if let Some(old) = old {
-                reclaim(db, mode, old.info.entity.id)?;
+                reclaim(db, mode, old.info.entity.id);
             }
             for id in discard {
-                reclaim(db, mode, id)?;
+                reclaim(db, mode, id);
             }
             Ok((entity, encryption))
         })
@@ -403,7 +403,7 @@ impl Store {
                     let discard = namespace::remove_empty_directory(&tx, &directory_key)?;
                     tx.commit().map_err(db_error)?;
                     for id in discard {
-                        reclaim(db, mode, id)?;
+                        reclaim(db, mode, id);
                     }
                     Ok(true)
                 })
@@ -466,7 +466,7 @@ impl Store {
                 .map_err(db_error)?;
             }
             tx.commit().map_err(db_error)?;
-            pages::discard(db, mode, &free)?;
+            pages::discard(db, mode, &free);
             Ok((entity, sequence))
         })
         .await

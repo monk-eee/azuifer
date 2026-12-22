@@ -2,6 +2,8 @@ mod append;
 mod blobs;
 mod block_content;
 mod blocks;
+#[cfg(test)]
+mod cleanup_tests;
 mod commit_tail;
 mod containers;
 mod copy;
@@ -102,7 +104,9 @@ enum Mode {
         _lock: DirectoryLock,
         /// Extents that downloads in flight still read.
         readers: Arc<Readers>,
-        read_pool: read_pool::ReadPool,
+        read_pool: Box<read_pool::ReadPool>,
+        /// Unused content that could not be freed yet.
+        leftovers: Mutex<Vec<Uuid>>,
     },
     Memory {
         limit: u64,
@@ -179,7 +183,8 @@ impl Store {
                     extents,
                     _lock: lock,
                     readers,
-                    read_pool,
+                    read_pool: Box::new(read_pool),
+                    leftovers: Mutex::default(),
                 },
             )
         } else {

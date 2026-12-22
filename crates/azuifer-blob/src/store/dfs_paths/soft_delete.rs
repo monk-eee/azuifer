@@ -422,7 +422,7 @@ impl Store {
                 items.push(item);
             }
             tx.commit().map_err(db_error)?;
-            snapshots::release(db, mode, &purged)?;
+            snapshots::release(db, mode, &purged);
             let next = if more {
                 items.last().map_or_else(String::new, |item| {
                     encode_deleted_cursor(&item.name, &item.deletion_id)
@@ -478,7 +478,7 @@ impl Store {
             let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
                 if !released.is_empty() {
                     tx.commit().map_err(db_error)?;
-                    snapshots::release(db, mode, &released)?;
+                    snapshots::release(db, mode, &released);
                 }
                 return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
             };
@@ -558,7 +558,7 @@ impl Store {
                 PathKind::File
             };
             tx.commit().map_err(db_error)?;
-            snapshots::release(db, mode, &released)?;
+            snapshots::release(db, mode, &released);
             Ok(Undeleted {
                 entity: Entity {
                     id: content_id.unwrap_or(etag),

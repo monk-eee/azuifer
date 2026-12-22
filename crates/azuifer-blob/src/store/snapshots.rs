@@ -118,11 +118,10 @@ fn retained(row: &Row<'_>, now: i64) -> rusqlite::Result<Retained> {
 
 /// Frees extents after a commit dropped a reference to each: history or soft-deleted
 /// DFS rows and manifests retain content through the same metadata reference view.
-pub(super) fn release(db: &Connection, mode: &Mode, ids: &[Uuid]) -> Result<()> {
+pub(super) fn release(db: &Connection, mode: &Mode, ids: &[Uuid]) {
     for id in ids {
-        super::reclaim(db, mode, *id)?;
+        super::reclaim(db, mode, *id);
     }
-    Ok(())
 }
 
 /// The extent ids a container's history and soft-deleted DFS rows hold, for Delete Container.
@@ -600,7 +599,7 @@ impl Store {
                 .map_err(db_error)?;
             }
             tx.commit().map_err(db_error)?;
-            release(db, mode, &released)?;
+            release(db, mode, &released);
             Ok(Snapshot {
                 entity: row.info.entity,
                 time,

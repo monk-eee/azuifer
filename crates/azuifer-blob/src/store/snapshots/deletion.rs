@@ -85,8 +85,7 @@ pub(in crate::store) fn purge_at_open(
 ) -> anyhow::Result<()> {
     let ids = purge_expired(db, mode, now)
         .map_err(|_| anyhow::anyhow!("could not purge expired entries"))?;
-    release(db, mode, &ids)
-        .map_err(|error| anyhow::anyhow!("could not release expired content: {error:?}"))?;
+    release(db, mode, &ids);
     Ok(())
 }
 
@@ -524,7 +523,7 @@ impl Store {
                 }
             };
             tx.commit().map_err(db_error)?;
-            release(db, mode, &released)?;
+            release(db, mode, &released);
             Ok(outcome)
         })
         .await
@@ -584,7 +583,7 @@ impl Store {
             }
             purge_soft_deleted_state(&tx, mode, &key, kind, state, &mut released)?;
             tx.commit().map_err(db_error)?;
-            release(db, mode, &released)?;
+            release(db, mode, &released);
             Ok(Deletion::Permanent)
         })
         .await
@@ -633,7 +632,7 @@ impl Store {
                 }
             }
             tx.commit().map_err(db_error)?;
-            release(db, mode, &[released, restored].concat())?;
+            release(db, mode, &[released, restored].concat());
             Ok(())
         })
         .await

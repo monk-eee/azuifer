@@ -126,7 +126,7 @@ pub(super) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
     }
     tx.commit().map_err(db_error)?;
     for erased in erased {
-        erased.finish(db, mode)?;
+        erased.finish(db, mode);
     }
     Ok(())
 }
