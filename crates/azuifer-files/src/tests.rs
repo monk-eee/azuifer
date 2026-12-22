@@ -118,7 +118,7 @@ async fn seeding_propagates_parent_and_storage_errors_without_publishing_a_file(
     let message = format!("{error:#}");
     assert!(message.contains("parent/file.txt"), "{message}");
     assert!(message.contains("seeded"), "{message}");
-    assert!(message.contains("InsufficientStorage"), "{message}");
+    assert!(message.contains("--memory-limit"), "{message}");
     assert!(matches!(
         store
             .read_file(
