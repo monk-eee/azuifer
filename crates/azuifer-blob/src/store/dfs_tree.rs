@@ -257,9 +257,37 @@ fn rename(
     tx.execute_batch("PRAGMA defer_foreign_keys = ON")
         .map_err(db_error)?;
     let (low, high) = subtree(from);
+    // Blocks can already wait under a new name. They join the renamed ones, except where both have
+    // the same ID: as after a second Put Block, the renamed one stays.
+    let (to_low, to_high) = subtree(to);
+    let replaced = tx
+        .prepare(
+            "DELETE FROM staged_blocks
+             WHERE account=?1 AND container=?2 AND (name=?3 OR (name>=?5 AND name<?6))
+               AND EXISTS(SELECT 1 FROM staged_blocks AS renamed
+                          WHERE renamed.account=?1 AND renamed.container=?2
+                            AND renamed.name = ?4 || substr(staged_blocks.name, length(?3)+1)
+                            AND renamed.block_id = staged_blocks.block_id)
+             RETURNING id",
+        )
+        .map_err(db_error)?
+        .query_map(
+            params![
+                container_key.account.as_str(),
+                container_key.name.as_str(),
+                to,
+                from,
+                to_low,
+                to_high
+            ],
+            |row| row.get::<_, Uuid>(0),
+        )
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(db_error)?;
+    released.extend(replaced);
     for table in PATH_TABLES {
-        // Blocks can already wait under a new name that is still free. They join the renamed ones,
-        // under one deadline.
+        // All blocks under one name have one deadline.
         let conflict = if table == "staged_blobs" {
             "OR REPLACE"
         } else {
