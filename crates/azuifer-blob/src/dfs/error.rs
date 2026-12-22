@@ -224,7 +224,7 @@ fn request_error(error: Error) -> Described {
             "PathAlreadyExists",
             "The specified path already exists.",
         ),
-        Error::PathConflict | Error::DirectoryWriteConflict => (
+        Error::PathConflict | Error::DataLakeFile | Error::DirectoryWriteConflict => (
             S::CONFLICT,
             "PathConflict",
             "The path conflicts with a file or directory.",

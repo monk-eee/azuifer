@@ -81,6 +81,9 @@ impl Store {
                 None if lease.is_some() => return Err(Error::LeaseNotPresentBlob),
                 None => (),
             }
+            if hierarchical {
+                namespace::check_block_target(&tx, &key)?;
+            }
             let [account, container, name] = blob_params(&key);
             let (width, count): (Option<u32>, u32) = tx.query_row(
                 "SELECT MIN(width), COUNT(*) FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3",
@@ -142,6 +145,9 @@ impl Store {
             let old = blob(&tx, &key, now)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
+            if hierarchical {
+                namespace::check_block_target(&tx, &key)?;
+            }
             let protection = options.protection.resolve(now)?;
             if let Some(old) = &old {
                 require_block(old.info.kind)?;

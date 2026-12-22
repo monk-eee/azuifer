@@ -212,13 +212,14 @@ fn archive(db: &Connection, mode: &Mode, key: &BlobKey, entry: Archived) -> Resu
              content_type, content_encoding, content_language, content_disposition, cache_control,
              md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, copy_completed,
              bytes, deleted_at, expires_at, blob_type, sequence_number, append_count, sealed,
-             immutable_until, immutability_mode, legal_hold, encryption_scope, cpk_sha256)
+             immutable_until, immutability_mode, legal_hold, encryption_scope, cpk_sha256,
+             dfs_created)
          SELECT account, container, name, ?4, ?5, id, modified, COALESCE(etag, id),
                 CASE WHEN created=0 THEN modified ELSE created END, length,
                 content_type, content_encoding, content_language, content_disposition, cache_control,
                 md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, copy_completed,
                 CASE WHEN ?6 THEN bytes END, ?7, ?8, blob_type, sequence_number, append_count, sealed,
-                ?9, ?10, ?11, encryption_scope, cpk_sha256
+                ?9, ?10, ?11, encryption_scope, cpk_sha256, dfs_created
          FROM blobs WHERE account=?1 AND container=?2 AND name=?3",
         params![
             account,

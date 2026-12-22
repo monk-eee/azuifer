@@ -266,6 +266,8 @@ pub enum Error {
     ContainerMissing,
     BlobMissing,
     PathConflict,
+    /// Put Block or Put Block List over a file that Data Lake Path - Create made.
+    DataLakeFile,
     DirectoryWriteConflict,
     DirectoryNotEmpty,
     ConditionNotMet,

@@ -371,8 +371,8 @@ fn save_blob(
     Ok(entity)
 }
 
-/// Publishes the blob row and resets its type to a block blob; page and append
-/// callers set their type afterwards. Content persistence is the caller's job.
+/// Publishes the blob row and resets its type to a block blob and its origin to the Blob API; page,
+/// append and Data Lake callers set theirs afterwards. Content persistence is the caller's job.
 fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Result<Entity> {
     let RowWrite {
         id,
@@ -415,7 +415,7 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
            copy_id=excluded.copy_id, copy_source=excluded.copy_source,
            copy_completed=excluded.copy_completed, copy_state=excluded.copy_state,
            encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256,
-           blob_type=0, sequence_number=0, append_count=0, sealed=0",
+           blob_type=0, sequence_number=0, append_count=0, sealed=0, dfs_created=0",
         params![
             account,
             container,

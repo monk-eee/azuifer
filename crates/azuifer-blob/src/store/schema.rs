@@ -247,6 +247,13 @@ const V11: &str = "
 ALTER TABLE blobs ADD COLUMN copy_state TEXT NOT NULL DEFAULT '';
 ALTER TABLE containers ADD COLUMN immutable_storage_with_versioning INTEGER NOT NULL DEFAULT 0;";
 
+/// Version 14 (ADR-0085): 1 for a file that Data Lake Path - Create made, which Put Block and Put
+/// Block List cannot overwrite. Files from an earlier release have an unknown origin and stay 0.
+const V14: &str = "
+ALTER TABLE blobs ADD COLUMN dfs_created INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE blob_history ADD COLUMN dfs_created INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE dfs_deleted_paths ADD COLUMN dfs_created INTEGER NOT NULL DEFAULT 0;";
+
 /// Each migration is keyed by the `PRAGMA user_version` it leaves behind. Numbers
 /// need not be consecutive: branches that add migrations in parallel reserve their
 /// own number, and a database applies every migration above its version.
@@ -264,6 +271,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(11, V11),
     Migration::sql(12, super::snapshots::roots::SCHEMA),
     Migration::sql(13, super::block_content::SCHEMA),
+    Migration::sql(14, V14),
 ];
 
 const SCHEMA: Schema = sqlite::schema("Blob and DFS", MIGRATIONS);

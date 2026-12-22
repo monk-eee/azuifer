@@ -235,7 +235,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 26,
-    "target_exchanges": 297,
+    "target_exchanges": 303,
     "recorded_exchanges": 296,
     "matched_exchanges": 296,
     "matched_operation_auth": {

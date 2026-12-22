@@ -166,6 +166,27 @@ fn list(
     Ok(Page::from_rows(rows, page.limit))
 }
 
+/// Whether Data Lake Path - Create made the current file (ADR-0085).
+pub(super) fn created_by_data_lake(db: &Connection, key: &BlobKey) -> Result<bool> {
+    db.query_row(
+        "SELECT dfs_created FROM blobs WHERE account=?1 AND container=?2 AND name=?3",
+        super::blob_params(key),
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::unwrap_or_default)
+    .map_err(db_error)
+}
+
+/// Put Block and Put Block List cannot overwrite a file made by Path - Create:
+/// <https://learn.microsoft.com/azure/storage/blobs/data-lake-storage-known-issues#blob-storage-apis>.
+pub(super) fn check_block_target(db: &Connection, key: &BlobKey) -> Result<()> {
+    if created_by_data_lake(db, key)? {
+        return Err(Error::DataLakeFile);
+    }
+    Ok(())
+}
+
 pub(super) fn directory_metadata(
     db: &Connection,
     key: &ContainerKey,

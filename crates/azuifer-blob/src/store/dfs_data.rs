@@ -631,6 +631,7 @@ fn publish(
         let assembled = assemble(tx, mode, old, committed, &chain)?;
         let version =
             snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Content, now)?;
+        let dfs_created = namespace::created_by_data_lake(tx, key)?;
         let saved = save_row(
             tx,
             key,
@@ -652,8 +653,15 @@ fn publish(
             Some(snapshots::Created::unprotected(&options.tags)),
         )?;
         tx.execute(
-            "UPDATE blobs SET created=?1 WHERE account=?2 AND container=?3 AND name=?4",
-            params![sqlite_int(old.info.created)?, account, container_name, name],
+            "UPDATE blobs SET created=?1, dfs_created=?5
+             WHERE account=?2 AND container=?3 AND name=?4",
+            params![
+                sqlite_int(old.info.created)?,
+                account,
+                container_name,
+                name,
+                dfs_created
+            ],
         )
         .map_err(db_error)?;
         // Flushing completes the same file, so a deadline set at creation stays with it.

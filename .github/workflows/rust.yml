@@ -281,3 +281,5 @@ jobs:
         run: python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer --from-version v0.2.0
       - name: Open v0.3.0 state with this build
         run: python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer --from-version v0.3.0
+      - name: Open v0.5.3 state with this build
+        run: python3 tests/upgrade_rehearsal_sdk.py --binary ./target/debug/azuifer --from-version v0.5.3
