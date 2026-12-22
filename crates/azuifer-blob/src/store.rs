@@ -29,15 +29,15 @@ mod schema;
 mod service;
 mod snapshots;
 mod tags;
+mod upload;
 
 use crate::domain::BlobInfo;
 use anyhow::Context as _;
-use azuifer_core::checksum::{Checksum, Checksums, Hasher};
 use azuifer_core::clock::Clock;
 use azuifer_core::domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
-use azuifer_core::exec::AsyncWriteExt as _;
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::lease::{LeaseId, StoredLease};
+use azuifer_core::receive::InFlight;
 use azuifer_core::runtime_metrics::{self, Failure};
 use azuifer_core::sqlite::{
     DirectoryLock, lock_directory, require_database, require_directory, require_file_if_present,
@@ -52,12 +52,11 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{Seek as _, SeekFrom, Write},
+    io::{Seek as _, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 pub(crate) use append::Appended;
@@ -82,6 +81,9 @@ pub(crate) use pages::{PageRanges, PageWritten, RangeBody};
 pub use reset::NamespaceReset;
 pub(crate) use snapshots::{Deletion, ExtendedListing, Listed, Selected};
 pub(crate) use tags::TaggedBlob;
+pub(crate) use upload::body_error;
+pub use upload::{Upload, Uploaded};
+use upload::{UploadedData, staging_file};
 
 #[derive(Clone)]
 pub struct Store(Arc<Inner>);
@@ -104,6 +106,8 @@ enum Mode {
     },
     Memory {
         limit: u64,
+        /// Bodies still arriving, which `limit` also bounds.
+        in_flight: InFlight,
     },
 }
 
@@ -114,30 +118,6 @@ enum ContentSource {
     /// Bytes held by a history row (`kind` and `state_id`); only the in-memory
     /// backend keeps block bytes in the row, and page ranges are found by the pair.
     History(i64, i64),
-}
-
-pub struct Upload {
-    expected: ContentLength,
-    received: u64,
-    hash: Hasher,
-    sink: Sink,
-}
-
-enum Sink {
-    Disk(azuifer_core::exec::File, tempfile::TempPath),
-    Memory(Vec<u8>),
-}
-
-pub struct Uploaded {
-    length: ContentLength,
-    pub(crate) checksums: Checksums,
-    data: UploadedData,
-}
-
-enum UploadedData {
-    Disk(NamedTempFile),
-    Prepared { id: Uuid, path: Arc<Path> },
-    Memory(Vec<u8>),
 }
 
 pub(crate) enum Payload {
@@ -207,6 +187,7 @@ impl Store {
                 azuifer_core::sqlite::open_memory()?,
                 Mode::Memory {
                     limit: memory_limit,
+                    in_flight: InFlight::default(),
                 },
             )
         };
@@ -251,119 +232,6 @@ impl Store {
             .await
             .map_err(|_| internal("metadata operation did not complete"))?
     }
-
-    pub async fn begin_upload(&self, length: ContentLength) -> Result<Upload> {
-        let sink = match &self.0.mode {
-            Mode::Disk { extents, .. } => {
-                let path = extents.clone();
-                let temp = azuifer_core::exec::spawn_blocking(move || staging_file(&path))
-                    .await
-                    .map_err(|_| internal("could not start upload"))?
-                    .map_err(io_error)?;
-                let (file, path) = temp.into_parts();
-                Sink::Disk(azuifer_core::exec::File::from_std(file), path)
-            }
-            Mode::Memory { limit } => {
-                if length.0 > *limit {
-                    return Err(Error::QuotaExceeded);
-                }
-                Sink::Memory(Vec::new())
-            }
-        };
-        Ok(Upload {
-            expected: length,
-            received: 0,
-            hash: Hasher::new(),
-            sink,
-        })
-    }
-}
-
-impl Upload {
-    pub async fn append(&mut self, data: &[u8]) -> Result<()> {
-        self.received += data.len() as u64;
-        if self.received > self.expected.0 {
-            return Err(Error::InvalidLength);
-        }
-        self.hash.update(data);
-        match &mut self.sink {
-            Sink::Disk(file, _) => file.write_all(data).await.map_err(io_error)?,
-            Sink::Memory(bytes) => bytes.extend_from_slice(data),
-        }
-        Ok(())
-    }
-
-    pub async fn finish(self, expected: Option<Checksum>) -> Result<Uploaded> {
-        if self.received != self.expected.0 {
-            return Err(Error::InvalidLength);
-        }
-        let checksums = self.hash.finish(expected)?;
-        let data = match self.sink {
-            Sink::Disk(mut file, path) => {
-                file.flush().await.map_err(io_error)?;
-                UploadedData::Disk(NamedTempFile::from_parts(file.into_std().await, path))
-            }
-            Sink::Memory(bytes) => UploadedData::Memory(bytes),
-        };
-        Ok(Uploaded {
-            length: self.expected,
-            checksums,
-            data,
-        })
-    }
-}
-
-impl UploadedData {
-    fn id(&self) -> Uuid {
-        match self {
-            Self::Prepared { id, .. } => *id,
-            _ => Uuid::new_v4(),
-        }
-    }
-
-    fn bytes(&self) -> Option<&[u8]> {
-        match self {
-            Self::Memory(bytes) => Some(bytes),
-            Self::Disk(_) | Self::Prepared { .. } => None,
-        }
-    }
-
-    fn writer(&mut self) -> Result<&mut dyn Write> {
-        match self {
-            Self::Memory(bytes) => Ok(bytes),
-            Self::Disk(file) => Ok(file.as_file_mut()),
-            Self::Prepared { .. } => Err(internal("prepared content is immutable")),
-        }
-    }
-
-    fn persist(self, mode: &Mode, id: Uuid) -> Result<()> {
-        match (self, mode) {
-            (Self::Disk(temp), Mode::Disk { extents, .. }) => {
-                let committed = temp
-                    .persist_noclobber(extent(extents, id))
-                    .map_err(|error| io_error(error.error))?;
-                committed.sync_all().map_err(io_error)?;
-                #[cfg(unix)]
-                File::open(extents)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(io_error)?;
-                Ok(())
-            }
-            (Self::Prepared { id: prepared, path }, Mode::Disk { extents, .. })
-                if prepared == id && path.as_ref() == extent(extents, id).as_path() =>
-            {
-                Ok(())
-            }
-            (Self::Memory(_), Mode::Memory { .. }) => Ok(()),
-            _ => Err(internal("upload backend mismatch")),
-        }
-    }
-}
-
-fn staging_file(dir: &Path) -> std::io::Result<NamedTempFile> {
-    tempfile::Builder::new()
-        .prefix("incoming-")
-        .tempfile_in(dir)
 }
 
 fn open_extent(dir: &Path, id: Uuid, length: u64, offset: u64) -> Result<File> {

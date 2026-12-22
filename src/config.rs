@@ -16,6 +16,7 @@ mod accounts;
 use accounts::{AccountConfig, Accounts, account_list, load_accounts};
 mod file;
 use file::read_file;
+mod limits;
 mod service;
 pub(crate) use service::Service;
 use service::check_service_limits;
@@ -202,7 +203,8 @@ pub struct Config {
     pub(crate) max_checkpoints: usize,
     /// Requests the inspector keeps; 0 when it is off (ADR-0070).
     pub(crate) request_log_size: usize,
-    pub(crate) upload_timeout: Duration,
+    /// How long a request body may send nothing before the request fails.
+    pub(crate) upload_idle: Duration,
     pub(crate) versions: std::sync::Arc<azuifer_core::versions::Versions>,
     pub(crate) compat: azuifer_core::compat::Policy,
     pub(crate) accounts: std::sync::Arc<HashMap<AccountName, Vec<Vec<u8>>>>,
@@ -389,25 +391,26 @@ impl Config {
                     .unwrap_or_else(|| "data".into()),
             )
         };
-        let memory_limit = pick!(memory_limit, 64 * MIB);
-        let max_blob_bytes = pick!(max_blob_bytes, 256 * MIB);
-        let max_block_bytes = pick!(max_block_bytes, 5000 * MIB);
-        let max_assembled_blob_bytes = pick!(max_assembled_blob_bytes, 512 * MIB);
-        within("max-blob-bytes", max_blob_bytes, 1, 5000 * MIB)?;
-        within("max-block-bytes", max_block_bytes, 1, 5000 * MIB)?;
-        within("memory-limit", memory_limit, 1, 16 * 1024 * MIB)?;
+        let memory_limit = match options.memory_limit.or(file.memory_limit) {
+            Some(bytes) => limits::at_least_one("memory-limit", bytes)?,
+            None if in_memory => limits::memory()?,
+            // The disk is the limit.
+            None => u64::MAX,
+        };
+        let max_blob_bytes = pick!(max_blob_bytes, limits::PUT_BLOB);
+        let max_block_bytes = pick!(max_block_bytes, limits::PUT_BLOCK);
+        let max_assembled_blob_bytes = pick!(max_assembled_blob_bytes, limits::ASSEMBLED_BLOB);
+        within("max-blob-bytes", max_blob_bytes, 1, limits::PUT_BLOB)?;
+        // Up to 0.5.3 the default was 5,000 MiB, so a configuration may still name it.
+        within("max-block-bytes", max_block_bytes, 1, limits::PUT_BLOB)?;
         within(
             "max-assembled-blob-bytes",
             max_assembled_blob_bytes,
             1,
-            16 * 1024 * MIB,
+            limits::ASSEMBLED_BLOB,
         )?;
-        let upload_timeout = within(
-            "upload-timeout-seconds",
-            pick!(upload_timeout_seconds, 60),
-            1,
-            600,
-        )?;
+        let upload_idle =
+            limits::at_least_one("upload-timeout-seconds", pick!(upload_timeout_seconds, 60))?;
 
         let allow_dev_key = pick!(allow_dev_key_on_bind, false);
         let Accounts {
@@ -523,7 +526,7 @@ impl Config {
             admin_checkpoints,
             max_checkpoints,
             request_log_size,
-            upload_timeout: Duration::from_secs(upload_timeout),
+            upload_idle: Duration::from_secs(upload_idle),
             versions: std::sync::Arc::new(versions),
             compat: azuifer_core::compat::Policy::resolve(
                 options.compatibility_mode.or(file.compatibility_mode),
@@ -635,7 +638,7 @@ impl Config {
             delegation: self.delegation.clone(),
             versions: self.versions.clone(),
             compat: self.compat.clone(),
-            upload_timeout: self.upload_timeout,
+            upload_idle: self.upload_idle,
             https: self.tls.is_some(),
             disable_product_style_url: self.disable_product_style_url,
         })

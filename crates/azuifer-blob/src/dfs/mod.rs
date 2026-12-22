@@ -1,7 +1,6 @@
 //! Azure Data Lake Storage Gen2 (DFS) on the shared Blob/DFS namespace (ADR-0003, ADR-0020).
 //!
-//! Authentication reuses the Blob credential checks, the shared clock and the Blob
-//! request-slot limit. Requests parse into typed operations (`request`), run against the
+//! Authentication reuses the Blob credential checks and the shared clock. Requests parse into typed operations (`request`), run against the
 //! store, and map to DFS JSON responses (`respond`, `error`).
 
 mod auth;
@@ -17,7 +16,7 @@ use crate::{
     blob::auth::{Authorization, Credentials},
     blob::encryption::{EncryptionRequest, write_response_headers},
     blob::sas::Connection,
-    config::{Config, PERMIT_WAIT, Service},
+    config::{Config, Service},
     domain::ContainerCreate,
     store::{Append, Caller, PathError, Store},
 };
@@ -30,14 +29,13 @@ use axum::{
     response::Response,
 };
 use azuifer_core::domain::{Error, Metadata, PublicAccess, Result};
-use azuifer_core::exec::Semaphore;
 use azuifer_core::{
+    checksum::Hasher,
     clock::Clock,
     cors, trace as telemetry,
     wire::{self, empty, entity_response, set},
 };
 use error::{DfsError, error_response};
-use futures_util::StreamExt as _;
 use request::{DELETE_BATCH, Operation, View};
 use std::{convert::Infallible, sync::Arc};
 use token::Continuation;
@@ -47,7 +45,6 @@ use uuid::Uuid;
 struct App {
     config: Arc<Config>,
     store: Store,
-    permits: Arc<Semaphore>,
     clock: Clock,
     version: HeaderValue,
     /// Serves requests addressed to the account's `blob` host on this listener.
@@ -57,7 +54,6 @@ struct App {
 pub fn router(
     config: Arc<Config>,
     store: Store,
-    permits: Arc<Semaphore>,
     clock: Clock,
     blob: Arc<crate::blob::app::App>,
 ) -> anyhow::Result<Router> {
@@ -66,7 +62,6 @@ pub fn router(
     let app = App {
         config,
         store,
-        permits,
         clock,
         version,
         blob,
@@ -146,25 +141,17 @@ async fn dispatch(State(app): State<Arc<App>>, mut request: Request) -> Response
     let mut response = if preflight {
         cors_preflight(&app, &parts, &request_id, now).await
     } else {
-        match azuifer_core::exec::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned()).await {
-            Ok(Ok(permit)) => match handle(&app, &parts, body, &request_id).await {
-                Ok(mut response) => {
-                    if parts.method == Method::GET {
-                        wire::retain_download_permit(&mut response, permit);
-                    }
-                    response
-                }
-                Err(error) => {
-                    reports_version = !matches!(
-                        error,
-                        DfsError::SharedKeyLite
-                            | DfsError::NoAuthenticationInformation
-                            | DfsError::UnsupportedSas
-                    );
-                    error_response(error, &request_id, now)
-                }
-            },
-            _ => error_response(Error::Busy.into(), &request_id, now),
+        match handle(&app, &parts, body, &request_id).await {
+            Ok(response) => response,
+            Err(error) => {
+                reports_version = !matches!(
+                    error,
+                    DfsError::SharedKeyLite
+                        | DfsError::NoAuthenticationInformation
+                        | DfsError::UnsupportedSas
+                );
+                error_response(error, &request_id, now)
+            }
         }
     };
     let headers = response.headers_mut();
@@ -291,20 +278,6 @@ async fn handle(
     telemetry::storage(execute(app, operation, body, caller), None).await
 }
 
-async fn receive(app: &App, body: Body, upload: &mut crate::store::Upload) -> Result<()> {
-    let receive = async {
-        let mut data = body.into_data_stream();
-        while let Some(chunk) = data.next().await {
-            let chunk = chunk.map_err(|_| Error::InvalidLength)?;
-            upload.append(&chunk).await?;
-        }
-        Ok(())
-    };
-    azuifer_core::exec::timeout(app.config.upload_timeout, receive)
-        .await
-        .map_err(|_| Error::Timeout)?
-}
-
 async fn execute(
     app: &App,
     operation: Operation,
@@ -381,9 +354,10 @@ async fn execute(
                 flush,
                 encryption,
             } = *request;
-            let mut upload = store.begin_upload(options.length).await?;
-            receive(app, body, &mut upload).await?;
-            let upload = upload.finish(options.checksum).await?;
+            let digests = Hasher::declared(options.checksum);
+            let upload = store
+                .receive(body, &options, digests, app.config.upload_idle)
+                .await?;
             let (name, value) = upload.checksums.response(options.checksum);
             let appended = store
                 .append_path(Append {

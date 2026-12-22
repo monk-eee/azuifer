@@ -94,9 +94,13 @@ pub(super) fn serialization(node: Option<&Node>) -> Result<Option<Format>> {
     ))
 }
 
-pub(super) struct Input {
-    pub(super) headers: Option<Vec<String>>,
+/// The complete records at the start of a piece of the blob. Offsets count from the piece.
+#[derive(Default)]
+pub(super) struct Records {
     pub(super) rows: Vec<(u64, Row)>,
+    /// Where the first incomplete record starts; the next piece begins there.
+    pub(super) consumed: usize,
+    pub(super) error: Option<ReadError>,
 }
 
 /// A malformed record: the message and its byte offset.
@@ -105,89 +109,86 @@ pub(super) struct ReadError {
     pub(super) position: u64,
 }
 
-pub(super) fn read(text: &str, format: &Format) -> std::result::Result<Input, ReadError> {
+/// Reads the records that are certainly complete in `text`. `last` says nothing follows it, so
+/// what is left at the end is a record too.
+pub(super) fn read(text: &str, format: &Format, last: bool) -> Records {
     match format {
-        Format::Delimited(config) => Ok(read_delimited(text, config)),
-        Format::Json { .. } => read_json(text),
+        Format::Delimited(config) => read_delimited(text, config, last),
+        Format::Json { .. } => read_json(text, last),
     }
 }
 
-fn read_json(text: &str) -> std::result::Result<Input, ReadError> {
+fn read_json(text: &str, last: bool) -> Records {
     let mut stream = serde_json::Deserializer::from_str(text).into_iter::<Json>();
-    let mut rows = Vec::new();
+    let mut records = Records::default();
     loop {
         let scanned = stream.byte_offset();
-        let remaining = text.get(scanned..).ok_or_else(|| ReadError {
-            message: "invalid JSON byte offset".into(),
-            position: scanned as u64,
-        })?;
         let start = text.len()
-            - remaining
+            - text
+                .get(scanned..)
+                .unwrap_or_default()
                 .trim_start_matches(|c: char| c.is_ascii_whitespace())
                 .len();
         match stream.next() {
-            None => break,
-            Some(Ok(value)) => rows.push((start as u64, Row::Json(value))),
+            None => records.consumed = text.len(),
+            // A number that ends with the piece may go on in the next one.
+            Some(Ok(_)) if !last && stream.byte_offset() == text.len() => records.consumed = start,
+            Some(Ok(value)) => {
+                records.rows.push((start as u64, Row::Json(value)));
+                continue;
+            }
+            Some(Err(error)) if !last && error.is_eof() => records.consumed = start,
             Some(Err(error)) => {
-                return Err(ReadError {
+                records.error = Some(ReadError {
                     message: format!("invalid JSON: {error}"),
                     position: stream.byte_offset() as u64,
                 });
             }
         }
+        return records;
     }
-    Ok(Input {
-        headers: None,
-        rows,
-    })
 }
 
-fn read_delimited(text: &str, config: &Delimited) -> Input {
-    let mut records = Vec::new();
+fn read_delimited(text: &str, config: &Delimited, last: bool) -> Records {
+    let mut records = Records::default();
     let mut fields: Vec<String> = Vec::new();
     let mut field = String::new();
     let mut in_quote = false;
     let mut quoted = false;
-    let chars: Vec<char> = text.chars().collect();
-    let separator: Vec<char> = config.record.chars().collect();
     let mut at = 0;
-    let mut byte_offset = 0;
-    let mut record_start = 0;
     let mut record_started = false;
-    while at < chars.len() {
-        let c = chars[at];
-        byte_offset += c.len_utf8();
+    while let Some(c) = text[at..].chars().next() {
+        let next = at + c.len_utf8();
         if in_quote {
-            if Some(c) == config.escape && config.escape != config.quote && at + 1 < chars.len() {
-                field.push(chars[at + 1]);
-                byte_offset += chars[at + 1].len_utf8();
-                at += 2;
-            } else if Some(c) == config.quote {
-                if chars.get(at + 1) == Some(&c) {
-                    field.push(c);
-                    byte_offset += c.len_utf8();
-                    at += 2;
-                } else {
-                    in_quote = false;
-                    at += 1;
-                }
-            } else {
+            let following = text[next..].chars().next();
+            at = next;
+            if let Some(escaped) = following
+                && Some(c) == config.escape
+                && config.escape != config.quote
+            {
+                field.push(escaped);
+                at += escaped.len_utf8();
+            } else if Some(c) != config.quote {
                 field.push(c);
-                at += 1;
+            } else if following == Some(c) {
+                field.push(c);
+                at += c.len_utf8();
+            } else {
+                in_quote = false;
             }
             continue;
         }
-        if chars[at..].starts_with(&separator) && !separator.is_empty() {
-            if config.record == "\n" && at > 0 && chars[at - 1] == '\r' {
+        if !config.record.is_empty() && text[at..].starts_with(&config.record) {
+            if config.record == "\n" && text[..at].ends_with('\r') {
                 field.pop();
             }
             fields.push(std::mem::take(&mut field));
-            records.push((record_start, std::mem::take(&mut fields)));
+            let row = Row::Csv(std::mem::take(&mut fields));
+            records.rows.push((records.consumed as u64, row));
             quoted = false;
             record_started = false;
-            at += separator.len();
-            byte_offset += config.record.len() - c.len_utf8();
-            record_start = byte_offset;
+            at += config.record.len();
+            records.consumed = at;
             continue;
         }
         record_started = true;
@@ -200,24 +201,15 @@ fn read_delimited(text: &str, config: &Delimited) -> Input {
         } else {
             field.push(c);
         }
-        at += 1;
+        at = next;
     }
-    if record_started || !field.is_empty() || !fields.is_empty() {
+    if last && (record_started || !field.is_empty() || !fields.is_empty()) {
         fields.push(field);
-        records.push((record_start, fields));
+        let row = Row::Csv(fields);
+        records.rows.push((records.consumed as u64, row));
+        records.consumed = text.len();
     }
-    let mut records = records.into_iter();
-    let headers = if config.headers {
-        records.next().map(|(_, fields)| fields)
-    } else {
-        None
-    };
-    Input {
-        headers,
-        rows: records
-            .map(|(offset, fields)| (offset as u64, Row::Csv(fields)))
-            .collect(),
-    }
+    records
 }
 
 /// One output record, without its separator.
@@ -285,8 +277,8 @@ mod tests {
     use super::*;
     use azuifer_core::xml_tree;
 
-    fn rows(input: &Input) -> Vec<Vec<&str>> {
-        input
+    fn rows(records: &Records) -> Vec<Vec<&str>> {
+        records
             .rows
             .iter()
             .map(|(_, row)| match row {
@@ -298,21 +290,14 @@ mod tests {
 
     #[test]
     fn delimited_text_handles_quotes_embedded_separators_and_crlf() {
-        let config = Delimited {
-            headers: true,
-            ..Delimited::default()
-        };
-        let input = read_delimited("a,b\r\n1,\"x,\"\"y\"\"\nz\"\r\n,\n", &config);
-        assert_eq!(input.headers.unwrap(), ["a", "b"]);
+        let config = Delimited::default();
+        let text = "a,b\r\n1,\"x,\"\"y\"\"\nz\"\r\n,\n";
+        let records = read_delimited(text, &config, true);
         assert_eq!(
-            rows(&Input {
-                headers: None,
-                rows: input.rows
-            }),
-            [vec!["1", "x,\"y\"\nz"], vec!["", ""]]
+            rows(&records),
+            [vec!["a", "b"], vec!["1", "x,\"y\"\nz"], vec!["", ""]]
         );
-        let empty = read_delimited("", &Delimited::default());
-        assert!(empty.rows.is_empty());
+        assert!(read_delimited("", &config, true).rows.is_empty());
     }
 
     #[test]
@@ -323,8 +308,48 @@ mod tests {
             escape: Some('\\'),
             ..Delimited::default()
         };
-        let input = read_delimited(r#"a|"b\"c";d|e"#, &config);
-        assert_eq!(rows(&input), [vec!["a", "b\"c"], vec!["d", "e"]]);
+        let records = read_delimited(r#"a|"b\"c";d|e"#, &config, true);
+        assert_eq!(rows(&records), [vec!["a", "b\"c"], vec!["d", "e"]]);
+    }
+
+    /// Reads `text` cut in two at every character: the pieces must give the records of the whole.
+    fn check_every_cut(text: &str, format: &Format) {
+        let whole = read(text, format, true).rows;
+        for (cut, _) in text.char_indices() {
+            let first = read(&text[..cut], format, false);
+            assert!(first.error.is_none(), "cut at {cut}");
+            let base = first.consumed as u64;
+            let rest = read(&text[first.consumed..], format, true);
+            let joined: Vec<_> = first
+                .rows
+                .into_iter()
+                .chain(rest.rows.into_iter().map(|(at, row)| (at + base, row)))
+                .collect();
+            assert_eq!(joined, whole, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn records_do_not_depend_on_where_the_blob_is_cut() {
+        let csv = |record: &str, escape| {
+            Format::Delimited(Delimited {
+                record: record.into(),
+                escape,
+                ..Delimited::default()
+            })
+        };
+        check_every_cut(
+            "a,b\r\n1,\"x,\"\"y\"\"\nz\"\r\n\u{e9},\n,tail",
+            &csv("\n", None),
+        );
+        check_every_cut("a,b\r\n\"q\r\n\\\"\",2\r\n", &csv("\r\n", Some('\\')));
+        let json = Format::Json {
+            record: "\n".into(),
+        };
+        check_every_cut(
+            "{\"a\":\"\u{e9}\"}\n123 4.5 true [1,2]\n{\"b\":{}} 67",
+            &json,
+        );
     }
 
     #[test]
@@ -352,9 +377,15 @@ mod tests {
 
     #[test]
     fn json_input_is_separator_agnostic_and_reports_bad_text() {
-        let input = read_json("{\"a\":1}\n{\"a\":2} {\"a\":3}").ok().unwrap();
-        assert_eq!(input.rows.len(), 3);
-        assert!(read_json("{\"a\":1}\n{oops").is_err());
+        let records = read_json("{\"a\":1}\n{\"a\":2} {\"a\":3}", true);
+        assert_eq!(records.rows.len(), 3);
+        let broken = read_json("{\"a\":1}\n{oops", true);
+        assert_eq!(
+            broken.rows.len(),
+            1,
+            "the records before the bad one are kept"
+        );
+        assert!(broken.error.is_some());
     }
 
     #[test]

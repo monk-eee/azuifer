@@ -19,14 +19,20 @@ mod xml;
 use anyhow::Context as _;
 use axum::{
     Router,
-    body::{Body, Bytes, to_bytes},
+    body::{Body, Bytes},
     extract::{Request as HttpRequest, State},
     http::{HeaderName, HeaderValue, Method, StatusCode, request::Parts},
     response::Response,
 };
 use azuifer_core::domain::{ApiVersion, Page};
 use azuifer_core::{
-    auth::header, clock::Clock, cors, runtime::ServiceRuntime, service::Service, trace as telemetry,
+    auth::header,
+    clock::Clock,
+    cors,
+    receive::{BodyError, Incoming},
+    runtime::ServiceRuntime,
+    service::Service,
+    trace as telemetry,
 };
 use error::Result;
 use model::{MAX_MESSAGE_BYTES, Metadata};
@@ -222,10 +228,13 @@ fn check_version(app: &App, parts: &Parts) -> Result<()> {
 }
 
 async fn read_body(app: &App, body: Body, limit: usize) -> Result<Bytes> {
-    azuifer_core::exec::timeout(app.config.upload_timeout, to_bytes(body, limit))
+    Incoming::new(body, app.config.upload_idle)
+        .collect(limit)
         .await
-        .map_err(|_| QueueError::Busy)?
-        .map_err(|_| QueueError::BodyTooLarge(limit as u64))
+        .map_err(|error| match error {
+            BodyError::Idle => QueueError::Busy,
+            BodyError::Broken | BodyError::TooLarge => QueueError::BodyTooLarge(limit as u64),
+        })
 }
 
 fn empty(status: StatusCode) -> Response {

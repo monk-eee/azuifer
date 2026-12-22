@@ -1,6 +1,6 @@
 use super::{
-    Mode, Store, Uploaded, UploadedData, io_error, open_extent, read_memory_slice, snapshots,
-    staging_file,
+    Mode, Payload, Store, Uploaded, UploadedData, block_content, internal, io_error, open_extent,
+    pages::open_body, read_memory_slice, snapshots, staging_file,
 };
 use crate::{blob::snapshot::Selector, domain::BlobInfo};
 use azuifer_core::conditions::Guard;
@@ -8,8 +8,10 @@ use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ByteRange, ContentLength, Error, Result},
     lease::{LeaseNeed, LeaseOwner},
+    sqlite::MAX_VALUE_BYTES,
 };
-use std::io::{Read as _, Write as _};
+use rusqlite::Connection;
+use std::io::Write as _;
 
 /// The bytes and properties of a same-instance copy source.
 pub(crate) struct SourceBytes {
@@ -29,7 +31,7 @@ impl Store {
         guard: Guard,
         range: Option<ByteRange>,
     ) -> Result<SourceBytes> {
-        self.run(move |db, mode, now| {
+        let plan = move |db: &mut Connection, mode: &Mode, now: i64| {
             let (row, source) = snapshots::resolve_source(db, &key, selector, now)?;
             if row.info.encryption.is_cpk() {
                 return Err(Error::BlobUsesCustomerSpecifiedEncryption);
@@ -59,51 +61,76 @@ impl Store {
                 None => 0..info.length.0,
             };
             let length = window.end - window.start;
-            if !info.kind.is_block() {
-                return super::pages::source_bytes(db, mode, &key, source.into(), info, window);
-            }
-            if super::block_content::contains(db, info.entity.id, info.length.0)? {
-                let body =
-                    super::block_content::body(db, mode, info.entity.id, info.length.0, window)?;
-                return super::pages::source_body_bytes(mode, info, length, body);
-            }
-            let mut hasher = Hasher::new();
-            let data = match mode {
-                Mode::Disk { extents, .. } => {
-                    let mut source =
-                        open_extent(extents, info.entity.id, info.length.0, window.start)?
-                            .take(length);
-                    let temp = staging_file(extents).map_err(io_error)?;
-                    let mut sink = temp.reopen().map_err(io_error)?;
-                    let mut buffer = vec![0u8; 64 * 1024];
-                    loop {
-                        let read = source.read(&mut buffer).map_err(io_error)?;
-                        if read == 0 {
-                            break;
-                        }
-                        hasher.update(&buffer[..read]);
-                        sink.write_all(&buffer[..read]).map_err(io_error)?;
+            check_fits(mode, length)?;
+            let id = info.entity.id;
+            let content = if !info.kind.is_block() {
+                let window = window.clone();
+                Payload::Ranges(open_body(
+                    db,
+                    mode,
+                    &key,
+                    source.into(),
+                    info.length.0,
+                    window,
+                )?)
+            } else if block_content::contains(db, id, info.length.0)? {
+                Payload::Ranges(block_content::body(db, mode, id, info.length.0, window)?)
+            } else {
+                match mode {
+                    Mode::Disk { extents, .. } => {
+                        Payload::Disk(open_extent(extents, id, info.length.0, window.start)?)
                     }
-                    sink.flush().map_err(io_error)?;
-                    UploadedData::Disk(temp)
-                }
-                Mode::Memory { .. } => {
-                    let bytes =
-                        read_memory_slice(db, source, info.entity.id, window.start, length)?;
-                    hasher.update(&bytes);
-                    UploadedData::Memory(bytes)
+                    Mode::Memory { .. } => {
+                        Payload::Memory(read_memory_slice(db, source, id, window.start, length)?)
+                    }
                 }
             };
-            let checksums = hasher.finish(None)?;
-            Ok(SourceBytes {
-                info,
-                upload: Uploaded {
-                    length: ContentLength(length),
-                    checksums,
-                    data,
-                },
-            })
-        })
-        .await
+            Ok((info, length, content))
+        };
+        let (info, length, content) = self.run(plan).await?;
+        // The open file or the pinned extents outlive the source, so the copy itself runs without
+        // the metadata lock and other requests go on while a large blob is copied.
+        let inner = self.0.clone();
+        let upload =
+            azuifer_core::exec::spawn_blocking(move || stage(&inner.mode, length, content))
+                .await
+                .map_err(|_| internal("copy did not complete"))??;
+        Ok(SourceBytes { info, upload })
     }
+}
+
+fn check_fits(mode: &Mode, length: u64) -> Result<()> {
+    match mode {
+        Mode::Memory { .. } if length > MAX_VALUE_BYTES => Err(Error::MemoryValueTooLarge),
+        Mode::Memory { limit, .. } if length > *limit => Err(Error::QuotaExceeded),
+        _ => Ok(()),
+    }
+}
+
+fn stage(mode: &Mode, length: u64, content: Payload) -> Result<Uploaded> {
+    let mut hasher = Hasher::new();
+    let data = match mode {
+        Mode::Disk { extents, .. } => {
+            let mut staged = staging_file(extents).map_err(io_error)?;
+            content.copy_into(length, |chunk| {
+                hasher.update(chunk);
+                staged.write_all(chunk)
+            })?;
+            UploadedData::Disk(staged)
+        }
+        Mode::Memory { .. } => {
+            let mut bytes = Vec::new();
+            content.copy_into(length, |chunk| {
+                hasher.update(chunk);
+                bytes.extend_from_slice(chunk);
+                Ok(())
+            })?;
+            UploadedData::Memory(bytes)
+        }
+    };
+    Ok(Uploaded {
+        length: ContentLength(length),
+        checksums: hasher.finish(None)?,
+        data,
+    })
 }

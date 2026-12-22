@@ -290,7 +290,6 @@ impl From<domain::Error> for QueueError {
             domain::Error::InvalidVersion => Self::InvalidVersion(String::new()),
             domain::Error::InvalidXml => Self::InvalidXml,
             domain::Error::InvalidInput => Self::InvalidInput,
-            domain::Error::Busy => Self::Busy,
             _ => Self::Internal,
         }
     }
@@ -532,7 +531,6 @@ mod tests {
             QueueError::from(domain::Error::InvalidVersion),
             QueueError::InvalidVersion(String::new())
         );
-        assert_eq!(QueueError::from(domain::Error::Busy), QueueError::Busy);
         assert_eq!(
             QueueError::from(domain::Error::BlobMissing),
             QueueError::Internal

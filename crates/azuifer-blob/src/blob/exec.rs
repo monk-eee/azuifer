@@ -12,25 +12,21 @@ use crate::{
     domain::{BlobInfo, BlobWrite},
     protocol::{self, ContainerView, Operation, SourceRequest, UploadOptions},
     respond::{self, empty, entity_response, set, write_response},
-    store::{LeaseResult, PathRead, SourceBytes, Upload, Uploaded},
+    store::{LeaseResult, PathRead, SourceBytes, body_error},
 };
-use axum::{
-    body::{Body, to_bytes},
-    http::StatusCode,
-    response::Response,
-};
+use axum::{body::Body, http::StatusCode, response::Response};
 use azuifer_core::{
     checksum::{Checksums, Hasher},
     conditions::Conditions,
     delegation,
     domain::{AccountName, BlockList, ByteRange, CopyRecord, Error, Result},
     lease::LeaseAction,
+    receive::Incoming,
     service_props::ServiceProperties,
     trace::CopyTrace,
     wire::Xml,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use futures_util::StreamExt as _;
 use uuid::Uuid;
 
 mod lifecycle;
@@ -218,7 +214,10 @@ pub(crate) async fn execute(
         ),
         Operation::PutBlob(key, body_options, mut options) => {
             options.create_only = !ctx.credentials.allows_overwrite();
-            let upload = receive_upload(app, body, &body_options).await?;
+            // Azure stores an MD5 for a single write whether or not the client sent one.
+            let upload = store
+                .receive(body, &body_options, Hasher::new(), app.config.upload_idle)
+                .await?;
             let checksum = upload.checksums.response(body_options.checksum);
             let create_only = options.create_only;
             let (entity, encryption) =
@@ -259,7 +258,10 @@ pub(crate) async fn execute(
         }
         Operation::PutBlock(key, id, options, lease, encryption) => {
             let create_only = !ctx.credentials.allows_overwrite();
-            let upload = receive_upload(app, body, &options).await?;
+            let digests = Hasher::declared(options.checksum);
+            let upload = store
+                .receive(body, &options, digests, app.config.upload_idle)
+                .await?;
             let checksum = upload.checksums.response(options.checksum);
             let effective = store
                 .put_block(key, id, upload, lease, create_only, encryption)
@@ -512,7 +514,7 @@ async fn read_external(app: &App, request: SourceRequest) -> Result<(SourceBytes
         &target,
         range.as_deref(),
         app.config.max_assembled_blob_bytes,
-        app.config.upload_timeout,
+        app.config.upload_idle,
     )
     .await?;
     let now = u64::try_from(app.clock.now_millis() / 1000).unwrap_or_default();
@@ -640,27 +642,16 @@ pub(crate) fn block_list_response(list: BlockList) -> Result<Response> {
     Ok(response)
 }
 
-async fn receive_upload(app: &App, body: Body, options: &UploadOptions) -> Result<Uploaded> {
-    let mut upload = app.store.begin_upload(options.length).await?;
-    azuifer_core::exec::timeout(app.config.upload_timeout, receive(body, &mut upload))
-        .await
-        .map_err(|_| Error::Timeout)??;
-    upload.finish(options.checksum).await
-}
-
 /// Reads a small body (XML) completely and verifies its checksum.
 pub(crate) async fn read_bounded(
     app: &App,
     body: Body,
     options: &UploadOptions,
 ) -> Result<(axum::body::Bytes, Checksums)> {
-    let bytes = azuifer_core::exec::timeout(
-        app.config.upload_timeout,
-        to_bytes(body, options.length.0 as usize),
-    )
-    .await
-    .map_err(|_| Error::Timeout)?
-    .map_err(|_| Error::InvalidLength)?;
+    let bytes = Incoming::new(body, app.config.upload_idle)
+        .collect(options.length.0 as usize)
+        .await
+        .map_err(body_error)?;
     if bytes.len() as u64 != options.length.0 {
         return Err(Error::InvalidLength);
     }
@@ -668,13 +659,4 @@ pub(crate) async fn read_bounded(
     hash.update(&bytes);
     let checksums = hash.finish(options.checksum)?;
     Ok((bytes, checksums))
-}
-
-async fn receive(body: Body, upload: &mut Upload) -> Result<()> {
-    let mut data = body.into_data_stream();
-    while let Some(chunk) = data.next().await {
-        let chunk = chunk.map_err(|_| Error::InvalidLength)?;
-        upload.append(&chunk).await?;
-    }
-    Ok(())
 }

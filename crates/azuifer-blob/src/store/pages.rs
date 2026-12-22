@@ -32,7 +32,7 @@ use uuid::Uuid;
 mod body;
 
 pub(crate) use body::RangeBody;
-pub(super) use body::{open_body, source_body_bytes, source_bytes};
+pub(super) use body::open_body;
 
 /// Bytes a block blob holds in memory-mode quota; page and append blobs count their extents.
 pub(super) fn block_length(info: &BlobInfo) -> u64 {

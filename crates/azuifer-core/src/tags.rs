@@ -15,8 +15,9 @@ pub type Tags = BTreeMap<String, String>;
 const MAX_TAGS: usize = 10;
 const MAX_KEY: usize = 128;
 const MAX_VALUE: usize = 256;
+/// Learn gives no length. Each condition becomes a nested SQL expression, and SQLite refuses more
+/// than 1,000 levels; the shortest condition has ten characters, so this stays well below that.
 const MAX_FILTER_CHARS: usize = 2000;
-const MAX_TERMS: usize = 32;
 
 fn allowed(text: &str) -> bool {
     text.chars()
@@ -246,9 +247,6 @@ impl TagFilter {
                 Some(Token::And) => (),
                 Some(_) => return Err(Error::InvalidQuery),
             }
-            if terms.len() >= MAX_TERMS {
-                return Err(Error::InvalidQuery);
-            }
         }
         Ok(Self {
             terms,
@@ -402,9 +400,6 @@ mod tests {
             Some(Error::InvalidQuery)
         );
         let many = format!("\"k\" = 'v'{}", " AND \"k\" = 'v'".repeat(100));
-        assert_eq!(
-            TagFilter::parse(&many, true).err(),
-            Some(Error::InvalidQuery)
-        );
+        assert_eq!(TagFilter::parse(&many, true).unwrap().terms.len(), 101);
     }
 }

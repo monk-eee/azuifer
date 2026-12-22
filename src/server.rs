@@ -23,7 +23,7 @@ use azuifer_table as table;
 use azuniverse_runtime::Shutdown;
 use ohno::IntoAppError as _;
 use std::{net::SocketAddr, sync::Arc};
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 pub async fn serve(config: Config, shutdown_on_stdin_eof: bool) -> crate::error::Result<()> {
     serve_until(
@@ -130,34 +130,16 @@ pub(crate) async fn serve_until(
         let address = listener.local_addr()?;
         let router = match service {
             Service::Blob | Service::Dfs => {
-                let (store, permits) = namespace
+                let store = namespace
                     .as_ref()
                     .into_app_err("shared namespace store was not started")?;
                 if service == Service::Blob {
-                    blob_router(
-                        config.clone(),
-                        address,
-                        store.clone(),
-                        permits.clone(),
-                        clock.clone(),
-                    )?
+                    blob_router(config.clone(), address, store.clone(), clock.clone())?
                 } else {
-                    let blob = App::new(
-                        config.blob_config(),
-                        address,
-                        store.clone(),
-                        permits.clone(),
-                        clock.clone(),
-                    )
-                    .app()?;
-                    dfs::router(
-                        config.blob_config(),
-                        store.clone(),
-                        permits.clone(),
-                        clock.clone(),
-                        blob,
-                    )
-                    .app()?
+                    let blob =
+                        App::new(config.blob_config(), address, store.clone(), clock.clone())
+                            .app()?;
+                    dfs::router(config.blob_config(), store.clone(), clock.clone(), blob).app()?
                 }
             }
             Service::Queue => {
@@ -234,7 +216,7 @@ pub(crate) async fn serve_until(
     if let Some(faults) = faults.clone() {
         admin_router = admin_router.merge(faults::router(faults));
     }
-    if let Some((store, _)) = &namespace {
+    if let Some(store) = &namespace {
         admin_router = admin_router.merge(admin::immutability_router(store.clone()));
     }
     if let Some(log) = request_log {
@@ -244,7 +226,7 @@ pub(crate) async fn serve_until(
         let handles = ResetHandles {
             config: config.clone(),
             running: config.services.clone(),
-            namespace: namespace.as_ref().map(|(store, _)| store.clone()),
+            namespace: namespace.clone(),
             queue: queue_store,
             table: table_store,
             files: files_store,
@@ -332,9 +314,8 @@ fn blob_router(
     config: Arc<Config>,
     address: SocketAddr,
     store: Store,
-    permits: Arc<Semaphore>,
     clock: Clock,
 ) -> crate::error::Result<Router> {
-    let app = App::new(config.blob_config(), address, store, permits, clock).app()?;
+    let app = App::new(config.blob_config(), address, store, clock).app()?;
     Ok(Router::new().fallback(blob::app::dispatch).with_state(app))
 }

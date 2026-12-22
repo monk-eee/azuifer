@@ -16,7 +16,6 @@ use std::{
 };
 
 const MIB_F64: f64 = (1024 * 1024) as f64;
-const MAX_MEMORY_LIMIT_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 /// Which Azurite drop-in subcommand was invoked (ADR-0061).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -567,8 +566,8 @@ fn megabytes_to_bytes(mb: f64) -> Result<u64> {
     );
     let bytes = (mb * MIB_F64).round();
     ensure!(
-        bytes >= 1.0 && bytes <= MAX_MEMORY_LIMIT_BYTES as f64,
-        "--extentMemoryLimit must be between 1 byte and 16384 MiB"
+        bytes >= 1.0,
+        "--extentMemoryLimit must be at least one byte"
     );
     Ok(bytes as u64)
 }

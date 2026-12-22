@@ -297,17 +297,17 @@ fn request_error(error: Error) -> Described {
         Error::QuotaExceeded => (
             S::INSUFFICIENT_STORAGE,
             "InsufficientStorage",
-            "The in-memory content quota was exceeded.",
+            azuifer_core::sqlite::MEMORY_FULL,
+        ),
+        Error::MemoryValueTooLarge => (
+            S::INSUFFICIENT_STORAGE,
+            "InsufficientStorage",
+            "--in-memory stores a block blob, a block or an append as one SQLite row, which holds at most 998,951,424 bytes of content. Store data on disk with --location to go up to Azure's limits.",
         ),
         Error::Timeout => (
             S::INTERNAL_SERVER_ERROR,
             "OperationTimedOut",
             "The operation could not be completed within the permitted time.",
-        ),
-        Error::Busy => (
-            S::SERVICE_UNAVAILABLE,
-            "ServerBusy",
-            "Too many active requests.",
         ),
         Error::EncryptionPolicyForbidden => (
             S::FORBIDDEN,

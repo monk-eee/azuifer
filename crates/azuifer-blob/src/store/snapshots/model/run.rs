@@ -42,7 +42,7 @@ fn content(n: u32) -> Vec<u8> {
 fn md5(n: u32) -> String {
     let mut hasher = Hasher::new();
     hasher.update(&content(n));
-    hasher.finish(None).unwrap().md5_text()
+    hasher.finish(None).unwrap().md5_text().unwrap()
 }
 
 fn same<T: std::fmt::Debug + PartialEq>(real: Outcome<T>, expected: Outcome<T>, at: &str) {

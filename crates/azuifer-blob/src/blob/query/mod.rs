@@ -11,7 +11,7 @@ use crate::{
     protocol::Operation, respond, store::PathRead,
 };
 use axum::{
-    body::{Body, Bytes, to_bytes},
+    body::{Body, Bytes},
     http::{HeaderValue, StatusCode},
     response::Response,
 };
@@ -21,7 +21,9 @@ use azuifer_core::{
     xml_tree,
 };
 use format::Format;
+use futures_util::{TryStreamExt as _, stream};
 use sql::{Query, Scope, SqlError};
+use std::io;
 
 /// Output is split into data records of about this size.
 const CHUNK_BYTES: usize = 1 << 20;
@@ -60,7 +62,6 @@ struct Output {
     pending: String,
     separator: String,
     wrote_data: bool,
-    budget: usize,
 }
 
 impl Output {
@@ -85,85 +86,183 @@ impl Output {
         self.flush();
         self.avro.error(fatal, name, message, position);
     }
-
-    fn check_size(&self) -> Result<()> {
-        if self.avro.encoded_len().saturating_add(self.pending.len()) > self.budget {
-            return Err(Error::TooLarge);
-        }
-        Ok(())
-    }
 }
 
-/// Runs the query over the blob text and returns the Avro stream.
-fn run(request: &Request, text: &str, total: u64, budget: usize, now_ms: i64) -> Result<Vec<u8>> {
-    let mut out = Output {
-        avro: avro::Writer::new(),
-        pending: String::new(),
-        separator: format::separator(&request.output).to_owned(),
-        wrote_data: false,
-        budget,
-    };
-    match format::read(text, &request.input) {
-        Err(error) => out.error(true, "InvalidInput", &error.message, error.position),
-        Ok(input) => {
-            let scope = Scope {
-                headers: input.headers.as_deref(),
-                now_ms,
+/// A query part-way through its blob. Each piece of the blob is evaluated on the blocking pool and
+/// its output sent before the next is read, so memory does not grow with the blob or the result.
+struct Scan {
+    request: Request,
+    headers: Option<Vec<String>>,
+    accumulators: Vec<sql::Accumulator>,
+    emitted: u64,
+    /// Blob offset of the first byte in `text`.
+    base: u64,
+    /// Bytes read from the blob that no complete record has used yet.
+    text: Vec<u8>,
+    out: Output,
+    total: u64,
+    now_ms: i64,
+    done: bool,
+}
+
+impl Scan {
+    fn new(request: Request, total: u64, now_ms: i64) -> Self {
+        Self {
+            headers: None,
+            accumulators: request.query.accumulators(),
+            emitted: 0,
+            base: 0,
+            text: Vec::new(),
+            out: Output {
+                avro: avro::Writer::new(),
+                pending: String::new(),
+                separator: format::separator(&request.output).to_owned(),
+                wrote_data: false,
+            },
+            request,
+            total,
+            now_ms,
+            done: false,
+        }
+    }
+
+    /// How much text to hold before the next step. A record longer than a piece doubles it, so
+    /// rereading that record stays cheap.
+    fn wanted(&self) -> usize {
+        CHUNK_BYTES.max(self.text.len() * 2)
+    }
+
+    /// Evaluates the complete records held, or all of them when nothing follows, and returns the
+    /// Avro bytes they produced.
+    fn step(&mut self, last: bool) -> Vec<u8> {
+        let whole = if last {
+            self.text.len()
+        } else {
+            complete_characters(&self.text)
+        };
+        let mut text = std::mem::take(&mut self.text);
+        let mut rest = text.split_off(whole);
+        let text = String::from_utf8(text)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        let records = format::read(&text, &self.request.input, last);
+        let mut rows = records.rows;
+        if self.headers.is_none()
+            && matches!(&self.request.input, Format::Delimited(config) if config.headers)
+            && !rows.is_empty()
+            && let (_, sql::Row::Csv(names)) = rows.remove(0)
+        {
+            self.headers = Some(names);
+        }
+        let mut failed = self.evaluate(&rows);
+        if let Some(error) = records.error.filter(|_| !failed) {
+            let position = self.base + error.position;
+            self.out
+                .error(true, "InvalidInput", &error.message, position);
+            failed = true;
+        }
+        let query = &self.request.query;
+        let enough = !query.is_aggregate() && query.limit.is_some_and(|n| self.emitted >= n);
+        self.done = last || failed || enough;
+        if self.done {
+            self.finish(failed);
+        } else {
+            self.base += records.consumed as u64;
+            self.text = text.into_bytes().split_off(records.consumed);
+            self.text.append(&mut rest);
+        }
+        self.out.avro.take()
+    }
+
+    /// Returns whether a fatal error ended the scan.
+    fn evaluate(&mut self, rows: &[(u64, sql::Row)]) -> bool {
+        let query = &self.request.query;
+        let aggregate = query.is_aggregate();
+        let scope = Scope {
+            headers: self.headers.as_deref(),
+            now_ms: self.now_ms,
+        };
+        for (position, row) in rows {
+            if !aggregate && query.limit.is_some_and(|limit| self.emitted >= limit) {
+                break;
+            }
+            let mut evaluate = || {
+                if query.matches(row, &scope)? {
+                    if aggregate {
+                        query.accumulate(&mut self.accumulators, row, &scope)?;
+                    } else {
+                        let columns = query.project(row, &scope)?;
+                        self.out.record(&columns, &self.request.output);
+                        self.emitted += 1;
+                    }
+                }
+                Ok::<_, SqlError>(())
             };
-            scan(request, &input.rows, &scope, &mut out)?;
-        }
-    }
-    out.flush();
-    out.avro.progress(total, total);
-    out.avro.end(total);
-    out.check_size()?;
-    Ok(out.avro.finish())
-}
-
-fn scan(
-    request: &Request,
-    rows: &[(u64, sql::Row)],
-    scope: &Scope<'_>,
-    out: &mut Output,
-) -> Result<()> {
-    let query = &request.query;
-    let aggregate = query.is_aggregate();
-    let mut accumulators = query.accumulators();
-    let mut emitted = 0u64;
-    for (position, row) in rows {
-        if !aggregate && query.limit.is_some_and(|limit| emitted >= limit) {
-            break;
-        }
-        let mut evaluate = || {
-            if query.matches(row, scope)? {
-                if aggregate {
-                    query.accumulate(&mut accumulators, row, scope)?;
-                } else {
-                    let columns = query.project(row, scope)?;
-                    out.record(&columns, &request.output);
-                    emitted += 1;
+            if let Err(error) = evaluate() {
+                let fatal = error.fatal || aggregate;
+                let position = self.base + position;
+                self.out.error(fatal, error.name, &error.message, position);
+                if fatal {
+                    return true;
                 }
             }
-            Ok::<_, SqlError>(())
-        };
-        if let Err(error) = evaluate() {
-            let fatal = error.fatal || aggregate;
-            out.error(fatal, error.name, &error.message, *position);
-            if fatal {
-                return out.check_size();
+        }
+        false
+    }
+
+    fn finish(&mut self, failed: bool) {
+        let query = &self.request.query;
+        if !failed && query.is_aggregate() && query.limit != Some(0) {
+            let columns: Vec<_> = query
+                .aggregate_names()
+                .into_iter()
+                .zip(self.accumulators.drain(..).map(sql::Accumulator::finish))
+                .collect();
+            self.out.record(&columns, &self.request.output);
+        }
+        self.out.flush();
+        self.out.avro.progress(self.total, self.total);
+        self.out.avro.end(self.total);
+    }
+}
+
+/// The length of `bytes` without a UTF-8 character that is cut off at the end.
+fn complete_characters(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(3) {
+        let byte = bytes[bytes.len() - back];
+        if byte & 0xC0 != 0x80 {
+            let cut_off = byte.leading_ones() as usize > back;
+            return bytes.len() - if cut_off { back } else { 0 };
+        }
+    }
+    bytes.len()
+}
+
+/// Runs `scan` over the blob as the client reads the answer.
+fn answer(scan: Scan, blob: Body) -> Body {
+    let start = (scan, blob.into_data_stream());
+    Body::from_stream(stream::try_unfold(start, |(mut scan, mut blob)| async {
+        while !scan.done {
+            let wanted = scan.wanted();
+            let mut last = false;
+            while scan.text.len() < wanted && !last {
+                match blob.try_next().await.map_err(io::Error::other)? {
+                    Some(chunk) => scan.text.extend_from_slice(&chunk),
+                    None => last = true,
+                }
+            }
+            let (output, stepped) = azuifer_core::exec::spawn_blocking(move || {
+                let output = scan.step(last);
+                (output, scan)
+            })
+            .await
+            .map_err(io::Error::other)?;
+            scan = stepped;
+            if !output.is_empty() {
+                return Ok(Some((Bytes::from(output), (scan, blob))));
             }
         }
-        out.check_size()?;
-    }
-    if aggregate && query.limit != Some(0) {
-        let columns: Vec<_> = query
-            .aggregate_names()
-            .into_iter()
-            .zip(accumulators.into_iter().map(sql::Accumulator::finish))
-            .collect();
-        out.record(&columns, &request.output);
-    }
-    Ok(())
+        Ok::<_, io::Error>(None)
+    }))
 }
 
 pub(crate) async fn execute(
@@ -229,20 +328,10 @@ pub(crate) async fn execute(
             PathRead::Directory(..) => return Err(Error::Unsupported),
         },
     };
+    let total = download.info.length.0;
     let mut response = respond::download_response(download, ctx.credentials.overrides())?;
-    let limit = usize::try_from(app.config.max_blob_bytes).unwrap_or(usize::MAX);
-    let content = to_bytes(std::mem::take(response.body_mut()), limit)
-        .await
-        .map_err(|_| Error::InvalidLength)?;
-    let text = String::from_utf8_lossy(&content);
-    // Keep room for the Avro schema and framing even when the input limit is tiny.
-    let stream = run(
-        &request,
-        &text,
-        content.len() as u64,
-        limit.max(CHUNK_BYTES),
-        app.clock.now_millis(),
-    )?;
+    let content = std::mem::take(response.body_mut());
+    let scan = Scan::new(request, total, app.clock.now_millis());
     let headers = response.headers_mut();
     for name in [
         "content-length",
@@ -253,9 +342,7 @@ pub(crate) async fn execute(
         headers.remove(name);
     }
     headers.insert("content-type", HeaderValue::from_static("avro/binary"));
-    *response.body_mut() = Body::from_stream(futures_util::stream::once(async move {
-        Ok::<_, std::convert::Infallible>(Bytes::from(stream))
-    }));
+    *response.body_mut() = answer(scan, content);
     Ok(response)
 }
 
@@ -275,23 +362,3 @@ pub fn fuzz_sql(text: &str) {
 
 #[cfg(test)]
 mod tests_cov;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn conversion_errors_cannot_expand_a_small_source_past_the_output_budget() {
-        let request = Request {
-            query: Query::parse("SELECT CAST(_1 AS INT) FROM BlobStorage").unwrap(),
-            input: Format::Delimited(format::Delimited::default()),
-            output: Format::Delimited(format::Delimited::default()),
-        };
-        assert!(run(&request, "x\n", 2, 1024, 0).is_ok());
-        let data = "x\n".repeat(32);
-        assert_eq!(
-            run(&request, &data, data.len() as u64, 1024, 0),
-            Err(Error::TooLarge)
-        );
-    }
-}

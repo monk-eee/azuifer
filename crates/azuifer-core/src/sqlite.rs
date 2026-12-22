@@ -12,6 +12,13 @@ pub use azuniverse_store::{DirectoryLock, Migration, Schema, is_link};
 use rusqlite::Connection;
 use std::{fs, io, path::Path};
 
+/// The largest content the in-memory stores keep in one row. SQLite holds at most 1,000,000,000
+/// bytes in a row (`SQLITE_MAX_LENGTH`); the reserve leaves room for the row's other columns.
+pub const MAX_VALUE_BYTES: u64 = 1_000_000_000 - (1 << 20);
+
+/// What every service answers when `--in-memory` content reaches its limit.
+pub const MEMORY_FULL: &str = "In-memory storage is full: --memory-limit bounds the content --in-memory keeps. Raise it, or store data on disk with --location.";
+
 /// The product named in a newer-schema refusal.
 const PRODUCT: &str = "Azuifer";
 

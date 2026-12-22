@@ -31,7 +31,6 @@ use std::{
 };
 
 const MAX_VALIDITY: Duration = Duration::from_secs(7 * 24 * 3600);
-const MAX_KEYS: usize = 1024;
 const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Which storage service issued a user delegation key (`<SignedService>` / `sks`, ADR-0066).
@@ -135,9 +134,6 @@ impl Keys {
         keys.retain(|key| key.expiry > now);
         if let Some(existing) = keys.iter().find(|key| key.names(&issued)) {
             return Ok(existing.clone());
-        }
-        if keys.len() >= MAX_KEYS {
-            keys.remove(0);
         }
         keys.push(issued.clone());
         Ok(issued)

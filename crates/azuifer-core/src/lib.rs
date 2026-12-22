@@ -26,6 +26,7 @@ pub mod privacy;
 #[cfg(any(test, feature = "test-util"))]
 pub mod prng;
 pub mod ranges;
+pub mod receive;
 pub mod redact;
 pub mod runtime;
 pub mod runtime_metrics;

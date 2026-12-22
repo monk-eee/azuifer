@@ -11,8 +11,7 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
-use azuifer_core::exec::AsyncReadExt as _;
-use azuifer_core::exec::ReaderStream;
+use azuifer_core::extent_readers::{Piece, ReadBody};
 use azuifer_core::wire::Xml;
 use azuifer_core::{
     domain::{
@@ -21,7 +20,6 @@ use azuifer_core::{
     },
     lease::LeaseView,
 };
-use futures_util::TryStreamExt as _;
 use std::time::{Duration, UNIX_EPOCH};
 
 mod error;
@@ -115,13 +113,7 @@ pub(crate) fn raw_download_response(download: Download) -> Result<(Response, Met
 fn download_body(payload: Option<Payload>, size: u64) -> Body {
     match payload {
         Some(Payload::Disk(file)) => {
-            let reader = azuifer_core::exec::File::from_std(file).take(size);
-            let capacity = size.clamp(1, 64 * 1024) as usize;
-            Body::from_stream(
-                ReaderStream::with_capacity(reader, capacity).inspect_err(|error| {
-                    tracing::error!(kind = ?error.kind(), "content read failed");
-                }),
-            )
+            Body::from_stream(ReadBody::new(vec![Piece::Open(file, size)], None).into_stream())
         }
         Some(Payload::Memory(bytes)) => Body::from(bytes),
         Some(Payload::Ranges(body)) => Body::from_stream(body.into_stream()),

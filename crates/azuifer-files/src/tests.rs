@@ -10,40 +10,7 @@ fn app() -> Arc<App> {
         store: Store::open(None, 65536, clock.clone()).unwrap(),
         clock,
         address: "127.0.0.1:0".parse().unwrap(),
-        permits: Arc::new(Semaphore::new(16)),
     })
-}
-
-#[tokio::test]
-async fn closed_request_admission_returns_correlated_server_busy_for_head() {
-    let app = app();
-    app.permits.close();
-    let response = dispatch(
-        State(app.clone()),
-        Request::builder()
-            .method(Method::HEAD)
-            .uri("/devstoreaccount1/share/file")
-            .header("x-ms-client-request-id", "admission-test")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(response.headers()["x-ms-error-code"], "ServerBusy");
-    assert_eq!(
-        response.headers()["x-ms-client-request-id"],
-        "admission-test"
-    );
-    assert_eq!(response.headers()["x-ms-version"], app.version);
-    assert!(Uuid::parse_str(response.headers()["x-ms-request-id"].to_str().unwrap()).is_ok());
-    assert!(httpdate::parse_http_date(response.headers()["date"].to_str().unwrap()).is_ok());
-    assert!(!response.headers().contains_key("content-length"));
-    assert!(
-        to_bytes(response.into_body(), 8192)
-            .await
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[tokio::test]

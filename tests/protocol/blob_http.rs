@@ -130,7 +130,12 @@ impl Emulator {
         let headers = SharedKey(ACCOUNT, &KEY).headers(
             "PUT",
             &url,
-            &[("x-ms-blob-type", "BlockBlob")],
+            // Put Block names no blob type.
+            if path.contains("comp=") {
+                &[]
+            } else {
+                &[("x-ms-blob-type", "BlockBlob")]
+            },
             Some(length),
             Some(VERSION),
             server_now(),
@@ -653,7 +658,7 @@ fn cli_validation_rejects_misconfiguration_without_leaking_keys() {
         ),
         (
             &["--upload-timeout-seconds", "0"][..],
-            "upload-timeout-seconds must be between",
+            "upload-timeout-seconds must be at least 1",
         ),
     ] {
         let output = emulator_command()
@@ -823,34 +828,140 @@ fn wait_for_staged_uploads(directory: &Path, count: usize) {
 }
 
 #[test]
-fn upload_saturation_returns_backpressure_and_recovers_after_disconnects() {
+fn uploads_that_stall_do_not_hold_up_other_requests() {
     let location = tempfile::tempdir().unwrap();
     let server = Emulator::start(Some(location.path()), &[]);
     server.create_container();
     server.put(BLOB, &[], b"keep me").expect(201);
-    let stalled: Vec<_> = (0..16)
+    let stalled: Vec<_> = (0..64)
         .map(|_| server.start_partial_upload(BLOB, 32, b"incomplete"))
         .collect();
     wait_for_staged_uploads(&location.path().join("content"), stalled.len());
-    server
-        .request(Method::GET, BLOB, &[], b"")
-        .expect_error(503, "ServerBusy");
+    let current = server.request(Method::GET, BLOB, &[], b"").expect(200);
+    assert_eq!(current.bytes().unwrap().as_ref(), b"keep me");
+    server.put(BLOB, &[], b"replaced").expect(201);
     drop(stalled);
     wait_for_staged_uploads(&location.path().join("content"), 0);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let response = loop {
-        let response = server.request(Method::GET, BLOB, &[], b"");
-        if response.status() != 503 {
-            break response;
+    let current = server.request(Method::GET, BLOB, &[], b"").expect(200);
+    assert_eq!(current.bytes().unwrap().as_ref(), b"replaced");
+}
+
+#[test]
+fn an_upload_that_keeps_moving_outlives_the_upload_timeout() {
+    let location = tempfile::tempdir().unwrap();
+    let server = Emulator::start(Some(location.path()), &["--upload-timeout-seconds", "2"]);
+    server.create_container();
+    let mut slow = server.start_partial_upload(BLOB, 8, b"0");
+    let started = Instant::now();
+    for byte in b"1234567" {
+        thread::sleep(Duration::from_millis(500));
+        slow.write_all(&[*byte]).unwrap();
+    }
+    assert!(started.elapsed() > Duration::from_secs(3), "outlived it");
+    let mut reply = String::new();
+    slow.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 201 "), "{reply}");
+    let current = server.request(Method::GET, BLOB, &[], b"").expect(200);
+    assert_eq!(current.bytes().unwrap().as_ref(), b"01234567");
+}
+
+/// Announces a body of `length` bytes and returns the reply to its first few. A request within
+/// the limits is still waiting for the rest, so only a refusal answers: `None` means accepted.
+fn announce(server: &Emulator, path: &str, length: usize) -> Option<String> {
+    let mut socket = server.start_partial_upload(path, length, b"first");
+    socket
+        .set_read_timeout(Some(Duration::from_millis(700)))
+        .unwrap();
+    let mut reply = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        match socket.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => reply.extend_from_slice(&chunk[..read]),
+            Err(_) if reply.is_empty() => return None,
+            Err(_) => break,
         }
+    }
+    Some(String::from_utf8(reply).unwrap())
+}
+
+#[test]
+fn by_default_a_request_may_be_as_large_as_azure_allows_and_no_larger() {
+    const MIB: usize = 1024 * 1024;
+    let location = tempfile::tempdir().unwrap();
+    let server = Emulator::start(Some(location.path()), &[]);
+    server.create_container();
+    let block = format!("{BLOB}?comp=block&blockid=QQ==");
+    for (path, limit) in [(BLOB, 5000 * MIB), (block.as_str(), 4000 * MIB)] {
+        assert_eq!(announce(&server, path, limit), None, "{path}");
+        let refused = announce(&server, path, limit + 1).expect("an answer");
+        assert!(refused.starts_with("HTTP/1.1 413 "), "{path}: {refused}");
         assert!(
-            Instant::now() < deadline,
-            "disconnected uploads should release permits"
+            refused.contains("<Code>RequestBodyTooLarge</Code>"),
+            "{path}: {refused}"
         );
-        thread::sleep(Duration::from_millis(10));
-    };
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.bytes().unwrap().as_ref(), b"keep me");
+    }
+}
+
+#[test]
+fn a_blob_larger_than_the_old_512_mib_ceiling_commits_and_reads_back() {
+    let location = tempfile::tempdir().unwrap();
+    let server = Emulator::start(Some(location.path()), &[]);
+    server.create_container();
+    let block: Vec<u8> = (0..8 * 1024 * 1024)
+        .map(|at: u32| (at % 251) as u8)
+        .collect();
+    server
+        .request(
+            Method::PUT,
+            &format!("{BLOB}?comp=block&blockid=QQ=="),
+            &[],
+            &block,
+        )
+        .expect(201);
+    // One staged block may be listed many times, so the test writes 8 MiB rather than 640.
+    let list = format!(
+        "<BlockList>{}</BlockList>",
+        "<Latest>QQ==</Latest>".repeat(80)
+    );
+    server
+        .request(
+            Method::PUT,
+            &format!("{BLOB}?comp=blocklist"),
+            &[],
+            list.as_bytes(),
+        )
+        .expect(201);
+    let length = 80 * block.len();
+    let head = server.request(Method::HEAD, BLOB, &[], b"").expect(200);
+    assert_eq!(
+        head.headers()["content-length"],
+        length.to_string().as_str()
+    );
+    let across = format!("bytes={}-{}", 70 * block.len() - 2, 70 * block.len() + 1);
+    let part = server
+        .request(Method::GET, BLOB, &[("x-ms-range", &across)], b"")
+        .expect(206);
+    let expected = [&block[block.len() - 2..], &block[..2]].concat();
+    assert_eq!(part.bytes().unwrap().as_ref(), expected);
+}
+
+#[test]
+fn a_full_memory_store_says_which_setting_to_change() {
+    let small = Emulator::start(None, &["--memory-limit", "4"]);
+    small.create_container();
+    let full = small.put(BLOB, &[], b"12345").expect(507).text().unwrap();
+    assert!(full.contains("--memory-limit"), "{full}");
+    assert!(full.contains("--location"), "{full}");
+
+    // Room for the content, but SQLite cannot hold this much in one row.
+    let roomy = Emulator::start(None, &["--memory-limit", "8000000000"]);
+    roomy.create_container();
+    assert_eq!(announce(&roomy, BLOB, 998_951_424), None);
+    let row = announce(&roomy, BLOB, 998_951_425).expect("an answer");
+    assert!(row.starts_with("HTTP/1.1 507 "), "{row}");
+    assert!(row.contains("998,951,424"), "{row}");
+    assert!(row.contains("--location"), "{row}");
 }
 
 #[test]
@@ -4256,7 +4367,7 @@ fn the_test_clock_is_opt_in_and_loopback_only() {
 }
 
 #[test]
-fn per_request_limits_are_configurable_and_default_to_azure_scale() {
+fn per_request_limits_are_configurable_up_to_azures() {
     let server = Emulator::start(
         None,
         &[
@@ -4299,6 +4410,8 @@ fn per_request_limits_are_configurable_and_default_to_azure_scale() {
     for flag in [
         ["--max-block-bytes", "0"],
         ["--max-blob-bytes", "5242880001"],
+        ["--max-assembled-blob-bytes", "209715200000001"],
+        ["--memory-limit", "0"],
     ] {
         let output = emulator_command()
             .args(["config", "validate"])
@@ -4307,7 +4420,7 @@ fn per_request_limits_are_configurable_and_default_to_azure_scale() {
             .unwrap();
         assert!(!output.status.success(), "{flag:?}");
     }
-    let defaults = emulator_command()
+    let documented = emulator_command()
         .args([
             "config",
             "validate",
@@ -4315,10 +4428,16 @@ fn per_request_limits_are_configurable_and_default_to_azure_scale() {
             "5242880000",
             "--max-blob-bytes",
             "268435456",
+            "--max-assembled-blob-bytes",
+            "209715200000000",
+            "--memory-limit",
+            "1099511627776",
+            "--upload-timeout-seconds",
+            "86400",
         ])
         .output()
         .unwrap();
-    assert!(defaults.status.success());
+    assert!(documented.status.success());
 }
 
 #[test]

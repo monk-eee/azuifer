@@ -340,7 +340,7 @@ fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) 
             item.length.0,
             0..item.length.0,
         )?;
-        let mut hasher = azuifer_core::checksum::Hasher::new();
+        let mut hasher = azuifer_core::checksum::Hasher::declared(None);
         body.copy_into(|chunk| {
             hasher.update(chunk);
             Ok(())

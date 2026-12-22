@@ -600,7 +600,7 @@ impl Store {
         lease_id: Option<String>,
         initial: Option<content::Staged>,
     ) -> Result<NodeInfo> {
-        self.run(move |db, env| {
+        self.run_with(initial, move |db, env, initial| {
             let now = env.clock.now_millis();
             let (tx, share) = begin(db, &target)?;
             let resolved = resolve(&tx, share.id, &path)?;
@@ -644,10 +644,10 @@ impl Store {
             } else {
                 save_node(&tx, share.id, &node)?;
             }
-            if let Some(data) = initial
-                && data.length != 0
+            if let Some(extent) = initial
+                && extent.length != 0
             {
-                return ranges::publish_range(tx, env, &share, node, 0, data);
+                return ranges::publish_range(tx, env, &share, node, 0, extent);
             }
             finish(tx, env, reclaim)?;
             Ok(node)

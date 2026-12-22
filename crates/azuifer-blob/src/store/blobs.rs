@@ -125,17 +125,33 @@ pub(super) fn touch(db: &rusqlite::Connection, key: &BlobKey, now: i64) -> Resul
     Ok(entity)
 }
 
-fn payload_bytes(payload: Payload, size: u64) -> Result<Vec<u8>> {
-    match payload {
-        Payload::Memory(bytes) => Ok(bytes),
-        Payload::Ranges(body) => body.into_vec(),
-        Payload::Disk(file) => {
-            let mut bytes = Vec::new();
-            file.take(size).read_to_end(&mut bytes).map_err(io_error)?;
-            if bytes.len() as u64 != size {
-                return Err(internal("content changed during a range read"));
+impl Payload {
+    /// Hands over the `size` bytes of a read in chunks.
+    pub(super) fn copy_into(
+        self,
+        size: u64,
+        mut sink: impl FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Result<()> {
+        match self {
+            Self::Memory(bytes) => sink(&bytes).map_err(io_error),
+            Self::Ranges(body) => body.copy_into(sink),
+            Self::Disk(file) => {
+                let mut file = file.take(size);
+                let mut buffer = vec![0; 256 * 1024];
+                let mut copied = 0;
+                loop {
+                    let read = file.read(&mut buffer).map_err(io_error)?;
+                    if read == 0 {
+                        break;
+                    }
+                    copied += read as u64;
+                    sink(&buffer[..read]).map_err(io_error)?;
+                }
+                if copied != size {
+                    return Err(internal("content changed during a read"));
+                }
+                Ok(())
             }
-            Ok(bytes)
         }
     }
 }
@@ -220,13 +236,17 @@ pub(super) fn read_row(
         if size > MAX_RANGE_CHECKSUM {
             return Err(Error::InvalidHeader);
         }
-        let bytes = payload_bytes(body, size)?;
+        let mut bytes = Vec::new();
+        body.copy_into(size, |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })?;
         let mut hasher = Hasher::new();
         hasher.update(&bytes);
         let checksums = hasher.finish(None)?;
         range_checksum = Some(match kind {
-            RangeChecksum::Md5 => ("content-md5", checksums.md5_text()),
-            RangeChecksum::Crc64 => ("x-ms-content-crc64", checksums.crc64_text()),
+            RangeChecksum::Md5 => checksums.source_response(None),
+            RangeChecksum::Crc64 => checksums.response(None),
         });
         payload = Some(Payload::Memory(bytes));
     }
@@ -308,7 +328,7 @@ impl Store {
             let content = Content {
                 length: upload.length,
                 data: upload.data,
-                computed_md5: Some(upload.checksums.md5),
+                computed_md5: upload.checksums.md5,
             };
             let entity = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);

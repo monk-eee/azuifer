@@ -2,34 +2,36 @@
 
 use super::{Env, Mode, Store, db_error, from_sql, internal, io_error, to_sql};
 use crate::error::{Error, Result};
-use axum::body::Bytes;
-use azuifer_core::exec::AsyncWriteExt as _;
+use axum::body::{Body, Bytes};
 use azuifer_core::{
     checksum::{Checksum, Checksums, Hasher},
     extent_readers::{ExtentSlice, Piece, ReadBody},
     ranges::{Mapping, RangeMap, Segment},
+    receive::{BodyError, Incoming, Receiver, Reservation},
 };
 use futures_util::stream::BoxStream;
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::File,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
-use tempfile::NamedTempFile;
+use tempfile::TempPath;
 use uuid::Uuid;
 
 /// A request body being streamed into staging.
 pub(crate) struct Upload {
     expected: u64,
     received: u64,
-    hash: Hasher,
     sink: Sink,
 }
 
 enum Sink {
-    Disk(NamedTempFile, azuifer_core::exec::File),
-    Memory(Vec<u8>),
+    Disk(Receiver<File>, TempPath),
+    Memory(Receiver<Vec<u8>>, Reservation),
 }
 
 /// A fully received, checksum-verified body that is not yet an extent.
@@ -40,55 +42,86 @@ pub(crate) struct Staged {
 }
 
 enum Data {
-    Disk(NamedTempFile),
+    Disk(TempPath, File),
     Memory(Vec<u8>),
+}
+
+/// Content that metadata may reference once it is [stored](Extent::store). Unless a committed
+/// transaction [keeps](Extent::keep) it, dropping it removes its file.
+pub(super) struct Extent {
+    pub(super) id: String,
+    pub(super) length: u64,
+    bytes: Vec<u8>,
+    path: Option<PathBuf>,
 }
 
 impl Store {
     pub(crate) async fn begin_upload(&self, length: u64) -> Result<Upload> {
+        // Put Range answers with an MD5 whether or not the client sent one.
+        let digests = Hasher::new();
         let sink = match &self.0.env.mode {
             Mode::Disk { extents, .. } => {
                 let dir = extents.clone();
-                let (temp, file) = azuifer_core::exec::spawn_blocking(move || {
-                    let temp = tempfile::Builder::new()
+                let (file, path) = azuifer_core::exec::spawn_blocking(move || {
+                    tempfile::Builder::new()
                         .prefix("incoming-")
-                        .tempfile_in(dir)?;
-                    let file = temp.reopen()?;
-                    Ok::<_, std::io::Error>((temp, file))
+                        .tempfile_in(dir)
                 })
                 .await
                 .map_err(|_| internal("could not start upload"))?
-                .map_err(io_error)?;
-                Sink::Disk(temp, azuifer_core::exec::File::from_std(file))
+                .map_err(io_error)?
+                .into_parts();
+                Sink::Disk(Receiver::to_disk(file, digests).map_err(io_error)?, path)
             }
-            Mode::Memory { limit } => {
-                if length > *limit {
-                    return Err(Error::InsufficientStorage);
-                }
-                Sink::Memory(Vec::new())
+            Mode::Memory { limit, in_flight } => {
+                let held = in_flight
+                    .reserve(length, *limit)
+                    .ok_or(Error::InsufficientStorage)?;
+                Sink::Memory(Receiver::new(Vec::new(), digests), held)
             }
         };
         Ok(Upload {
             expected: length,
             received: 0,
-            hash: Hasher::new(),
             sink,
         })
+    }
+
+    /// Receives a whole request body, failing only when nothing arrives for `idle`.
+    pub(crate) async fn receive(&self, body: Body, length: u64, idle: Duration) -> Result<Upload> {
+        let mut upload = self.begin_upload(length).await?;
+        let mut body = Incoming::new(body, idle);
+        while let Some(chunk) = body.chunk().await? {
+            upload.push(chunk).await?;
+        }
+        Ok(upload)
+    }
+}
+
+impl From<BodyError> for Error {
+    fn from(error: BodyError) -> Self {
+        match error {
+            BodyError::Idle => Self::OperationTimedOut,
+            BodyError::Broken | BodyError::TooLarge => Self::InvalidInput,
+        }
     }
 }
 
 impl Upload {
     pub(crate) async fn append(&mut self, data: &[u8]) -> Result<()> {
-        self.received += data.len() as u64;
+        self.push(Bytes::copy_from_slice(data)).await
+    }
+
+    async fn push(&mut self, chunk: Bytes) -> Result<()> {
+        self.received += chunk.len() as u64;
         if self.received > self.expected {
             return Err(Error::InvalidInput);
         }
-        self.hash.update(data);
         match &mut self.sink {
-            Sink::Disk(_, file) => file.write_all(data).await.map_err(io_error)?,
-            Sink::Memory(bytes) => bytes.extend_from_slice(data),
+            Sink::Disk(receiver, _) => receiver.push(chunk).await,
+            Sink::Memory(receiver, _) => receiver.push(chunk).await,
         }
-        Ok(())
+        .map_err(io_error)
     }
 
     /// Verifies the length and the client's checksum, if it sent one.
@@ -96,19 +129,21 @@ impl Upload {
         if self.received != self.expected {
             return Err(Error::InvalidInput);
         }
-        let checksums = self.hash.finish(expected).map_err(|error| match error {
+        let (data, hash) = match self.sink {
+            Sink::Disk(receiver, path) => {
+                let (file, hash) = receiver.finish().await.map_err(io_error)?;
+                (Data::Disk(path, file), hash)
+            }
+            Sink::Memory(receiver, _held) => {
+                let (bytes, hash) = receiver.finish().await.map_err(io_error)?;
+                (Data::Memory(bytes), hash)
+            }
+        };
+        let checksums = hash.finish(expected).map_err(|error| match error {
             azuifer_core::domain::Error::Md5Mismatch => Error::Md5Mismatch,
             azuifer_core::domain::Error::Crc64Mismatch => Error::Crc64Mismatch,
             _ => Error::Internal,
         })?;
-        let data = match self.sink {
-            Sink::Disk(temp, mut file) => {
-                file.flush().await.map_err(io_error)?;
-                drop(file);
-                Data::Disk(temp)
-            }
-            Sink::Memory(bytes) => Data::Memory(bytes),
-        };
         Ok(Staged {
             length: self.expected,
             checksums,
@@ -118,25 +153,61 @@ impl Upload {
 }
 
 impl Staged {
-    /// Makes the bytes a durable, reopenable extent named `id` (ADR-0004). On disk the file
-    /// is synced and its directory entry is flushed before the caller commits metadata.
-    pub(super) fn publish(self, db: &Connection, mode: &Mode, id: &str) -> Result<()> {
-        match (self.data, mode) {
-            (Data::Disk(temp), Mode::Disk { extents, .. }) => {
-                let committed = temp
-                    .persist_noclobber(extent_path(extents, id))
+    /// Makes the bytes a durable, reopenable extent (ADR-0004). On disk the file and its directory
+    /// entry are synced here, before the caller takes the metadata lock, so one slow sync does not
+    /// hold up every other request.
+    pub(super) fn publish(self, mode: &Mode) -> Result<Extent> {
+        let id = new_extent_id();
+        let (bytes, path) = match (self.data, mode) {
+            (Data::Disk(temp, file), Mode::Disk { extents, .. }) => {
+                let path = extent_path(extents, &id);
+                temp.persist_noclobber(&path)
                     .map_err(|error| io_error(error.error))?;
-                committed.sync_all().map_err(io_error)?;
-                azuifer_core::sqlite::sync_directory(extents).map_err(io_error)
+                (Vec::new(), Some((path, file)))
             }
-            (Data::Memory(bytes), Mode::Memory { .. }) => db
-                .execute(
-                    "INSERT INTO extents (id, length, bytes) VALUES (?1, ?2, ?3)",
-                    params![id, to_sql(self.length)?, bytes],
-                )
-                .map(drop)
-                .map_err(db_error),
-            _ => Err(internal("upload backend mismatch")),
+            (Data::Memory(bytes), Mode::Memory { .. }) => (bytes, None),
+            _ => return Err(internal("upload backend mismatch")),
+        };
+        let (path, file) = path.unzip();
+        let extent = Extent {
+            id,
+            length: self.length,
+            bytes,
+            path,
+        };
+        if let (Some(file), Mode::Disk { extents, .. }) = (file, mode) {
+            file.sync_all().map_err(io_error)?;
+            azuifer_core::sqlite::sync_directory(extents).map_err(io_error)?;
+        }
+        Ok(extent)
+    }
+}
+
+impl Extent {
+    /// Adds the bytes to an in-memory database; a file is already where readers look for it.
+    pub(super) fn store(&self, db: &Connection) -> Result<()> {
+        if self.path.is_some() {
+            return Ok(());
+        }
+        db.execute(
+            "INSERT INTO extents (id, length, bytes) VALUES (?1, ?2, ?3)",
+            params![self.id, to_sql(self.length)?, self.bytes],
+        )
+        .map(drop)
+        .map_err(db_error)
+    }
+
+    pub(super) fn keep(mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for Extent {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path
+            && let Err(error) = std::fs::remove_file(path)
+        {
+            io_error(error);
         }
     }
 }
@@ -178,7 +249,7 @@ fn extent_path(dir: &Path, id: &str) -> PathBuf {
 
 /// Fails with `InsufficientStorage` when in-memory extents exceed the configured limit.
 pub(super) fn check_memory_quota(db: &Connection, mode: &Mode) -> Result<()> {
-    if let Mode::Memory { limit } = mode {
+    if let Mode::Memory { limit, .. } = mode {
         let stored: i64 = db
             .query_row("SELECT COALESCE(SUM(length), 0) FROM extents", [], |row| {
                 row.get(0)
@@ -197,14 +268,36 @@ pub(super) fn load_map(
     file_id: i64,
     length: u64,
 ) -> Result<RangeMap<String>> {
+    load_window(db, share_id, file_id, length, 0..length)
+}
+
+/// The mappings of a file that overlap `window`, so touching a few megabytes of a large file does
+/// not read its whole map. Stored ranges never overlap: only the last one starting at or before
+/// the window can reach into it, and the primary key finds that one directly.
+pub(super) fn load_window(
+    db: &Connection,
+    share_id: i64,
+    file_id: i64,
+    length: u64,
+    window: Range<u64>,
+) -> Result<RangeMap<String>> {
     let mut query = db
         .prepare_cached(
             "SELECT offset, length, extent, extent_offset FROM ranges
-             WHERE share_id=?1 AND file_id=?2 ORDER BY offset",
+             WHERE share_id=?1 AND file_id=?2 AND offset<?4 AND offset+length>?3
+               AND offset>=COALESCE((SELECT MAX(offset) FROM ranges
+                   WHERE share_id=?1 AND file_id=?2 AND offset<=?3), 0)
+             ORDER BY offset",
         )
         .map_err(db_error)?;
+    let window = params![
+        share_id,
+        file_id,
+        to_sql(window.start)?,
+        to_sql(window.end)?
+    ];
     let rows = query
-        .query_map(params![share_id, file_id], |row| {
+        .query_map(window, |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,

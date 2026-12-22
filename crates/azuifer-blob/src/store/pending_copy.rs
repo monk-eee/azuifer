@@ -67,7 +67,10 @@ impl Store {
         let delay = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
         let due = self.0.clock.now_millis().saturating_add(delay);
         let total = upload.length.0;
-        let md5 = options.md5.unwrap_or(upload.checksums.md5);
+        let md5 = options
+            .md5
+            .or(upload.checksums.md5)
+            .ok_or_else(|| internal("a copied body has no MD5"))?;
         options.copy = Some(CopyRecord {
             state: CopyState::pending(due, total),
             ..record.clone()

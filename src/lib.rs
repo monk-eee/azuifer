@@ -165,7 +165,18 @@ enum ConformanceCommand {
     },
 }
 
+/// Lets the process open as many files as its hard limit allows. Each upload holds a staging file
+/// next to its socket, and some systems start a process with room for 256 (macOS) or 1,024
+/// (Linux), which a client such as AzCopy with hundreds of connections would use up.
+fn raise_open_file_limit() {
+    #[cfg(unix)]
+    if let Err(error) = rlimit::increase_nofile_limit(u64::MAX) {
+        tracing::warn!(%error, "could not raise the open file limit");
+    }
+}
+
 async fn run_serve(options: Options, shutdown_on_stdin_eof: bool) -> Result<()> {
+    raise_open_file_limit();
     let config = azuifer_core::exec::spawn_blocking(move || Config::load(options))
         .await
         .into_app_err("configuration loading did not complete")??;

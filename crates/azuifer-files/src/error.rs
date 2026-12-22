@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 
 /// Declares every FileREST failure once, with its HTTP status, Azure error code, and message.
 macro_rules! errors {
-    ($($variant:ident($status:expr, $code:literal, $message:literal)),* $(,)?) => {
+    ($($variant:ident($status:expr, $code:literal, $message:expr)),* $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum Error {
             $($variant,)*
@@ -114,9 +114,8 @@ errors! {
     XNfs4ShareDeniedException(StatusCode::FORBIDDEN, "XNfs4ShareDeniedException", "REST request for this operation doesn't have appropriate permissions."),
     BothPermissionHeadersPresent(StatusCode::BAD_REQUEST, "BothPermissionAndPermissionKeyHeaderPresent", "Both x-ms-file-permission header and x-ms-file-permission-key header are present."),
     NotImplemented(StatusCode::NOT_IMPLEMENTED, "NotImplemented", "This operation or option is not implemented."),
-    InsufficientStorage(StatusCode::INSUFFICIENT_STORAGE, "InsufficientStorage", "The in-memory content quota was exceeded."),
-    ServerBusy(StatusCode::SERVICE_UNAVAILABLE, "ServerBusy", "Too many active requests."),
-    OperationTimedOut(StatusCode::REQUEST_TIMEOUT, "OperationTimedOut", "The request body did not arrive in time."),
+    InsufficientStorage(StatusCode::INSUFFICIENT_STORAGE, "InsufficientStorage", azuifer_core::sqlite::MEMORY_FULL),
+    OperationTimedOut(StatusCode::REQUEST_TIMEOUT, "OperationTimedOut", "The request body stopped arriving."),
     Internal(StatusCode::INTERNAL_SERVER_ERROR, "InternalError", "The local storage operation failed."),
 }
 

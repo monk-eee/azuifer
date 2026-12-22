@@ -275,7 +275,7 @@ impl From<Error> for TableError {
             Error::InvalidName => Kind::InvalidResourceName,
             Error::Unsupported => Kind::NotImplemented,
             Error::TooLarge => Kind::RequestBodyTooLarge,
-            Error::Internal | Error::Busy | Error::Timeout => Kind::Internal,
+            Error::Internal | Error::Timeout => Kind::Internal,
             _ => Kind::InvalidInput,
         })
     }
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(kind(Error::InvalidVersion), Kind::InvalidHeaderValue);
         assert_eq!(kind(Error::Unsupported), Kind::NotImplemented);
         assert_eq!(kind(Error::TooLarge), Kind::RequestBodyTooLarge);
-        for internal in [Error::Internal, Error::Busy, Error::Timeout] {
+        for internal in [Error::Internal, Error::Timeout] {
             assert_eq!(kind(internal), Kind::Internal);
         }
         assert_eq!(kind(Error::MissingLength), Kind::InvalidInput);

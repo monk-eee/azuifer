@@ -3,9 +3,9 @@
 //! An append streams into its own immutable extent, makes it durable, and then records a
 //! range in `dfs_staged` in one transaction, so it stays invisible to Blob and DFS reads.
 //! A flush publishes the contiguous staged ranges after the committed bytes as the
-//! file's new content in one transaction: a new extent (or, for a file's first
-//! flush of a single append, a hard link to the staged extent), the new length and
-//! ETag, and the removal of the staged ranges. Staged rows carry the content id they
+//! file's new content in one transaction: a manifest of the extents that already hold
+//! them (or one new extent, when they are small pieces), the new length and ETag, and the
+//! removal of the staged ranges (ADR-0084). Staged rows carry the content id they
 //! were appended to, so a Blob write that replaces the file orphans them.
 
 mod assemble;
@@ -13,16 +13,17 @@ mod assemble;
 use super::{
     BlobRow, Mode, Store, Uploaded, blob_params,
     blobs::touch,
-    check_memory_quota, container, container_encryption, db_error,
+    block_content, check_memory_quota, container, container_encryption, db_error,
     dfs_paths::{PathError, PathResult, PropertyUpdate},
-    expiry, internal, namespace, reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int,
-    write_lease,
+    expiry, internal, namespace,
+    readers::referenced,
+    reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int, write_lease,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     domain::BlobWrite,
 };
-use assemble::{Assembled, assemble, link_extent};
+use assemble::{Assembled, assemble};
 use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContentLength, Entity, Error, Result},
@@ -311,7 +312,6 @@ impl Store {
     /// staged before the committed length never publishes: a flush only commits what
     /// follows the committed bytes.
     pub(crate) async fn append_path(&self, request: Append) -> PathResult<AppendOutcome> {
-        let flush = request.flush;
         let (upload, pending) = if request.upload.length.0 > 0 {
             self.prepare_upload(request.upload).await?
         } else {
@@ -327,10 +327,10 @@ impl Store {
             {
                 reclaim(db, mode, id)?;
             }
-            // Only unflushed chunks remain referenced by their incoming UUID.
+            // A flush that copied small pieces leaves nothing pointing at the incoming extent.
             if outcome.is_ok()
-                && !flush
-                && let Some(pending) = pending
+                && let (Some(pending), Some(id)) = (pending, persisted)
+                && referenced(db, id)?
             {
                 pending.commit();
             }
@@ -627,14 +627,15 @@ fn publish(
     } else {
         let removed = committed + chain.iter().map(|(_, m)| m.length).sum::<u64>();
         check_memory_quota(tx, mode, removed, position)?;
-        let mut assembled = assemble(tx, mode, old, committed, &chain)?;
+        let id = Uuid::new_v4();
+        let assembled = assemble(tx, mode, old, committed, &chain)?;
         let version =
             snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Content, now)?;
         let saved = save_row(
             tx,
             key,
             super::RowWrite {
-                id: Uuid::new_v4(),
+                id,
                 options: &options,
                 encryption: &old.info.encryption,
                 length: ContentLength(position),
@@ -660,8 +661,8 @@ fn publish(
             expiry::write(tx, key, &old.info.lifecycle)?;
         }
         match assembled {
-            Assembled::Adopt(staged_id) => link_extent(mode, staged_id, entity.id)?,
-            Assembled::Built(data) => data.persist(mode, entity.id)?,
+            Assembled::Manifest(pieces) => block_content::save(tx, mode, id, position, pieces)?,
+            Assembled::Built(data) => data.persist(mode, id)?,
         }
         released.push(old.info.entity.id);
     }

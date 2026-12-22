@@ -5,7 +5,7 @@ use azuifer_core::domain::Result;
 use rusqlite::Connection;
 use uuid::Uuid;
 
-fn referenced(db: &Connection, id: Uuid) -> Result<bool> {
+pub(super) fn referenced(db: &Connection, id: Uuid) -> Result<bool> {
     db.prepare_cached("SELECT EXISTS(SELECT 1 FROM namespace_content_refs WHERE id=?1)")
         .map_err(db_error)?
         .query_row([id], |row| row.get(0))

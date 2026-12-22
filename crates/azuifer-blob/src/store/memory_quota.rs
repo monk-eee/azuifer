@@ -1,7 +1,10 @@
 //! Connection-local accounting commits and rolls back with the content it measures.
 
 use super::{Mode, db_error, internal, row_uint};
-use azuifer_core::domain::{Error, Result};
+use azuifer_core::{
+    domain::{Error, Result},
+    sqlite::MAX_VALUE_BYTES,
+};
 use rusqlite::Connection;
 
 const SUM: &str = "SELECT (SELECT COALESCE(SUM(length),0) FROM blobs WHERE blob_type=0)
@@ -84,7 +87,10 @@ fn stored(db: &Connection) -> Result<u64> {
 }
 
 pub(super) fn check(db: &Connection, mode: &Mode, removed: u64, added: u64) -> Result<()> {
-    if let Mode::Memory { limit } = mode {
+    if let Mode::Memory { limit, .. } = mode {
+        if added > MAX_VALUE_BYTES {
+            return Err(Error::MemoryValueTooLarge);
+        }
         let remaining = stored(db)?
             .checked_sub(removed)
             .ok_or_else(|| internal("invalid memory quota accounting"))?;
@@ -117,7 +123,10 @@ mod tests {
             ))
             .unwrap();
         }
-        let mode = Mode::Memory { limit: 64 };
+        let mode = Mode::Memory {
+            limit: 64,
+            in_flight: Default::default(),
+        };
         initialize(&db, &mode).unwrap();
         for ((table, _), length) in SOURCES.into_iter().zip([3, 5, 7, 11, 13, 17]) {
             db.execute(
@@ -183,8 +192,12 @@ mod tests {
         assert_eq!(oracle(&db), 56);
         assert!(matches!(check(&db, &mode, 0, 9), Err(Error::QuotaExceeded)));
         assert!(matches!(
-            check(&db, &mode, 0, u64::MAX),
+            check(&db, &mode, 0, MAX_VALUE_BYTES),
             Err(Error::QuotaExceeded)
+        ));
+        assert!(matches!(
+            check(&db, &mode, 0, MAX_VALUE_BYTES + 1),
+            Err(Error::MemoryValueTooLarge)
         ));
         assert!(matches!(check(&db, &mode, 57, 0), Err(Error::Internal)));
     }

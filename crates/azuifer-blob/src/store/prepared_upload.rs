@@ -120,7 +120,7 @@ mod tests {
             PublicAccess,
         },
     };
-    use std::{io::Read as _, sync::mpsc, time::Duration};
+    use std::{sync::mpsc, time::Duration};
 
     fn key() -> BlobKey {
         BlobKey {
@@ -173,11 +173,15 @@ mod tests {
         let super::super::PathRead::File(download) = result else {
             panic!("expected a block blob");
         };
-        let Some(super::super::Payload::Disk(mut file)) = download.payload else {
-            panic!("expected disk content");
-        };
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).unwrap();
+        download
+            .payload
+            .unwrap()
+            .copy_into(download.info.length.0, |chunk| {
+                bytes.extend_from_slice(chunk);
+                Ok(())
+            })
+            .unwrap();
         (download.info.entity, bytes)
     }
 
@@ -273,6 +277,60 @@ mod tests {
             assert_eq!(read(&store).await.1, expected);
             assert_eq!(extent_count(directory.path()), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn dfs_flush_references_large_pieces_instead_of_copying_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let hns: std::collections::HashSet<_> =
+            [key().container.account.clone()].into_iter().collect();
+        let store = Store::open(Some(directory.path()), 0, Clock::new(), hns.clone()).unwrap();
+        store
+            .create_container(
+                key().container,
+                ContainerCreate {
+                    metadata: Metadata::new(),
+                    public_access: PublicAccess::Private,
+                    encryption: Default::default(),
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .put_blob(key(), options(), upload(&store, b"").await)
+            .await
+            .unwrap();
+        let mut expected = Vec::new();
+        for (byte, flush) in [(1, false), (2, true), (3, true)] {
+            let piece = vec![byte; 100_000];
+            store
+                .append_path(super::super::Append {
+                    key: key(),
+                    position: expected.len() as u64,
+                    upload: upload(&store, &piece).await,
+                    guard: Guard::default(),
+                    lease: super::super::LeaseUse::Hold,
+                    limit: 1 << 20,
+                    flush,
+                    encryption: Default::default(),
+                })
+                .await
+                .unwrap();
+            expected.extend(piece);
+        }
+        assert!(read(&store).await.1 == expected);
+        assert_eq!(extent_count(directory.path()), 3, "one extent per append");
+        drop(store);
+        let store = Store::open(Some(directory.path()), 0, Clock::new(), hns).unwrap();
+        assert!(
+            read(&store).await.1 == expected,
+            "recovery keeps every piece"
+        );
+        store
+            .put_blob(key(), options(), upload(&store, b"new").await)
+            .await
+            .unwrap();
+        assert_eq!(extent_count(directory.path()), 1, "an overwrite frees them");
     }
 
     #[tokio::test]

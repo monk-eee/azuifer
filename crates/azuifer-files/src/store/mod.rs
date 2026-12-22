@@ -42,7 +42,7 @@ use azuifer_core::clock::Clock;
 use azuifer_core::sqlite::{
     DirectoryLock, lock_directory, require_database, require_directory, sync_directory,
 };
-use azuifer_core::{extent_readers::Readers, runtime_metrics};
+use azuifer_core::{extent_readers::Readers, receive::InFlight, runtime_metrics};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     path::{Path, PathBuf},
@@ -133,6 +133,8 @@ pub(super) enum Mode {
     },
     Memory {
         limit: u64,
+        /// Bodies still arriving, which `limit` also bounds.
+        in_flight: InFlight,
     },
 }
 
@@ -208,6 +210,7 @@ impl Store {
                 azuifer_core::sqlite::open_memory()?,
                 Mode::Memory {
                     limit: memory_limit,
+                    in_flight: InFlight::default(),
                 },
             )
         };
@@ -239,11 +242,22 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
     {
+        self.run_with(None, |db, env, _| action(db, env)).await
+    }
+
+    /// Makes `data` durable, then runs `action` with it under the metadata lock. The action keeps
+    /// the extent when it commits a reference to it; otherwise the bytes are removed.
+    async fn run_with<T, F>(&self, data: Option<content::Staged>, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection, &Env, Option<content::Extent>) -> Result<T> + Send + 'static,
+    {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
+            let extent = data.map(|data| data.publish(&inner.env.mode)).transpose()?;
             let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &inner.db)
                 .map_err(|_| internal("poisoned metadata lock"))?;
-            action(&mut db, &inner.env)
+            action(&mut db, &inner.env, extent)
         })
         .await
         .map_err(|_| internal("metadata operation did not complete"))?
