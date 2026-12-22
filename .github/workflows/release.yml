@@ -99,7 +99,7 @@ jobs:
           for distro in \
             debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
             ubuntu:24.04@sha256:261d8cb462e9e7dba34577fd5e443220b1d9cc650157958bbab4523a5c5124e2 \
-            mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:84b96d08965f8a5ecd638076e9dc2e3e11ba306b980a6ab8882dd8110b08170a; do
+            mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:785a3d183fc52f45827cd2fcccdb629362a3df9126f45db637942e59130fef7b; do
             docker run --rm --network none \
               --mount "type=bind,source=$PWD/$RELEASE_BINARY,target=/azuifer,readonly" \
               --entrypoint /azuifer "$distro" --version
