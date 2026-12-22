@@ -2,13 +2,13 @@ use super::*;
 use crate::{
     blob::snapshot::{DeleteSnapshots, Removal, Selector},
     domain::{BlobRead, ContainerCreate},
-    store::{Download, PathRead, Payload},
+    store::{ContentSource, Download, PathRead, Payload},
 };
 use azuifer_core::{
     clock::Clock,
     domain::{AccountName, BlobPath, ContainerKey, ContainerName, PublicAccess},
 };
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, io::Read as _, path::Path};
 
 fn key() -> BlobKey {
     BlobKey {
@@ -96,7 +96,7 @@ async fn download(store: &Store) -> Download {
 fn bytes(download: Download) -> Vec<u8> {
     match download.payload.unwrap() {
         Payload::Ranges(body) => body.into_vec().unwrap(),
-        Payload::Memory(bytes) => bytes,
+        Payload::Memory(bytes) => bytes.to_vec(),
         Payload::Disk(mut file) => {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).unwrap();

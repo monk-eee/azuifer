@@ -600,7 +600,7 @@ impl Run {
         self.check_extents(at).await;
     }
 
-    /// One extent file on disk, or one extent row in memory, for each extent still referenced.
+    /// One extent file on disk, or one entry in memory, for each extent still referenced.
     async fn check_extents(&self, at: &str) {
         let mut held = self.state.tokens();
         for (_, state) in &self.snapshots {
@@ -608,16 +608,12 @@ impl Run {
         }
         let stored = match &self.root {
             Some(root) => extent_files(root.path()).len(),
-            None => self
-                .store
-                .run(|db, _| {
-                    db.query_row("SELECT COUNT(*) FROM extents", [], |row| {
-                        row.get::<_, i64>(0)
-                    })
-                    .map_err(super::db_error)
-                })
-                .await
-                .unwrap() as usize,
+            None => {
+                let super::Mode::Memory { contents, .. } = &self.store.0.env.mode else {
+                    unreachable!()
+                };
+                contents.len()
+            }
         };
         assert_eq!(stored, held.len(), "{at}: stored extents");
     }

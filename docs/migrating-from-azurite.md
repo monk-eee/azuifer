@@ -81,7 +81,7 @@ Run `azuifer azurite --help` for the supported compatibility flags. The native c
 | `--tablePort` | `--table-port` / `AZUIFER_TABLE_PORT` | Default `10002`. |
 | `-l`, `--location` | `--location` / `AZUIFER_LOCATION` | Use an Azuifer-owned directory. |
 | `--inMemoryPersistence` | `--in-memory` / `AZUIFER_IN_MEMORY` | Drop-in rejects combining this with `--location`. |
-| `--extentMemoryLimit` | `--memory-limit` / `AZUIFER_MEMORY_LIMIT` | Drop-in takes MiB and requires in-memory mode; the native limit is bytes, with different accounting. Both default to half of the machine's memory. |
+| `--extentMemoryLimit` | `--memory-limit` / `AZUIFER_MEMORY_LIMIT` | Drop-in takes MiB and requires in-memory mode; the native limit is bytes, with different accounting. Azurite defaults to half of the machine's memory, Azuifer to a quarter of the memory of the machine or its container, in drop-in mode too. |
 | `-L`, `--loose` | `--compatibility-mode lenient` / `AZUIFER_COMPATIBILITY_MODE=lenient` | Ignores only allowlisted non-semantic names, not unsupported security or protocol semantics. |
 | `--skipApiVersionCheck` | `--skip-api-version-check` / `AZUIFER_SKIP_API_VERSION_CHECK` | Optional fallback for a preview client's date above the service's strict maximum. Does not enable missing operations or accept malformed dates. |
 | `--disableProductStyleUrl` | Use path-style service endpoints | Drop-in forces account identity from the path. |
@@ -254,7 +254,7 @@ The published **v0.5.3 binary** supports this fixture, checkpoint and export wor
    ]
    ```
 
-   The [fixture guide](fixture-seeding.md) covers disk files, queue messages, typed Table entities and FileREST files. File sources are relative to the config; together they have to fit in `--memory-limit`, by default half of the machine's memory. Missing objects are added on restart, but existing live content is not overwritten and existing queues are not refilled.
+   The [fixture guide](fixture-seeding.md) covers disk files, queue messages, typed Table entities and FileREST files. File sources are relative to the config; together they have to fit in `--memory-limit`, by default a quarter of the memory of the machine or its container. Missing objects are added on restart, but existing live content is not overwritten and existing queues are not refilled.
 
 3. **Validate, then start with the controls your tests need.**
 

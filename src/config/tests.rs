@@ -8,11 +8,11 @@ fn key(byte: u8) -> String {
 
 fn accounts(toml: &str) -> Result<Accounts> {
     let file: FileConfig = toml::from_str(toml).unwrap();
-    build_accounts(file.accounts, true, false, no_fixtures())
+    build_accounts(file.accounts, true, false, &mut no_fixtures())
 }
 
 fn no_fixtures() -> crate::seed::FixtureInputs {
-    crate::seed::FixtureInputs::new(Path::new("."), 0, false)
+    crate::seed::FixtureInputs::new(Path::new("."), &0.into())
 }
 
 fn name(text: &str) -> AccountName {
@@ -139,7 +139,7 @@ fn account_precedence_merges_toml_azurite_accounts_and_azuifer_key() {
         file.accounts,
         true,
         false,
-        no_fixtures(),
+        &mut no_fixtures(),
         &mut |var| match var {
             "AZURITE_ACCOUNTS" => Ok(Some(azurite.clone())),
             "AZUIFER_ACCOUNT_NAME" => Ok(Some("extra".into())),
@@ -166,9 +166,9 @@ fn account_precedence_merges_toml_azurite_accounts_and_azuifer_key() {
 #[test]
 fn public_dev_key_on_non_loopback_requires_explicit_opt_in() {
     let mut no_env = |_: &str| Ok(None);
-    let refused = load_accounts(Vec::new(), false, false, no_fixtures(), &mut no_env);
+    let refused = load_accounts(Vec::new(), false, false, &mut no_fixtures(), &mut no_env);
     assert!(format!("{:#}", refused.err().expect("refused")).contains("requires loopback"));
-    let allowed = load_accounts(Vec::new(), false, true, no_fixtures(), &mut no_env).unwrap();
+    let allowed = load_accounts(Vec::new(), false, true, &mut no_fixtures(), &mut no_env).unwrap();
     assert!(allowed.uses_public_dev_key);
     assert!(allowed.keys.contains_key(&name(DEV_ACCOUNT)));
 }
@@ -213,7 +213,7 @@ public_access = "container"
         file.accounts,
         true,
         false,
-        no_fixtures(),
+        &mut no_fixtures(),
         &mut |var| match var {
             "AZUIFER_ACCOUNT_NAME" => Ok(Some("seedacct".into())),
             "AZUIFER_ACCOUNT_KEY" => Ok(Some(k2.clone())),

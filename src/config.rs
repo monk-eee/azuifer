@@ -192,9 +192,11 @@ pub struct Config {
     pub(crate) file: SocketAddr,
     pub(crate) admin: SocketAddr,
     pub(crate) location: Option<PathBuf>,
-    /// Bounds what the process keeps in memory for the user: `--in-memory` content, and fixtures
-    /// in either mode.
-    pub(crate) memory_limit: u64,
+    /// What the process may keep in memory for the user, across every service: `--in-memory` content,
+    /// and fixtures in either mode.
+    pub(crate) memory: azuifer_core::memory::Budget,
+    /// Pays for the fixtures, which stay in memory for resets.
+    _fixtures: azuifer_core::memory::Reservation,
     pub(crate) max_blob_bytes: u64,
     pub(crate) max_block_bytes: u64,
     pub(crate) max_assembled_blob_bytes: u64,
@@ -397,6 +399,9 @@ impl Config {
             Some(bytes) => limits::at_least_one("memory-limit", bytes)?,
             None => limits::memory()?,
         };
+        let memory = azuifer_core::memory::Budget::from(memory_limit);
+        let root = options.config.as_deref().and_then(Path::parent);
+        let mut fixtures = crate::seed::FixtureInputs::new(root.unwrap_or(Path::new(".")), &memory);
         let max_blob_bytes = pick!(max_blob_bytes, limits::PUT_BLOB);
         let max_block_bytes = pick!(max_block_bytes, limits::PUT_BLOCK);
         let max_assembled_blob_bytes = pick!(max_assembled_blob_bytes, limits::ASSEMBLED_BLOB);
@@ -424,15 +429,7 @@ impl Config {
             file.accounts,
             all_loopback,
             allow_dev_key,
-            crate::seed::FixtureInputs::new(
-                options
-                    .config
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .unwrap_or(Path::new(".")),
-                memory_limit,
-                in_memory,
-            ),
+            &mut fixtures,
             &mut get_env,
         )?;
         let mut hns_accounts = HashSet::new();
@@ -520,7 +517,8 @@ impl Config {
             services,
             admin: admin_addr,
             location,
-            memory_limit,
+            memory,
+            _fixtures: fixtures.into_held(),
             max_blob_bytes,
             max_block_bytes,
             max_assembled_blob_bytes,

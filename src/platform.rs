@@ -66,14 +66,13 @@ async fn namespace(config: Arc<Config>, clock: Clock) -> Result<Namespace> {
         return Ok(Namespace(None));
     }
     let location = config.location.clone();
-    let memory_limit = config.memory_limit;
+    let memory = config.memory.clone();
     let hns_accounts = config.hns_accounts.clone();
-    let store = exec::spawn_blocking(move || {
-        Store::open(location.as_deref(), memory_limit, clock, hns_accounts)
-    })
-    .await
-    .into_app_err("storage initialization did not complete")?
-    .app()?;
+    let store =
+        exec::spawn_blocking(move || Store::open(location.as_deref(), memory, clock, hns_accounts))
+            .await
+            .into_app_err("storage initialization did not complete")?
+            .app()?;
     store
         .enable_versioning(
             config

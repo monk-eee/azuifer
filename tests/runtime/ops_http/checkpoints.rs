@@ -675,10 +675,8 @@ fn round_trip(location: Option<&Path>) {
     );
     expect(get(&server, "blob", fault_path), 429);
     let saved = parse_json(op(&server, Method::POST, "/baseline", 201));
-    if location.is_some() {
-        assert!(saved["extent_count"].as_u64().unwrap() >= 2);
-        assert!(saved["extent_bytes"].as_u64().unwrap() >= 15);
-    }
+    assert!(saved["extent_count"].as_u64().unwrap() >= 2);
+    assert!(saved["extent_bytes"].as_u64().unwrap() >= 15);
     for pass in 0..2 {
         expect(
             admin(

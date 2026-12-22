@@ -88,10 +88,16 @@ struct App {
     address: SocketAddr,
 }
 
-pub async fn open_store(location: Option<PathBuf>, clock: Clock) -> anyhow::Result<Store> {
-    azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref(), clock))
-        .await
-        .context("queue storage initialization did not complete")?
+pub async fn open_store(
+    location: Option<PathBuf>,
+    memory: azuifer_core::memory::Budget,
+    clock: Clock,
+) -> anyhow::Result<Store> {
+    azuifer_core::exec::spawn_blocking(move || {
+        Store::open_within(location.as_deref(), &memory, clock)
+    })
+    .await
+    .context("queue storage initialization did not complete")?
 }
 
 #[cfg(test)]
@@ -100,7 +106,12 @@ pub(crate) async fn router(
     address: SocketAddr,
     clock: Clock,
 ) -> anyhow::Result<Router> {
-    let store = open_store(None, clock.clone()).await?;
+    let store = open_store(
+        None,
+        azuifer_core::memory::Budget::from(u64::MAX),
+        clock.clone(),
+    )
+    .await?;
     router_with_store(config, address, clock, store)
 }
 

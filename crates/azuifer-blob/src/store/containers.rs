@@ -116,48 +116,37 @@ pub(super) struct Erased {
 }
 
 impl Erased {
-    pub(super) fn finish(self, db: &Connection, mode: &super::Mode) -> Result<()> {
+    pub(super) fn finish(self, db: &Connection, mode: &super::Mode) {
         for id in self.reclaimed.into_iter().chain(self.retained) {
-            reclaim(db, mode, id)?;
+            reclaim(db, mode, id);
         }
-        Ok(())
     }
 }
 
 /// Deletes a container row and everything under it, noting the content to reclaim.
-pub(super) fn erase(
-    tx: &Connection,
-    mode: &super::Mode,
-    account: &str,
-    name: &str,
-) -> Result<Erased> {
+pub(super) fn erase(tx: &Connection, account: &str, name: &str) -> Result<Erased> {
     let values = params![account, name];
-    let mut reclaimed = if matches!(mode, super::Mode::Disk { .. }) {
-        let mut statement = tx
-            .prepare(
-                "SELECT id FROM blobs WHERE account=?1 AND container=?2
-                 UNION ALL SELECT id FROM staged_blocks WHERE account=?1 AND container=?2
-                 UNION ALL SELECT DISTINCT extent FROM dfs_staged WHERE account=?1 AND container=?2",
-            )
-            .map_err(db_error)?;
-        statement
-            .query_map(values, |row| row.get::<_, Uuid>(0))
-            .map_err(db_error)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(db_error)?
-    } else {
-        Vec::new()
-    };
+    let mut statement = tx
+        .prepare(
+            "SELECT id FROM blobs WHERE account=?1 AND container=?2
+             UNION ALL SELECT id FROM staged_blocks WHERE account=?1 AND container=?2
+             UNION ALL SELECT DISTINCT extent FROM dfs_staged WHERE account=?1 AND container=?2",
+        )
+        .map_err(db_error)?;
+    let mut reclaimed = statement
+        .query_map(values, |row| row.get::<_, Uuid>(0))
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(db_error)?;
     let history_ranges = super::page_history::container_extents(tx, account, name)?;
-    reclaimed.extend(super::pages::retire_container(tx, mode, account, name)?);
+    reclaimed.extend(super::pages::retire_container(tx, account, name)?);
     let retained = snapshots::history_ids(tx, account, name)?;
     tx.execute(
         "DELETE FROM containers WHERE account=?1 AND name=?2",
         values,
     )
     .map_err(db_error)?;
-    reclaimed.extend(super::page_history::free(tx, mode, history_ranges)?);
-    let _ = super::dfs_data::free_extents(tx, mode, std::iter::empty())?;
+    reclaimed.extend(super::page_history::free(tx, history_ranges)?);
     Ok(Erased {
         reclaimed,
         retained,
@@ -345,9 +334,9 @@ impl Store {
                 super::deleted_containers::retire(&tx, &key, retention, now)?;
                 return tx.commit().map_err(db_error);
             }
-            let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
+            let erased = erase(&tx, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;
-            erased.finish(db, mode)?;
+            erased.finish(db, mode);
             Ok(())
         })
         .await
@@ -373,9 +362,9 @@ impl Store {
                 tx.commit().map_err(db_error)?;
                 return Ok(());
             }
-            let erased = erase(&tx, mode, key.account.as_str(), key.name.as_str())?;
+            let erased = erase(&tx, key.account.as_str(), key.name.as_str())?;
             tx.commit().map_err(db_error)?;
-            erased.finish(db, mode)?;
+            erased.finish(db, mode);
             Ok(())
         })
         .await

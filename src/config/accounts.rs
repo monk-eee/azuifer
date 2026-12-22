@@ -92,7 +92,7 @@ pub(super) fn load_accounts<F>(
     mut entries: Vec<AccountConfig>,
     loopback: bool,
     allow_dev_key_on_bind: bool,
-    inputs: FixtureInputs,
+    inputs: &mut FixtureInputs,
     get_env: &mut F,
 ) -> Result<Accounts>
 where
@@ -135,7 +135,7 @@ pub(super) fn build_accounts(
     entries: Vec<AccountConfig>,
     loopback: bool,
     allow_dev_key_on_bind: bool,
-    mut inputs: FixtureInputs,
+    inputs: &mut FixtureInputs,
 ) -> Result<Accounts> {
     let mut result = Accounts {
         keys: HashMap::new(),
@@ -194,7 +194,7 @@ pub(super) fn build_accounts(
                 shares: entry.shares,
             },
             allowed_services.as_ref(),
-            &mut inputs,
+            inputs,
         )?;
         result.seeds.push(name.clone(), account_seeds);
         if entry.hns {

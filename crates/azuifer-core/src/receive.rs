@@ -5,15 +5,7 @@ use crate::{checksum::Hasher, exec};
 use axum::body::{Body, BodyDataStream, Bytes};
 use futures_util::StreamExt as _;
 use md5::{Digest as _, Md5};
-use std::{
-    fs::File,
-    io,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::{fs::File, io, sync::Arc, time::Duration};
 
 /// How much of a body is handed to the blocking pool at once. One batch is written while the next
 /// arrives, so a transfer holds at most two, whatever its size.
@@ -215,39 +207,6 @@ impl<W: io::Write + Send + 'static> Receiver<W> {
     }
 }
 
-/// Bytes that `--in-memory` uploads in flight have announced. Stored content has its own count,
-/// but a body is not stored until it is complete, so without this many large uploads at once
-/// could each fit the limit and together exhaust the machine.
-#[derive(Clone, Default)]
-pub struct InFlight(Arc<AtomicU64>);
-
-/// Gives its bytes back when the upload ends, however it ends.
-pub struct Reservation {
-    held: Arc<AtomicU64>,
-    length: u64,
-}
-
-impl InFlight {
-    /// Holds `length` bytes, or returns `None` when the uploads in flight would exceed `limit`.
-    pub fn reserve(&self, length: u64, limit: u64) -> Option<Reservation> {
-        self.0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
-                held.checked_add(length).filter(|total| *total <= limit)
-            })
-            .ok()?;
-        Some(Reservation {
-            held: self.0.clone(),
-            length,
-        })
-    }
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.held.fetch_sub(self.length, Ordering::Relaxed);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,18 +282,5 @@ mod tests {
         second.await.unwrap();
         drop(open);
         assert!(receiver.finish().await.is_err(), "a failed write is kept");
-    }
-
-    #[test]
-    fn uploads_in_flight_share_one_limit_and_give_it_back() {
-        let held = InFlight::default();
-        let first = held.reserve(6, 10).unwrap();
-        assert!(held.reserve(5, 10).is_none());
-        let second = held.reserve(4, 10).unwrap();
-        drop(first);
-        assert!(held.reserve(6, 10).is_some());
-        assert!(held.reserve(u64::MAX, u64::MAX).is_none());
-        drop(second);
-        assert!(held.reserve(10, 10).is_some());
     }
 }

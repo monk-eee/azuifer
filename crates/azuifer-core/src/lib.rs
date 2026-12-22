@@ -18,6 +18,7 @@ pub mod hostile_sweep;
 pub mod http_client;
 pub mod jwt;
 pub mod lease;
+pub mod memory;
 pub mod metrics;
 pub mod oauth;
 pub mod observability;

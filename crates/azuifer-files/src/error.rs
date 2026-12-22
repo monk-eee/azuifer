@@ -114,7 +114,7 @@ errors! {
     XNfs4ShareDeniedException(StatusCode::FORBIDDEN, "XNfs4ShareDeniedException", "REST request for this operation doesn't have appropriate permissions."),
     BothPermissionHeadersPresent(StatusCode::BAD_REQUEST, "BothPermissionAndPermissionKeyHeaderPresent", "Both x-ms-file-permission header and x-ms-file-permission-key header are present."),
     NotImplemented(StatusCode::NOT_IMPLEMENTED, "NotImplemented", "This operation or option is not implemented."),
-    InsufficientStorage(StatusCode::INSUFFICIENT_STORAGE, "InsufficientStorage", azuifer_core::sqlite::MEMORY_FULL),
+    InsufficientStorage(StatusCode::INSUFFICIENT_STORAGE, "InsufficientStorage", azuifer_core::sqlite::STORAGE_FULL),
     OperationTimedOut(StatusCode::REQUEST_TIMEOUT, "OperationTimedOut", "The request body stopped arriving."),
     Internal(StatusCode::INTERNAL_SERVER_ERROR, "InternalError", "The local storage operation failed."),
 }

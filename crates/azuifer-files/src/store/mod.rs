@@ -42,7 +42,11 @@ use azuifer_core::clock::Clock;
 use azuifer_core::sqlite::{
     DirectoryLock, lock_directory, require_database, require_directory, sync_directory,
 };
-use azuifer_core::{extent_readers::Readers, receive::InFlight, runtime_metrics};
+use azuifer_core::{
+    extent_readers::{ExtentHome, Readers},
+    memory::{Budget, Contents, Metadata},
+    runtime_metrics,
+};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     path::{Path, PathBuf},
@@ -132,9 +136,8 @@ pub(super) enum Mode {
         _lock: DirectoryLock,
     },
     Memory {
-        limit: u64,
-        /// Bodies still arriving, which `limit` also bounds.
-        in_flight: InFlight,
+        contents: Contents,
+        metadata: Metadata,
     },
 }
 
@@ -143,7 +146,7 @@ impl Store {
     /// checkpoint can capture them.
     pub fn with_checkpoint_source<R>(
         &self,
-        f: impl FnOnce(&Connection, Option<&Path>) -> anyhow::Result<R>,
+        f: impl FnOnce(&Connection, ExtentHome<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
         let db = self
             .0
@@ -151,8 +154,8 @@ impl Store {
             .lock()
             .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
         let extents = match &self.0.env.mode {
-            Mode::Disk { extents, .. } => Some(extents.as_path()),
-            Mode::Memory { .. } => None,
+            Mode::Disk { extents, .. } => ExtentHome::Disk(extents, None),
+            Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
         };
         f(&db, extents)
     }
@@ -161,7 +164,7 @@ impl Store {
     /// memory) so a checkpoint can restore them.
     pub fn with_checkpoint_target<R>(
         &self,
-        f: impl FnOnce(&mut Connection, Option<(&Path, Option<&Readers>)>) -> anyhow::Result<R>,
+        f: impl FnOnce(&mut Connection, ExtentHome<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
         let mut db = self
             .0
@@ -171,14 +174,18 @@ impl Store {
         let extents = match &self.0.env.mode {
             Mode::Disk {
                 extents, readers, ..
-            } => Some((extents.as_path(), Some(readers.as_ref()))),
-            Mode::Memory { .. } => None,
+            } => ExtentHome::Disk(extents, Some(readers)),
+            Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
         };
         f(&mut db, extents)
     }
 
     /// Opens `<location>/file/`, or an in-memory store when `location` is `None`.
-    pub fn open(location: Option<&Path>, memory_limit: u64, clock: Clock) -> anyhow::Result<Self> {
+    pub fn open(
+        location: Option<&Path>,
+        memory: impl Into<Budget>,
+        clock: Clock,
+    ) -> anyhow::Result<Self> {
         let (db, mode) = if let Some(root) = location {
             let root = root.join("file");
             let lock = lock_directory(
@@ -206,11 +213,12 @@ impl Store {
                 },
             )
         } else {
+            let budget = memory.into();
             (
                 azuifer_core::sqlite::open_memory()?,
                 Mode::Memory {
-                    limit: memory_limit,
-                    in_flight: InFlight::default(),
+                    metadata: Metadata::new(&budget),
+                    contents: Contents::new(budget),
                 },
             )
         };
@@ -254,10 +262,16 @@ impl Store {
     {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
-            let extent = data.map(|data| data.publish(&inner.env.mode)).transpose()?;
+            let extent = data.map(|data| data.publish(&inner)).transpose()?;
             let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &inner.db)
                 .map_err(|_| internal("poisoned metadata lock"))?;
-            action(&mut db, &inner.env, extent)
+            let Mode::Memory { metadata, .. } = &inner.env.mode else {
+                return action(&mut db, &inner.env, extent);
+            };
+            metadata.bound(&db).map_err(db_error)?;
+            let result = action(&mut db, &inner.env, extent);
+            metadata.settle(&db);
+            result
         })
         .await
         .map_err(|_| internal("metadata operation did not complete"))?
@@ -268,18 +282,13 @@ impl Store {
     /// Disk extents are reclaimed through `Readers::reclaim` after commit (ADR-0063).
     pub async fn reset(&self) -> anyhow::Result<FilesReset> {
         self.run(|db, env| {
-            let mut extents = Vec::new();
-            if matches!(env.mode, Mode::Disk { .. }) {
-                let mut query = db
-                    .prepare("SELECT DISTINCT extent FROM ranges")
-                    .map_err(db_error)?;
-                let rows = query
-                    .query_map([], |row| row.get::<_, String>(0))
-                    .map_err(db_error)?;
-                for row in rows {
-                    extents.push(row.map_err(db_error)?);
-                }
-            }
+            let extents: Vec<String> = db
+                .prepare("SELECT DISTINCT extent FROM ranges")
+                .map_err(db_error)?
+                .query_map([], |row| row.get(0))
+                .map_err(db_error)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(db_error)?;
             let tx = db.transaction().map_err(db_error)?;
             let shares: i64 = tx
                 .query_row("SELECT COUNT(*) FROM shares", [], |row| row.get(0))
@@ -292,7 +301,6 @@ impl Store {
                 "DELETE FROM links",
                 "DELETE FROM nodes",
                 "DELETE FROM shares",
-                "DELETE FROM extents",
                 "DELETE FROM permissions",
                 "DELETE FROM deleted_shares",
                 "DELETE FROM service_properties",
@@ -358,6 +366,9 @@ fn migrate(db: &Connection) -> anyhow::Result<()> {
 pub(super) fn db_error(error: rusqlite::Error) -> Error {
     tracing::error!(code = ?error.sqlite_error_code(), "file metadata operation failed");
     runtime_metrics::database_failure(runtime_metrics::Store::Files, &error);
+    if azuifer_core::sqlite::is_full(&error) {
+        return Error::InsufficientStorage;
+    }
     Error::Internal
 }
 
@@ -369,6 +380,9 @@ pub(super) fn exec(db: &Connection, sql: &str, params: impl rusqlite::Params) ->
 pub(super) fn io_error(error: std::io::Error) -> Error {
     tracing::error!(kind = ?error.kind(), "file content operation failed");
     runtime_metrics::failure(runtime_metrics::Store::Files, runtime_metrics::Failure::Io);
+    if error.kind() == std::io::ErrorKind::StorageFull {
+        return Error::InsufficientStorage;
+    }
     Error::Internal
 }
 

@@ -3,6 +3,7 @@ use crate::error::FromAnyhow as _;
 use crate::error::{AppError, Result, bail, ensure};
 use axum::{body::Bytes, http::HeaderValue};
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
+use azuifer_core::memory::{Budget, Reservation};
 use azuifer_core::tags::{self, Tags};
 use azuifer_files::{EntryPath, Protocol, SeedFile};
 use azuifer_queue::NewMessage;
@@ -14,9 +15,6 @@ use std::{collections::HashSet, path::Path};
 
 #[cfg(test)]
 mod tests;
-
-/// The largest object an in-memory store can hold (ADR-0084).
-const ROW_BYTES: usize = azuifer_core::sqlite::MAX_VALUE_BYTES as usize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,40 +89,35 @@ impl FileSeed {
 /// Reads fixture payloads beneath the configuration directory. Paths are portable, contained and
 /// free of links (`azuniverse-seed`), and a file's size is checked before any of it is read.
 ///
-/// The process keeps every payload so that a reset can restore it (ADR-0071), so together they
-/// get what `--in-memory` content gets: `--memory-limit`, by default half of the machine's memory.
+/// The process keeps every payload so that a reset can restore it (ADR-0071), so they count against
+/// `--memory-limit`, together with `--in-memory` content.
 pub(crate) struct FixtureInputs {
     reader: PayloadReader,
-    in_memory: bool,
+    held: Reservation,
 }
 
 impl FixtureInputs {
-    pub(crate) fn new(root: &Path, memory_limit: u64, in_memory: bool) -> Self {
-        let budget = usize::try_from(memory_limit).unwrap_or(usize::MAX);
+    pub(crate) fn new(root: &Path, memory: &Budget) -> Self {
+        let limit = usize::try_from(memory.limit()).unwrap_or(usize::MAX);
         let limits = PayloadLimits {
-            max_payload_bytes: if in_memory {
-                budget.min(ROW_BYTES)
-            } else {
-                budget
-            },
-            max_total_bytes: budget,
+            max_payload_bytes: limit,
+            max_total_bytes: limit,
             max_payloads: usize::MAX,
         };
         Self {
             reader: PayloadReader::new(root, limits),
-            in_memory,
+            held: memory.empty(),
         }
+    }
+
+    /// Pays for the payloads read so far; keep it as long as they are in memory.
+    pub(crate) fn into_held(self) -> Reservation {
+        self.held
     }
 
     /// Says which fixture did not fit and what to do about it.
     fn refusal(&self, error: PayloadError, what: &str) -> AppError {
         match error {
-            PayloadError::TooLarge { limit } if self.in_memory && limit == ROW_BYTES => {
-                ohno::app_err!(
-                    "fixture {what} is larger than the {limit} bytes one object can have with \
-                     --in-memory; use --location"
-                )
-            }
             PayloadError::TooLarge { .. } | PayloadError::TotalExceeded { .. } => ohno::app_err!(
                 "fixture {what} does not fit in the {} bytes of memory left for fixtures; they stay \
                  in memory so that a reset can restore them. Raise --memory-limit or use less data",
@@ -134,14 +127,23 @@ impl FixtureInputs {
         }
     }
 
+    fn hold(&mut self, length: usize) -> Result<()> {
+        ensure!(
+            self.held.grow(length as u64),
+            "fixtures do not fit in --memory-limit"
+        );
+        Ok(())
+    }
+
     fn charge(&mut self, length: usize) -> Result<()> {
         self.reader
             .charge(length)
-            .map_err(|error| self.refusal(error, "message or entity"))
+            .map_err(|error| self.refusal(error, "message or entity"))?;
+        self.hold(length)
     }
 
     fn read(&mut self, file: Option<String>, content: Option<String>) -> Result<Vec<u8>> {
-        match (file, content) {
+        let bytes = match (file, content) {
             (Some(name), None) => match self.reader.read(PayloadSource::File(name.clone())) {
                 Err(PayloadError::Io(error)) => Err(error)
                     .into_app_err_with(|| format!("could not resolve fixture file `{name}`")),
@@ -152,7 +154,9 @@ impl FixtureInputs {
                 .read(PayloadSource::Text(text))
                 .map_err(|error| self.refusal(error, "content")),
             _ => bail!("a fixture requires exactly one of `file` and `content`"),
-        }
+        }?;
+        self.hold(bytes.len())?;
+        Ok(bytes)
     }
 
     fn data(

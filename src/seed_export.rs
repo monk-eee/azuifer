@@ -277,7 +277,7 @@ pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
             url(&instance.urls, "table")?,
             url(&instance.urls, "file")?,
         )?;
-        let mut budget = read::Budget::new(config.memory_limit);
+        let mut budget = read::Budget::new(config.memory.limit());
         let mut accounts = Vec::new();
         for (name, keys, hns, versioning) in &selected {
             let data = read_account(&client, name, &mut budget).await?;
