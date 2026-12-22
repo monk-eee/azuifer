@@ -81,7 +81,7 @@ Run `azuifer azurite --help` for the supported compatibility flags. The native c
 | `--tablePort` | `--table-port` / `AZUIFER_TABLE_PORT` | Default `10002`. |
 | `-l`, `--location` | `--location` / `AZUIFER_LOCATION` | Use an Azuifer-owned directory. |
 | `--inMemoryPersistence` | `--in-memory` / `AZUIFER_IN_MEMORY` | Drop-in rejects combining this with `--location`. |
-| `--extentMemoryLimit` | `--memory-limit` / `AZUIFER_MEMORY_LIMIT` | Drop-in takes MiB and requires in-memory mode; the native limit is bytes, with different accounting. |
+| `--extentMemoryLimit` | `--memory-limit` / `AZUIFER_MEMORY_LIMIT` | Drop-in takes MiB and requires in-memory mode; the native limit is bytes, with different accounting. Both default to half of the machine's memory. |
 | `-L`, `--loose` | `--compatibility-mode lenient` / `AZUIFER_COMPATIBILITY_MODE=lenient` | Ignores only allowlisted non-semantic names, not unsupported security or protocol semantics. |
 | `--skipApiVersionCheck` | `--skip-api-version-check` / `AZUIFER_SKIP_API_VERSION_CHECK` | Optional fallback for a preview client's date above the service's strict maximum. Does not enable missing operations or accept malformed dates. |
 | `--disableProductStyleUrl` | Use path-style service endpoints | Drop-in forces account identity from the path. |

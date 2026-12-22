@@ -18,6 +18,8 @@ Blob and DFS must continue sharing object identity and content.
 
 ## Decision and scope
 
+> **Amended by [ADR-0084](0084-use-azure-limits-and-stream-every-transfer.md) (Proposed).** A Data Lake flush publishes a manifest too, and the read pool has one connection per core.
+
 Develop the engine in four separately verifiable steps. Phase A delivered the
 parallel harness and ready-upload publication/quota changes. Steps 3 and 4 add
 virtual block commits and concurrent disk reads; acceptance still requires the

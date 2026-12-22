@@ -43,6 +43,30 @@ Time is measured with `perf_counter_ns()` from sending the request until the bod
 
 The defaults are five warmups per workload, 100 measured passes for small requests, and ten measured 32 MiB streaming PUT/GET pairs. Set `--warmup`, `--iterations`, `--stream-iterations`, or `--stream-mib` to change them. `--quick` defaults to one warmup, two measured small-workload passes, and one measured 2 MiB streaming pair. CI runs `--quick` against the real binary on Linux, macOS, and Windows to check behavior and unit conversions, not to compare performance across shared runners.
 
+## Large transfers
+
+[`benchmark_transfers.py`](../scripts/benchmark_transfers.py) moves files of 1 to 5 GiB through a running server and compares each upload with writing the same bytes straight to the same disk. It covers one Put Blob, a block upload, Data Lake appends, Azure Files ranges and 32 transfers at once. Every download is checked byte for byte. Each workload gets a fresh server, so its peak memory is its own. It runs on Linux and Windows.
+
+```sh
+python scripts/benchmark_transfers.py --binary target/release/azuifer --data-root /path/on/the/disk
+```
+
+Add `--scale 64` for a quick look and `--only put_blob_1gib` for one workload. The [Large transfers workflow](../.github/workflows/transfers.yml) builds two commits and measures both on one GitHub runner; start it by hand when a change touches how content is received, stored or sent.
+
+These are the results for [ADR-0084](adr.d/0084-use-azure-limits-and-stream-every-transfer.md), from one run on a 4-core GitHub `ubuntu-latest` runner on 22 December 2026. "Before" is v0.5.3 with its size and time limits raised by flags; with its defaults every row except Files failed. "Disk" is the direct write.
+
+| Transfer | Upload before | Upload after | Disk | Download before | Download after | Peak memory before | Peak memory after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 GiB in one Put Blob | 127 MiB/s | 317 MiB/s | 399 MiB/s | 1,432 MiB/s | 2,992 MiB/s | 29 MiB | 32 MiB |
+| 5 GiB in 8 MiB blocks, 8 at a time | 394 MiB/s | 397 MiB/s | 391 MiB/s | 1,609 MiB/s | 2,977 MiB/s | 48 MiB | 56 MiB |
+| 2 GiB Data Lake file, 8 MiB appends | 115 MiB/s | 401 MiB/s | 386 MiB/s | 1,483 MiB/s | 3,383 MiB/s | 31 MiB | 34 MiB |
+| 2 GiB Azure Files file, 8 ranges at a time | 393 MiB/s | 394 MiB/s | 389 MiB/s | 1,612 MiB/s | 3,084 MiB/s | 46 MiB | 58 MiB |
+| 32 Put Blobs of 128 MiB at once | failed (`503`) | 330 MiB/s | 402 MiB/s | failed | 3,332 MiB/s | failed | 126 MiB |
+
+Most uploads now run at the speed of that disk, using 0.6 to 1.6 cores. With the files in memory instead, where the disk is no limit, 32 uploads used 3.8 of the 4 cores and reached 982 MiB/s. A single Put Blob then stops at 333 MiB/s: Azure stores an MD5 for it, and MD5 cannot be split across cores. Uploading in blocks avoids that.
+
+Runners differ. On others the disk wrote only 190 to 260 MiB/s and the uploads followed it. In one of those runs Files uploads were slower after the change (172 to 151 MiB/s); in the other three they were level.
+
 ## Peak memory and the JSON report
 
 `peak_rss_kib` is the kernel high-water mark for the emulator process in each mode, not a sampled approximation or a per-operation allocation estimate. It includes startup, warmup, the large transfer, resets and checkpoint cycles. Linux and macOS use the reaped child's `ru_maxrss` (converted from bytes on macOS), including shutdown. Windows reads `PeakWorkingSetSize` after the workloads, before closing stdin. A peak cannot show whether memory grows with each restore; the extent checks measure files, not memory. These counters do not measure total OS page cache or Python memory. Reported values are comparable only on the same platform.

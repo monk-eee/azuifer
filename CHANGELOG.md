@@ -18,6 +18,13 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
+- **Large uploads work with the default settings.** A single Put Blob used to stop at 256 MiB, a committed blob or Data Lake file at 512 MiB, and a Data Lake append at 100 MiB. The defaults are now Azure's: 5,000 MiB, about 190.7 TiB and 4,000 MiB. Put Block now stops at Azure's 4,000 MiB; it used to accept 5,000.
+- **Slow uploads finish.** An upload was cut off after 60 seconds even while it was still sending. `--upload-timeout-seconds` now counts only the time in which nothing arrives, and it can be longer than 600.
+- **Busy servers no longer answer `503 ServerBusy`.** Only 16 Blob, Data Lake or Files requests ran at once, so a few slow uploads could block everything else. That cap is gone.
+- **`--in-memory` holds more.** It keeps up to half of the machine's memory instead of 64 MiB, and a full store says which setting to change. One blob in this mode still stops just short of 1 GB, because SQLite cannot hold a larger row.
+- **Faster large transfers in the same memory.** A Data Lake flush no longer copies the file, uploads reach the disk while they arrive, downloads read ahead, and Query Blob works through a blob in pieces. See the [measurements](docs/benchmarks.md#large-transfers) and [ADR-0084](docs/adr.d/0084-use-azure-limits-and-stream-every-transfer.md).
+- **Upgrading:** scripts that relied on the old, smaller limits to provoke `413` need `--max-blob-bytes` or `--max-assembled-blob-bytes`. A Query Blob over malformed JSON now returns the rows before the bad record, then the error.
+
 ## [v0.5.3]
 
 - **Opt-in `AZUNIVERSE_ADMIN_URL` host discovery registration (`#284`):** `azuifer serve` automatically registers all active storage endpoints (`blob`, `queue`, `table`, `dfs`, `files`) and its admin port with a supervising loopback `azuniverse` host on startup and deregisters cleanly on shutdown, lighting up the Azuniverse Workbench UI Storage Explorer out of the box without affecting standalone startup.

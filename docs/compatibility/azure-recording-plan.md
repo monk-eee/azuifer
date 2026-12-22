@@ -6,12 +6,12 @@ The target is the five Azure Storage REST services, using the operations and aut
 
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Blob | 55 | 285 | 1 | 600 | 36 | 636 |
-| DFS | 20 | 90 | 0 | 296 | 0 | 296 |
+| Blob | 55 | 285 | 1 | 602 | 36 | 638 |
+| DFS | 20 | 90 | 0 | 297 | 0 | 297 |
 | FileREST | 46 | 221 | 0 | 444 | 0 | 444 |
 | Queue | 18 | 77 | 0 | 111 | 3 | 114 |
 | Table | 20 | 81 | 1 | 139 | 5 | 144 |
-| **Total** | **159** | **754** | **2** | **1,590** | **44** | **1,634** |
+| **Total** | **159** | **754** | **2** | **1,593** | **44** | **1,637** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,634-exchange**
+target can record, not Azuifer's advertised scope or the full **1,637-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -156,6 +156,7 @@ profile.
 | B-69 | blob + keys | Mixed | `Copy Blob@SharedKey`; `Copy Blob@SharedKeyLite`; `Copy Blob@AccountSAS`; `Copy Blob@ServiceSAS`; `Copy Blob@UserDelegationSAS`; `Abort Copy Blob@SharedKey`; `Abort Copy Blob@SharedKeyLite`; `Abort Copy Blob@AccountSAS`; `Abort Copy Blob@ServiceSAS`; `Abort Copy Blob@UserDelegationSAS`; `Put Blob From URL@SharedKey`; `Put Blob From URL@SharedKeyLite`; `Put Blob From URL@AccountSAS`; `Put Blob From URL@ServiceSAS`; `Put Blob From URL@UserDelegationSAS`; `Put Block From URL@SharedKey`; `Put Block From URL@SharedKeyLite`; `Put Block From URL@AccountSAS`; `Put Block From URL@ServiceSAS`; `Put Block From URL@UserDelegationSAS`; `Incremental Copy Blob@SharedKey`; `Incremental Copy Blob@SharedKeyLite`; `Incremental Copy Blob@AccountSAS`; `Incremental Copy Blob@ServiceSAS`; `Incremental Copy Blob@UserDelegationSAS` | 25 | [fixture](../../tests/contracts/cassettes/blob-grid-copies.json) |
 | B-70 | blob + keys | Mixed | `Lease Blob@SharedKey`; `Lease Blob@SharedKeyLite`; `Lease Blob@AccountSAS`; `Lease Blob@ServiceSAS`; `Lease Blob@UserDelegationSAS`; `Set Blob Tier@SharedKey`; `Set Blob Tier@SharedKeyLite`; `Set Blob Tier@AccountSAS`; `Set Blob Tier@ServiceSAS`; `Set Blob Tier@UserDelegationSAS`; `Query Blob Contents@SharedKey`; `Query Blob Contents@SharedKeyLite`; `Query Blob Contents@AccountSAS`; `Query Blob Contents@ServiceSAS`; `Query Blob Contents@UserDelegationSAS`; `Find Blobs by Tags@SharedKey`; `Find Blobs by Tags@SharedKeyLite`; `Find Blobs by Tags@AccountSAS` | 18 | [fixture](../../tests/contracts/cassettes/blob-grid-lease-query.json) |
 | B-71 | blob + keys | Mixed | List Containers with Shared Key and an unknown query name once; with an unknown name repeated (foo=b&foo=a, signed as foo:a,b); with include repeated (metadata and deleted) | 3 | [fixture](../../tests/contracts/cassettes/blob-repeated-query.json) |
+| B-72 | flat | Bearer | Announce a Put Blob of 5,000 MiB plus one byte and record the refusal; announce a Put Block of 4,000 MiB plus one byte and record the refusal | 2 | pending |
 
 ### DFS and Blob/DFS
 
@@ -196,6 +197,7 @@ verifier to read the ACLs on unreachable entries. D-16 tracks
 | D-24 | hns + keys | Mixed | `List Paths@SharedKey`; `Read File@SharedKey`; refuse List Paths with Shared Key Lite; refuse Read File with Shared Key Lite; `List Paths@AccountSAS`; `Read File@AccountSAS`; `List Paths@ServiceSAS`; `Read File@ServiceSAS`; `Set Path Properties@SharedKey`; `Get Path Properties@SharedKey`; `Set Path Expiry@SharedKey`; refuse Set Path Properties with Shared Key Lite; refuse Get Path Properties with Shared Key Lite; `Set Path Expiry@SharedKeyLite`; `Set Path Properties@AccountSAS`; `Get Path Properties@AccountSAS`; `Set Path Expiry@AccountSAS`; `Set Path Properties@ServiceSAS`; `Get Path Properties@ServiceSAS`; `Set Path Expiry@ServiceSAS`; `Set Path Properties@UserDelegationSAS`; `Get Path Properties@UserDelegationSAS`; `Set Path Expiry@UserDelegationSAS`; refuse Read File anonymously | 24 | [fixture](../../tests/contracts/cassettes/dfs-grid-reads.json) |
 | D-25 | hns + keys | Mixed | `Get Access Control@SharedKey`; `Set Access Control@SharedKey`; `Set Access Control Recursive@SharedKey`; `Lease Path@SharedKey`; refuse Get Access Control with Shared Key Lite; refuse Set Access Control with Shared Key Lite; refuse Set Access Control Recursive with Shared Key Lite; refuse Lease Path with Shared Key Lite; `Get Access Control@AccountSAS`; refuse Set Access Control with Account SAS; refuse Set Access Control Recursive with Account SAS; `Lease Path@AccountSAS`; `Get Access Control@ServiceSAS`; `Set Access Control@ServiceSAS`; `Set Access Control Recursive@ServiceSAS`; `Lease Path@ServiceSAS`; `Get Access Control@UserDelegationSAS`; `Set Access Control@UserDelegationSAS`; `Set Access Control Recursive@UserDelegationSAS`; `Lease Path@UserDelegationSAS`; `Undelete Path@SharedKey`; `Undelete Path@SharedKeyLite`; `Undelete Path@AccountSAS`; `Undelete Path@ServiceSAS`; `Undelete Path@UserDelegationSAS`; `Undelete Path@Bearer`; refuse Get Access Control anonymously | 27 | [fixture](../../tests/contracts/cassettes/dfs-grid-acl.json) |
 | D-26 | hns + keys | Mixed | Lease Blob on a file deep in a tree through the Blob endpoint; Delete Path of the leased file without the lease ID; Delete Path recursive over the directory above it without the lease ID; Get Path Properties of an earlier sibling; Get Path Properties of the leased file; Get Path Properties of a later sibling | 6 | [fixture](../../tests/contracts/cassettes/dfs-recursive-delete-lease.json) |
+| D-27 | hns | Bearer | Announce an Append Data of 4,000 MiB plus one byte and record the refusal | 1 | pending |
 
 D-22 through D-25 record all remaining single-identity auth-grid cells, including
 28 formerly advertised pairs that Azure refuses and four anonymous refusals.
