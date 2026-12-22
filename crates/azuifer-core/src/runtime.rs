@@ -9,10 +9,6 @@ use std::{
     time::Duration,
 };
 
-/// How long a request queues for one of the 16 active-request permits before the
-/// listener answers `503 ServerBusy`; AzCopy opens hundreds of connections at once.
-pub const PERMIT_WAIT: Duration = Duration::from_secs(5);
-
 #[derive(Clone)]
 pub struct ServiceRuntime {
     pub accounts: Arc<HashMap<AccountName, Vec<Vec<u8>>>>,
@@ -21,7 +17,8 @@ pub struct ServiceRuntime {
     pub delegation: Arc<delegation::Keys>,
     pub versions: Arc<Versions>,
     pub compat: compat::Policy,
-    pub upload_timeout: Duration,
+    /// How long a request body may send nothing before the request fails.
+    pub upload_idle: Duration,
     pub https: bool,
     pub disable_product_style_url: bool,
 }
@@ -55,7 +52,7 @@ impl ServiceRuntime {
             delegation: Arc::new(delegation::Keys::default()),
             versions: Arc::new(Versions::load(false).expect("embedded version manifest")),
             compat: compat::Policy::default(),
-            upload_timeout: Duration::from_secs(60),
+            upload_idle: Duration::from_secs(60),
             https: false,
             disable_product_style_url: false,
         })

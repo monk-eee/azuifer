@@ -21,7 +21,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use uuid::Uuid;
 
 /// Deletes expired soft-deleted rows, returning the extents they referenced.
-pub(in crate::store) fn purge_expired(db: &Connection, mode: &Mode, now: i64) -> Result<Vec<Uuid>> {
+pub(in crate::store) fn purge_expired(db: &Connection, now: i64) -> Result<Vec<Uuid>> {
     type Purged = (String, String, String, i64, i64, Uuid);
     let ranges = page_history::extents_where(
         db,
@@ -64,7 +64,7 @@ pub(in crate::store) fn purge_expired(db: &Connection, mode: &Mode, now: i64) ->
         }
         ids.push(id);
     }
-    ids.extend(page_history::free(db, mode, ranges)?);
+    ids.extend(page_history::free(db, ranges)?);
     let mut dfs_stmt = db
         .prepare("DELETE FROM dfs_deleted_paths WHERE expires_at <= ?1 RETURNING content_id")
         .map_err(db_error)?;
@@ -83,10 +83,9 @@ pub(in crate::store) fn purge_at_open(
     mode: &Mode,
     now: i64,
 ) -> anyhow::Result<()> {
-    let ids = purge_expired(db, mode, now)
-        .map_err(|_| anyhow::anyhow!("could not purge expired entries"))?;
-    release(db, mode, &ids)
-        .map_err(|error| anyhow::anyhow!("could not release expired content: {error:?}"))?;
+    let ids =
+        purge_expired(db, now).map_err(|_| anyhow::anyhow!("could not purge expired entries"))?;
+    release(db, mode, &ids);
     Ok(())
 }
 
@@ -112,7 +111,6 @@ fn count_snapshots(db: &Connection, key: &BlobKey) -> Result<i64> {
 /// marks them soft-deleted when the account keeps deleted data.
 fn remove_states(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     kind: Kind,
     state: Option<Ticks>,
@@ -173,7 +171,7 @@ fn remove_states(
             .map_err(db_error)?;
         }
     }
-    released.extend(page_history::free(db, mode, ranges)?);
+    released.extend(page_history::free(db, ranges)?);
     Ok(())
 }
 
@@ -181,7 +179,6 @@ fn remove_states(
 /// into a soft-deleted entry, when the account keeps them.
 fn retire_current(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     row: &BlobRow,
     keep_as_version: bool,
@@ -197,7 +194,6 @@ fn retire_current(
         };
         archive(
             db,
-            mode,
             key,
             Archived {
                 kind: Kind::Version,
@@ -229,14 +225,13 @@ fn retire_current(
                     .optional()
                     .map_err(db_error)?;
                 released.extend(replaced);
-                released.extend(page_history::free(db, mode, replaced_ranges)?);
+                released.extend(page_history::free(db, replaced_ranges)?);
                 let tombstone = Tombstone {
                     deleted_at: now,
                     expires_at: now + retention,
                 };
                 archive(
                     db,
-                    mode,
                     key,
                     Archived {
                         kind: Kind::Deleted,
@@ -254,7 +249,7 @@ fn retire_current(
         }
     };
     // A page or append blob keeps its extents through any history row copy of its ranges.
-    released.extend(pages::retire(db, mode, key, row.info.kind)?);
+    released.extend(pages::retire(db, key, row.info.kind)?);
     db.execute("DELETE FROM blobs WHERE id=?1", [id])
         .map_err(db_error)?;
     released.push(id);
@@ -268,7 +263,6 @@ fn retire_current(
 /// the lazy sweep from deleting the protected blob.
 pub(in crate::store) fn expire(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     row: &BlobRow,
     now: i64,
@@ -279,7 +273,7 @@ pub(in crate::store) fn expire(
     if !versioned && row.info.lifecycle.protection.check_delete(now).is_err() {
         return Ok(());
     }
-    released.extend(remove_staged(db, mode, key)?);
+    released.extend(remove_staged(db, key)?);
     let ranges = page_history::extents_where(
         db,
         "b.account=?1 AND b.container=?2 AND b.name=?3 AND b.kind=1
@@ -300,7 +294,7 @@ pub(in crate::store) fn expire(
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
     released.extend(snapshots);
-    released.extend(page_history::free(db, mode, ranges)?);
+    released.extend(page_history::free(db, ranges)?);
     let id = row.info.entity.id;
     if versioned {
         let state = match row.info.entity.version {
@@ -309,7 +303,6 @@ pub(in crate::store) fn expire(
         };
         archive(
             db,
-            mode,
             key,
             Archived {
                 kind: Kind::Version,
@@ -322,7 +315,7 @@ pub(in crate::store) fn expire(
     } else {
         drop_tags(db, key, 0)?;
     }
-    released.extend(pages::retire(db, mode, key, row.info.kind)?);
+    released.extend(pages::retire(db, key, row.info.kind)?);
     db.execute("DELETE FROM blobs WHERE id=?1", [id])
         .map_err(db_error)?;
     released.push(id);
@@ -331,7 +324,6 @@ pub(in crate::store) fn expire(
 
 pub(in crate::store) fn delete_current(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     guard: &Guard,
     snapshots: DeleteSnapshots,
@@ -345,7 +337,7 @@ pub(in crate::store) fn delete_current(
     }
     if snapshots != DeleteSnapshots::Refuse {
         immutability::check_blob_snapshots(db, key, now)?;
-        remove_states(db, mode, key, Kind::Snapshot, None, now, released)?;
+        remove_states(db, key, Kind::Snapshot, None, now, released)?;
     }
     if snapshots == DeleteSnapshots::Only {
         return Ok(if retention(db, &key.container.account)?.is_some() {
@@ -354,13 +346,12 @@ pub(in crate::store) fn delete_current(
             Deletion::Permanent
         });
     }
-    released.extend(remove_staged(db, mode, key)?);
-    retire_current(db, mode, key, &old, true, now, released)
+    released.extend(remove_staged(db, key)?);
+    retire_current(db, key, &old, true, now, released)
 }
 
 fn delete_retained(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     guard: &Guard,
     (kind, state): (Kind, Ticks),
@@ -376,7 +367,7 @@ fn delete_retained(
     if kind == Kind::Version && retention(db, &key.container.account)?.is_none() {
         super::roots::remember(db, key, state, now)?;
     }
-    remove_states(db, mode, key, kind, Some(state), now, released)?;
+    remove_states(db, key, kind, Some(state), now, released)?;
     Ok(if retention(db, &key.container.account)?.is_some() {
         Deletion::Retained
     } else {
@@ -388,7 +379,6 @@ fn delete_retained(
 /// history-range extents (ADR-0055).
 fn purge_soft_deleted_state(
     db: &Connection,
-    mode: &Mode,
     key: &BlobKey,
     kind: Kind,
     state: Ticks,
@@ -418,7 +408,7 @@ fn purge_soft_deleted_state(
             drop_tags(db, key, state.0)?;
         }
     }
-    released.extend(page_history::free(db, mode, ranges)?);
+    released.extend(page_history::free(db, ranges)?);
     Ok(())
 }
 
@@ -482,20 +472,11 @@ impl Store {
     ) -> Result<Deletion> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let mut released = purge_expired(&tx, mode, now)?;
+            let mut released = purge_expired(&tx, now)?;
             let outcome = match removal.selector {
-                None => delete_current(
-                    &tx,
-                    mode,
-                    &key,
-                    &guard,
-                    removal.snapshots,
-                    now,
-                    &mut released,
-                )?,
+                None => delete_current(&tx, &key, &guard, removal.snapshots, now, &mut released)?,
                 Some(Selector::Snapshot(time)) => delete_retained(
                     &tx,
-                    mode,
                     &key,
                     &guard,
                     (Kind::Snapshot, time),
@@ -508,12 +489,11 @@ impl Store {
                     match current {
                         Some(row) => {
                             guard_delete(&guard, &row, now)?;
-                            released.extend(remove_staged(&tx, mode, &key)?);
-                            retire_current(&tx, mode, &key, &row, false, now, &mut released)?
+                            released.extend(remove_staged(&tx, &key)?);
+                            retire_current(&tx, &key, &row, false, now, &mut released)?
                         }
                         None => delete_retained(
                             &tx,
-                            mode,
                             &key,
                             &guard,
                             (Kind::Version, version),
@@ -524,7 +504,7 @@ impl Store {
                 }
             };
             tx.commit().map_err(db_error)?;
-            release(db, mode, &released)?;
+            release(db, mode, &released);
             Ok(outcome)
         })
         .await
@@ -542,7 +522,7 @@ impl Store {
     ) -> Result<Deletion> {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let mut released = purge_expired(&tx, mode, now)?;
+            let mut released = purge_expired(&tx, now)?;
             if !allows_permanent_delete(&tx, &key.container.account)? {
                 return Err(Error::Ext(
                     crate::blob::lifecycle::LifecycleError::PermanentDeleteIsOff,
@@ -582,9 +562,9 @@ impl Store {
             if kind == Kind::Version {
                 super::roots::remember(&tx, &key, state, now)?;
             }
-            purge_soft_deleted_state(&tx, mode, &key, kind, state, &mut released)?;
+            purge_soft_deleted_state(&tx, &key, kind, state, &mut released)?;
             tx.commit().map_err(db_error)?;
-            release(db, mode, &released)?;
+            release(db, mode, &released);
             Ok(Deletion::Permanent)
         })
         .await
@@ -596,7 +576,7 @@ impl Store {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let released = purge_expired(&tx, mode, now)?;
+            let released = purge_expired(&tx, now)?;
             container(&tx, &key.container)?;
             let current = blob(&tx, &key, now)?;
             let [account, container, name] = blob_params(&key);
@@ -633,7 +613,7 @@ impl Store {
                 }
             }
             tx.commit().map_err(db_error)?;
-            release(db, mode, &[released, restored].concat())?;
+            release(db, mode, &[released, restored].concat());
             Ok(())
         })
         .await

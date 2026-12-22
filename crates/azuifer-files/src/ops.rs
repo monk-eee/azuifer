@@ -19,10 +19,11 @@ use super::{
     time, xml,
 };
 use axum::{
-    body::{Body, Bytes, to_bytes},
+    body::{Body, Bytes},
     http::StatusCode,
     response::Response,
 };
+use azuifer_core::receive::Incoming;
 use azuifer_core::versions::{Feature, feature_enabled};
 use std::{net::IpAddr, sync::Arc};
 
@@ -441,13 +442,9 @@ async fn read_small(ctx: &Context<'_>, body: Body) -> Result<Bytes> {
     if length > MAX_XML_BYTES {
         return Err(Error::RequestBodyTooLarge);
     }
-    let bytes = azuifer_core::exec::timeout(
-        ctx.app.config.upload_timeout,
-        to_bytes(body, MAX_XML_BYTES as usize),
-    )
-    .await
-    .map_err(|_| Error::OperationTimedOut)?
-    .map_err(|_| Error::InvalidInput)?;
+    let bytes = Incoming::new(body, ctx.app.config.upload_idle)
+        .collect(MAX_XML_BYTES as usize)
+        .await?;
     if bytes.len() as u64 != length {
         return Err(Error::InvalidInput);
     }

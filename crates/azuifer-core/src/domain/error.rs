@@ -271,8 +271,8 @@ pub enum Error {
     ConditionNotMet,
     NotModified,
     InvalidRange(u64),
+    /// The disk is full, or `--in-memory` content would exceed `--memory-limit`.
     QuotaExceeded,
-    Busy,
     Timeout,
     Internal,
     ResourceNotFound,

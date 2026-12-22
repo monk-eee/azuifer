@@ -3,7 +3,7 @@
 
 use super::{
     Env, ShareRow, Store, Want, begin, check_file_lease, check_not_read_only, check_quota, content,
-    db_error, find, is_nfs, resolve, save_node,
+    db_error, find, finish, is_nfs, resolve, save_node,
     shares::{self, ShareRef, load_share},
     touch,
 };
@@ -106,14 +106,15 @@ impl Store {
         data: content::Staged,
         last_write: TimeSpec,
     ) -> Result<NodeInfo> {
-        self.run(move |db, env| {
+        self.run_with(Some(data), move |db, env, extent| {
+            let extent = extent.ok_or(Error::Internal)?;
             let now = env.clock.now_millis();
             let (tx, share) = begin(db, &target)?;
             let mut node = find(&tx, &share, &path, Want::Regular)?;
             check_file_lease(&node, now, lease_id.as_deref(), Use::Write)?;
             check_not_read_only(&node)?;
             stamp_write(&mut node, last_write, now);
-            publish_range(tx, env, &share, node, offset, data)
+            publish_range(tx, env, &share, node, offset, extent)
         })
         .await
     }
@@ -132,45 +133,24 @@ pub(super) fn publish_range(
     share: &ShareRow,
     node: NodeInfo,
     offset: u64,
-    data: content::Staged,
+    extent: content::Extent,
 ) -> Result<NodeInfo> {
-    if offset
-        .checked_add(data.length)
-        .is_none_or(|end| end > node.length)
-    {
-        return Err(Error::InvalidRange);
-    }
-    let old = content::load_map(&tx, share.id, node.file_id, node.length)?;
+    let end = offset
+        .checked_add(extent.length)
+        .filter(|end| *end <= node.length)
+        .ok_or(Error::InvalidRange)?;
+    let old = content::load_window(&tx, share.id, node.file_id, node.length, offset..end)?;
     let mut new = old.clone();
-    let extent = content::new_extent_id();
-    new.write(offset, data.length, extent.clone(), 0)
+    new.write(offset, extent.length, extent.id.clone(), 0)
         .map_err(|_| Error::InvalidRange)?;
     check_quota(&tx, share, new.allocated_bytes(), old.allocated_bytes())?;
-    data.publish(&tx, &env.mode, &extent)?;
-    let result = (|| {
-        content::save_map(&tx, share.id, node.file_id, &old, &new)?;
-        let mut reclaim = content::Reclaim::default();
-        reclaim.add_map(&old);
-        save_node(&tx, share.id, &node)?;
-        let free = reclaim.finish(&tx, &env.mode)?;
-        content::check_memory_quota(&tx, &env.mode)?;
-        Ok(free)
-    })();
-    match result {
-        Ok(free) => {
-            if let Err(error) = tx.commit().map_err(db_error) {
-                content::discard(env, std::slice::from_ref(&extent));
-                return Err(error);
-            }
-            content::discard(env, &free);
-            Ok(node)
-        }
-        Err(error) => {
-            drop(tx);
-            content::discard(env, std::slice::from_ref(&extent));
-            Err(error)
-        }
-    }
+    content::save_map(&tx, share.id, node.file_id, &old, &new)?;
+    let mut reclaim = content::Reclaim::default();
+    reclaim.add_map(&old);
+    save_node(&tx, share.id, &node)?;
+    finish(tx, env, reclaim)?;
+    extent.keep();
+    Ok(node)
 }
 
 impl Store {
@@ -218,7 +198,10 @@ impl Store {
                             .map_err(|_| Error::InvalidRange)?;
                     }
                     check_quota(&tx, &share, new.allocated_bytes(), old.allocated_bytes())?;
-                    content::publish_zeros(&tx, &env.mode, &extent, extent_len)?;
+                    if let Err(error) = content::publish_zeros(&env.mode, &extent, extent_len) {
+                        content::discard(env, &[extent]);
+                        return Err(error);
+                    }
                     created_extent = Some(extent);
                 }
             }
@@ -228,8 +211,7 @@ impl Store {
                 reclaim.add_map(&old);
                 stamp_write(&mut node, last_write, now);
                 save_node(&tx, share.id, &node)?;
-                let free = reclaim.finish(&tx, &env.mode)?;
-                content::check_memory_quota(&tx, &env.mode)?;
+                let free = reclaim.finish(&tx)?;
                 Ok(free)
             })();
             match result {
@@ -307,9 +289,8 @@ impl Store {
                     md5: None,
                 });
             }
-            let map = content::load_map(db, share.id, node.file_id, node.length)?;
-            let mut body =
-                content::FileBody::open(db, env, &map, span.start, span.end - span.start)?;
+            let map = content::load_window(db, share.id, node.file_id, node.length, span.clone())?;
+            let mut body = content::FileBody::open(env, &map, span.start, span.end - span.start)?;
             let mut md5 = None;
             if want_md5 {
                 let bytes = body.into_vec()?;

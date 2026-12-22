@@ -3,9 +3,9 @@
 //! An append streams into its own immutable extent, makes it durable, and then records a
 //! range in `dfs_staged` in one transaction, so it stays invisible to Blob and DFS reads.
 //! A flush publishes the contiguous staged ranges after the committed bytes as the
-//! file's new content in one transaction: a new extent (or, for a file's first
-//! flush of a single append, a hard link to the staged extent), the new length and
-//! ETag, and the removal of the staged ranges. Staged rows carry the content id they
+//! file's new content in one transaction: a manifest of the extents that already hold
+//! them (or one new extent, when they are small pieces), the new length and ETag, and the
+//! removal of the staged ranges (ADR-0084). Staged rows carry the content id they
 //! were appended to, so a Blob write that replaces the file orphans them.
 
 mod assemble;
@@ -13,16 +13,19 @@ mod assemble;
 use super::{
     BlobRow, Mode, Store, Uploaded, blob_params,
     blobs::touch,
-    check_memory_quota, container, container_encryption, db_error,
+    block_content, container, container_encryption, db_error,
     dfs_paths::{PathError, PathResult, PropertyUpdate},
-    expiry, internal, namespace, reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int,
+    expiry, internal, namespace,
+    prepared_upload::PendingExtent,
+    reclaim, require_blob, row_uint, save_row, snapshots, sqlite_int,
+    upload::Stored,
     write_lease,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     domain::BlobWrite,
 };
-use assemble::{Assembled, assemble, link_extent};
+use assemble::{Assembled, assemble};
 use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContentLength, Entity, Error, Result},
@@ -161,7 +164,7 @@ fn drop_stale(db: &Connection, key: &BlobKey, content: Uuid) -> Result<Vec<Uuid>
 
 /// Removes every staged row of a file that is being replaced or removed, and returns
 /// the extents nothing else references.
-pub(super) fn drop_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid>> {
+pub(super) fn drop_staged(db: &Connection, key: &BlobKey) -> Result<Vec<Uuid>> {
     let [account, container, name] = blob_params(key);
     let mut delete = db
         .prepare_cached(
@@ -173,25 +176,15 @@ pub(super) fn drop_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
-    free_extents(db, mode, dropped)
+    free_extents(db, dropped)
 }
 
-/// Of the extents that lost a reference, those no staged row still uses. In memory
-/// mode their bytes go too, so the quota sees the space again.
+/// The staged extents that no staged range uses any more.
 pub(super) fn free_extents(
     db: &Connection,
-    mode: &Mode,
     candidates: impl IntoIterator<Item = Uuid>,
 ) -> Result<Vec<Uuid>> {
     let mut free = Vec::new();
-    if matches!(mode, Mode::Memory { .. }) {
-        // Staged rows that left with a deleted file leave their bytes behind.
-        db.execute(
-            "DELETE FROM dfs_staged_bytes WHERE extent NOT IN (SELECT extent FROM dfs_staged)",
-            [],
-        )
-        .map_err(db_error)?;
-    }
     for id in candidates.into_iter().collect::<BTreeSet<_>>() {
         let used: bool = db
             .query_row(
@@ -201,10 +194,6 @@ pub(super) fn free_extents(
             )
             .map_err(db_error)?;
         if !used {
-            if matches!(mode, Mode::Memory { .. }) {
-                db.execute("DELETE FROM dfs_staged_bytes WHERE extent=?1", [id])
-                    .map_err(db_error)?;
-            }
             free.push(id);
         }
     }
@@ -311,32 +300,14 @@ impl Store {
     /// staged before the committed length never publishes: a flush only commits what
     /// follows the committed bytes.
     pub(crate) async fn append_path(&self, request: Append) -> PathResult<AppendOutcome> {
-        let flush = request.flush;
         let (upload, pending) = if request.upload.length.0 > 0 {
             self.prepare_upload(request.upload).await?
         } else {
             (request.upload, None)
         };
         let request = Append { upload, ..request };
-        self.run_path(move |db, mode, now| {
-            let mut persisted = None;
-            let outcome = append(db, mode, now, request, &mut persisted);
-            // A request that failed after its bytes reached disk leaves no file behind.
-            if outcome.is_err()
-                && let Some(id) = persisted
-            {
-                reclaim(db, mode, id)?;
-            }
-            // Only unflushed chunks remain referenced by their incoming UUID.
-            if outcome.is_ok()
-                && !flush
-                && let Some(pending) = pending
-            {
-                pending.commit();
-            }
-            outcome
-        })
-        .await
+        self.run_path(move |db, mode, now| append(db, mode, now, request, pending))
+            .await
     }
 
     /// Flush Data: publishes the staged data contiguous with the committed bytes up to
@@ -355,7 +326,7 @@ fn append(
     mode: &Mode,
     now: i64,
     request: Append,
-    persisted: &mut Option<Uuid>,
+    pending: Option<PendingExtent>,
 ) -> PathResult<AppendOutcome> {
     let Append {
         key,
@@ -383,8 +354,8 @@ fn append(
     let content = row.info.entity.id;
     let mut candidates = drop_stale(&tx, &key, content)?;
     let id = upload.data.id();
+    let mut stored = None;
     if length > 0 {
-        check_memory_quota(&tx, mode, 0, length)?;
         let rows = staged(&tx, &key, content, position, end)?;
         let span = rows
             .iter()
@@ -400,15 +371,7 @@ fn append(
             .map_err(|_| internal("staged range overflow"))?;
         save_window(&tx, &key, content, &before, &after)?;
         candidates.extend(before.extents().copied());
-        if let (Mode::Memory { .. }, Some(bytes)) = (mode, upload.data.bytes()) {
-            tx.execute(
-                "INSERT INTO dfs_staged_bytes (extent, bytes) VALUES (?1, ?2)",
-                params![id, bytes],
-            )
-            .map_err(db_error)?;
-        }
-        upload.data.persist(mode, id)?;
-        *persisted = Some(id);
+        stored = Some(upload.data.persist(mode, id)?);
     }
     if flush {
         // The data and its publication commit together: any failure above or in the
@@ -430,8 +393,17 @@ fn append(
             candidates,
         )?;
         tx.commit().map_err(db_error)?;
+        [stored, published.merged]
+            .into_iter()
+            .flatten()
+            .for_each(Stored::keep);
+        if let Some(pending) = pending {
+            pending.commit();
+            // A flush that copied small pieces leaves nothing pointing at the incoming extent.
+            reclaim(db, mode, id);
+        }
         for id in published.released {
-            reclaim(db, mode, id)?;
+            reclaim(db, mode, id);
         }
         return Ok(AppendOutcome {
             lease: published.lease,
@@ -440,10 +412,16 @@ fn append(
         });
     }
     let reported = plan.finish(&tx, &key, &row.lease, now)?;
-    let free = free_extents(&tx, mode, candidates)?;
+    let free = free_extents(&tx, candidates)?;
     tx.commit().map_err(db_error)?;
+    if let Some(stored) = stored {
+        stored.keep();
+    }
+    if let Some(pending) = pending {
+        pending.commit();
+    }
     for id in free {
-        reclaim(db, mode, id)?;
+        reclaim(db, mode, id);
     }
     Ok(AppendOutcome {
         lease: reported,
@@ -509,8 +487,11 @@ fn flush(
         Vec::new(),
     )?;
     tx.commit().map_err(db_error)?;
+    if let Some(merged) = published.merged {
+        merged.keep();
+    }
     for id in published.released {
-        reclaim(db, mode, id)?;
+        reclaim(db, mode, id);
     }
     Ok((published.entity, position, effective))
 }
@@ -524,8 +505,10 @@ struct Publish<'a> {
     limit: u64,
 }
 
-struct Published {
+struct Published<'a> {
     entity: Entity,
+    /// The copy a flush of small pieces made, to keep once the transaction commits.
+    merged: Option<Stored<'a>>,
     /// Extents the transaction freed, to reclaim once it commits.
     released: Vec<Uuid>,
     lease: Option<LeaseId>,
@@ -534,15 +517,15 @@ struct Published {
 /// Publishes the staged ranges contiguous with the committed bytes up to `position` as
 /// the file's content, inside `tx`, which the caller commits. `old` is the file's row
 /// as `plan` began on it; `candidates` are extents the caller already freed.
-fn publish(
+fn publish<'a>(
     tx: &rusqlite::Transaction<'_>,
-    mode: &Mode,
+    mode: &'a Mode,
     now: i64,
     request: &Publish<'_>,
     old: &BlobRow,
     plan: LeasePlan,
     mut candidates: Vec<Uuid>,
-) -> PathResult<Published> {
+) -> PathResult<Published<'a>> {
     let Publish {
         key,
         position,
@@ -598,10 +581,11 @@ fn publish(
         encryption: Default::default(),
     };
     let entity;
+    let mut merged = None;
     let mut released: Vec<Uuid> = Vec::new();
     if chain.is_empty() {
         let version =
-            snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Properties, now)?;
+            snapshots::begin_write(tx, key, Some(old), snapshots::Change::Properties, now)?;
         let touched = touch(tx, key, now)?;
         entity = snapshots::finish_write(tx, key, touched, version, None)?;
         tx.execute(
@@ -625,20 +609,17 @@ fn publish(
         )
         .map_err(db_error)?;
     } else {
-        let removed = committed + chain.iter().map(|(_, m)| m.length).sum::<u64>();
-        check_memory_quota(tx, mode, removed, position)?;
-        let mut assembled = assemble(tx, mode, old, committed, &chain)?;
-        let version =
-            snapshots::begin_write(tx, mode, key, Some(old), snapshots::Change::Content, now)?;
+        let id = Uuid::new_v4();
+        let assembled = assemble(tx, mode, old, committed, &chain)?;
+        let version = snapshots::begin_write(tx, key, Some(old), snapshots::Change::Content, now)?;
         let saved = save_row(
             tx,
             key,
             super::RowWrite {
-                id: Uuid::new_v4(),
+                id,
                 options: &options,
                 encryption: &old.info.encryption,
                 length: ContentLength(position),
-                bytes: assembled.bytes(),
                 computed_md5: None,
             },
             now,
@@ -660,8 +641,8 @@ fn publish(
             expiry::write(tx, key, &old.info.lifecycle)?;
         }
         match assembled {
-            Assembled::Adopt(staged_id) => link_extent(mode, staged_id, entity.id)?,
-            Assembled::Built(data) => data.persist(mode, entity.id)?,
+            Assembled::Manifest(pieces) => block_content::save(tx, mode, id, position, pieces)?,
+            Assembled::Built(data) => merged = Some(data.persist(mode, id)?),
         }
         released.push(old.info.entity.id);
     }
@@ -698,9 +679,10 @@ fn publish(
         .map_err(db_error)?;
     }
     let lease = plan.finish(tx, key, &old.lease, now)?;
-    released.extend(free_extents(tx, mode, candidates)?);
+    released.extend(free_extents(tx, candidates)?);
     Ok(Published {
         entity,
+        merged,
         released,
         lease,
     })

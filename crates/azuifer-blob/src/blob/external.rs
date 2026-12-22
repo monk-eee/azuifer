@@ -18,7 +18,6 @@ use crate::{
     store::{SourceBytes, Store},
 };
 use anyhow::{Context as _, ensure};
-use azuifer_core::exec::Instant;
 use azuifer_core::{
     domain::{ContentHeaders, ContentLength, Entity, Error, Result},
     http_client::{HttpResponse, Uri, content_length, pinned_client_tokio},
@@ -249,7 +248,7 @@ impl Target {
 pub(crate) struct Remote {
     response: HttpResponse,
     length: u64,
-    deadline: Instant,
+    idle: Duration,
 }
 
 async fn resolve(host: &str, port: u16) -> Result<Vec<IpAddr>> {
@@ -263,20 +262,21 @@ async fn resolve(host: &str, port: u16) -> Result<Vec<IpAddr>> {
 }
 
 /// Checks the guard and opens the source. `range` is a `Range` header value for a
-/// ranged copy. A body larger than `limit` or without a length is refused.
+/// ranged copy. A body larger than `limit` or without a length is refused. `idle` bounds the wait
+/// for the response and then each wait for more of its body, not the whole transfer.
 pub(crate) async fn open(
     allowlist: &Allowlist,
     target: &Target,
     range: Option<&str>,
     limit: u64,
-    timeout: Duration,
+    idle: Duration,
 ) -> Result<Remote> {
     open_with_resolution(
         allowlist,
         target,
         range,
         limit,
-        timeout,
+        idle,
         resolve(&target.host, target.port),
     )
     .await
@@ -287,18 +287,15 @@ async fn open_with_resolution(
     target: &Target,
     range: Option<&str>,
     limit: u64,
-    timeout: Duration,
+    idle: Duration,
     resolution: impl Future<Output = Result<Vec<IpAddr>>>,
 ) -> Result<Remote> {
     let rule = allowlist
         .rule(&target.host, target.port)
         .ok_or(Error::Unsupported)?;
-    let started = Instant::now();
-    let deadline = started + timeout;
-    let addresses =
-        azuifer_core::exec::timeout_at(started + timeout.min(CONNECT_TIMEOUT), resolution)
-            .await
-            .map_err(|_| Error::CopySourceDenied)??;
+    let addresses = azuifer_core::exec::timeout(idle.min(CONNECT_TIMEOUT), resolution)
+        .await
+        .map_err(|_| Error::CopySourceDenied)??;
     let address = rule.admit(&addresses).ok_or(Error::CopySourceDenied)?;
     // Connect directly to the address that passed the guard, with no second DNS lookup,
     // no proxy, and no automatic redirects.
@@ -310,12 +307,7 @@ async fn open_with_resolution(
     if let Some(range) = range {
         request = request.header(axum::http::header::RANGE, range);
     }
-    // Enforce the remaining budget across headers and through the last response body byte.
-    let remaining = deadline
-        .checked_duration_since(Instant::now())
-        .filter(|duration| !duration.is_zero())
-        .ok_or(Error::CopySourceDenied)?;
-    let response = azuifer_core::exec::timeout(remaining, request.fetch())
+    let response = azuifer_core::exec::timeout(idle, request.fetch())
         .await
         .map_err(|_| {
             tracing::warn!(timeout = true, "external copy source unreachable");
@@ -338,7 +330,7 @@ async fn open_with_resolution(
     Ok(Remote {
         response,
         length,
-        deadline,
+        idle,
     })
 }
 
@@ -354,7 +346,7 @@ pub(crate) async fn read(store: &Store, remote: Remote, now: u64) -> Result<Sour
     };
     let mut upload = store.begin_upload(ContentLength(remote.length)).await?;
     let mut stream = pin!(remote.response.into_body().into_stream());
-    while let Some(chunk) = azuifer_core::exec::timeout_at(remote.deadline, stream.try_next())
+    while let Some(chunk) = azuifer_core::exec::timeout(remote.idle, stream.try_next())
         .await
         .map_err(|_| Error::CopySourceDenied)?
         .map_err(|_| Error::CopySourceDenied)?

@@ -2,6 +2,8 @@ mod append;
 mod blobs;
 mod block_content;
 mod blocks;
+#[cfg(test)]
+mod cleanup_tests;
 mod commit_tail;
 mod containers;
 mod copy;
@@ -13,7 +15,6 @@ mod dfs_tree;
 mod expiry;
 mod immutability;
 mod listing;
-mod memory_quota;
 mod namespace;
 mod page_history;
 mod pages;
@@ -29,15 +30,16 @@ mod schema;
 mod service;
 mod snapshots;
 mod tags;
+mod upload;
 
 use crate::domain::BlobInfo;
 use anyhow::Context as _;
-use azuifer_core::checksum::{Checksum, Checksums, Hasher};
+use axum::body::Bytes;
 use azuifer_core::clock::Clock;
 use azuifer_core::domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, Result};
-use azuifer_core::exec::AsyncWriteExt as _;
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::lease::{LeaseId, StoredLease};
+use azuifer_core::memory::{Budget, Contents, Metadata};
 use azuifer_core::runtime_metrics::{self, Failure};
 use azuifer_core::sqlite::{
     DirectoryLock, lock_directory, require_database, require_directory, require_file_if_present,
@@ -45,19 +47,17 @@ use azuifer_core::sqlite::{
 };
 use azuifer_core::stamp::Ticks;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use memory_quota::check as check_memory_quota;
 use readers::reclaim;
 use rows::{blob_row, lease_row};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{Seek as _, SeekFrom, Write},
+    io::{Seek as _, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
-use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 pub(crate) use append::Appended;
@@ -82,6 +82,9 @@ pub(crate) use pages::{PageRanges, PageWritten, RangeBody};
 pub use reset::NamespaceReset;
 pub(crate) use snapshots::{Deletion, ExtendedListing, Listed, Selected};
 pub(crate) use tags::TaggedBlob;
+pub(crate) use upload::body_error;
+pub use upload::{Upload, Uploaded};
+use upload::{UploadedData, staging_file};
 
 #[derive(Clone)]
 pub struct Store(Arc<Inner>);
@@ -100,49 +103,37 @@ enum Mode {
         _lock: DirectoryLock,
         /// Extents that downloads in flight still read.
         readers: Arc<Readers>,
-        read_pool: read_pool::ReadPool,
+        read_pool: Box<read_pool::ReadPool>,
+        leftovers: Leftovers,
     },
     Memory {
-        limit: u64,
+        contents: Contents,
+        metadata: Metadata,
+        leftovers: Leftovers,
     },
 }
 
+/// Unused content that could not be freed yet.
+type Leftovers = Mutex<Vec<Uuid>>;
+
+impl Mode {
+    fn leftovers(&self) -> std::sync::MutexGuard<'_, Vec<Uuid>> {
+        let (Self::Disk { leftovers, .. } | Self::Memory { leftovers, .. }) = self;
+        leftovers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Where the page ranges of a blob are found.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ContentSource {
     Blob,
-    StagedBlock,
-    /// Bytes held by a history row (`kind` and `state_id`); only the in-memory
-    /// backend keeps block bytes in the row, and page ranges are found by the pair.
+    /// A history row, by its `kind` and `state_id`.
     History(i64, i64),
-}
-
-pub struct Upload {
-    expected: ContentLength,
-    received: u64,
-    hash: Hasher,
-    sink: Sink,
-}
-
-enum Sink {
-    Disk(azuifer_core::exec::File, tempfile::TempPath),
-    Memory(Vec<u8>),
-}
-
-pub struct Uploaded {
-    length: ContentLength,
-    pub(crate) checksums: Checksums,
-    data: UploadedData,
-}
-
-enum UploadedData {
-    Disk(NamedTempFile),
-    Prepared { id: Uuid, path: Arc<Path> },
-    Memory(Vec<u8>),
 }
 
 pub(crate) enum Payload {
     Disk(File),
-    Memory(Vec<u8>),
+    Memory(Bytes),
     /// Sparse content of a page or append blob: extent slices and zero-filled holes.
     Ranges(RangeBody),
 }
@@ -168,7 +159,7 @@ pub(crate) enum PathRead {
 impl Store {
     pub fn open(
         location: Option<&Path>,
-        memory_limit: u64,
+        memory: impl Into<Budget>,
         clock: Clock,
         hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     ) -> anyhow::Result<Self> {
@@ -199,14 +190,18 @@ impl Store {
                     extents,
                     _lock: lock,
                     readers,
-                    read_pool,
+                    read_pool: Box::new(read_pool),
+                    leftovers: Mutex::default(),
                 },
             )
         } else {
+            let budget = memory.into();
             (
                 azuifer_core::sqlite::open_memory()?,
                 Mode::Memory {
-                    limit: memory_limit,
+                    metadata: Metadata::new(&budget),
+                    contents: Contents::new(budget),
+                    leftovers: Mutex::default(),
                 },
             )
         };
@@ -220,8 +215,6 @@ impl Store {
             .context("could not purge expired deleted content")?;
         pending_copy::fail_interrupted(&db, clock.now_millis())
             .map_err(|error| anyhow::anyhow!("could not close interrupted copies: {error:?}"))?;
-        memory_quota::initialize(&db, &mode)
-            .map_err(|error| anyhow::anyhow!("could not initialize memory quota: {error:?}"))?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             mode,
@@ -251,119 +244,6 @@ impl Store {
             .await
             .map_err(|_| internal("metadata operation did not complete"))?
     }
-
-    pub async fn begin_upload(&self, length: ContentLength) -> Result<Upload> {
-        let sink = match &self.0.mode {
-            Mode::Disk { extents, .. } => {
-                let path = extents.clone();
-                let temp = azuifer_core::exec::spawn_blocking(move || staging_file(&path))
-                    .await
-                    .map_err(|_| internal("could not start upload"))?
-                    .map_err(io_error)?;
-                let (file, path) = temp.into_parts();
-                Sink::Disk(azuifer_core::exec::File::from_std(file), path)
-            }
-            Mode::Memory { limit } => {
-                if length.0 > *limit {
-                    return Err(Error::QuotaExceeded);
-                }
-                Sink::Memory(Vec::new())
-            }
-        };
-        Ok(Upload {
-            expected: length,
-            received: 0,
-            hash: Hasher::new(),
-            sink,
-        })
-    }
-}
-
-impl Upload {
-    pub async fn append(&mut self, data: &[u8]) -> Result<()> {
-        self.received += data.len() as u64;
-        if self.received > self.expected.0 {
-            return Err(Error::InvalidLength);
-        }
-        self.hash.update(data);
-        match &mut self.sink {
-            Sink::Disk(file, _) => file.write_all(data).await.map_err(io_error)?,
-            Sink::Memory(bytes) => bytes.extend_from_slice(data),
-        }
-        Ok(())
-    }
-
-    pub async fn finish(self, expected: Option<Checksum>) -> Result<Uploaded> {
-        if self.received != self.expected.0 {
-            return Err(Error::InvalidLength);
-        }
-        let checksums = self.hash.finish(expected)?;
-        let data = match self.sink {
-            Sink::Disk(mut file, path) => {
-                file.flush().await.map_err(io_error)?;
-                UploadedData::Disk(NamedTempFile::from_parts(file.into_std().await, path))
-            }
-            Sink::Memory(bytes) => UploadedData::Memory(bytes),
-        };
-        Ok(Uploaded {
-            length: self.expected,
-            checksums,
-            data,
-        })
-    }
-}
-
-impl UploadedData {
-    fn id(&self) -> Uuid {
-        match self {
-            Self::Prepared { id, .. } => *id,
-            _ => Uuid::new_v4(),
-        }
-    }
-
-    fn bytes(&self) -> Option<&[u8]> {
-        match self {
-            Self::Memory(bytes) => Some(bytes),
-            Self::Disk(_) | Self::Prepared { .. } => None,
-        }
-    }
-
-    fn writer(&mut self) -> Result<&mut dyn Write> {
-        match self {
-            Self::Memory(bytes) => Ok(bytes),
-            Self::Disk(file) => Ok(file.as_file_mut()),
-            Self::Prepared { .. } => Err(internal("prepared content is immutable")),
-        }
-    }
-
-    fn persist(self, mode: &Mode, id: Uuid) -> Result<()> {
-        match (self, mode) {
-            (Self::Disk(temp), Mode::Disk { extents, .. }) => {
-                let committed = temp
-                    .persist_noclobber(extent(extents, id))
-                    .map_err(|error| io_error(error.error))?;
-                committed.sync_all().map_err(io_error)?;
-                #[cfg(unix)]
-                File::open(extents)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(io_error)?;
-                Ok(())
-            }
-            (Self::Prepared { id: prepared, path }, Mode::Disk { extents, .. })
-                if prepared == id && path.as_ref() == extent(extents, id).as_path() =>
-            {
-                Ok(())
-            }
-            (Self::Memory(_), Mode::Memory { .. }) => Ok(()),
-            _ => Err(internal("upload backend mismatch")),
-        }
-    }
-}
-
-fn staging_file(dir: &Path) -> std::io::Result<NamedTempFile> {
-    tempfile::Builder::new()
-        .prefix("incoming-")
-        .tempfile_in(dir)
 }
 
 fn open_extent(dir: &Path, id: Uuid, length: u64, offset: u64) -> Result<File> {
@@ -377,43 +257,18 @@ fn open_extent(dir: &Path, id: Uuid, length: u64, offset: u64) -> Result<File> {
     Ok(file)
 }
 
-fn read_memory_slice(
-    db: &Connection,
-    source: ContentSource,
-    id: Uuid,
-    offset: u64,
-    length: u64,
-) -> Result<Vec<u8>> {
-    let (table, sql) = match source {
-        ContentSource::Blob => ("blobs", "SELECT rowid FROM blobs WHERE id=?1"),
-        ContentSource::StagedBlock => (
-            "staged_blocks",
-            "SELECT rowid FROM staged_blocks WHERE id=?1",
-        ),
-        ContentSource::History(..) => (
-            "blob_history",
-            "SELECT rowid FROM blob_history WHERE content_id=?1 AND bytes IS NOT NULL LIMIT 1",
-        ),
-    };
-    let rowid = db
-        .prepare_cached(sql)
-        .map_err(db_error)?
-        .query_row([id], |row| row.get(0))
-        .map_err(db_error)?;
-    let content = db
-        .blob_open("main", table, "bytes", rowid, true)
-        .map_err(db_error)?;
-    if offset
-        .checked_add(length)
-        .is_none_or(|end| end > content.len() as u64)
-    {
-        return Err(internal("in-memory content length does not match metadata"));
-    }
-    let mut bytes = vec![0; length as usize];
-    content
-        .read_at_exact(&mut bytes, offset as usize)
-        .map_err(db_error)?;
-    Ok(bytes)
+/// Part of an extent kept in memory.
+fn memory_slice(contents: &Contents, id: Uuid, offset: u64, length: u64) -> Result<Bytes> {
+    let bytes = contents
+        .get(id)
+        .ok_or_else(|| internal("in-memory content is missing"))?;
+    let slice = usize::try_from(offset)
+        .ok()
+        .zip(usize::try_from(length).ok())
+        .and_then(|(offset, length)| Some(offset..offset.checked_add(length)?))
+        .filter(|range| range.end <= bytes.len())
+        .ok_or_else(|| internal("in-memory content is shorter than its range"))?;
+    Ok(bytes.slice(slice))
 }
 
 fn blob_params(key: &BlobKey) -> [&str; 3] {
@@ -424,7 +279,7 @@ fn blob_params(key: &BlobKey) -> [&str; 3] {
     ]
 }
 
-fn remove_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid>> {
+fn remove_staged(db: &Connection, key: &BlobKey) -> Result<Vec<Uuid>> {
     let mut query = db
         .prepare(
             "DELETE FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3 RETURNING id",
@@ -435,7 +290,7 @@ fn remove_staged(db: &Connection, mode: &Mode, key: &BlobKey) -> Result<Vec<Uuid
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
-    dropped.extend(dfs_data::drop_staged(db, mode, key)?);
+    dropped.extend(dfs_data::drop_staged(db, key)?);
     Ok(dropped)
 }
 
@@ -467,19 +322,18 @@ struct RowWrite<'a> {
     options: &'a crate::domain::BlobWrite,
     encryption: &'a crate::blob::encryption::BlobEncryption,
     length: ContentLength,
-    bytes: Option<&'a [u8]>,
     computed_md5: Option<[u8; 16]>,
 }
 
-fn save_blob(
+fn save_blob<'a>(
     db: &Connection,
-    mode: &Mode,
+    mode: &'a Mode,
     key: &BlobKey,
     options: &crate::domain::BlobWrite,
     encryption: &crate::blob::encryption::BlobEncryption,
     content: Content,
     now: i64,
-) -> Result<Entity> {
+) -> Result<(Entity, upload::Stored<'a>)> {
     let Content {
         length,
         data,
@@ -494,13 +348,12 @@ fn save_blob(
             options,
             encryption,
             length,
-            bytes: data.bytes(),
             computed_md5,
         },
         now,
     )?;
-    data.persist(mode, entity.id)?;
-    Ok(entity)
+    let stored = data.persist(mode, entity.id)?;
+    Ok((entity, stored))
 }
 
 /// Publishes the blob row and resets its type to a block blob; page and append
@@ -511,7 +364,6 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
         options,
         encryption,
         length,
-        bytes,
         computed_md5,
     } = write;
     let entity = entity_with_id(now, id)?;
@@ -534,15 +386,15 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
     db.execute(
         "INSERT INTO blobs (account, container, name, id, etag, modified, created, length, \
             content_type, content_encoding, content_language, content_disposition, cache_control, \
-            md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source, \
+            md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, \
             copy_completed, encryption_scope, cpk_sha256, copy_state)
-         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
+         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
          ON CONFLICT(account,container,name) DO UPDATE SET
            id=excluded.id, etag=excluded.etag, modified=excluded.modified, created=excluded.created,
            length=excluded.length, content_type=excluded.content_type,
            content_encoding=excluded.content_encoding, content_language=excluded.content_language,
            content_disposition=excluded.content_disposition, cache_control=excluded.cache_control,
-           md5=excluded.md5, metadata=excluded.metadata, bytes=excluded.bytes,
+           md5=excluded.md5, metadata=excluded.metadata,
            access_tier=excluded.access_tier, access_tier_changed=excluded.access_tier_changed,
            copy_id=excluded.copy_id, copy_source=excluded.copy_source,
            copy_completed=excluded.copy_completed, copy_state=excluded.copy_state,
@@ -562,7 +414,6 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
             options.headers.cache_control,
             md5.map_or_else(String::new, |md5| STANDARD.encode(md5)),
             metadata,
-            bytes,
             tier,
             if options.tier.is_some() {
                 sqlite_int(entity.modified)?
@@ -711,12 +562,18 @@ fn extent(dir: &Path, id: Uuid) -> PathBuf {
 fn db_error(error: rusqlite::Error) -> Error {
     tracing::error!(code = ?error.sqlite_error_code(), "metadata operation failed");
     runtime_metrics::database_failure(runtime_metrics::Store::Namespace, &error);
+    if azuifer_core::sqlite::is_full(&error) {
+        return Error::QuotaExceeded;
+    }
     Error::Internal
 }
 
 fn io_error(error: std::io::Error) -> Error {
     tracing::error!(kind = ?error.kind(), "content operation failed");
     runtime_metrics::failure(runtime_metrics::Store::Namespace, Failure::Io);
+    if error.kind() == std::io::ErrorKind::StorageFull {
+        return Error::QuotaExceeded;
+    }
     Error::Internal
 }
 

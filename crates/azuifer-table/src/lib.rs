@@ -20,7 +20,7 @@ pub use store::{SCHEMA_VERSION, Store, TableReset};
 use anyhow::Context as _;
 use axum::{
     Router,
-    body::{Body, Bytes, to_bytes},
+    body::{Body, Bytes},
     extract::{Request, State},
     http::{HeaderValue, header::HOST, request::Parts},
     response::Response,
@@ -29,6 +29,7 @@ use azuifer_core::{
     auth::header,
     clock::Clock,
     domain::{AccountName, ApiVersion},
+    receive::{BodyError, Incoming},
     runtime::ServiceRuntime,
     service::Service,
     trace as telemetry,
@@ -52,8 +53,11 @@ struct App {
 #[derive(Clone, Copy)]
 struct NoDataServiceVersion;
 
-pub async fn open_store(location: Option<PathBuf>) -> anyhow::Result<Store> {
-    azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref()))
+pub async fn open_store(
+    location: Option<PathBuf>,
+    memory: azuifer_core::memory::Budget,
+) -> anyhow::Result<Store> {
+    azuifer_core::exec::spawn_blocking(move || Store::open_within(location.as_deref(), &memory))
         .await
         .context("Table storage initialization did not complete")?
 }
@@ -217,10 +221,13 @@ async fn read_body(app: &App, parts: &Parts, body: Body) -> Result<Bytes> {
     if declared.is_some_and(|length| length > MAX_BODY_BYTES as u64) {
         return Err(too_large());
     }
-    azuifer_core::exec::timeout(app.config.upload_timeout, to_bytes(body, MAX_BODY_BYTES))
+    Incoming::new(body, app.config.upload_idle)
+        .collect(MAX_BODY_BYTES)
         .await
-        .map_err(|_| TableError::new(Kind::Internal))?
-        .map_err(|_| too_large())
+        .map_err(|error| match error {
+            BodyError::Idle => TableError::new(Kind::Internal),
+            BodyError::Broken | BodyError::TooLarge => too_large(),
+        })
 }
 
 async fn handle(

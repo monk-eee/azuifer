@@ -9,11 +9,7 @@ use crate::{
 };
 use axum::http::HeaderValue;
 use azuifer_blob::Store;
-use azuifer_core::{
-    clock::Clock,
-    exec::{self, Semaphore},
-    faults::Faults,
-};
+use azuifer_core::{clock::Clock, exec, faults::Faults};
 use ohno::IntoAppError as _;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -26,11 +22,8 @@ fn startup(error: AppError) -> StartupError {
     StartupError::caused_by(error.into_std_error())
 }
 
-/// How many Blob or DFS requests the namespace serves at once.
-const ACTIVE_REQUESTS: usize = 16;
-
-/// The Blob and DFS namespace store and its request permits; empty when neither service runs.
-pub struct Namespace(pub(crate) Option<(Store, Arc<Semaphore>)>);
+/// The Blob and DFS namespace store; empty when neither service runs.
+pub struct Namespace(pub(crate) Option<Store>);
 
 #[fundle::bundle]
 pub(crate) struct Platform {
@@ -73,14 +66,13 @@ async fn namespace(config: Arc<Config>, clock: Clock) -> Result<Namespace> {
         return Ok(Namespace(None));
     }
     let location = config.location.clone();
-    let memory_limit = config.memory_limit;
+    let memory = config.memory.clone();
     let hns_accounts = config.hns_accounts.clone();
-    let store = exec::spawn_blocking(move || {
-        Store::open(location.as_deref(), memory_limit, clock, hns_accounts)
-    })
-    .await
-    .into_app_err("storage initialization did not complete")?
-    .app()?;
+    let store =
+        exec::spawn_blocking(move || Store::open(location.as_deref(), memory, clock, hns_accounts))
+            .await
+            .into_app_err("storage initialization did not complete")?
+            .app()?;
     store
         .enable_versioning(
             config
@@ -92,10 +84,7 @@ async fn namespace(config: Arc<Config>, clock: Clock) -> Result<Namespace> {
         .await
         .map_err(|_| ohno::app_err!("could not apply the versioning settings"))?;
     crate::seed::seed_containers(&store, &config).await?;
-    Ok(Namespace(Some((
-        store,
-        Arc::new(Semaphore::new(ACTIVE_REQUESTS)),
-    ))))
+    Ok(Namespace(Some(store)))
 }
 
 #[cfg(test)]

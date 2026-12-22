@@ -44,6 +44,7 @@ pub(super) enum Kind {
     NotImplemented,
     RequestBodyTooLarge,
     CorsPreflightFailure,
+    StorageFull,
     Internal,
 }
 
@@ -68,6 +69,7 @@ impl Kind {
             Self::MethodNotAllowed => S::METHOD_NOT_ALLOWED,
             Self::NotImplemented => S::NOT_IMPLEMENTED,
             Self::RequestBodyTooLarge => S::PAYLOAD_TOO_LARGE,
+            Self::StorageFull => S::INSUFFICIENT_STORAGE,
             Self::Internal => S::INTERNAL_SERVER_ERROR,
             _ => S::BAD_REQUEST,
         }
@@ -111,6 +113,7 @@ impl Kind {
             Self::NotImplemented => "NotImplemented",
             Self::RequestBodyTooLarge => "RequestBodyTooLarge",
             Self::CorsPreflightFailure => "CorsPreflightFailure",
+            Self::StorageFull => "InsufficientStorage",
             Self::Internal => "InternalError",
         }
     }
@@ -185,6 +188,7 @@ impl Kind {
             Self::CorsPreflightFailure => {
                 "CORS not enabled or no matching rule found for this request."
             }
+            Self::StorageFull => azuifer_core::sqlite::STORAGE_FULL,
             Self::Internal => "The server encountered an internal error. Please retry the request.",
         }
     }
@@ -275,7 +279,7 @@ impl From<Error> for TableError {
             Error::InvalidName => Kind::InvalidResourceName,
             Error::Unsupported => Kind::NotImplemented,
             Error::TooLarge => Kind::RequestBodyTooLarge,
-            Error::Internal | Error::Busy | Error::Timeout => Kind::Internal,
+            Error::Internal | Error::Timeout => Kind::Internal,
             _ => Kind::InvalidInput,
         })
     }
@@ -294,6 +298,9 @@ pub(super) fn internal(reason: &'static str) -> TableError {
 pub(super) fn db_error(error: rusqlite::Error) -> TableError {
     tracing::error!(code = ?error.sqlite_error_code(), "table metadata operation failed");
     runtime_metrics::database_failure(runtime_metrics::Store::Table, &error);
+    if azuifer_core::sqlite::is_full(&error) {
+        return TableError::new(Kind::StorageFull);
+    }
     TableError::new(Kind::Internal)
 }
 
@@ -351,7 +358,7 @@ mod tests {
         assert_eq!(kind(Error::InvalidVersion), Kind::InvalidHeaderValue);
         assert_eq!(kind(Error::Unsupported), Kind::NotImplemented);
         assert_eq!(kind(Error::TooLarge), Kind::RequestBodyTooLarge);
-        for internal in [Error::Internal, Error::Busy, Error::Timeout] {
+        for internal in [Error::Internal, Error::Timeout] {
             assert_eq!(kind(internal), Kind::Internal);
         }
         assert_eq!(kind(Error::MissingLength), Kind::InvalidInput);

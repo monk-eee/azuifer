@@ -189,17 +189,12 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
         Error::QuotaExceeded => (
             S::INSUFFICIENT_STORAGE,
             "InsufficientStorage",
-            "The in-memory content quota was exceeded.",
-        ),
-        Error::Busy => (
-            S::SERVICE_UNAVAILABLE,
-            "ServerBusy",
-            "Too many active requests.",
+            azuifer_core::sqlite::STORAGE_FULL,
         ),
         Error::Timeout => (
             S::REQUEST_TIMEOUT,
             "OperationTimedOut",
-            "The upload did not finish in time.",
+            "The request body stopped arriving.",
         ),
         Error::Internal => (
             S::INTERNAL_SERVER_ERROR,

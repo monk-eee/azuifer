@@ -14,7 +14,6 @@ use std::{
     task::{Context, Poll},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::OwnedSemaphorePermit;
 
 /// Maximum unread request-body bytes drained on an early response to avoid TCP RST while
 /// bounding work against oversized or hostile uploads.
@@ -73,14 +72,6 @@ pub fn directory_response(status: StatusCode, entity: Entity) -> Result<Response
     headers.insert("x-ms-resource-type", HeaderValue::from_static("directory"));
     headers.insert("content-length", HeaderValue::from_static("0"));
     Ok(response)
-}
-
-pub fn retain_download_permit(response: &mut Response, permit: OwnedSemaphorePermit) {
-    let body = std::mem::replace(response.body_mut(), Body::empty());
-    *response.body_mut() = Body::from_stream(body.into_data_stream().map(move |item| {
-        let _permit = &permit;
-        item
-    }));
 }
 
 pub fn unsatisfied_range(headers: &mut HeaderMap, length: u64) -> Result<()> {
@@ -419,7 +410,6 @@ fn mark_connection_close(version: Version, response: &mut Response) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use future_assert::FutureTestExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -431,38 +421,6 @@ mod tests {
                 format!("failure\nRequestId:request\nTime:1970-01-01T00:00:00.{expected}Z")
             );
         }
-    }
-
-    #[test]
-    fn download_permit_is_released_when_a_pending_body_is_cancelled() {
-        let permits = Arc::new(tokio::sync::Semaphore::new(1));
-        let permit = permits.clone().acquire_owned().unwrap_ready().unwrap();
-        let body = Body::from_stream(futures_util::stream::pending::<
-            std::result::Result<Bytes, std::io::Error>,
-        >());
-        let mut response = Response::new(body);
-        retain_download_permit(&mut response, permit);
-        let mut waiting = Box::pin(permits.acquire_owned());
-        let mut download = Box::pin(axum::body::to_bytes(response.into_body(), 1024));
-        download.as_mut().unwrap_pending();
-        waiting.as_mut().unwrap_pending();
-        drop(download);
-        assert!(waiting.as_mut().unwrap_ready().is_ok());
-    }
-
-    #[test]
-    fn download_permit_is_released_after_the_complete_body() {
-        let permits = Arc::new(tokio::sync::Semaphore::new(1));
-        let permit = permits.clone().acquire_owned().unwrap_ready().unwrap();
-        let mut response = Response::new(Body::from("downloaded bytes"));
-        retain_download_permit(&mut response, permit);
-        let mut waiting = Box::pin(permits.acquire_owned());
-        waiting.as_mut().unwrap_pending();
-        let bytes = axum::body::to_bytes(response.into_body(), 1024)
-            .unwrap_ready()
-            .unwrap();
-        assert_eq!(bytes, "downloaded bytes");
-        assert!(waiting.as_mut().unwrap_ready().is_ok());
     }
 
     struct CountingStream {

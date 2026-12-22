@@ -8,7 +8,6 @@ use azuifer_core::{
 use std::{collections::HashSet, ops::Deref, sync::Arc, time::Duration};
 
 pub(crate) use BlobConfig as Config;
-pub(crate) use azuifer_core::runtime::PERMIT_WAIT;
 pub(crate) use azuifer_core::service::Service;
 
 #[derive(Clone)]

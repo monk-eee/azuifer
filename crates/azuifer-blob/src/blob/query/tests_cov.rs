@@ -90,7 +90,7 @@ fn output_larger_than_one_chunk_is_flushed_before_the_end_and_stays_in_order() {
     let request = delimited_request("SELECT _1 FROM BlobStorage");
     let data = "0123456789abcdef\n".repeat(80_000);
     assert!(data.len() > CHUNK_BYTES);
-    let stream = run(&request, &data, data.len() as u64, 16 << 20, 0).unwrap();
+    let stream = run(request, &data);
     assert!(stream.len() > CHUNK_BYTES);
     let records = avro::records(&stream);
     let chunks = records
@@ -116,13 +116,9 @@ fn output_larger_than_one_chunk_is_flushed_before_the_end_and_stays_in_order() {
 fn a_row_error_is_reported_and_the_scan_goes_on_but_an_aggregate_error_stops_it() {
     let rows = "1\nx\n3\n";
     let per_row = run(
-        &delimited_request("SELECT CAST(_1 AS INT) FROM BlobStorage"),
+        delimited_request("SELECT CAST(_1 AS INT) FROM BlobStorage"),
         rows,
-        rows.len() as u64,
-        1 << 20,
-        0,
-    )
-    .unwrap();
+    );
     assert_eq!(
         decode(&per_row),
         (
@@ -131,13 +127,9 @@ fn a_row_error_is_reported_and_the_scan_goes_on_but_an_aggregate_error_stops_it(
         )
     );
     let aggregate = run(
-        &delimited_request("SELECT SUM(CAST(_1 AS INT)) FROM BlobStorage"),
+        delimited_request("SELECT SUM(CAST(_1 AS INT)) FROM BlobStorage"),
         rows,
-        rows.len() as u64,
-        1 << 20,
-        0,
-    )
-    .unwrap();
+    );
     assert_eq!(
         decode(&aggregate),
         (
@@ -153,7 +145,7 @@ fn a_zero_limit_emits_no_rows_and_no_aggregate_row() {
         "SELECT _1 FROM BlobStorage LIMIT 0",
         "SELECT COUNT(*) FROM BlobStorage LIMIT 0",
     ] {
-        let stream = run(&delimited_request(sql), "1\n2\n", 4, 1 << 20, 0).unwrap();
+        let stream = run(delimited_request(sql), "1\n2\n");
         assert_eq!(
             avro::records(&stream),
             [
@@ -173,13 +165,9 @@ fn a_zero_limit_emits_no_rows_and_no_aggregate_row() {
 fn assertions_read_decoded_records_so_a_sync_marker_resembling_a_row_cannot_fail_them() {
     // Regression: the random 16-byte sync marker once matched a raw `1\n` substring check.
     let stream = run(
-        &delimited_request("SELECT _1 FROM BlobStorage LIMIT 0"),
+        delimited_request("SELECT _1 FROM BlobStorage LIMIT 0"),
         "1\n2\n",
-        4,
-        1 << 20,
-        0,
-    )
-    .unwrap();
+    );
     let sync = stream[stream.len() - 16..].to_vec();
     let colliding = *b"1\n2\n1\n2\n1\n2\n1\n2\n";
     let mut forged = Vec::with_capacity(stream.len());
@@ -206,19 +194,64 @@ fn malformed_json_input_becomes_a_fatal_error_record_not_a_failed_request() {
         },
     };
     let text = "{\"a\":1}\n{broken\n";
-    let stream = run(&request, text, text.len() as u64, 1 << 20, 0).unwrap();
+    let stream = run(request, text);
     assert_eq!(
         decode(&stream),
-        (String::new(), vec![(true, "InvalidInput".to_owned())])
+        (
+            "{\"a\":1}\n".to_owned(),
+            vec![(true, "InvalidInput".to_owned())]
+        ),
+        "the rows before the bad one were already sent"
     );
 }
 
+/// Feeds the blob in pieces of `size` bytes, as the HTTP path does with larger ones.
+fn run_in_pieces(request: Request, blob: &[u8], size: usize) -> Vec<u8> {
+    let mut scan = Scan::new(request, blob.len() as u64, 0);
+    let mut stream = Vec::new();
+    let mut pieces = blob.chunks(size);
+    while !scan.done {
+        let piece = pieces.next();
+        scan.text.extend_from_slice(piece.unwrap_or_default());
+        stream.extend(scan.step(piece.is_none()));
+    }
+    stream
+}
+
+fn run(request: Request, text: &str) -> Vec<u8> {
+    run_in_pieces(request, text.as_bytes(), text.len().max(1))
+}
+
 #[test]
-fn a_tiny_budget_refuses_the_output_instead_of_growing_without_bound() {
-    let request = delimited_request("SELECT _1 FROM BlobStorage");
-    let data = "abcdefgh\n".repeat(64);
-    assert_eq!(
-        run(&request, &data, data.len() as u64, 64, 0),
-        Err(Error::TooLarge)
-    );
+fn the_answer_does_not_depend_on_the_size_of_the_pieces_read() {
+    let mut blob = "name,n\n\u{e9}t\u{e9},1\n\"a\nb\",x\nz,3"
+        .as_bytes()
+        .to_vec();
+    blob.splice(8..8, *b"\xff,7\n");
+    for sql in [
+        "SELECT name, CAST(n AS INT) FROM BlobStorage",
+        "SELECT name FROM BlobStorage LIMIT 2",
+        "SELECT COUNT(*) FROM BlobStorage",
+    ] {
+        let request = || {
+            let mut request = delimited_request(sql);
+            request.input = Format::Delimited(format::Delimited {
+                headers: true,
+                ..Default::default()
+            });
+            request
+        };
+        let whole = avro::records(&run_in_pieces(request(), &blob, blob.len()));
+        let (data, errors) = decode(&run_in_pieces(request(), &blob, blob.len()));
+        assert!(!data.is_empty(), "{sql}");
+        for size in 1..blob.len() {
+            let stream = run_in_pieces(request(), &blob, size);
+            assert_eq!(
+                decode(&stream),
+                (data.clone(), errors.clone()),
+                "{sql}: {size}"
+            );
+            assert_eq!(avro::records(&stream).last(), whole.last(), "{sql}: {size}");
+        }
+    }
 }

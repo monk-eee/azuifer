@@ -8,6 +8,8 @@ Query Blob Contents (`POST {blob}?comp=query`) runs a SQL expression over a deli
 
 ## Decision and scope
 
+> **Amended by [ADR-0084](0084-use-azure-limits-and-stream-every-transfer.md) (Proposed).** The blob is queried in pieces instead of being read whole, so neither `--max-blob-bytes` nor an output cap applies.
+
 Add the operation behind `Operation::QueryBlob`, authorized like Get Blob, with snapshot and `versionid` selectors, conditions, and a lease. The request body is parsed with the shared XML tree. Input and output can each be delimited text (column separator, field quote, escape character, record separator, headers) or JSON lines; Arrow and Parquet answer `NotImplemented`. The blob is read whole, bounded by `--max-blob-bytes`, and decoded as UTF-8.
 
 The SQL subset is `SELECT * | expression [AS alias], … FROM BlobStorage [alias] [WHERE …] [LIMIT n]`. Columns are `_N` positions, header names (case-insensitive fallback), or JSON paths such as `s.a.b[0]`. Operators: comparisons, `AND`, `OR`, `NOT`, `LIKE`, `IS [NOT] NULL`, `BETWEEN`, `IN`, `+ - * / %`, and `||`, with three-valued logic. Functions: `CAST` to INT, FLOAT, BOOL, or STRING, `LOWER`, `UPPER`, `TRIM`, `CHAR_LENGTH`, `SUBSTRING`, `COALESCE`, `NULLIF`. Aggregates `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` work without `GROUP BY` and cannot mix with other select items. A text value compared with a number is compared as a number when it parses as one; two texts compare as text.

@@ -1,6 +1,6 @@
 //! The walk: random operations against the store and the oracle, and every comparison.
 
-use super::super::tests::{extents, key, options, removal};
+use super::super::tests::{key, options, removal};
 use super::super::*;
 use super::*;
 use crate::{
@@ -42,7 +42,7 @@ fn content(n: u32) -> Vec<u8> {
 fn md5(n: u32) -> String {
     let mut hasher = Hasher::new();
     hasher.update(&content(n));
-    hasher.finish(None).unwrap().md5_text()
+    hasher.finish(None).unwrap().md5_text().unwrap()
 }
 
 fn same<T: std::fmt::Debug + PartialEq>(real: Outcome<T>, expected: Outcome<T>, at: &str) {
@@ -76,7 +76,7 @@ async fn payload_bytes(payload: Option<Payload>) -> Vec<u8> {
             file.read_to_end(&mut bytes).unwrap();
             bytes
         }
-        Some(Payload::Memory(bytes)) => bytes,
+        Some(Payload::Memory(bytes)) => bytes.to_vec(),
         Some(Payload::Ranges(body)) => body.into_vec().unwrap(),
         None => Vec::new(),
     }
@@ -531,10 +531,8 @@ impl Run {
             usize::from(self.world.live.is_some()),
             "{at}: live container"
         );
-        if let Some(root) = &self.root {
-            let held = extents(root.path());
-            assert_eq!(held, self.world.retained().len(), "{at}: extent files");
-        }
+        let held = crate::store::cleanup_tests::held(&self.store);
+        assert_eq!(held, self.world.retained().len(), "{at}: stored contents");
     }
 }
 

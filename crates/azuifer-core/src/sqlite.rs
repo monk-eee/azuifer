@@ -12,6 +12,14 @@ pub use azuniverse_store::{DirectoryLock, Migration, Schema, is_link};
 use rusqlite::Connection;
 use std::{fs, io, path::Path};
 
+/// What every service answers when there is no room for more.
+pub const STORAGE_FULL: &str = "Storage is full. With --in-memory, raise --memory-limit or store data on disk with --location. With --location, free some disk space.";
+
+/// The disk is full, or an in-memory database reached the memory budget.
+pub fn is_full(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+}
+
 /// The product named in a newer-schema refusal.
 const PRODUCT: &str = "Azuifer";
 
@@ -90,6 +98,8 @@ pub fn open_disk(path: &Path, opening: &'static str, refusal: &'static str) -> R
 
 pub fn open_memory() -> Result<Connection> {
     let db = Connection::open_in_memory()?;
+    // Only possible before the first table; `memory::Metadata` gives unused pages back.
+    db.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     Ok(db)
 }

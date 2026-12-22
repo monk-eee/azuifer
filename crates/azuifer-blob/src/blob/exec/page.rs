@@ -1,6 +1,6 @@
 //! Executes page and append blob operations and maps their outcomes to responses.
 
-use super::{Context, copy_write, read_source, receive_upload};
+use super::{Context, copy_write, read_source};
 use crate::{
     blob::app::App,
     blob::copy::Resolved,
@@ -11,6 +11,7 @@ use crate::{
     store::{Appended, PageRanges, PageWritten},
 };
 use axum::{body::Body, http::StatusCode, response::Response};
+use azuifer_core::checksum::Hasher;
 use azuifer_core::domain::{BlobKey, Error, Result};
 use azuifer_core::wire::Xml;
 
@@ -28,7 +29,10 @@ pub(super) async fn execute(
             encrypted(entity_response(StatusCode::CREATED, entity)?, &encryption)
         }
         PageOperation::PutPage(key, write, Some(options)) => {
-            let upload = receive_upload(app, body, &options).await?;
+            let digests = Hasher::declared(options.checksum);
+            let upload = store
+                .receive(body, &options, digests, app.config.upload_idle)
+                .await?;
             let checksum = upload.checksums.response(options.checksum);
             let written = store.put_page(key, write, Some(upload)).await?;
             page_written(written, Some(checksum))
@@ -57,7 +61,10 @@ pub(super) async fn execute(
             page_list(store.page_ranges(key, query).await?, paged)
         }
         PageOperation::AppendBlock(key, write, options) => {
-            let upload = receive_upload(app, body, &options).await?;
+            let digests = Hasher::declared(options.checksum);
+            let upload = store
+                .receive(body, &options, digests, app.config.upload_idle)
+                .await?;
             let checksum = upload.checksums.response(options.checksum);
             appended(store.append_block(key, write, upload).await?, checksum)
         }

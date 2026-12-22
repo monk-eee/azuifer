@@ -126,7 +126,7 @@ fn azurite_cli_maps_aspire_and_testcontainers_flags_to_config() {
     assert_eq!(config.table.to_string(), "127.0.0.1:11002");
     assert_eq!(config.admin.to_string(), "127.0.0.1:10005");
     assert_eq!(config.location, None);
-    assert_eq!(config.memory_limit, 128 * 1024 * 1024);
+    assert_eq!(config.memory.limit(), 128 * 1024 * 1024);
     assert!(config.disable_product_style_url);
     assert!(config.dev_key_on_non_loopback);
     assert_eq!(
@@ -156,15 +156,15 @@ fn azurite_cli_enforces_flag_conflicts_tls_pairs_and_security_boundaries() {
     // --extentMemoryLimit without --inMemoryPersistence rejected, plus invalid numeric bounds.
     let err = refused(&["--extentMemoryLimit", "64"]);
     assert!(err.contains("--inMemoryPersistence"), "{err}");
-    for bad_mb in ["0", "-1", "NaN", "inf", "1e-10", "16384.5"] {
+    for bad_mb in ["0", "-1", "NaN", "inf", "1e-10"] {
         let arg = format!("--extentMemoryLimit={bad_mb}");
         let err = refused(&["--inMemoryPersistence", &arg]);
         assert!(err.contains("--extentMemoryLimit"), "{bad_mb}: {err}");
     }
-    let (max_ok, _) = parse(&["--inMemoryPersistence", "--extentMemoryLimit", "16384"])
+    let (large, _) = parse(&["--inMemoryPersistence", "--extentMemoryLimit", "65536"])
         .into_options_with_env(AzuriteMode::All, no_env)
         .unwrap();
-    assert_eq!(max_ok.memory_limit, Some(MAX_MEMORY_LIMIT_BYTES));
+    assert_eq!(large.memory_limit, Some(64 << 30));
 
     // Invalid host diagnostics name the exact flag.
     for flag in ["--blobHost", "--queueHost", "--tableHost"] {

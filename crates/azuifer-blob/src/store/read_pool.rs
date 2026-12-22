@@ -11,7 +11,11 @@ use std::{
 };
 use uuid::Uuid;
 
-const CAPACITY: usize = 4;
+/// One connection per core: a read is SQLite work on the calling thread, so fewer would leave cores
+/// idle and more would only take turns. A read past that waits for a connection, never fails.
+fn capacity() -> usize {
+    std::thread::available_parallelism().map_or(4, usize::from)
+}
 
 struct State {
     idle: Vec<Connection>,
@@ -30,8 +34,9 @@ pub(super) struct ReadPool {
 
 impl ReadPool {
     pub(super) fn open(path: &Path, readers: Arc<Readers>) -> anyhow::Result<Self> {
-        let mut idle = Vec::with_capacity(CAPACITY);
-        for _ in 0..CAPACITY {
+        let capacity = capacity();
+        let mut idle = Vec::with_capacity(capacity);
+        for _ in 0..capacity {
             let db = Connection::open_with_flags(
                 path,
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -243,10 +248,17 @@ impl Inner {
         )
         .map_err(|_| internal("poisoned metadata lock"))?;
         wait.finish("writer_wait");
+        super::readers::retry_leftovers(&db, &self.mode);
         let now = self.clock.now_millis();
         super::expiry::sweep(&mut db, &self.mode, now)?;
         super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;
-        action(&mut db, &self.mode, now)
+        let Mode::Memory { metadata, .. } = &self.mode else {
+            return action(&mut db, &self.mode, now);
+        };
+        metadata.bound(&db).map_err(db_error)?;
+        let result = action(&mut db, &self.mode, now);
+        metadata.settle(&db);
+        result
     }
 }
 
@@ -313,7 +325,7 @@ mod tests {
         )
         .unwrap();
         let pool = ReadPool::open(&database, Arc::default()).unwrap();
-        let mut leases: Vec<_> = (0..CAPACITY).map(|_| pool.acquire().unwrap()).collect();
+        let mut leases: Vec<_> = (0..capacity()).map(|_| pool.acquire().unwrap()).collect();
         for lease in &mut leases {
             assert_eq!(
                 lease
@@ -336,7 +348,7 @@ mod tests {
         )
         .unwrap();
         drop(paused);
-        let mut leases: Vec<_> = (0..CAPACITY).map(|_| pool.acquire().unwrap()).collect();
+        let mut leases: Vec<_> = (0..capacity()).map(|_| pool.acquire().unwrap()).collect();
         for lease in &mut leases {
             assert_eq!(
                 lease

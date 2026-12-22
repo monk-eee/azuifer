@@ -35,7 +35,9 @@ use azuifer_core::{
 };
 
 /// The largest body of one Append Data request.
-pub(super) const MAX_APPEND_BYTES: u64 = 100 * 1024 * 1024;
+/// Append Data takes what Put Block does. The REST reference names only the `413`; the .NET
+/// reference for `DataLakeFileClient.Append` gives the size, 4000 MB per request.
+pub(super) const MAX_APPEND_BYTES: u64 = 4000 * 1024 * 1024;
 const MAX_RECORDS: usize = 2000;
 pub(super) const DELETE_BATCH: usize = 1000;
 

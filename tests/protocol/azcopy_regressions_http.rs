@@ -15,13 +15,9 @@ use reqwest::{Method, Url, blocking::Client};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    fs,
-    io::Write as _,
-    net::TcpStream,
     path::Path,
     process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant, SystemTime},
+    time::SystemTime,
 };
 
 const ACCOUNT: &str = "testaccount";
@@ -85,31 +81,6 @@ impl Server {
             .expect("HTTP request completed")
             .into()
     }
-
-    fn start_partial_upload(&self, path: &str, length: usize) -> TcpStream {
-        let url = Url::parse(&format!("{}{path}", self.blob)).unwrap();
-        let address = url.socket_addrs(|| None).unwrap()[0];
-        let mut socket = TcpStream::connect(address).unwrap();
-        let headers = SharedKey(ACCOUNT, &KEY).headers(
-            "PUT",
-            &url,
-            &[("x-ms-blob-type", "BlockBlob")],
-            Some(length),
-            Some(VERSION),
-            SystemTime::now(),
-        );
-        write!(
-            socket,
-            "PUT {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n"
-        )
-        .unwrap();
-        for (name, value) in headers {
-            write!(socket, "{name}: {value}\r\n").unwrap();
-        }
-        socket.write_all(b"\r\n").unwrap();
-        socket.write_all(b"incomplete").unwrap();
-        socket
-    }
 }
 
 /// An account SAS for the File service covering shares, directories, and files.
@@ -135,31 +106,6 @@ fn expect(reply: Reply, status: u16) -> Reply {
         String::from_utf8_lossy(&reply.body)
     );
     reply
-}
-
-fn wait_for_staged_uploads(directory: &Path, count: usize) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let staged = fs::read_dir(directory)
-            .unwrap()
-            .filter(|entry| {
-                entry
-                    .as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("incoming-")
-            })
-            .count();
-        if staged == count {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "expected {count} staged uploads, got {staged}"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
 }
 
 #[test]
@@ -229,35 +175,6 @@ fn set_blob_properties_accepts_the_empty_content_md5_azcopy_sends() {
     let head = expect(server.blob("HEAD", &page, &[], b""), 200);
     assert_eq!(head.header("content-type"), "application/octet-stream");
     assert!(!head.headers.contains_key("content-md5"));
-}
-
-#[test]
-fn requests_queue_for_a_permit_instead_of_failing_with_server_busy() {
-    let location = tempfile::tempdir().unwrap();
-    let server = Server::start(Some(location.path()));
-    let container = format!("/{ACCOUNT}/azcopy");
-    expect(
-        server.blob("PUT", &format!("{container}?restype=container"), &[], b""),
-        201,
-    );
-    let blob = format!("{container}/keep.txt");
-    expect(
-        server.blob("PUT", &blob, &[("x-ms-blob-type", "BlockBlob")], b"keep me"),
-        201,
-    );
-    let stalled: Vec<_> = (0..16)
-        .map(|_| server.start_partial_upload(&blob, 32))
-        .collect();
-    wait_for_staged_uploads(&location.path().join("content"), stalled.len());
-    let release = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(500));
-        drop(stalled);
-    });
-    // AzCopy opens hundreds of connections at once, so a burst above the 16 active
-    // requests must wait for a permit rather than be answered 503.
-    let reply = expect(server.blob("GET", &blob, &[], b""), 200);
-    assert_eq!(reply.body, b"keep me");
-    release.join().unwrap();
 }
 
 #[test]

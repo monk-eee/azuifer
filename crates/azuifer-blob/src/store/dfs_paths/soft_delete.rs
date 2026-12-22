@@ -128,7 +128,6 @@ pub(in crate::store) fn unique_deletion_id(
 
 /// Context shared while archiving soft-deleted DFS paths in one transaction.
 pub(in crate::store) struct ArchiveContext<'a> {
-    pub(in crate::store) mode: &'a Mode,
     pub(in crate::store) parent_deletion_id: &'a str,
     pub(in crate::store) now: i64,
     pub(in crate::store) retention: i64,
@@ -176,7 +175,7 @@ pub(in crate::store) fn archive_file(
         ],
     )
     .map_err(db_error)?;
-    released.extend(remove_staged(tx, ctx.mode, key)?);
+    released.extend(remove_staged(tx, key)?);
     tx.execute(
         "DELETE FROM blob_tags WHERE account=?1 AND container=?2 AND name=?3 AND state=0",
         params![account, container_name, name],
@@ -223,7 +222,7 @@ pub(in crate::store) fn archive_directory(
         ],
     )
     .map_err(db_error)?;
-    released.extend(remove_staged(tx, ctx.mode, key)?);
+    released.extend(remove_staged(tx, key)?);
     tx.execute(
         "DELETE FROM directories WHERE account=?1 AND container=?2 AND name=?3",
         params![account, container_name, name],
@@ -286,7 +285,7 @@ fn restore_directory_row(
     Ok(())
 }
 
-fn deleted_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<(i64, DeletedPath)> {
+fn deleted_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<DeletedPath> {
     let tag: Uuid = row.get(4)?;
     let modified = row_uint(row, 5)?;
     let created = row_uint(row, 6)?;
@@ -304,34 +303,31 @@ fn deleted_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<(i64, Dele
         })?;
         Some((value, row_uint(row, 23)?))
     };
-    Ok((
-        row.get(24)?,
-        DeletedPath {
-            name: row.get(0)?,
-            deletion_id: row.get(1)?,
-            is_directory: row.get(2)?,
-            entity: Entity {
-                id: row.get::<_, Option<Uuid>>(3)?.unwrap_or(tag),
-                tag,
-                modified,
-                version: None,
-            },
-            created: if created == 0 { modified } else { created },
-            length: ContentLength(row_uint(row, 7)?),
-            headers: crate::store::rows::content_headers(row, 8)?,
-            md5: row.get(13)?,
-            crc64: String::new(),
-            encryption: BlobEncryption::from_stored(row.get(14)?, row.get(15)?),
-            deleted_at: row_uint(row, 16)? / 1000,
-            expires_at,
-            remaining_days: expires_at.abs_diff(now).div_ceil(DAY_MS as u64),
-            kind: BlobKind::from_stored(row.get(18)?, row.get(19)?, row.get(20)?, row.get(21)?),
-            tier,
+    Ok(DeletedPath {
+        name: row.get(0)?,
+        deletion_id: row.get(1)?,
+        is_directory: row.get(2)?,
+        entity: Entity {
+            id: row.get::<_, Option<Uuid>>(3)?.unwrap_or(tag),
+            tag,
+            modified,
+            version: None,
         },
-    ))
+        created: if created == 0 { modified } else { created },
+        length: ContentLength(row_uint(row, 7)?),
+        headers: crate::store::rows::content_headers(row, 8)?,
+        md5: row.get(13)?,
+        crc64: String::new(),
+        encryption: BlobEncryption::from_stored(row.get(14)?, row.get(15)?),
+        deleted_at: row_uint(row, 16)? / 1000,
+        expires_at,
+        remaining_days: expires_at.abs_diff(now).div_ceil(DAY_MS as u64),
+        kind: BlobKind::from_stored(row.get(18)?, row.get(19)?, row.get(20)?, row.get(21)?),
+        tier,
+    })
 }
 
-fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) -> Result<String> {
+fn retained_crc64(db: &Connection, mode: &Mode, item: &DeletedPath) -> Result<String> {
     if crate::store::block_content::contains(db, item.entity.id, item.length.0)? {
         let body = crate::store::block_content::body(
             db,
@@ -340,7 +336,7 @@ fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) 
             item.length.0,
             0..item.length.0,
         )?;
-        let mut hasher = azuifer_core::checksum::Hasher::new();
+        let mut hasher = azuifer_core::checksum::Hasher::declared(None);
         body.copy_into(|chunk| {
             hasher.update(chunk);
             Ok(())
@@ -351,17 +347,9 @@ fn retained_crc64(db: &Connection, mode: &Mode, rowid: i64, item: &DeletedPath) 
         Mode::Disk { extents, .. } => azuifer_core::checksum::read_crc64(
             crate::store::open_extent(extents, item.entity.id, item.length.0, 0)?,
         ),
-        Mode::Memory { .. } => {
-            let content = db
-                .blob_open("main", "dfs_deleted_paths", "bytes", rowid, true)
-                .map_err(db_error)?;
-            if content.len() as u64 != item.length.0 {
-                return Err(crate::store::internal(
-                    "deleted blob length differs from stored bytes",
-                ));
-            }
-            azuifer_core::checksum::read_crc64(content)
-        }
+        Mode::Memory { contents, .. } => azuifer_core::checksum::read_crc64(
+            &*crate::store::memory_slice(contents, item.entity.id, 0, item.length.0)?,
+        ),
     };
     result.map_err(crate::store::io_error)
 }
@@ -379,7 +367,7 @@ impl Store {
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
             check_access(&tx, &caller, &key, None, Need::LIST)?;
-            let purged = snapshots::purge_expired(&tx, mode, now)?;
+            let purged = snapshots::purge_expired(&tx, now)?;
             container(&tx, &key)?;
             let (after_name, after_id) = after.unwrap_or_default();
             let mut query = tx
@@ -387,7 +375,7 @@ impl Store {
                     "SELECT name, deletion_id, is_directory, content_id, etag, modified, created,
                             length, content_type, content_encoding, content_language, content_disposition,
                             cache_control, md5, encryption_scope, cpk_sha256, deleted_at, expires_at,
-                            blob_type, sequence_number, append_count, sealed, access_tier, access_tier_changed, rowid
+                            blob_type, sequence_number, append_count, sealed, access_tier, access_tier_changed
                      FROM dfs_deleted_paths
                      WHERE account=?1 AND container=?2
                        AND expires_at > ?3 AND instr(name, ?4)=1
@@ -415,14 +403,14 @@ impl Store {
             drop(query);
             let more = rows.len() > limit as usize;
             let mut items = Vec::with_capacity(rows.len().min(limit as usize));
-            for (rowid, mut item) in rows.into_iter().take(limit as usize) {
+            for mut item in rows.into_iter().take(limit as usize) {
                 if !item.is_directory && item.kind.is_block() {
-                    item.crc64 = retained_crc64(&tx, mode, rowid, &item)?;
+                    item.crc64 = retained_crc64(&tx, mode, &item)?;
                 }
                 items.push(item);
             }
             tx.commit().map_err(db_error)?;
-            snapshots::release(db, mode, &purged)?;
+            snapshots::release(db, mode, &purged);
             let next = if more {
                 items.last().map_or_else(String::new, |item| {
                     encode_deleted_cursor(&item.name, &item.deletion_id)
@@ -451,7 +439,7 @@ impl Store {
                 Some(key.path.as_str()),
                 Need::REPLACE,
             )?;
-            let mut released = snapshots::purge_expired(&tx, mode, now)?;
+            let mut released = snapshots::purge_expired(&tx, now)?;
             container(&tx, &key.container)?;
             let [account, container_name, name] = blob_params(&key);
             let target = tx
@@ -478,7 +466,7 @@ impl Store {
             let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
                 if !released.is_empty() {
                     tx.commit().map_err(db_error)?;
-                    snapshots::release(db, mode, &released)?;
+                    snapshots::release(db, mode, &released);
                 }
                 return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
             };
@@ -558,7 +546,7 @@ impl Store {
                 PathKind::File
             };
             tx.commit().map_err(db_error)?;
-            snapshots::release(db, mode, &released)?;
+            snapshots::release(db, mode, &released);
             Ok(Undeleted {
                 entity: Entity {
                     id: content_id.unwrap_or(etag),

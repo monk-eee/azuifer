@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 // ------------------------------------------------------------------ rows and evaluation
 
 /// One input record.
+#[derive(Debug, PartialEq)]
 pub(in crate::blob::query) enum Row {
     Csv(Vec<String>),
     Json(Json),

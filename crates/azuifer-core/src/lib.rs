@@ -18,6 +18,7 @@ pub mod hostile_sweep;
 pub mod http_client;
 pub mod jwt;
 pub mod lease;
+pub mod memory;
 pub mod metrics;
 pub mod oauth;
 pub mod observability;
@@ -26,6 +27,7 @@ pub mod privacy;
 #[cfg(any(test, feature = "test-util"))]
 pub mod prng;
 pub mod ranges;
+pub mod receive;
 pub mod redact;
 pub mod runtime;
 pub mod runtime_metrics;

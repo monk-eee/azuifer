@@ -327,6 +327,24 @@ class BenchmarkSmokeTest(unittest.TestCase):
             "an in-memory run must account for at least one resident payload",
         )
 
+    @unittest.skipIf(sys.platform == "darwin", "the transfer benchmark reads process counters macOS lacks")
+    def test_large_transfers_complete_and_verify_at_a_small_scale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "transfers.json"
+            result = subprocess.run(
+                [sys.executable, "-B", str(SCRIPT.with_name("benchmark_transfers.py")), "--scale", "256",
+                 "--binary", os.environ["AZUIFER_BENCHMARK_BINARY"], "--data-root", str(root),
+                 "--output", str(output)],
+                capture_output=True, text=True, timeout=600)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(list(root.iterdir()), [output], "temporary emulator data must be removed")
+        self.assertEqual(len(report["results"]), 5)
+        for item in report["results"]:
+            for name in ("upload_mib_s", "download_mib_s", "direct_write_mib_s", "peak_mib"):
+                self.assertGreater(item[name], 0, item["workload"])
+
 
 if __name__ == "__main__":
     unittest.main()

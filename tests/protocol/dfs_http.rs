@@ -799,36 +799,6 @@ fn append_flush_flow(server: &Emulator) {
             .as_ref(),
         b"fresh"
     );
-
-    let oversized = raw_append(
-        server,
-        &format!("{LAKE}/log.txt?action=append&position=0"),
-        100 * 1024 * 1024 + 1,
-    );
-    assert!(oversized.starts_with("HTTP/1.1 413"), "{oversized}");
-}
-
-/// Sends the headers of an append that claims `length` body bytes and returns the response.
-fn raw_append(server: &Emulator, path: &str, length: usize) -> String {
-    let url = Url::parse(&format!("{}{path}", server.dfs)).unwrap();
-    let headers = server.shared_key("PATCH", &url, &[], Some(length));
-    let address = url.socket_addrs(|| None).unwrap()[0];
-    let mut socket = TcpStream::connect(address).unwrap();
-    socket
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    write!(
-        socket,
-        "PATCH {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n"
-    )
-    .unwrap();
-    for (name, value) in headers {
-        write!(socket, "{name}: {value}\r\n").unwrap();
-    }
-    socket.write_all(b"\r\n").unwrap();
-    let mut response = vec![0; 4096];
-    let read = socket.read(&mut response).unwrap();
-    String::from_utf8_lossy(&response[..read]).into_owned()
 }
 
 #[test]
@@ -2554,66 +2524,66 @@ fn azcopy_style_clients_reach_blob_listing_and_folder_markers_on_the_dfs_port() 
         .expect(200);
 }
 
-/// Sixteen appends that never finish their bodies, which hold every request slot.
-fn stall_every_request_slot(server: &Emulator) -> Vec<TcpStream> {
-    let mut stalled = Vec::new();
-    for index in 0..16 {
-        let path = format!("{LAKE}/slot{index}?action=append&position=0");
-        let url = Url::parse(&format!("{}{path}", server.dfs)).unwrap();
-        let headers = server.shared_key("PATCH", &url, &[], Some(100));
-        let mut socket = TcpStream::connect(url.socket_addrs(|| None).unwrap()[0]).unwrap();
-        write!(
-            socket,
-            "PATCH {path} HTTP/1.1\r\nHost: {}\r\n",
-            url.host_str().unwrap()
-        )
-        .unwrap();
-        for (name, value) in headers {
-            write!(socket, "{name}: {value}\r\n").unwrap();
-        }
-        socket.write_all(b"\r\nfirst").unwrap();
-        stalled.push(socket);
+/// Sends the head of an append of `length` bytes and only the first five of them.
+fn start_append(server: &Emulator, path: &str, length: usize) -> TcpStream {
+    let target = format!("{path}?action=append&position=0");
+    let url = Url::parse(&format!("{}{target}", server.dfs)).unwrap();
+    let headers = server.shared_key("PATCH", &url, &[], Some(length));
+    let mut socket = TcpStream::connect(url.socket_addrs(|| None).unwrap()[0]).unwrap();
+    write!(
+        socket,
+        "PATCH {target} HTTP/1.1\r\nHost: {}\r\n",
+        url.host_str().unwrap()
+    )
+    .unwrap();
+    for (name, value) in headers {
+        write!(socket, "{name}: {value}\r\n").unwrap();
     }
+    socket.write_all(b"\r\nfirst").unwrap();
+    socket
+}
+
+#[test]
+fn appends_that_stall_do_not_hold_up_other_requests() {
+    let server = Emulator::start(&[]);
+    server.filesystem();
+    let _stalled: Vec<_> = (0..64)
+        .map(|index| start_append(&server, &format!("{LAKE}/slot{index}"), 100))
+        .collect();
     thread::sleep(Duration::from_millis(500));
-    stalled
-}
-
-#[test]
-fn dfs_answers_server_busy_when_no_request_slot_frees_within_the_wait() {
-    let server = Emulator::start(&[]);
-    server.filesystem();
-    let _stalled = stall_every_request_slot(&server);
     let started = Instant::now();
-    dfs_error(
-        server.dfs("HEAD", &format!("{LAKE}?resource=filesystem"), &[], b""),
-        503,
-        "ServerBusy",
-    );
+    server
+        .dfs("HEAD", &format!("{LAKE}?resource=filesystem"), &[], b"")
+        .expect(200);
     assert!(
-        started.elapsed() >= Duration::from_secs(5),
-        "it waited the full five seconds first: {:?}",
-        started.elapsed()
-    );
-}
-
-#[test]
-fn dfs_waits_for_a_request_slot_instead_of_failing_when_all_are_busy() {
-    let server = Emulator::start(&[]);
-    server.filesystem();
-    let mut stalled = stall_every_request_slot(&server);
-    let started = Instant::now();
-    let waiter = thread::scope(|scope| {
-        let handle =
-            scope.spawn(|| server.dfs("HEAD", &format!("{LAKE}?resource=filesystem"), &[], b""));
-        thread::sleep(Duration::from_millis(700));
-        stalled.pop();
-        handle.join().unwrap()
-    });
-    assert_eq!(waiter.status(), 200, "the request waited for a slot");
-    assert!(
-        started.elapsed() >= Duration::from_millis(600),
+        started.elapsed() < Duration::from_secs(4),
         "{:?}",
         started.elapsed()
+    );
+}
+
+#[test]
+fn one_append_may_carry_4000_mib_and_no_more() {
+    const LIMIT: usize = 4000 * 1024 * 1024;
+    let location = tempfile::tempdir().unwrap();
+    let server = Emulator::start_on_disk(location.path(), &[]);
+    server.filesystem();
+    server.file("big.bin", b"");
+    let reply = |length| {
+        let mut socket = start_append(&server, &format!("{LAKE}/big.bin"), length);
+        socket
+            .set_read_timeout(Some(Duration::from_millis(700)))
+            .unwrap();
+        let mut head = [0; 512];
+        let read = socket.read(&mut head).ok()?;
+        Some(String::from_utf8_lossy(&head[..read]).to_ascii_lowercase())
+    };
+    assert_eq!(reply(LIMIT), None, "accepted, and waiting for the rest");
+    let refused = reply(LIMIT + 1).expect("an answer");
+    assert!(refused.starts_with("http/1.1 413"), "{refused}");
+    assert!(
+        refused.contains("x-ms-error-code: requestbodytoolarge"),
+        "{refused}"
     );
 }
 
@@ -2892,7 +2862,7 @@ fn append_data_is_limited_by_the_memory_quota_and_the_upload_timeout() {
         "a rejected upload leaves the quota intact"
     );
 
-    // A body that stops short of its Content-Length is cut off when the timeout passes.
+    // A body that stops arriving is cut off when the timeout passes.
     let path = format!("{LAKE}/slow.bin");
     server
         .dfs("PUT", &format!("{path}?resource=file"), &[], b"")

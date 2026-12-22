@@ -8,8 +8,8 @@
 //! bytes do not survive a restart: reopening a store fails the copies it finds pending.
 
 use super::{
-    Mode, Store, Uploaded, blob, blob_params, check_memory_quota, db_error, internal, new_entity,
-    reclaim, require_blob, sqlite_int,
+    Mode, Store, Uploaded, blob, blob_params, db_error, internal, new_entity, reclaim,
+    require_blob, sqlite_int,
 };
 use crate::{blob::encryption::BlobEncryption, domain::BlobWrite};
 use azuifer_core::{
@@ -48,8 +48,6 @@ fn slot(key: &BlobKey) -> [String; 3] {
 }
 
 const INTERRUPTED: &str = "The copy was interrupted before it finished.";
-const OUT_OF_MEMORY: &str = "The destination could not hold the copied bytes.";
-
 impl Store {
     /// Copy Blob held pending: publishes the destination empty with `pending` copy state
     /// and delivers `upload` once `delay` has passed on the store's clock.
@@ -67,7 +65,10 @@ impl Store {
         let delay = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
         let due = self.0.clock.now_millis().saturating_add(delay);
         let total = upload.length.0;
-        let md5 = options.md5.unwrap_or(upload.checksums.md5);
+        let md5 = options
+            .md5
+            .or(upload.checksums.md5)
+            .ok_or_else(|| internal("a copied body has no MD5"))?;
         options.copy = Some(CopyRecord {
             state: CopyState::pending(due, total),
             ..record.clone()
@@ -170,46 +171,36 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
     let Some(row) = blob(&tx, &key, now)? else {
         return Ok(());
     };
-    let Some(copy) = row
+    if !row
         .info
         .copy
         .as_ref()
-        .filter(|copy| copy.id == id && copy.state.is_pending())
-    else {
+        .is_some_and(|copy| copy.id == id && copy.state.is_pending())
+    {
         return Ok(());
-    };
-    let state = copy.state.clone();
-    let length = length.0;
-    if check_memory_quota(&tx, mode, 0, length).is_err() {
-        drop(tx);
-        return set_state(
-            db,
-            &key,
-            &state.ended(CopyStatus::Failed, OUT_OF_MEMORY),
-            now,
-        );
     }
+    let length = length.0;
     let entity = new_entity(now)?;
     let [account, container, name] = blob_params(&key);
     tx.execute(
-        "UPDATE blobs SET id=?1, etag=?1, modified=?2, length=?3, md5=?4, bytes=?5,
+        "UPDATE blobs SET id=?1, etag=?1, modified=?2, length=?3, md5=?4,
                 copy_completed=?2, copy_state=''
-         WHERE account=?6 AND container=?7 AND name=?8",
+         WHERE account=?5 AND container=?6 AND name=?7",
         params![
             entity.id,
             sqlite_int(entity.modified)?,
             sqlite_int(length)?,
             STANDARD.encode(md5),
-            data.bytes(),
             account,
             container,
             name
         ],
     )
     .map_err(db_error)?;
-    data.persist(mode, entity.id)?;
+    let stored = data.persist(mode, entity.id)?;
     tx.commit().map_err(db_error)?;
-    reclaim(db, mode, row.info.entity.id)?;
+    stored.keep();
+    reclaim(db, mode, row.info.entity.id);
     Ok(())
 }
 

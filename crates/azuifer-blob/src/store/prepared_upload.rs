@@ -7,20 +7,25 @@ use azuifer_core::{
 };
 #[cfg(unix)]
 use std::fs::File;
-use std::{fs, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
+/// Removes the content again unless a committed transaction refers to it.
 pub(super) struct PendingExtent {
     owner: Arc<Inner>,
-    path: Arc<Path>,
+    id: Uuid,
     _pins: ReadBody,
     committed: bool,
 }
 
 impl PendingExtent {
+    /// Call this right after the commit, before anything that can fail.
     pub(super) fn commit(mut self) {
-        if let Mode::Disk { readers, .. } = &self.owner.mode {
-            readers.retain(&self.path);
+        if let Mode::Disk {
+            readers, extents, ..
+        } = &self.owner.mode
+        {
+            readers.retain(&extent(extents, self.id));
         }
         self.committed = true;
     }
@@ -28,12 +33,10 @@ impl PendingExtent {
 
 impl Drop for PendingExtent {
     fn drop(&mut self) {
-        if !self.committed
-            && let Err(error) = fs::remove_file(&self.path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            io_error(error);
+        if self.committed {
+            return;
         }
+        super::upload::remove_unpublished(&self.owner.mode, self.id);
     }
 }
 
@@ -42,11 +45,20 @@ impl Store {
         &self,
         upload: Uploaded,
     ) -> Result<(Uploaded, Option<PendingExtent>)> {
-        if matches!(self.0.mode, Mode::Memory { .. }) {
-            return match upload.data {
-                UploadedData::Memory(_) => Ok((upload, None)),
-                _ => Err(internal("upload backend mismatch")),
+        if let Mode::Memory { contents, .. } = &self.0.mode {
+            let UploadedData::Memory(bytes) = upload.data else {
+                return Err(internal("upload backend mismatch"));
             };
+            let id = Uuid::new_v4();
+            contents.insert(id, bytes);
+            let pending = PendingExtent {
+                owner: self.0.clone(),
+                id,
+                _pins: ReadBody::default(),
+                committed: false,
+            };
+            let data = UploadedData::Prepared { id, path: None };
+            return Ok((Uploaded { data, ..upload }, Some(pending)));
         }
         let owner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
@@ -80,7 +92,7 @@ impl Store {
                 .map_err(|error| io_error(error.error))?;
             let pending = PendingExtent {
                 owner: owner.clone(),
-                path: path.clone(),
+                id,
                 _pins: pins,
                 committed: false,
             };
@@ -98,7 +110,10 @@ impl Store {
                 Uploaded {
                     length,
                     checksums,
-                    data: UploadedData::Prepared { id, path },
+                    data: UploadedData::Prepared {
+                        id,
+                        path: Some(path),
+                    },
                 },
                 Some(pending),
             ))
@@ -120,7 +135,7 @@ mod tests {
             PublicAccess,
         },
     };
-    use std::{io::Read as _, sync::mpsc, time::Duration};
+    use std::{fs, sync::mpsc, time::Duration};
 
     fn key() -> BlobKey {
         BlobKey {
@@ -173,11 +188,15 @@ mod tests {
         let super::super::PathRead::File(download) = result else {
             panic!("expected a block blob");
         };
-        let Some(super::super::Payload::Disk(mut file)) = download.payload else {
-            panic!("expected disk content");
-        };
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).unwrap();
+        download
+            .payload
+            .unwrap()
+            .copy_into(download.info.length.0, |chunk| {
+                bytes.extend_from_slice(chunk);
+                Ok(())
+            })
+            .unwrap();
         (download.info.entity, bytes)
     }
 
@@ -209,7 +228,10 @@ mod tests {
         release.send(()).unwrap();
         blocker.join().unwrap();
         let (prepared, pending) = prepared.unwrap().unwrap();
-        let UploadedData::Prepared { path, .. } = prepared.data else {
+        let UploadedData::Prepared {
+            path: Some(path), ..
+        } = prepared.data
+        else {
             panic!("expected a prepared disk extent");
         };
         assert_eq!(fs::read(&path).unwrap(), b"durable private bytes");
@@ -273,6 +295,60 @@ mod tests {
             assert_eq!(read(&store).await.1, expected);
             assert_eq!(extent_count(directory.path()), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn dfs_flush_references_large_pieces_instead_of_copying_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let hns: std::collections::HashSet<_> =
+            [key().container.account.clone()].into_iter().collect();
+        let store = Store::open(Some(directory.path()), 0, Clock::new(), hns.clone()).unwrap();
+        store
+            .create_container(
+                key().container,
+                ContainerCreate {
+                    metadata: Metadata::new(),
+                    public_access: PublicAccess::Private,
+                    encryption: Default::default(),
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .put_blob(key(), options(), upload(&store, b"").await)
+            .await
+            .unwrap();
+        let mut expected = Vec::new();
+        for (byte, flush) in [(1, false), (2, true), (3, true)] {
+            let piece = vec![byte; 100_000];
+            store
+                .append_path(super::super::Append {
+                    key: key(),
+                    position: expected.len() as u64,
+                    upload: upload(&store, &piece).await,
+                    guard: Guard::default(),
+                    lease: super::super::LeaseUse::Hold,
+                    limit: 1 << 20,
+                    flush,
+                    encryption: Default::default(),
+                })
+                .await
+                .unwrap();
+            expected.extend(piece);
+        }
+        assert!(read(&store).await.1 == expected);
+        assert_eq!(extent_count(directory.path()), 3, "one extent per append");
+        drop(store);
+        let store = Store::open(Some(directory.path()), 0, Clock::new(), hns).unwrap();
+        assert!(
+            read(&store).await.1 == expected,
+            "recovery keeps every piece"
+        );
+        store
+            .put_blob(key(), options(), upload(&store, b"new").await)
+            .await
+            .unwrap();
+        assert_eq!(extent_count(directory.path()), 1, "an overwrite frees them");
     }
 
     #[tokio::test]

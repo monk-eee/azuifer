@@ -1,21 +1,16 @@
 //! Materializes sparse range windows for downloads and staged copies.
 
-use super::super::{
-    Mode, SourceBytes, Uploaded, UploadedData, db_error, extent, internal, io_error,
-    require_file_if_present, sqlite_int, staging_file,
-};
+use super::super::{Mode, extent, internal, io_error, memory_slice, require_file_if_present};
 use super::{RangeSource, load_source_window};
-use crate::domain::BlobInfo;
 use axum::body::Bytes;
 use azuifer_core::{
-    checksum::Hasher,
-    domain::{BlobKey, ContentLength, Error, Result},
+    domain::{BlobKey, Result},
     extent_readers::{ExtentSlice, Piece, ReadBody},
     ranges::{RangeMap, Segment},
 };
 use futures_util::stream::BoxStream;
-use rusqlite::{Connection, params};
-use std::{io::Write as _, ops::Range, sync::Arc};
+use rusqlite::Connection;
+use std::{ops::Range, sync::Arc};
 use uuid::Uuid;
 
 /// The bytes of a read: extent slices and zero-filled holes, in order.
@@ -23,7 +18,6 @@ pub(crate) struct RangeBody(ReadBody);
 
 impl RangeBody {
     pub(in crate::store) fn open(
-        db: &Connection,
         mode: &Mode,
         map: &RangeMap<Uuid>,
         offset: u64,
@@ -55,18 +49,8 @@ impl RangeBody {
                             length,
                         })
                     }
-                    Mode::Memory { .. } => {
-                        let bytes: Vec<u8> = db
-                            .query_row(
-                                "SELECT substr(bytes, ?2, ?3) FROM blob_extents WHERE id=?1",
-                                params![id, sqlite_int(extent_offset + 1)?, sqlite_int(length)?],
-                                |row| row.get(0),
-                            )
-                            .map_err(db_error)?;
-                        if bytes.len() as u64 != length {
-                            return Err(internal("in-memory extent is shorter than its range"));
-                        }
-                        Piece::Memory(bytes)
+                    Mode::Memory { contents, .. } => {
+                        Piece::Memory(memory_slice(contents, id, extent_offset, length)?)
                     }
                 },
             });
@@ -78,7 +62,7 @@ impl RangeBody {
         Ok(Self(ReadBody::new(pieces, readers)))
     }
 
-    /// Reads everything into memory; callers bound the size (a ranged checksum).
+    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Result<Vec<u8>> {
         self.0.into_vec().map_err(io_error)
     }
@@ -105,66 +89,5 @@ pub(in crate::store) fn open_body(
     window: Range<u64>,
 ) -> Result<RangeBody> {
     let map = load_source_window(db, key, source, window.start, window.end, length)?;
-    RangeBody::open(db, mode, &map, window.start, window.end - window.start)
-}
-
-/// Reads a window of a page or append blob into staging, as a copy source.
-pub(in crate::store) fn source_bytes(
-    db: &Connection,
-    mode: &Mode,
-    key: &BlobKey,
-    source: RangeSource,
-    info: BlobInfo,
-    window: Range<u64>,
-) -> Result<SourceBytes> {
-    let length = window.end - window.start;
-    if let Mode::Memory { limit } = mode
-        && length > *limit
-    {
-        return Err(Error::QuotaExceeded);
-    }
-    let body = open_body(db, mode, key, source, info.length.0, window)?;
-    source_body_bytes(mode, info, length, body)
-}
-
-pub(in crate::store) fn source_body_bytes(
-    mode: &Mode,
-    info: BlobInfo,
-    length: u64,
-    body: RangeBody,
-) -> Result<SourceBytes> {
-    let mut hasher = Hasher::new();
-    let data = match mode {
-        Mode::Disk { extents, .. } => {
-            let temp = staging_file(extents).map_err(io_error)?;
-            let mut sink = temp.reopen().map_err(io_error)?;
-            body.0
-                .copy_into(|chunk| {
-                    hasher.update(chunk);
-                    sink.write_all(chunk)
-                })
-                .map_err(io_error)?;
-            sink.flush().map_err(io_error)?;
-            UploadedData::Disk(temp)
-        }
-        Mode::Memory { .. } => {
-            let mut bytes = Vec::new();
-            body.0
-                .copy_into(|chunk| {
-                    hasher.update(chunk);
-                    bytes.extend_from_slice(chunk);
-                    Ok(())
-                })
-                .map_err(io_error)?;
-            UploadedData::Memory(bytes)
-        }
-    };
-    Ok(SourceBytes {
-        info,
-        upload: Uploaded {
-            length: ContentLength(length),
-            checksums: hasher.finish(None)?,
-            data,
-        },
-    })
+    RangeBody::open(mode, &map, window.start, window.end - window.start)
 }

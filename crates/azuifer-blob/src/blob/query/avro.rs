@@ -82,12 +82,9 @@ impl Writer {
         });
     }
 
-    pub(super) fn finish(self) -> Vec<u8> {
-        self.stream
-    }
-
-    pub(super) fn encoded_len(&self) -> usize {
-        self.stream.len()
+    /// The bytes written since the last call.
+    pub(super) fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.stream)
     }
 }
 
@@ -199,7 +196,7 @@ mod tests {
         let mut writer = Writer::new();
         writer.data(b"hi");
         writer.end(2);
-        let file = writer.finish();
+        let file = writer.take();
         assert!(file.starts_with(b"Obj\x01"));
         let sync = &file[file.len() - 16..];
         assert_eq!(file.windows(16).filter(|window| *window == sync).count(), 3);

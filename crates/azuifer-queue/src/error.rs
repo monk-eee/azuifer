@@ -45,6 +45,7 @@ pub enum QueueError {
     CorsPreflightFailure,
     NotImplemented,
     Busy,
+    StorageFull,
     Internal,
 }
 
@@ -208,6 +209,11 @@ impl QueueError {
                 "The requested operation or option is not implemented.",
             ),
             Self::Busy => (S::SERVICE_UNAVAILABLE, "ServerBusy", "The server is busy."),
+            Self::StorageFull => (
+                S::INSUFFICIENT_STORAGE,
+                "InsufficientStorage",
+                azuifer_core::sqlite::STORAGE_FULL,
+            ),
             Self::Internal => (
                 S::INTERNAL_SERVER_ERROR,
                 "InternalError",
@@ -290,7 +296,6 @@ impl From<domain::Error> for QueueError {
             domain::Error::InvalidVersion => Self::InvalidVersion(String::new()),
             domain::Error::InvalidXml => Self::InvalidXml,
             domain::Error::InvalidInput => Self::InvalidInput,
-            domain::Error::Busy => Self::Busy,
             _ => Self::Internal,
         }
     }
@@ -303,6 +308,9 @@ impl From<rusqlite::Error> for QueueError {
             azuifer_core::runtime_metrics::Store::Queue,
             &error,
         );
+        if azuifer_core::sqlite::is_full(&error) {
+            return Self::StorageFull;
+        }
         Self::Internal
     }
 }
@@ -532,7 +540,6 @@ mod tests {
             QueueError::from(domain::Error::InvalidVersion),
             QueueError::InvalidVersion(String::new())
         );
-        assert_eq!(QueueError::from(domain::Error::Busy), QueueError::Busy);
         assert_eq!(
             QueueError::from(domain::Error::BlobMissing),
             QueueError::Internal

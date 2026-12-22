@@ -1,35 +1,38 @@
 //! Immutable content extents, staging, range-map persistence, and reclamation.
 
-use super::{Env, Mode, Store, db_error, from_sql, internal, io_error, to_sql};
+use super::{Env, Inner, Mode, Store, db_error, from_sql, internal, io_error, to_sql};
 use crate::error::{Error, Result};
-use axum::body::Bytes;
-use azuifer_core::exec::AsyncWriteExt as _;
+use axum::body::{Body, Bytes};
 use azuifer_core::{
     checksum::{Checksum, Checksums, Hasher},
     extent_readers::{ExtentSlice, Piece, ReadBody},
+    memory::{self, Reservation},
     ranges::{Mapping, RangeMap, Segment},
+    receive::{BodyError, Incoming, Receiver},
 };
 use futures_util::stream::BoxStream;
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::File,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
-use tempfile::NamedTempFile;
+use tempfile::TempPath;
 use uuid::Uuid;
 
 /// A request body being streamed into staging.
 pub(crate) struct Upload {
     expected: u64,
     received: u64,
-    hash: Hasher,
     sink: Sink,
 }
 
 enum Sink {
-    Disk(NamedTempFile, azuifer_core::exec::File),
-    Memory(Vec<u8>),
+    Disk(Receiver<File>, TempPath),
+    Memory(Receiver<Vec<u8>>, Reservation),
 }
 
 /// A fully received, checksum-verified body that is not yet an extent.
@@ -40,55 +43,87 @@ pub(crate) struct Staged {
 }
 
 enum Data {
-    Disk(NamedTempFile),
-    Memory(Vec<u8>),
+    Disk(TempPath, File),
+    Memory(Bytes),
+}
+
+/// Content that metadata may reference. Unless a committed transaction [keeps](Extent::keep) it,
+/// dropping it removes it.
+pub(super) struct Extent {
+    pub(super) id: String,
+    pub(super) length: u64,
+    inner: Arc<Inner>,
+    kept: bool,
 }
 
 impl Store {
     pub(crate) async fn begin_upload(&self, length: u64) -> Result<Upload> {
+        // Put Range answers with an MD5 whether or not the client sent one.
+        let digests = Hasher::new();
         let sink = match &self.0.env.mode {
             Mode::Disk { extents, .. } => {
                 let dir = extents.clone();
-                let (temp, file) = azuifer_core::exec::spawn_blocking(move || {
-                    let temp = tempfile::Builder::new()
+                let (file, path) = azuifer_core::exec::spawn_blocking(move || {
+                    tempfile::Builder::new()
                         .prefix("incoming-")
-                        .tempfile_in(dir)?;
-                    let file = temp.reopen()?;
-                    Ok::<_, std::io::Error>((temp, file))
+                        .tempfile_in(dir)
                 })
                 .await
                 .map_err(|_| internal("could not start upload"))?
-                .map_err(io_error)?;
-                Sink::Disk(temp, azuifer_core::exec::File::from_std(file))
+                .map_err(io_error)?
+                .into_parts();
+                Sink::Disk(Receiver::to_disk(file, digests).map_err(io_error)?, path)
             }
-            Mode::Memory { limit } => {
-                if length > *limit {
-                    return Err(Error::InsufficientStorage);
-                }
-                Sink::Memory(Vec::new())
+            Mode::Memory { contents, .. } => {
+                let held = contents.budget().reserve(length);
+                let (held, buffer) = held
+                    .zip(memory::buffer(length))
+                    .ok_or(Error::InsufficientStorage)?;
+                Sink::Memory(Receiver::new(buffer, digests), held)
             }
         };
         Ok(Upload {
             expected: length,
             received: 0,
-            hash: Hasher::new(),
             sink,
         })
+    }
+
+    /// Receives a whole request body, failing only when nothing arrives for `idle`.
+    pub(crate) async fn receive(&self, body: Body, length: u64, idle: Duration) -> Result<Upload> {
+        let mut upload = self.begin_upload(length).await?;
+        let mut body = Incoming::new(body, idle);
+        while let Some(chunk) = body.chunk().await? {
+            upload.push(chunk).await?;
+        }
+        Ok(upload)
+    }
+}
+
+impl From<BodyError> for Error {
+    fn from(error: BodyError) -> Self {
+        match error {
+            BodyError::Idle => Self::OperationTimedOut,
+            BodyError::Broken | BodyError::TooLarge => Self::InvalidInput,
+        }
     }
 }
 
 impl Upload {
     pub(crate) async fn append(&mut self, data: &[u8]) -> Result<()> {
-        self.received += data.len() as u64;
+        self.push(Bytes::copy_from_slice(data)).await
+    }
+
+    async fn push(&mut self, chunk: Bytes) -> Result<()> {
+        self.received += chunk.len() as u64;
         if self.received > self.expected {
             return Err(Error::InvalidInput);
         }
-        self.hash.update(data);
         match &mut self.sink {
-            Sink::Disk(_, file) => file.write_all(data).await.map_err(io_error)?,
-            Sink::Memory(bytes) => bytes.extend_from_slice(data),
+            Sink::Disk(receiver, _) => receiver.push(chunk).await,
+            Sink::Memory(receiver, _) => receiver.push(chunk).await,
         }
-        Ok(())
+        .map_err(io_error)
     }
 
     /// Verifies the length and the client's checksum, if it sent one.
@@ -96,19 +131,21 @@ impl Upload {
         if self.received != self.expected {
             return Err(Error::InvalidInput);
         }
-        let checksums = self.hash.finish(expected).map_err(|error| match error {
+        let (data, hash) = match self.sink {
+            Sink::Disk(receiver, path) => {
+                let (file, hash) = receiver.finish().await.map_err(io_error)?;
+                (Data::Disk(path, file), hash)
+            }
+            Sink::Memory(receiver, held) => {
+                let (bytes, hash) = receiver.finish().await.map_err(io_error)?;
+                (Data::Memory(memory::content(bytes, held)), hash)
+            }
+        };
+        let checksums = hash.finish(expected).map_err(|error| match error {
             azuifer_core::domain::Error::Md5Mismatch => Error::Md5Mismatch,
             azuifer_core::domain::Error::Crc64Mismatch => Error::Crc64Mismatch,
             _ => Error::Internal,
         })?;
-        let data = match self.sink {
-            Sink::Disk(temp, mut file) => {
-                file.flush().await.map_err(io_error)?;
-                drop(file);
-                Data::Disk(temp)
-            }
-            Sink::Memory(bytes) => Data::Memory(bytes),
-        };
         Ok(Staged {
             length: self.expected,
             checksums,
@@ -118,27 +155,63 @@ impl Upload {
 }
 
 impl Staged {
-    /// Makes the bytes a durable, reopenable extent named `id` (ADR-0004). On disk the file
-    /// is synced and its directory entry is flushed before the caller commits metadata.
-    pub(super) fn publish(self, db: &Connection, mode: &Mode, id: &str) -> Result<()> {
-        match (self.data, mode) {
-            (Data::Disk(temp), Mode::Disk { extents, .. }) => {
-                let committed = temp
-                    .persist_noclobber(extent_path(extents, id))
+    /// Makes the bytes a durable, reopenable extent (ADR-0004). On disk the file and its directory
+    /// entry are synced here, before the caller takes the metadata lock, so one slow sync does not
+    /// hold up every other request.
+    pub(super) fn publish(self, inner: &Arc<Inner>) -> Result<Extent> {
+        let extent = Extent {
+            id: new_extent_id(),
+            length: self.length,
+            inner: inner.clone(),
+            kept: false,
+        };
+        match (self.data, &inner.env.mode) {
+            (Data::Disk(temp, file), Mode::Disk { extents, .. }) => {
+                temp.persist_noclobber(extent_path(extents, &extent.id))
                     .map_err(|error| io_error(error.error))?;
-                committed.sync_all().map_err(io_error)?;
-                azuifer_core::sqlite::sync_directory(extents).map_err(io_error)
+                file.sync_all().map_err(io_error)?;
+                azuifer_core::sqlite::sync_directory(extents).map_err(io_error)?;
             }
-            (Data::Memory(bytes), Mode::Memory { .. }) => db
-                .execute(
-                    "INSERT INTO extents (id, length, bytes) VALUES (?1, ?2, ?3)",
-                    params![id, to_sql(self.length)?, bytes],
-                )
-                .map(drop)
-                .map_err(db_error),
-            _ => Err(internal("upload backend mismatch")),
+            (Data::Memory(bytes), Mode::Memory { contents, .. }) => {
+                contents.insert(memory_id(&extent.id)?, bytes);
+            }
+            _ => return Err(internal("upload backend mismatch")),
+        }
+        Ok(extent)
+    }
+}
+
+impl Extent {
+    /// Call this right after the commit, before anything that can fail.
+    pub(super) fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Extent {
+    fn drop(&mut self) {
+        if !self.kept {
+            remove(&self.inner.env.mode, &self.id);
         }
     }
+}
+
+/// Removes content that no committed row refers to.
+fn remove(mode: &Mode, id: &str) {
+    match mode {
+        Mode::Disk {
+            extents, readers, ..
+        } => readers.reclaim(&extent_path(extents, id)),
+        Mode::Memory { contents, .. } => {
+            if let Ok(id) = memory_id(id) {
+                contents.remove(id);
+            }
+        }
+    }
+}
+
+fn memory_id(id: &str) -> Result<Uuid> {
+    Uuid::parse_str(id).map_err(|_| internal("invalid stored extent identifier"))
 }
 
 pub(super) fn new_extent_id() -> String {
@@ -146,8 +219,8 @@ pub(super) fn new_extent_id() -> String {
 }
 
 /// Publishes a small zero-filled extent (`<= 2 * SECTOR`, used when `Clear Range` covers
-/// a 512-byte sector only in part) durably to disk or into the in-memory `extents` table.
-pub(super) fn publish_zeros(db: &Connection, mode: &Mode, id: &str, length: u64) -> Result<()> {
+/// a 512-byte sector only in part) durably to disk or in memory.
+pub(super) fn publish_zeros(mode: &Mode, id: &str, length: u64) -> Result<()> {
     let bytes = vec![0u8; usize::try_from(length).map_err(|_| internal("zero extent too large"))?];
     match mode {
         Mode::Disk { extents, .. } => {
@@ -162,33 +235,17 @@ pub(super) fn publish_zeros(db: &Connection, mode: &Mode, id: &str, length: u64)
             committed.sync_all().map_err(io_error)?;
             azuifer_core::sqlite::sync_directory(extents).map_err(io_error)
         }
-        Mode::Memory { .. } => db
-            .execute(
-                "INSERT INTO extents (id, length, bytes) VALUES (?1, ?2, ?3)",
-                params![id, to_sql(length)?, bytes],
-            )
-            .map(drop)
-            .map_err(db_error),
+        Mode::Memory { contents, .. } => {
+            let held = contents.budget().reserve(length);
+            let held = held.ok_or(Error::InsufficientStorage)?;
+            contents.insert(memory_id(id)?, memory::content(bytes, held));
+            Ok(())
+        }
     }
 }
 
 fn extent_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("extent-{id}"))
-}
-
-/// Fails with `InsufficientStorage` when in-memory extents exceed the configured limit.
-pub(super) fn check_memory_quota(db: &Connection, mode: &Mode) -> Result<()> {
-    if let Mode::Memory { limit } = mode {
-        let stored: i64 = db
-            .query_row("SELECT COALESCE(SUM(length), 0) FROM extents", [], |row| {
-                row.get(0)
-            })
-            .map_err(db_error)?;
-        if from_sql(stored)? > *limit {
-            return Err(Error::InsufficientStorage);
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn load_map(
@@ -197,14 +254,36 @@ pub(super) fn load_map(
     file_id: i64,
     length: u64,
 ) -> Result<RangeMap<String>> {
+    load_window(db, share_id, file_id, length, 0..length)
+}
+
+/// The mappings of a file that overlap `window`, so touching a few megabytes of a large file does
+/// not read its whole map. Stored ranges never overlap: only the last one starting at or before
+/// the window can reach into it, and the primary key finds that one directly.
+pub(super) fn load_window(
+    db: &Connection,
+    share_id: i64,
+    file_id: i64,
+    length: u64,
+    window: Range<u64>,
+) -> Result<RangeMap<String>> {
     let mut query = db
         .prepare_cached(
             "SELECT offset, length, extent, extent_offset FROM ranges
-             WHERE share_id=?1 AND file_id=?2 ORDER BY offset",
+             WHERE share_id=?1 AND file_id=?2 AND offset<?4 AND offset+length>?3
+               AND offset>=COALESCE((SELECT MAX(offset) FROM ranges
+                   WHERE share_id=?1 AND file_id=?2 AND offset<=?3), 0)
+             ORDER BY offset",
         )
         .map_err(db_error)?;
+    let window = params![
+        share_id,
+        file_id,
+        to_sql(window.start)?,
+        to_sql(window.end)?
+    ];
     let rows = query
-        .query_map(params![share_id, file_id], |row| {
+        .query_map(window, |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, i64>(1)?,
@@ -305,9 +384,8 @@ impl Reclaim {
         Ok(())
     }
 
-    /// Returns the unreferenced extents; in memory mode their bytes are removed here, in the
-    /// same transaction, so the quota check sees the freed space.
-    pub(super) fn finish(self, db: &Connection, mode: &Mode) -> Result<Vec<String>> {
+    /// Returns the unreferenced extents.
+    pub(super) fn finish(self, db: &Connection) -> Result<Vec<String>> {
         let mut free = Vec::new();
         for id in self.0 {
             let referenced: bool = db
@@ -318,10 +396,6 @@ impl Reclaim {
                 )
                 .map_err(db_error)?;
             if !referenced {
-                if matches!(mode, Mode::Memory { .. }) {
-                    db.execute("DELETE FROM extents WHERE id=?1", [&id])
-                        .map_err(db_error)?;
-                }
                 free.push(id);
             }
         }
@@ -331,13 +405,8 @@ impl Reclaim {
 
 /// Retires unreferenced extents after commit; in-flight downloads keep their pins.
 pub(super) fn discard(env: &Env, ids: &[String]) {
-    if let Mode::Disk {
-        extents, readers, ..
-    } = &env.mode
-    {
-        for id in ids {
-            readers.reclaim(&extent_path(extents, id));
-        }
+    for id in ids {
+        remove(&env.mode, id);
     }
 }
 
@@ -380,7 +449,6 @@ impl FileBody {
 
     /// Resolves `[offset, offset + length)` of a file's map into readable pieces.
     pub(super) fn open(
-        db: &Connection,
         env: &Env,
         map: &RangeMap<String>,
         offset: u64,
@@ -412,18 +480,19 @@ impl FileBody {
                             length,
                         })
                     }
-                    Mode::Memory { .. } => {
-                        let bytes: Vec<u8> = db
-                            .query_row(
-                                "SELECT substr(bytes, ?2, ?3) FROM extents WHERE id=?1",
-                                params![extent, to_sql(extent_offset + 1)?, to_sql(length)?],
-                                |row| row.get(0),
-                            )
-                            .map_err(db_error)?;
-                        if bytes.len() as u64 != length {
-                            return Err(internal("in-memory extent is shorter than its range"));
-                        }
-                        Piece::Memory(bytes)
+                    Mode::Memory { contents, .. } => {
+                        let bytes = contents.get(memory_id(&extent)?);
+                        let range = usize::try_from(extent_offset)
+                            .ok()
+                            .zip(usize::try_from(length).ok())
+                            .and_then(|(start, length)| Some(start..start.checked_add(length)?));
+                        let slice = bytes
+                            .zip(range)
+                            .filter(|(bytes, range)| range.end <= bytes.len())
+                            .map(|(bytes, range)| bytes.slice(range));
+                        Piece::Memory(slice.ok_or_else(|| {
+                            internal("in-memory extent is shorter than its range")
+                        })?)
                     }
                 },
             });
@@ -441,7 +510,7 @@ impl FileBody {
     }
 
     pub(super) fn from_vec(bytes: Vec<u8>) -> Self {
-        Self(ReadBody::new(vec![Piece::Memory(bytes)], None))
+        Self(ReadBody::new(vec![Piece::Memory(bytes.into())], None))
     }
 
     pub(crate) fn into_stream(self) -> BoxStream<'static, std::io::Result<Bytes>> {

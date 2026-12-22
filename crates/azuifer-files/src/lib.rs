@@ -31,18 +31,16 @@ use axum::{
     http::{HeaderValue, Method, request::Parts},
     response::Response,
 };
-use azuifer_core::exec::Semaphore;
 use azuifer_core::{
     address,
     clock::Clock,
     domain::{AccountName, ApiVersion, Metadata},
-    runtime::{PERMIT_WAIT, ServiceRuntime},
+    runtime::ServiceRuntime,
     service::Service,
     trace::{self as telemetry, CopyTrace},
     versions::{Feature, feature_enabled},
 };
 use error::Result;
-use futures_util::StreamExt as _;
 use model::RootSquash;
 use request::{Headers, Operation, Query, RawTarget, Target};
 use response::{correlated_error_response, error_response, set};
@@ -60,20 +58,18 @@ pub(crate) struct App {
     clock: Clock,
     address: SocketAddr,
     version: HeaderValue,
-    permits: Arc<Semaphore>,
 }
 
 pub async fn open_store(
     location: Option<PathBuf>,
-    memory_limit: u64,
+    memory: azuifer_core::memory::Budget,
     share_retention_days: u32,
     clock: Clock,
 ) -> anyhow::Result<Store> {
-    let store = azuifer_core::exec::spawn_blocking(move || {
-        Store::open(location.as_deref(), memory_limit, clock)
-    })
-    .await
-    .context("file storage initialization did not complete")??;
+    let store =
+        azuifer_core::exec::spawn_blocking(move || Store::open(location.as_deref(), memory, clock))
+            .await
+            .context("file storage initialization did not complete")??;
     store.set_share_retention_days(share_retention_days);
     Ok(store)
 }
@@ -92,7 +88,6 @@ pub fn router_with_store(
         clock,
         address,
         version,
-        permits: Arc::new(Semaphore::new(16)),
     });
     Ok(Router::new().fallback(dispatch).with_state(app))
 }
@@ -258,10 +253,6 @@ async fn dispatch(State(app): State<Arc<App>>, request: Request) -> Response {
 }
 
 async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> Result<Response> {
-    let permit = azuifer_core::exec::timeout(PERMIT_WAIT, app.permits.clone().acquire_owned())
-        .await
-        .map_err(|_| Error::ServerBusy)?
-        .map_err(|_| Error::ServerBusy)?;
     if parts.headers.len() > MAX_HEADER_COUNT
         || parts
             .headers
@@ -404,15 +395,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
         }
         _ => None,
     };
-    let mut response = telemetry::storage(ops::execute(context, body), copy).await?;
-    if parts.method == Method::GET && response.headers().contains_key("x-ms-type") {
-        let stream = std::mem::replace(response.body_mut(), Body::empty()).into_data_stream();
-        *response.body_mut() = Body::from_stream(stream.map(move |item| {
-            let _permit = &permit;
-            item
-        }));
-    }
-    Ok(response)
+    telemetry::storage(ops::execute(context, body), copy).await
 }
 
 /// Resolves a `RawTarget`'s entry path according to the addressed share's protocol: NFS

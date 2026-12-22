@@ -297,17 +297,12 @@ fn request_error(error: Error) -> Described {
         Error::QuotaExceeded => (
             S::INSUFFICIENT_STORAGE,
             "InsufficientStorage",
-            "The in-memory content quota was exceeded.",
+            azuifer_core::sqlite::STORAGE_FULL,
         ),
         Error::Timeout => (
             S::INTERNAL_SERVER_ERROR,
             "OperationTimedOut",
             "The operation could not be completed within the permitted time.",
-        ),
-        Error::Busy => (
-            S::SERVICE_UNAVAILABLE,
-            "ServerBusy",
-            "Too many active requests.",
         ),
         Error::EncryptionPolicyForbidden => (
             S::FORBIDDEN,

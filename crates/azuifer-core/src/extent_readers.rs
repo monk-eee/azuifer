@@ -1,6 +1,9 @@
 //! Read plans keep immutable extent files alive after the metadata lock is released.
 
-use crate::runtime_metrics::{self, Failure, Removal};
+use crate::{
+    memory::Contents,
+    runtime_metrics::{self, Failure, Removal},
+};
 use axum::body::Bytes;
 use futures_util::{
     StreamExt as _,
@@ -14,7 +17,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-const CHUNK: usize = 64 * 1024;
+/// Each chunk costs a trip to the blocking pool. With this size and one chunk read ahead, a large
+/// download is over half as fast again as with 64 KiB (docs/benchmarks.md) and holds two chunks.
+const CHUNK: usize = 256 * 1024;
 
 struct Reading {
     readers: usize,
@@ -105,8 +110,9 @@ impl Drop for Pins {
         if !doomed.is_empty() {
             let readers = self.readers.clone();
             let cleanup = move || readers.finish_reclaim(&doomed);
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn_blocking(cleanup);
+            if tokio::runtime::Handle::try_current().is_ok() {
+                // Not Tokio's own pool: a thread it starts from a worker keeps to that worker's core.
+                drop(crate::exec::spawn_blocking(cleanup));
             } else {
                 cleanup();
             }
@@ -128,9 +134,17 @@ fn remove(path: &Path) {
     }
 }
 
+/// Where a store keeps its extents, for a checkpoint to save or restore them.
+pub enum ExtentHome<'a> {
+    Disk(&'a Path, Option<&'a Readers>),
+    Memory(&'a Contents),
+}
+
 pub enum Piece {
     Disk(ExtentSlice),
-    Memory(Vec<u8>),
+    /// The next bytes of a file that is already open.
+    Open(File, u64),
+    Memory(Bytes),
     Zeros(u64),
 }
 
@@ -178,15 +192,9 @@ impl ReadBody {
         for piece in self.pieces {
             match piece {
                 Piece::Disk(slice) => {
-                    let mut file = slice.open()?;
-                    let mut left = slice.length;
-                    while left != 0 {
-                        let len = left.min(CHUNK as u64) as usize;
-                        file.read_exact(&mut buffer[..len])?;
-                        sink(&buffer[..len])?;
-                        left -= len as u64;
-                    }
+                    copy_file(slice.open()?, slice.length, &mut buffer, &mut sink)?;
                 }
+                Piece::Open(file, length) => copy_file(file, length, &mut buffer, &mut sink)?,
                 Piece::Memory(bytes) => sink(&bytes)?,
                 Piece::Zeros(mut left) => {
                     buffer.fill(0);
@@ -213,24 +221,17 @@ impl ReadBody {
     pub fn into_stream(self) -> BoxStream<'static, io::Result<Bytes>> {
         stream::iter(self.pieces)
             .map(move |piece| match piece {
-                Piece::Disk(slice) => {
-                    let state = DiskRead {
-                        file: None,
-                        slice,
-                        _pins: self.pins.clone(),
-                    };
-                    stream::try_unfold(state, |state| async move {
-                        if state.slice.length == 0 {
-                            return Ok(None);
-                        }
-                        crate::exec::spawn_blocking(move || state.read_chunk())
-                            .await
-                            .map_err(io::Error::other)?
-                            .map(Some)
-                    })
-                    .boxed()
-                }
-                Piece::Memory(bytes) => stream::once(async move { Ok(Bytes::from(bytes)) }).boxed(),
+                Piece::Disk(slice) => read_ahead(DiskRead {
+                    left: slice.length,
+                    source: Source::Closed(slice),
+                    _pins: self.pins.clone(),
+                }),
+                Piece::Open(file, left) => read_ahead(DiskRead {
+                    left,
+                    source: Source::Open(file),
+                    _pins: None,
+                }),
+                Piece::Memory(bytes) => stream::once(async move { Ok(bytes) }).boxed(),
                 Piece::Zeros(length) => stream::unfold(length, |left| async move {
                     let len = left.min(CHUNK as u64) as usize;
                     (len != 0).then(|| (Ok(Bytes::from(vec![0; len])), left - len as u64))
@@ -242,11 +243,57 @@ impl ReadBody {
     }
 }
 
+fn copy_file(
+    mut file: File,
+    mut left: u64,
+    buffer: &mut [u8],
+    sink: &mut impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    while left != 0 {
+        let len = left.min(CHUNK as u64) as usize;
+        file.read_exact(&mut buffer[..len])?;
+        sink(&buffer[..len])?;
+        left -= len as u64;
+    }
+    Ok(())
+}
+
+/// Reads the next chunk while the client takes the current one. Reading starts with the first
+/// poll and stops one chunk ahead of a client that stops taking.
+fn read_ahead(read: DiskRead) -> BoxStream<'static, io::Result<Bytes>> {
+    type Reading = crate::exec::JoinHandle<io::Result<(Bytes, DiskRead)>>;
+    enum Next {
+        Start(DiskRead),
+        Reading(Reading),
+    }
+    fn start(read: DiskRead) -> Option<Reading> {
+        (read.left != 0).then(|| crate::exec::spawn_blocking(move || read.read_chunk()))
+    }
+    stream::try_unfold(Some(Next::Start(read)), |next| async move {
+        let reading = match next {
+            Some(Next::Start(read)) => start(read),
+            Some(Next::Reading(reading)) => Some(reading),
+            None => None,
+        };
+        let Some(reading) = reading else {
+            return Ok(None);
+        };
+        let (bytes, read) = reading.await.map_err(io::Error::other)??;
+        Ok(Some((bytes, start(read).map(Next::Reading))))
+    })
+    .boxed()
+}
+
+enum Source {
+    Closed(ExtentSlice),
+    Open(File),
+}
+
 // Each worker owns a pin until its file closes, even if the HTTP stream is cancelled
 // while the blocking read is running. Fields drop in declaration order.
 struct DiskRead {
-    file: Option<File>,
-    slice: ExtentSlice,
+    source: Source,
+    left: u64,
     _pins: Option<Arc<Pins>>,
 }
 
@@ -257,19 +304,24 @@ impl DiskRead {
         })
     }
 
-    fn read(mut self) -> io::Result<(Bytes, Self)> {
-        let file = match &mut self.file {
-            Some(file) => file,
-            slot @ None => slot.insert(self.slice.open()?),
+    fn read(self) -> io::Result<(Bytes, Self)> {
+        let Self {
+            source,
+            left,
+            _pins,
+        } = self;
+        let mut file = match source {
+            Source::Closed(slice) => slice.open()?,
+            Source::Open(file) => file,
         };
-        let len = self.slice.length.min(CHUNK as u64) as usize;
-        let mut bytes = vec![0; len];
+        let mut bytes = vec![0; left.min(CHUNK as u64) as usize];
         file.read_exact(&mut bytes)?;
-        self.slice.length -= len as u64;
-        if self.slice.length == 0 {
-            drop(self.file.take());
-        }
-        Ok((Bytes::from(bytes), self))
+        let read = Self {
+            left: left - bytes.len() as u64,
+            source: Source::Open(file),
+            _pins,
+        };
+        Ok((bytes.into(), read))
     }
 }
 
@@ -318,7 +370,7 @@ mod tests {
         let paths: Vec<Arc<Path>> = (0..3)
             .map(|i| Arc::from(root.join(i.to_string())))
             .collect();
-        let size = CHUNK + 1;
+        let size = 2 * CHUNK + 1;
         for path in &paths {
             std::fs::write(path, vec![b'x'; size]).unwrap();
         }
@@ -337,6 +389,7 @@ mod tests {
         for path in &paths {
             assert_eq!(stream.next().await.unwrap().unwrap().len(), CHUNK);
             assert_eq!(open_extents(&paths).as_slice(), std::slice::from_ref(path));
+            assert_eq!(stream.next().await.unwrap().unwrap().len(), CHUNK);
             assert_eq!(stream.next().await.unwrap().unwrap().len(), 1);
         }
         assert!(stream.next().await.is_none());

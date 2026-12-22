@@ -98,7 +98,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Appends at a position up to 100 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path, a missing parent and an existing directory all return 404 PathNotFound and create nothing (ADR-0044; D-17, WD-046), and a missing filesystem returns 404 FilesystemNotFound (D-01). flush=true stages and publishes the bytes in one transaction and answers 202 with the new ETag and Last-Modified, so a rejected request (flush other than true or false, checksum, position gap, lease, size) changes nothing; D-18 records the 202, close=true with flush=true, a wrong Content-MD5, x-ms-lease-action acquire and release, release without flush, an invalid flush value, a flush gap, and x-ms-content-type refused on an append with 400 InvalidInput (ADR-0050; WD-041). Data staged beyond the flush is kept. x-ms-lease-action release is accepted only with flush=true. retainUncommittedData and the content-property headers are not accepted on an append. D-07 records lease enforcement. A file protected by a container-level WORM policy refuses an append, flushing or not, with 409 PathImmutableDueToPolicy (D-19, ADR-0060); a file with a Blob legal hold or unexpired blob policy answers 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold unless the account keeps versions (ADR-0054, which has no Azure counterpart). The 100 MiB request limit is not recorded."
+      "notes": "Appends at a position up to 4000 MiB per request into staged ranges over immutable extents that Blob and DFS reads do not see until flush. Requires an existing file: a missing path, a missing parent and an existing directory all return 404 PathNotFound and create nothing (ADR-0044; D-17, WD-046), and a missing filesystem returns 404 FilesystemNotFound (D-01). flush=true stages and publishes the bytes in one transaction and answers 202 with the new ETag and Last-Modified, so a rejected request (flush other than true or false, checksum, position gap, lease, size) changes nothing; D-18 records the 202, close=true with flush=true, a wrong Content-MD5, x-ms-lease-action acquire and release, release without flush, an invalid flush value, a flush gap, and x-ms-content-type refused on an append with 400 InvalidInput (ADR-0050; WD-041). Data staged beyond the flush is kept. x-ms-lease-action release is accepted only with flush=true. retainUncommittedData and the content-property headers are not accepted on an append. D-07 records lease enforcement. A file protected by a container-level WORM policy refuses an append, flushing or not, with 409 PathImmutableDueToPolicy (D-19, ADR-0060); a file with a Blob legal hold or unexpired blob policy answers 409 BlobImmutableDueToPolicy or BlobImmutableDueToLegalHold unless the account keeps versions (ADR-0054, which has no Azure counterpart). The request limit comes from the .NET reference (ADR-0084) and is unrecorded (D-27)."
     },
     {
       "name": "Flush Data",
@@ -235,7 +235,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 26,
-    "target_exchanges": 296,
+    "target_exchanges": 297,
     "recorded_exchanges": 296,
     "matched_exchanges": 296,
     "matched_operation_auth": {

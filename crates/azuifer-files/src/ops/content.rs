@@ -18,7 +18,6 @@ use axum::{
 };
 use azuifer_core::checksum::{Checksum, Checksums as Digests};
 use base64::{Engine as _, engine::general_purpose::STANDARD as STANDARD_MD5};
-use futures_util::StreamExt as _;
 
 const MAX_RANGE_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -124,25 +123,16 @@ async fn write_range(
     source: Option<&SourceConditions>,
     body: Body,
 ) -> Result<Response> {
-    let mut upload = ctx.store().begin_upload(length).await?;
-    let receive = async {
-        let mut data = body.into_data_stream();
-        while let Some(chunk) = data.next().await {
-            upload
-                .append(&chunk.map_err(|_| Error::InvalidInput)?)
-                .await?;
-        }
-        Ok::<_, Error>(())
-    };
-    azuifer_core::exec::timeout(ctx.app.config.upload_timeout, receive)
-        .await
-        .map_err(|_| Error::OperationTimedOut)??;
+    let upload = ctx
+        .store()
+        .receive(body, length, ctx.app.config.upload_idle)
+        .await?;
     // Put Range From URL reports the CRC64 it calculated when a source check fails.
     let staged = upload
         .finish(if source.is_some() { None } else { checksum })
         .await?;
     let checksums = (
-        STANDARD_MD5.encode(staged.checksums.md5),
+        staged.checksums.md5_text().ok_or(Error::Internal)?,
         staged.checksums.response(Some(Checksum::Crc64(0))).1,
     );
     if let Some((error, user)) = source.and_then(|s| s.refusal(checksum, &staged.checksums)) {
