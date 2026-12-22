@@ -9,10 +9,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The limits `azuifer.toml` fixtures have on load (ADR-0071).
-const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_FILES: usize = 1024;
-const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 /// Peek Messages returns at most this many messages and cannot page.
 const PEEK_LIMIT: usize = 32;
 const NO_EXPIRY: i64 = -1;
@@ -74,44 +70,36 @@ pub(super) struct Account {
     pub(super) shares: Vec<Share>,
 }
 
-/// The fixture budget shared by every account, and what was left out and why.
+/// The memory every account's payloads share, and what was left out and why. The export holds
+/// them until it writes the bundle, and loading the bundle holds them again (ADR-0071), so both
+/// use `--memory-limit`.
 pub(super) struct Budget {
-    files: usize,
-    bytes: usize,
+    left: u64,
     pub(super) skipped: Vec<String>,
 }
 
-impl Default for Budget {
-    fn default() -> Self {
+impl Budget {
+    pub(super) fn new(memory_limit: u64) -> Self {
         Self {
-            files: MAX_FILES,
-            bytes: MAX_TOTAL_BYTES,
+            left: memory_limit,
             skipped: Vec::new(),
         }
     }
-}
 
-impl Budget {
-    /// Takes one payload of `length` bytes out of the budget, or records why it is skipped.
-    fn admit(&mut self, what: &str, length: usize) -> bool {
-        let refusal = if length > MAX_FILE_BYTES {
-            Some("larger than 4 MiB")
-        } else if self.files == 0 {
-            Some("more than 1,024 payload files")
-        } else if length > self.bytes {
-            Some("beyond the 16 MiB payload total")
-        } else {
-            None
-        };
-        match refusal {
-            Some(reason) => {
-                self.skipped.push(format!("{what}: {reason}"));
-                false
+    /// Takes one payload out of the budget, or records why it is skipped. `None` is a length the
+    /// service did not report.
+    fn admit(&mut self, what: &str, length: Option<u64>) -> bool {
+        match length.and_then(|length| self.left.checked_sub(length)) {
+            Some(left) => {
+                self.left = left;
+                true
             }
             None => {
-                self.files -= 1;
-                self.bytes -= length;
-                true
+                self.skipped.push(format!(
+                    "{what}: does not fit in the memory left for payloads ({} bytes); raise --memory-limit",
+                    self.left
+                ));
+                false
             }
         }
     }
@@ -201,7 +189,7 @@ async fn blobs(
                 .push(format!("{what}: encrypted with a customer-provided key"));
             continue;
         }
-        let length: usize = text(props, "Content-Length").parse().unwrap_or(usize::MAX);
+        let length = text(props, "Content-Length").parse().ok();
         if !budget.admit(&what, length) {
             continue;
         }
@@ -410,7 +398,7 @@ async fn share_files(
     share: &str,
     budget: &mut Budget,
 ) -> Result<Vec<File>> {
-    let mut found: Vec<(String, usize)> = Vec::new();
+    let mut found: Vec<(String, Option<u64>)> = Vec::new();
     let mut directories = vec![String::new()];
     while let Some(directory) = directories.pop() {
         let mut segments = vec![share];
@@ -437,10 +425,7 @@ async fn share_files(
                 let length = entry
                     .child("Properties")
                     .map_or_else(String::new, |props| text(props, "Content-Length"));
-                found.push((
-                    join(text(entry, "Name")),
-                    length.parse().unwrap_or(usize::MAX),
-                ));
+                found.push((join(text(entry, "Name")), length.parse().ok()));
             }
         }
     }
@@ -494,44 +479,17 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_refuses_the_fixture_limits_and_says_why() {
-        let mut budget = Budget::default();
-        assert!(!budget.admit("big", MAX_FILE_BYTES + 1));
-        for _ in 0..MAX_TOTAL_BYTES / MAX_FILE_BYTES {
-            assert!(budget.admit("chunk", MAX_FILE_BYTES));
-        }
-        assert!(!budget.admit("over", 1));
-        let mut full = Budget {
-            files: 0,
-            ..Budget::default()
-        };
-        assert!(!full.admit("late", 1));
-        assert!(budget.skipped[0].contains("larger than 4 MiB"));
-        assert!(budget.skipped[1].contains("16 MiB"));
-        assert!(full.skipped[0].contains("1,024"));
-    }
-
-    #[test]
-    fn every_admitted_fixture_uses_up_one_payload_file() {
-        let mut budget = Budget {
-            files: 2,
-            ..Budget::default()
-        };
-        assert!(budget.admit("one", 1));
-        assert!(budget.admit("two", 1));
-        assert!(!budget.admit("three", 1));
-        assert!(budget.skipped[0].contains("1,024"));
-    }
-
-    #[test]
-    fn admitted_fixtures_spend_the_file_and_byte_budget_exactly() {
-        let mut budget = Budget::default();
-        assert!(budget.admit("one", 100));
-        for _ in 0..3 {
-            assert!(budget.admit("chunk", MAX_FILE_BYTES));
-        }
-        assert!(budget.admit("rest", MAX_TOTAL_BYTES - 3 * MAX_FILE_BYTES - 100));
-        assert!(!budget.admit("three", 1));
+    fn payloads_share_the_memory_budget_and_a_refusal_leaves_it_as_it_was() {
+        let mut budget = Budget::new(100);
+        assert!(budget.admit("one", Some(60)));
+        assert!(!budget.admit("big", Some(41)));
+        assert!(!budget.admit("unknown", None));
+        assert!(budget.admit("rest", Some(40)));
+        assert!(budget.admit("empty", Some(0)));
+        assert!(!budget.admit("late", Some(1)));
+        assert!(budget.skipped[0].starts_with("big: ") && budget.skipped[0].contains("(40 bytes)"));
+        assert!(budget.skipped[0].contains("--memory-limit"));
+        assert_eq!(budget.skipped.len(), 3);
     }
 
     #[test]

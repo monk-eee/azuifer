@@ -91,8 +91,8 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0081: crates.io Trusted Publishing and shared `az*` family Homebrew tap (`monk-eee/homebrew-tap`)](0081-crates-io-trusted-publishing-and-homebrew-tap.md) | Proposed |
 | [ADR-0082: Run Azuifer thread-per-core on `arty` with opt-in Seismograph runtime telemetry](0082-thread-per-core-arty-execution.md) | Accepted |
 | [ADR-0083: Adopt `Azuniverse` foundation crates in phased waves](0083-adopt-azuniverse-foundation-crates.md) | Accepted |
-| [ADR-0084: Use Azure's size limits and stream every transfer](0084-use-azure-limits-and-stream-every-transfer.md) | Proposed |
 | [ADR-0085: Refuse block uploads over files Data Lake created](0085-refuse-block-uploads-over-data-lake-files.md) | Proposed |
+| [ADR-0084: Use Azure's size limits and stream every transfer](0084-use-azure-limits-and-stream-every-transfer.md) | Accepted |
 
 ## Multi-PR delivery: Tracks & Dependencies
 
