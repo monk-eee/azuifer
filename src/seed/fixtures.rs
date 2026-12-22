@@ -1,8 +1,9 @@
 use super::{SeedPlan, validate_metadata};
 use crate::error::FromAnyhow as _;
 use crate::error::{AppError, Result, bail, ensure};
-use axum::http::HeaderValue;
+use axum::{body::Bytes, http::HeaderValue};
 use azuifer_core::domain::{AccountName, BlobPath, Metadata};
+use azuifer_core::memory::{Budget, Reservation};
 use azuifer_core::tags::{self, Tags};
 use azuifer_files::{EntryPath, Protocol, SeedFile};
 use azuifer_queue::NewMessage;
@@ -10,16 +11,8 @@ use azuifer_table::SeedEntity;
 use azuniverse_seed::{PayloadError, PayloadLimits, PayloadReader, PayloadSource};
 use ohno::IntoAppError as _;
 use serde::Deserialize;
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path};
 
-const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
-/// The budgets `docs/fixture-seeding.md` documents: 4 MiB per payload, 16 MiB and 1,024
-/// fixtures per configuration.
-const LIMITS: PayloadLimits = PayloadLimits {
-    max_payload_bytes: MAX_FILE_BYTES,
-    max_total_bytes: 16 * 1024 * 1024,
-    max_payloads: 1024,
-};
 #[cfg(test)]
 mod tests;
 
@@ -64,7 +57,7 @@ pub(super) enum EntitySpec {
 
 #[derive(Clone)]
 pub(crate) struct FixtureData {
-    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) bytes: Bytes,
     pub(crate) content_type: Option<String>,
     pub(crate) metadata: Metadata,
 }
@@ -93,43 +86,77 @@ impl FileSeed {
     }
 }
 
-/// Reads fixture payloads beneath the configuration directory within [`LIMITS`]. Paths are
-/// portable, contained and free of links (`azuniverse-seed`).
-pub(crate) struct FixtureInputs(PayloadReader);
-
-/// Keeps the refusals the CLI has always printed where `azuniverse-seed` words them differently.
-fn refusal(error: PayloadError, source: &str) -> AppError {
-    match error {
-        PayloadError::TooLarge { limit } => {
-            ohno::app_err!("fixture {source} exceeds the remaining size limit ({limit} bytes)")
-        }
-        PayloadError::TotalExceeded { .. } => ohno::app_err!("fixture payloads exceed 16 MiB"),
-        error => ohno::app_err!("{error}"),
-    }
+/// Reads fixture payloads beneath the configuration directory. Paths are portable, contained and
+/// free of links (`azuniverse-seed`), and a file's size is checked before any of it is read.
+///
+/// The process keeps every payload so that a reset can restore it (ADR-0071), so they count against
+/// `--memory-limit`, together with `--in-memory` content.
+pub(crate) struct FixtureInputs {
+    reader: PayloadReader,
+    held: Reservation,
 }
 
 impl FixtureInputs {
-    pub(crate) fn new(root: &Path) -> Self {
-        Self(PayloadReader::new(root, LIMITS))
+    pub(crate) fn new(root: &Path, memory: &Budget) -> Self {
+        let limit = usize::try_from(memory.limit()).unwrap_or(usize::MAX);
+        let limits = PayloadLimits {
+            max_payload_bytes: limit,
+            max_total_bytes: limit,
+            max_payloads: usize::MAX,
+        };
+        Self {
+            reader: PayloadReader::new(root, limits),
+            held: memory.empty(),
+        }
+    }
+
+    /// Pays for the payloads read so far; keep it as long as they are in memory.
+    pub(crate) fn into_held(self) -> Reservation {
+        self.held
+    }
+
+    /// Says which fixture did not fit and what to do about it.
+    fn refusal(&self, error: PayloadError, what: &str) -> AppError {
+        match error {
+            PayloadError::TooLarge { .. } | PayloadError::TotalExceeded { .. } => ohno::app_err!(
+                "fixture {what} does not fit in the {} bytes of memory left for fixtures; they stay \
+                 in memory so that a reset can restore them. Raise --memory-limit or use less data",
+                self.reader.remaining_bytes()
+            ),
+            error => ohno::app_err!("{error}"),
+        }
+    }
+
+    fn hold(&mut self, length: usize) -> Result<()> {
+        ensure!(
+            self.held.grow(length as u64),
+            "fixtures do not fit in --memory-limit"
+        );
+        Ok(())
     }
 
     fn charge(&mut self, length: usize) -> Result<()> {
-        self.0.charge(length).map_err(|error| refusal(error, ""))
+        self.reader
+            .charge(length)
+            .map_err(|error| self.refusal(error, "message or entity"))?;
+        self.hold(length)
     }
 
     fn read(&mut self, file: Option<String>, content: Option<String>) -> Result<Vec<u8>> {
-        match (file, content) {
-            (Some(name), None) => match self.0.read(PayloadSource::File(name.clone())) {
+        let bytes = match (file, content) {
+            (Some(name), None) => match self.reader.read(PayloadSource::File(name.clone())) {
                 Err(PayloadError::Io(error)) => Err(error)
                     .into_app_err_with(|| format!("could not resolve fixture file `{name}`")),
-                read => read.map_err(|error| refusal(error, "file")),
+                read => read.map_err(|error| self.refusal(error, &format!("file `{name}`"))),
             },
             (None, Some(text)) => self
-                .0
+                .reader
                 .read(PayloadSource::Text(text))
-                .map_err(|error| refusal(error, "content")),
+                .map_err(|error| self.refusal(error, "content")),
             _ => bail!("a fixture requires exactly one of `file` and `content`"),
-        }
+        }?;
+        self.hold(bytes.len())?;
+        Ok(bytes)
     }
 
     fn data(

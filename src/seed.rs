@@ -126,7 +126,7 @@ pub(crate) fn fuzz_seeds(input: &[u8], root: &std::path::Path) -> bool {
         return false;
     };
     let account = AccountName::parse("testaccount").unwrap();
-    let mut inputs = FixtureInputs::new(root);
+    let mut inputs = FixtureInputs::new(root, &(16 << 20).into());
     let Ok(seeds) = parse_account_seeds(&account, raw, None, &mut inputs) else {
         return false;
     };
