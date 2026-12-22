@@ -431,7 +431,7 @@ dependencies = [
  "p12-keystore",
  "percent-encoding",
  "quick-xml",
- "rallocator",
+ "rallocator 0.6.1",
  "rcgen",
  "reqwest 0.12.28",
  "ring",
@@ -691,7 +691,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "ohno",
- "rallocator",
+ "rallocator 0.5.0",
  "seismograph 0.7.1",
  "serde_json",
  "tokio",
@@ -3237,8 +3237,20 @@ checksum = "4601156373b973a4aac7822435c07b31cfd4899d3076214f6245b96678e76411"
 dependencies = [
  "libc",
  "seismograph 0.6.0",
- "seismograph_rallocator",
+ "seismograph_rallocator 0.6.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rallocator"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "754bff23ebe8527b957131cec6e903d08ba4a171a6fe2d19c593e03abada6389"
+dependencies = [
+ "libc",
+ "seismograph 0.7.1",
+ "seismograph_rallocator 0.7.1",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3756,6 +3768,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48cc13d0df57bd5c444dbcae1e295385d542f301ffde737ef431c7a844b81e9e"
 dependencies = [
  "seismograph 0.6.0",
+]
+
+[[package]]
+name = "seismograph_rallocator"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b56edee12340d55cd214a1a5dd3605ae4928f4f51555b80e633130b2fd4640c"
+dependencies = [
+ "seismograph 0.7.1",
 ]
 
 [[package]]
