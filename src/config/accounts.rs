@@ -3,14 +3,12 @@
 use super::{DEV_ACCOUNT, PUBLIC_DEV_KEY};
 use crate::error::FromAnyhow as _;
 use crate::error::{Result, ensure};
+use crate::seed::FixtureInputs;
 use azuifer_core::{domain::AccountName, service::Service};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ohno::IntoAppError as _;
 use serde::Deserialize;
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// One `[[accounts]]` entry (ADR-0043, ADR-0062). `hns` and `versioning` join the lists
 /// given by `hns_accounts` and `versioning_accounts`; `services` limits the account to a
@@ -94,7 +92,7 @@ pub(super) fn load_accounts<F>(
     mut entries: Vec<AccountConfig>,
     loopback: bool,
     allow_dev_key_on_bind: bool,
-    root: &Path,
+    inputs: FixtureInputs,
     get_env: &mut F,
 ) -> Result<Accounts>
 where
@@ -130,16 +128,15 @@ where
             vec![PUBLIC_DEV_KEY.into()],
         ));
     }
-    build_accounts(entries, loopback, allow_dev_key_on_bind, root)
+    build_accounts(entries, loopback, allow_dev_key_on_bind, inputs)
 }
 
 pub(super) fn build_accounts(
     entries: Vec<AccountConfig>,
     loopback: bool,
     allow_dev_key_on_bind: bool,
-    root: &Path,
+    mut inputs: FixtureInputs,
 ) -> Result<Accounts> {
-    let mut inputs = crate::seed::FixtureInputs::new(root);
     let mut result = Accounts {
         keys: HashMap::new(),
         hns: HashSet::new(),

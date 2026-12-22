@@ -250,6 +250,16 @@ fn exported_data_boots_a_new_instance_that_matches_it() {
         b"runtime bytes".to_vec(),
     );
     assert_eq!(created.status(), 201);
+    // Past the 16 MiB a whole configuration used to be able to hold.
+    let large: Vec<u8> = (0..=250u8).cycle().take(17 << 20).collect();
+    let created = server.request(
+        "PUT",
+        "blob",
+        "assets/large.bin",
+        &[("x-ms-blob-type", "BlockBlob")],
+        large.clone(),
+    );
+    assert_eq!(created.status(), 201);
     let message = server.request(
         "POST",
         "queue",
@@ -282,7 +292,7 @@ fn exported_data_boots_a_new_instance_that_matches_it() {
     assert!(output.status.success(), "{}", stderr(&output));
     let summary = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
-        summary.contains("1 accounts: 2 containers (3 blobs)"),
+        summary.contains("1 accounts: 2 containers (4 blobs)"),
         "{summary}"
     );
     assert!(
@@ -330,6 +340,8 @@ fn exported_data_boots_a_new_instance_that_matches_it() {
             .unwrap(),
         "Welcome ü!"
     );
+    let copied = server.get("blob", "assets/large.bin", &[]).bytes().unwrap();
+    assert!(copied == large, "the large blob changed");
     let containers = server
         .get("blob", "?comp=list&include=metadata", &[])
         .text()

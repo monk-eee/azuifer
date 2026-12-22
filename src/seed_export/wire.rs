@@ -8,9 +8,13 @@ use azuifer_core::{
     xml_tree::{self, Node},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::TryStreamExt as _;
 use ohno::IntoAppError as _;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    pin::pin,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 /// The first version at which bearer tokens may list shares (ADR-0059); the reader skips the
 /// version check, so every service answers it with the 2023-11-03 behavior otherwise.
@@ -147,12 +151,20 @@ impl Client {
     ) -> Result<(Vec<u8>, HeaderMap)> {
         let response = self.get(service, account, resource, query, None).await?;
         let headers = response.headers().clone();
-        let body = response
-            .into_body()
-            .into_bytes()
+        // `into_bytes` stops at 2 GiB and keeps a second copy; the caller already checked the size
+        // against its memory budget.
+        let mut stream = pin!(response.into_body().into_stream());
+        let mut body = Vec::new();
+        while let Some(chunk) = stream
+            .try_next()
             .await
-            .into_app_err("could not read a body")?;
-        Ok((body.to_vec(), headers))
+            .into_app_err("could not read a body")?
+        {
+            for (piece, _) in chunk.slices() {
+                body.extend_from_slice(piece);
+            }
+        }
+        Ok((body, headers))
     }
 
     pub(super) async fn xml(

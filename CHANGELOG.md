@@ -23,6 +23,7 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 - **Busy servers no longer answer `503 ServerBusy`.** Only 16 Blob, Data Lake or Files requests ran at once, so a few slow uploads could block everything else. That cap is gone.
 - **`--in-memory` holds more.** It keeps up to half of the machine's memory instead of 64 MiB, and a full store says which setting to change. One blob in this mode still stops just short of 1 GB, because SQLite cannot hold a larger row.
 - **Faster large transfers in the same memory.** A Data Lake flush no longer copies the file, uploads reach the disk while they arrive, downloads read ahead, and Query Blob works through a blob in pieces. See the [measurements](docs/benchmarks.md#large-transfers) and [ADR-0084](docs/adr.d/0084-use-azure-limits-and-stream-every-transfer.md).
+- **Fixtures can be larger than 4 MiB.** A blob or file in `azuifer.toml` could hold 4 MiB, and a whole configuration 16 MiB and 1,024 fixtures; `seed export` skipped anything bigger. They now share `--memory-limit`, by default half of the machine's memory, because Azuifer keeps them in memory for resets. A fixture that does not fit is named in the error.
 - **Upgrading:** scripts that relied on the old, smaller limits to provoke `413` need `--max-blob-bytes` or `--max-assembled-blob-bytes`. A Query Blob over malformed JSON now returns the rows before the bad record, then the error.
 
 ## [v0.5.3]

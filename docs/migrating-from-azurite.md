@@ -254,7 +254,7 @@ The published **v0.5.3 binary** supports this fixture, checkpoint and export wor
    ]
    ```
 
-   The [fixture guide](fixture-seeding.md) covers disk files, queue messages, typed Table entities and FileREST files. File sources are relative to the config; fixtures are bounded to 4 MiB each, 1,024 entries and 16 MiB total. Missing objects are added on restart, but existing live content is not overwritten and existing queues are not refilled.
+   The [fixture guide](fixture-seeding.md) covers disk files, queue messages, typed Table entities and FileREST files. File sources are relative to the config; together they have to fit in `--memory-limit`, by default half of the machine's memory. Missing objects are added on restart, but existing live content is not overwritten and existing queues are not refilled.
 
 3. **Validate, then start with the controls your tests need.**
 

@@ -1,45 +1,51 @@
 use super::*;
-use std::fs::{self, File};
+use std::fs::File;
 
 #[test]
-fn binary_sources_are_bounded_individually_and_across_the_plan() {
+fn fixtures_share_one_memory_budget_whatever_their_number_or_size() {
     let root = tempfile::tempdir().unwrap();
-    let source = root.path().join("bytes.bin");
-    let file = File::create(&source).unwrap();
-    file.set_len(MAX_FILE_BYTES as u64 + 1).unwrap();
-    let mut inputs = FixtureInputs::new(root.path());
+    let file = File::create(root.path().join("bytes.bin")).unwrap();
+    // Above the 4 MiB and 16 MiB that used to be fixed.
+    let size = 6 * 1024 * 1024;
+    file.set_len(size).unwrap();
+    let mut inputs = FixtureInputs::new(root.path(), 3 * size + 1, false);
     let load = |inputs: &mut FixtureInputs| {
         inputs.data(Some("bytes.bin".into()), None, None, Metadata::new())
     };
-    let error = load(&mut inputs).err().unwrap().to_string();
-    assert!(
-        error.contains("fixture file exceeds the remaining size limit (4194304 bytes)"),
-        "{error}"
-    );
-    file.set_len(MAX_FILE_BYTES as u64).unwrap();
-    for _ in 0..4 {
-        assert_eq!(load(&mut inputs).unwrap().bytes.len(), MAX_FILE_BYTES);
+    for _ in 0..3 {
+        assert_eq!(load(&mut inputs).unwrap().bytes.len() as u64, size);
     }
-    fs::write(source, [0xff]).unwrap();
     let error = load(&mut inputs).err().unwrap().to_string();
-    assert!(
-        error.contains("fixture file exceeds the remaining size limit (0 bytes)"),
-        "{error}"
-    );
-    let error = inputs
-        .data(None, Some("x".into()), None, Metadata::new())
+    assert!(error.contains("`bytes.bin`"), "{error}");
+    assert!(error.contains("the 1 bytes of memory left"), "{error}");
+    assert!(error.contains("--memory-limit"), "{error}");
+    inputs.charge(1).unwrap();
+    let error = inputs.charge(1).unwrap_err().to_string();
+    assert!(error.contains("--memory-limit"), "{error}");
+}
+
+#[test]
+fn an_in_memory_fixture_may_not_exceed_what_its_store_can_hold() {
+    let row = azuifer_core::sqlite::MAX_VALUE_BYTES;
+    let root = tempfile::tempdir().unwrap();
+    let file = File::create(root.path().join("row.bin")).unwrap();
+    file.set_len(row + 1).unwrap();
+    let error = FixtureInputs::new(root.path(), 4 * row, true)
+        .data(Some("row.bin".into()), None, None, Metadata::new())
         .err()
         .unwrap()
         .to_string();
-    assert!(error.contains("fixture content exceeds"), "{error}");
-    let error = inputs.charge(1).unwrap_err().to_string();
-    assert!(error.contains("fixture payloads exceed 16 MiB"), "{error}");
+    assert!(
+        error.contains(&row.to_string()) && error.contains("--location"),
+        "{error}"
+    );
+    assert!(!error.contains("--memory-limit"), "{error}");
 }
 
 #[test]
 fn a_missing_source_names_the_fixture_file() {
     let root = tempfile::tempdir().unwrap();
-    let error = FixtureInputs::new(root.path())
+    let error = FixtureInputs::new(root.path(), 1024, false)
         .data(Some("missing.bin".into()), None, None, Metadata::new())
         .err()
         .unwrap()
@@ -50,35 +56,17 @@ fn a_missing_source_names_the_fixture_file() {
     );
 }
 
-#[test]
-fn zero_length_fixtures_still_consume_an_entry() {
-    let mut inputs = FixtureInputs::new(Path::new("."));
-    let message = || MessageSpec {
-        content: String::new(),
-        ttl_seconds: None,
-        visibility_timeout_seconds: None,
-    };
-    assert_eq!(
-        inputs
-            .messages((0..1024).map(|_| message()).collect())
-            .unwrap()
-            .len(),
-        1024
-    );
-    assert!(inputs.messages(vec![message()]).is_err());
-}
-
 #[cfg(unix)]
 #[test]
 fn source_links_are_refused_at_the_leaf_and_in_parent_components() {
     use std::os::unix::fs::symlink;
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("data"), b"outside").unwrap();
+    std::fs::write(outside.path().join("data"), b"outside").unwrap();
     symlink(outside.path(), root.path().join("linked-dir")).unwrap();
     symlink(outside.path().join("data"), root.path().join("linked-file")).unwrap();
     for name in ["linked-dir/data", "linked-file"] {
-        let error = FixtureInputs::new(root.path())
+        let error = FixtureInputs::new(root.path(), 1024, false)
             .data(Some(name.into()), None, None, Metadata::new())
             .err()
             .unwrap()

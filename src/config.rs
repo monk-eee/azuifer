@@ -192,6 +192,8 @@ pub struct Config {
     pub(crate) file: SocketAddr,
     pub(crate) admin: SocketAddr,
     pub(crate) location: Option<PathBuf>,
+    /// Bounds what the process keeps in memory for the user: `--in-memory` content, and fixtures
+    /// in either mode.
     pub(crate) memory_limit: u64,
     pub(crate) max_blob_bytes: u64,
     pub(crate) max_block_bytes: u64,
@@ -393,9 +395,7 @@ impl Config {
         };
         let memory_limit = match options.memory_limit.or(file.memory_limit) {
             Some(bytes) => limits::at_least_one("memory-limit", bytes)?,
-            None if in_memory => limits::memory()?,
-            // The disk is the limit.
-            None => u64::MAX,
+            None => limits::memory()?,
         };
         let max_blob_bytes = pick!(max_blob_bytes, limits::PUT_BLOB);
         let max_block_bytes = pick!(max_block_bytes, limits::PUT_BLOCK);
@@ -424,11 +424,15 @@ impl Config {
             file.accounts,
             all_loopback,
             allow_dev_key,
-            options
-                .config
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(Path::new(".")),
+            crate::seed::FixtureInputs::new(
+                options
+                    .config
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new(".")),
+                memory_limit,
+                in_memory,
+            ),
             &mut get_env,
         )?;
         let mut hns_accounts = HashSet::new();
