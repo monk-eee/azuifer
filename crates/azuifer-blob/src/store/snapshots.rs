@@ -36,7 +36,7 @@ mod listing;
 mod model;
 pub(super) mod roots;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(crate) use deletion::Deletion;
 pub(super) use deletion::{delete_current, expire, purge, purge_at_open};

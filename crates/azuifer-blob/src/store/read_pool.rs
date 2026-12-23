@@ -217,7 +217,7 @@ impl Drop for Paused<'_> {
     }
 }
 
-fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
+pub(super) fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
     if super::pending_copy::has_due(&inner.pending_copies, now)? || inner.expired_blocks.is_due(now)
     {
         return Ok(true);
@@ -226,10 +226,12 @@ fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
         return Ok(false);
     }
     db.cached_row(
-        "SELECT EXISTS(SELECT 1 FROM blob_lifecycle
-                       WHERE expires_at IS NOT NULL AND expires_at<=?1 AND instr(container, '~')=0)
-             OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
-             OR EXISTS(SELECT 1 FROM deleted_version_roots WHERE expires_at<=?1)",
+        &format!(
+            "SELECT EXISTS(SELECT 1 {})
+                 OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
+                 OR EXISTS(SELECT 1 FROM deleted_version_roots WHERE expires_at<=?1)",
+            *super::expiry::DUE
+        ),
         [now],
         |row| row.get(0),
     )

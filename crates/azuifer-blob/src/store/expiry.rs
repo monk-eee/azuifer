@@ -22,7 +22,10 @@ use azuifer_core::{
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicI64, Ordering},
+    sync::{
+        LazyLock,
+        atomic::{AtomicI64, Ordering},
+    },
 };
 use uuid::Uuid;
 
@@ -110,7 +113,18 @@ pub(super) fn lasts(of: &str, now: &str) -> String {
     )
 }
 
-/// The same for a row of `blobs`.
+/// The lifecycle rows of the blobs to remove at `?1`. A protected blob stays, except on an account
+/// that keeps versions, where it becomes one.
+pub(super) static DUE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "FROM blob_lifecycle l
+         WHERE l.expires_at IS NOT NULL AND l.expires_at<=?1 AND instr(l.container, '~')=0
+           AND (NOT {} OR EXISTS(SELECT 1 FROM versioned_accounts v WHERE v.account=l.account))",
+        lasts("l", "?1")
+    )
+});
+
+/// The same as [`lasts`] for a row of `blobs`.
 pub(super) fn blob_lasts(of: &str, now: &str) -> String {
     let lasts = lasts("l", now);
     format!(
@@ -299,11 +313,10 @@ pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
 fn remove_due(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
     let due: Vec<(String, String, String)> = {
         let mut query = db
-            .prepare_cached(
-                "SELECT account, container, name FROM blob_lifecycle
-                 WHERE expires_at IS NOT NULL AND expires_at <= ?1
-                   AND instr(container, '~')=0 LIMIT 100",
-            )
+            .prepare_cached(&format!(
+                "SELECT l.account, l.container, l.name {} LIMIT 100",
+                *DUE
+            ))
             .map_err(db_error)?;
         query
             .query_map([now], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -422,5 +435,111 @@ impl Store {
             Ok(row.info.entity)
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{blob::immutability::PolicyRequest, domain::ContainerCreate};
+    use azuifer_core::{
+        clock::Clock,
+        domain::{ContentLength, Metadata, PublicAccess},
+    };
+    use std::time::Duration;
+
+    const MINUTE: i64 = 60_000;
+
+    fn key(name: &str) -> BlobKey {
+        blob_key("acct", "box", name).unwrap()
+    }
+
+    async fn put(store: &Store, name: &str, minutes: i64) {
+        let upload = store.begin_upload(ContentLength(0)).await.unwrap();
+        let upload = upload.finish(None).await.unwrap();
+        let options = snapshots::tests::options();
+        store.put_blob(key(name), options, upload).await.unwrap();
+        let expiry = ExpiryOption::RelativeToNow((minutes * MINUTE).unsigned_abs());
+        store
+            .set_expiry(key(name), expiry, Guard::default(), Caller::Superuser)
+            .await
+            .unwrap();
+    }
+
+    async fn hold(store: &Store, name: &str, on: bool) {
+        store
+            .set_legal_hold(key(name), None, on, Guard::default())
+            .await
+            .unwrap();
+    }
+
+    /// The names still stored, and whether the next read would have to clean up first.
+    async fn stored_names(store: &Store) -> (Vec<String>, bool) {
+        let inner = store.0.clone();
+        store
+            .run(move |db, _, now| {
+                let mut query = db
+                    .prepare("SELECT name FROM blobs ORDER BY name")
+                    .map_err(db_error)?;
+                let names = query
+                    .query_map([], |row| row.get(0))
+                    .map_err(db_error)?
+                    .collect::<rusqlite::Result<_>>()
+                    .map_err(db_error)?;
+                Ok((
+                    names,
+                    super::super::read_pool::maintenance_due(db, &inner, now)?,
+                ))
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn protected_blobs_do_not_keep_others_from_being_removed() {
+        let clock = Clock::new();
+        let store = Store::open(None, 1 << 24, clock.clone(), Default::default()).unwrap();
+        let container = ContainerCreate {
+            metadata: Metadata::new(),
+            public_access: PublicAccess::Private,
+            encryption: Default::default(),
+        };
+        store
+            .create_container(key("x").container, container)
+            .await
+            .unwrap();
+        // More than one clean-up looks at, all due before the last one.
+        let held: Vec<String> = (0..101).map(|i| format!("held-{i:03}")).collect();
+        for name in &held {
+            put(&store, name, 1).await;
+            hold(&store, name, true).await;
+        }
+        put(&store, "policy", 1).await;
+        let policy = PolicyRequest {
+            until: clock.now_millis() + 10 * MINUTE,
+            mode: PolicyMode::Unlocked,
+        };
+        store
+            .set_immutability_policy(key("policy"), None, policy, Guard::default())
+            .await
+            .unwrap();
+        put(&store, "unprotected", 2).await;
+
+        clock.advance(Duration::from_secs(5 * 60));
+        let mut left = held;
+        left.push("policy".into());
+        assert_eq!(stored_names(&store).await, (left.clone(), false));
+
+        hold(&store, "held-100", false).await;
+        clock.advance(Duration::from_secs(10 * 60));
+        left.retain(|name| name != "held-100" && name != "policy");
+        assert_eq!(stored_names(&store).await, (left, false));
+
+        // Where versions are kept, a held blob becomes one.
+        store.enable_versioning(vec!["acct".into()]).await.unwrap();
+        for _ in 0..2 {
+            stored_names(&store).await;
+        }
+        assert_eq!(stored_names(&store).await, (Vec::new(), false));
     }
 }
