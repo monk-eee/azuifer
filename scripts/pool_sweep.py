@@ -42,21 +42,22 @@ def quantile(values, share):
     return values[min(len(values) - 1, int(len(values) * share))]
 
 
-def beside_an_upload(ports, key, seconds=4):
+def beside_uploads(ports, key, count, seconds=4):
     result = {}
     with client(ports, key) as small:
         small.setup()
         stop = threading.Event()
-        uploaded = [0]
+        uploaded = [0] * count
 
-        def upload():
+        def upload(i):
             with client(ports, key, 128 * w.MIB) as other:
                 while not stop.is_set():
-                    other.call("blob", "PUT", "/stream/data", 201, headers=w.BLOB_TYPE, stream=True)
-                    uploaded[0] += 128
+                    other.call("blob", "PUT", f"/stream/data{i}", 201, headers=w.BLOB_TYPE, stream=True)
+                    uploaded[i] += 128
 
-        thread = threading.Thread(target=upload)
-        thread.start()
+        threads = [threading.Thread(target=upload, args=(i,)) for i in range(count)]
+        for thread in threads:
+            thread.start()
         time.sleep(0.3)
         small.measuring = True
         started = time.monotonic()
@@ -65,8 +66,9 @@ def beside_an_upload(ports, key, seconds=4):
             small.call("blob", "PUT", "/small/data", 201, op="put_small", headers=w.BLOB_TYPE, body=w.SMALL_BLOB)
             small.call("blob", "GET", "/small/data", 200, op="get_small")
         stop.set()
-        thread.join()
-        result["the upload itself, MiB/s"] = uploaded[0] / (time.monotonic() - started + 0.3)
+        for thread in threads:
+            thread.join()
+        result["the uploads, MiB/s"] = sum(uploaded) / (time.monotonic() - started + 0.3)
         for op in ("queue.dequeue", "blob.put_small", "blob.get_small"):
             values = [ns / 1e6 for ns in small.samples[op]]
             result[f"{op} p50, ms"] = quantile(values, .5)
@@ -126,20 +128,20 @@ def main(rounds, *pairs):
         for label, binary, size in (order[::-1] if i % 2 else order):
             os.environ["POOL"] = size
             values = {}
-            for name in ("beside", 1, 8, 32):
+            for name in ("1 upload", "4 uploads", "8 uploads", 1, 8, 32):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):
-                        if name == "beside":
+                        if isinstance(name, str):
                             values["memory at the start, MiB"] = memory(process)
-                            result = beside_an_upload(ports, key)
+                            result = beside_uploads(ports, key, int(name[0]))
                         else:
                             with client(ports, key) as one:
                                 one.setup()
                             result = parallel(ports, key, name)
                             result["peak memory, MiB"] = memory(process)
                 for op, value in result.items():
-                    values[f"{name} clients: {op}" if name != "beside" else f"beside an upload: {op}"] = value
+                    values[f"{name} clients: {op}" if isinstance(name, int) else f"beside {name}: {op}"] = value
             for op, value in values.items():
                 found[label].setdefault(op, []).append(value)
     labels = [label for label, _, _ in specs]

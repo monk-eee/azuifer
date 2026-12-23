@@ -16,7 +16,7 @@ jobs:
           - {os: windows-2025, cpus: ''}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       SERVER_CPUS: ${{ matrix.cpus }}
@@ -35,15 +35,17 @@ jobs:
           e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
           build() {
             git worktree add --quiet --detach $1 $2
-            python scripts/pool_patch.py $1
-            (cd $1 && cargo build --locked --release --quiet --bin azuifer)
+            python scripts/$3_patch.py $1
+            (cd $1 && cargo build --release --quiet --bin azuifer)
             cp "target/release/azuifer$e" "$1.bin$e"
           }
-          build now c881e3fa
+          cargo fetch --locked
+          build now c881e3fa pool
+          build nowidle c881e3fa idle
           if [ "$RUNNER_OS" = Windows ]; then
-            build turns 60e436a8
-            python -B scripts/pool_sweep.py 6 now-1=now.bin$e@0 now-4=now.bin$e@4 now-8=now.bin$e@8 now-16=now.bin$e@16 now-32=now.bin$e@32 \
-              turns-1=turns.bin$e@0 turns-4=turns.bin$e@4 turns-8=turns.bin$e@8 turns-16=turns.bin$e@16 turns-32=turns.bin$e@32
+            build turns 60e436a8 pool
+            build turnsidle 60e436a8 idle
+            python -B scripts/pool_sweep.py 6 now-1=now.bin$e@0 now-idle=nowidle.bin$e@0 turns-1=turns.bin$e@0 turns-16=turns.bin$e@16 turns-idle=turnsidle.bin$e@0
           else
-            python -B scripts/pool_sweep.py 6 now-1=now.bin@0 now-4=now.bin@4 now-8=now.bin@8 now-16=now.bin@16 now-32=now.bin@32
+            python -B scripts/pool_sweep.py 6 now-1=now.bin@0 now-4=now.bin@4 now-16=now.bin@16 now-idle=nowidle.bin@0
           fi
