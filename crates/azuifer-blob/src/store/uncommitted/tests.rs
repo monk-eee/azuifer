@@ -177,6 +177,39 @@ async fn expired_blocks_free_their_memory() {
 }
 
 #[tokio::test]
+async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
+    for newest in ["from/blob", "to/blob"] {
+        let clock = clock();
+        let store = open(None, 1024, &clock).await;
+        stage(&store, "from/file", "YQ==", b"file").await.unwrap();
+        commit(&store, "from/file", "YQ==").await.unwrap();
+        let oldest = if newest == "from/blob" {
+            "to/blob"
+        } else {
+            "from/blob"
+        };
+        stage(&store, oldest, "YQ==", b"old").await.unwrap();
+        clock.advance(WEEK - TICK);
+        stage(&store, newest, "Yg==", b"new").await.unwrap();
+        store
+            .rename_path(Rename {
+                source: key("from"),
+                destination: key("to"),
+                source_guard: Guard::default(),
+                destination_guard: Guard::default(),
+                properties: None,
+                encryption: EncryptionRequest::default(),
+            })
+            .await
+            .unwrap();
+        clock.advance(WEEK - TICK);
+        assert_eq!(uncommitted(&store, "to/blob").await, Some(2), "{newest}");
+        clock.advance(TICK);
+        assert_eq!(uncommitted(&store, "to/blob").await, None, "{newest}");
+    }
+}
+
+#[tokio::test]
 async fn a_rename_takes_the_deadline_along() {
     let clock = clock();
     let store = open(None, 1024, &clock).await;
@@ -201,6 +234,64 @@ async fn a_rename_takes_the_deadline_along() {
     assert_eq!(uncommitted(&store, "to/blob").await, Some(2));
     clock.advance(TICK);
     assert_eq!(uncommitted(&store, "to/blob").await, None);
+}
+
+#[tokio::test]
+async fn a_renamed_block_replaces_one_with_the_same_id_under_the_new_name() {
+    let directory = tempfile::tempdir().unwrap();
+    for root in [None, Some(directory.path())] {
+        let store = open(root, 1024, &clock()).await;
+        // A file over a file, whose waiting blocks go with it, and over a free name; then a directory
+        // over a free name. Blocks waiting under a free name join the renamed ones.
+        for (source, target, waiting) in
+            [("file", "other", 1), ("file", "free", 2), ("from", "to", 2)]
+        {
+            let below = if source == "from" { "/blob" } else { "" };
+            let (old, new) = (format!("{source}{below}"), format!("{target}{below}"));
+            stage(&store, &old, "YQ==", b"committed").await.unwrap();
+            commit(&store, &old, "YQ==").await.unwrap();
+            if target == "other" {
+                stage(&store, &new, "YQ==", b"replaced").await.unwrap();
+                commit(&store, &new, "YQ==").await.unwrap();
+            }
+            stage(&store, &new, "YQ==", b"waiting here").await.unwrap();
+            stage(&store, &new, "Yg==", b"other ID").await.unwrap();
+            stage(&store, &old, "YQ==", b"renamed").await.unwrap();
+            store
+                .rename_path(Rename {
+                    source: key(source),
+                    destination: key(target),
+                    source_guard: Guard::default(),
+                    destination_guard: Guard::default(),
+                    properties: None,
+                    encryption: EncryptionRequest::default(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(uncommitted(&store, &new).await, Some(waiting), "{new}");
+            commit(&store, &new, "YQ==").await.unwrap();
+            let length: i64 = store
+                .0
+                .db
+                .lock()
+                .unwrap()
+                .query_row("SELECT length FROM blobs WHERE name=?1", [&new], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(length, b"renamed".len() as i64, "{new}");
+        }
+        // One content for each of the three blobs: what was replaced is gone. Files are removed in the
+        // background, which closing the store waits for.
+        let held = match root {
+            None => crate::store::cleanup_tests::held(&store),
+            Some(root) => {
+                drop(store);
+                files(root)
+            }
+        };
+        assert_eq!(held, 3);
+    }
 }
 
 #[tokio::test]
