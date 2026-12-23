@@ -87,8 +87,8 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0077: Build a modular in-process test harness](0077-modular-in-process-test-harness.md) | Accepted |
 | [ADR-0078: Migrate Azuifer's runtime, observability, HTTP, and buffer platform to Microsoft Oxidizer](0078-full-oxidizer-platform-migration.md) | Accepted |
 | [ADR-0079: Automated SDK/CLI API-version drift watch and ceiling-bump playbook](0079-api-version-drift-watch-and-ceiling-bumps.md) | Accepted |
-| [ADR-0080: Concurrent Blob/DFS storage engine and parallel-load benchmarking](0080-concurrent-blob-dfs-storage-engine.md) | Proposed |
-| [ADR-0081: crates.io Trusted Publishing and shared `az*` family Homebrew tap (`monk-eee/homebrew-tap`)](0081-crates-io-trusted-publishing-and-homebrew-tap.md) | Proposed |
+| [ADR-0080: Concurrent Blob/DFS storage engine and parallel-load benchmarking](0080-concurrent-blob-dfs-storage-engine.md) | Accepted |
+| [ADR-0081: crates.io Trusted Publishing and shared `az*` family Homebrew tap (`monk-eee/homebrew-tap`)](0081-crates-io-trusted-publishing-and-homebrew-tap.md) | Accepted |
 | [ADR-0082: Run Azuifer thread-per-core on `arty` with opt-in Seismograph runtime telemetry](0082-thread-per-core-arty-execution.md) | Accepted |
 | [ADR-0083: Adopt `Azuniverse` foundation crates in phased waves](0083-adopt-azuniverse-foundation-crates.md) | Accepted |
 | [ADR-0084: Use Azure's size limits and stream every transfer](0084-use-azure-limits-and-stream-every-transfer.md) | Accepted |

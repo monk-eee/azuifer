@@ -1,6 +1,6 @@
 # ADR-0081: crates.io Trusted Publishing and shared `az*` family Homebrew tap (`monk-eee/homebrew-tap`)
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -8,13 +8,13 @@ On `v0.4.0`, Azuifer ships six native release archives, `SHA256SUMS`, a generate
 
 At the same time, shared Rust infrastructure is being extracted incrementally from Azuifer into the sibling `Azuniverse` repository (`monk-eee/azuniverse`: `azuniverse-clock`, `azuniverse-store`, `azuniverse-runtime`, `azuniverse-faults`, `azuniverse-seed`, `azuniverse-testkit`) to serve both Azuifer and `Azcipher` (`monk-eee/azcipher`, local Azure Key Vault emulator). Publishing `azuifer-core` to crates.io before those extractions land would freeze pre-extraction module boundaries in a permanent public registry namespace and force immediate breaking churn on early embedders.
 
-Empirical baseline verified on 2026-12-04:
+The following observations describe the 2026-12-04 baseline, not current availability:
 
-- **crates.io name availability:** querying the crates.io API returned `404` (available) for all eight planned names: `azuifer`, `azuifer-core`, `azuifer-blob`, `azuifer-files`, `azuifer-queue`, `azuifer-table`, `azuniverse`, and `azcipher`. None of these crates are published yet.
+- **crates.io name availability:** querying the crates.io API returned `404` for all eight planned names: `azuifer`, `azuifer-core`, `azuifer-blob`, `azuifer-files`, `azuifer-queue`, `azuifer-table`, `azuniverse`, and `azcipher`.
 - **Current workspace manifests (`v0.4.0`):** all six Azuifer crates declare `publish = false`; `[workspace.dependencies]` in `Cargo.toml` declares the five internal crates with `path` only (no `version` requirement); sub-crates omit `readme`, `keywords`, and `categories`. Root `Cargo.toml` already carries `[package.metadata.binstall]`, `keywords`, `categories`, `description`, `license = "MIT OR Apache-2.0"`, `readme = "README.md"`, and `repository = "https://github.com/monk-eee/azuifer"`.
 - **Current Homebrew generation:** `packaging/homebrew.py` already renders `azuifer.rb` for all four Homebrew targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`) from verified `SHA256SUMS` and attaches it to every GitHub Release with build-provenance attestation. No public Homebrew tap repository is synced yet.
 
-This record locks in the packaging, security, and rollout contract now while intentionally holding implementation until the `Azuniverse` crate extractions land.
+The decision was to wait for the `Azuniverse` extractions before publishing. The [verification criteria](#verification-criteria) distinguish the releases now available from the automation still to be demonstrated.
 
 ## Decision and scope
 
@@ -39,7 +39,7 @@ Hold publication on `v0.4.0` and execute crates.io publication and shared Homebr
    - The job calls the reusable [publish-crates.yml](../../.github/workflows/publish-crates.yml) with `auth_mode: oidc` and `dry_run: false`, skips prerelease versions (containing `-`), and stays off until the repository variable `CRATES_IO_TRUSTED_PUBLISHING` is `true`, so tags cut before the bootstrap do not fail. The same workflow runs by hand (`workflow_dispatch`) as a dry run (the default), as the one-time `bootstrap_token` publish, or as an `oidc` rerun. crates.io matches the OIDC token's `workflow_ref`, which names the calling workflow, so each crate's Trusted Publisher lists both `release.yml` and `publish-crates.yml` with environment `crates-io`.
    - Bind the job to a protected `crates-io` GitHub environment with `permissions: { contents: read, id-token: write }` and pin any third-party OIDC exchange action by full commit SHA.
    - **One-time initial crate bootstrap:** crates.io currently requires a crate to exist before a Trusted Publishing OIDC rule can be attached to it. For each brand-new crate name, perform a one-time bootstrap publish using a short-lived maintainer token scoped strictly to `publish-new` (and immediately revoke the token), register the `monk-eee/azuifer` workflow/environment as each crate's Trusted Publisher on crates.io, and use zero stored crates.io tokens for all subsequent releases. Account for crates.io's initial new-crate burst limit when bootstrapping the six crates.
-5. **User-facing outcome.** Once published, Rust users can install via `cargo install azuifer` or plain `cargo binstall azuifer` (removing the `--git` flag currently required while `publish = false`).
+5. **User-facing outcome.** Publish the root crate so Rust users can run `cargo install azuifer` or plain `cargo binstall azuifer` without `--git`.
 
 ### Part 2: Shared `az*` family Homebrew tap (`monk-eee/homebrew-tap`)
 
@@ -65,9 +65,9 @@ Hold publication on `v0.4.0` and execute crates.io publication and shared Homebr
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
-| A | Publish extracted `Azuniverse` foundation crates (`azuniverse-*`) to crates.io and adopt exact `=x.y.z` registry pins in Azuifer | External (`monk-eee/azuniverse`) + Azuifer adoption under [ADR-0083](0083-adopt-azuniverse-foundation-crates.md) (Wave 1: #259, #260, #258, #262; Wave 3: #271, #269, #270; Wave 4: #276, #275) | None | Done for the current dependency set: after ADR-0083 Wave 4, Azuifer depends on nine production `azuniverse-*` crates (`clock`, `faults`, `seed`, `http`, `tls`, `store`, `runtime`, `identity`, `trace`) and the dev-only `azuniverse-testkit`, all pinned at `=0.2.1` and resolved from crates.io. `monk-eee/homebrew-tap` already exists (Track C) |
-| B | Azuifer crates.io packaging metadata, tarball exclusions, `cargo package --workspace --locked` CI check, and OIDC publish job in `.github/workflows/release.yml` | #253 | None for the current dependency set; Track A pins only once `azuniverse-*` crates are adopted | Packaging gate and publish workflow implemented; bootstrap, Trusted Publisher registration, and live publication not yet done |
-| C | Create `monk-eee/homebrew-tap` (with `brew audit --strict` + macOS/Linux smoke CI) and add post-publish tap sync job to `.github/workflows/release.yml` | External (`monk-eee/homebrew-tap`) + #255 | **Independent track — no dependency on Track A** (or on Track B #253): it consumes only GitHub Release archives, `SHA256SUMS`, and the generated `azuifer.rb` | Azuifer-side sync implemented: [homebrew_tap.py](../../packaging/homebrew_tap.py) validates the released formula against `SHA256SUMS` and updates `Formula/azuifer.rb` idempotently; [sync-homebrew-tap.yml](../../.github/workflows/sync-homebrew-tap.yml) runs by hand (dry run by default, for backfills such as `v0.4.0`) and from release.yml on stable tags once `HOMEBREW_TAP_SYNC` is `true`. `monk-eee/homebrew-tap`, its audit/smoke CI, the `homebrew-tap` environment token, and a live sync are not yet done |
+| A | Publish and adopt exact `azuniverse-*` registry pins | External (`monk-eee/azuniverse`) + [ADR-0083](0083-adopt-azuniverse-foundation-crates.md) | None | Implemented. [Cargo.toml](../../Cargo.toml) pins nine production crates and the dev-only `azuniverse-testkit` to `=0.3.0` or `=0.3.1`. |
+| B | Package and publish all six crates | [#253](https://github.com/monk-eee/azuifer/pull/253) | Track A for adopted dependencies | Packaging and [OIDC workflow](../../.github/workflows/publish-crates.yml) implemented. [Azuifer 0.5.3](https://crates.io/crates/azuifer/0.5.3) is published, but the live runs used the bootstrap path. |
+| C | Shared tap, post-publish sync and tap CI | [Tap](https://github.com/monk-eee/homebrew-tap) + [#255](https://github.com/monk-eee/azuifer/pull/255) | None; uses GitHub Release assets only | [Formula validation](../../packaging/homebrew_tap.py) and [sync workflow](../../.github/workflows/sync-homebrew-tap.yml) implemented. The formula is live; automatic sync and full tap CI coverage remain open. |
 
 Track C ships as an **Independent track — no dependency on Track A**, as Part 2 item 5 allows.
 
@@ -83,7 +83,15 @@ Track C ships as an **Independent track — no dependency on Track A**, as Part 
 
 ## Verification criteria
 
-Acceptance of this ADR requires all of the following to be verified and linked from the implementing PRs:
+The decision is accepted. The following checks still apply to the rollout; availability alone does not establish how a release was published.
+
+| Criterion | Evidence and outstanding checks |
+| --- | --- |
+| 1. Packaging | [CI at 60190fc](https://github.com/monk-eee/azuifer/actions/runs/51205645900/job/158159298889) passed workspace packaging and the [six-archive size, README and license checks](../../packaging/crates_io.py). The [manifest](../../Cargo.toml) declares the exclusions and versioned paths. The size check alone does not inspect every published dependency or excluded path. |
+| 2. Dependencies | The [workspace DAG audit](https://github.com/monk-eee/azuifer/actions/runs/51205645900/job/158159298622) and [cargo-deny check](https://github.com/monk-eee/azuifer/actions/runs/51205645900/job/158159298572) passed at the same revision. [Cargo.lock](../../Cargo.lock) records registry resolution for the exact pins in Track A. |
+| 3. Publication | A [release preview](https://github.com/monk-eee/azuifer/actions/runs/51089654925) packaged without publishing. The manual [0.5.2](https://github.com/monk-eee/azuifer/actions/runs/50256203505) and [0.5.3](https://github.com/monk-eee/azuifer/actions/runs/50411588347) runs published all six crates in order using `bootstrap_token` **both times**, contrary to the one-time bootstrap decision. The [v0.5.3 tag run](https://github.com/monk-eee/azuifer/actions/runs/50403095920) skipped both package-manager jobs. Tagged OIDC publication, publisher registration, token retirement and clean Cargo installs remain unverified. |
+| 4. Tap | The [0.5.3 formula](https://github.com/monk-eee/homebrew-tap/blob/d11bb442c4de380a132ff340544f087e0431c39f/Formula/azuifer.rb) passed [macOS audit, install and version test](https://github.com/monk-eee/homebrew-tap/actions/runs/50411647944) from a local tap checkout. The [tap workflow](https://github.com/monk-eee/homebrew-tap/blob/d11bb442c4de380a132ff340544f087e0431c39f/.github/workflows/test-formula.yml) lacks `--strict`, Linux and `azuifer doctor`. Automatic tagged sync, prerelease exclusion in a live run and installation from a fresh remote tap remain unverified. |
+| 5. Documentation | The [installation guide](../../README.md) and [release guide](../releases.md#native-package-managers-cargo-binstall-and-homebrew) now describe published packages. The docs audit checks consistency, not installation. |
 
 1. **Tarball and packaging gate (Track B):** `cargo package --workspace --locked` succeeds cleanly in CI with all six crates publishable, every `.crate` archive verified strictly under 10 MiB (confirming `tests/contracts/cassettes/`, `assets/`, `packaging/`, and `fuzz/` are excluded), and zero path-only or git dependencies in published manifests.
 2. **Workspace DAG and dependency compliance (Track B):** `python scripts/audit-workspace-dag.py` and `cargo deny --all-features --locked check` pass, and all `Azuniverse` dependencies resolve from crates.io with exact `=x.y.z` pins.

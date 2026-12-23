@@ -1,15 +1,15 @@
 # ADR-0080: Concurrent Blob/DFS storage engine and parallel-load benchmarking
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
-Blob and DFS share one SQLite connection behind the namespace metadata mutex.
-Uploads already stream into private staging files without that mutex, but publishing
-their immutable UUID extents currently renames and synchronizes files while holding
-it. A slow filesystem synchronization therefore delays unrelated reads and writes.
-In-memory writes also repeatedly sum six content tables to check their byte quota.
-The existing single-client benchmark does not expose either source of contention.
+Before Phase A, Blob and DFS shared one SQLite connection behind the namespace
+metadata mutex. Uploads streamed into private staging files without that mutex,
+but publication renamed and synchronized immutable UUID extents while holding
+it. A slow synchronization delayed unrelated reads and writes. In-memory writes
+repeatedly summed six content tables to check their byte quota. The single-client
+benchmark exposed neither source of contention.
 
 [ADR-0004](0004-commit-durable-content-references.md) requires durable content before
 metadata publication. Moving work outside a transaction must not introduce missing
@@ -18,14 +18,19 @@ Blob and DFS must continue sharing object identity and content.
 
 ## Decision and scope
 
-> **Amended by [ADR-0084](0084-use-azure-limits-and-stream-every-transfer.md) (Proposed).** A Data Lake flush publishes a manifest too, and the read pool has one connection per core.
+All four steps below shipped by [v0.4.0](https://github.com/monk-eee/azuifer/releases/tag/v0.4.0).
+Acceptance covers the design, not a performance pass. The measured regressions
+and outstanding experiments below still stand.
 
-Develop the engine in four separately verifiable steps. Phase A delivered the
-parallel harness and ready-upload publication/quota changes. Steps 3 and 4 add
-virtual block commits and concurrent disk reads; acceptance still requires the
-validation and matched measurements below. The implementation is available, but
-this record remains Proposed pending review of the measured performance
-regressions; functional checks alone do not establish a performance pass.
+**Amended after [v0.5.3](https://github.com/monk-eee/azuifer/releases/tag/v0.5.3).**
+[ADR-0084](0084-use-azure-limits-and-stream-every-transfer.md) and
+[#298](https://github.com/monk-eee/azuifer/pull/298) replaced the six-table
+counter with a [shared memory budget](../../crates/azuifer-core/src/memory.rs)
+that includes uploads in flight. In-memory content now lives outside SQLite.
+[Data Lake flushes](../../crates/azuifer-blob/src/store/dfs_data.rs) can publish
+manifests, copying pieces when they average less than 64 KiB. The
+[WAL pool](../../crates/azuifer-blob/src/store/read_pool.rs) uses available
+parallelism, falling back to four connections if it cannot be determined.
 
 | Step | Boundary and changes | Reuse / implementation | Effort |
 | --- | --- | --- | --- |
@@ -62,8 +67,8 @@ not leave a publishable reference. Reset and checkpoint restore must not reclaim
 prepared extent that can still be committed.
 
 In Phase A, content assembled from existing metadata, including `commit_blocks`
-and DFS flush, remained serialized. Step 3 replaces disk block-list assembly with
-manifest publication; DFS flush still assembles its output under the writer.
+and DFS flush, remained serialized. Step 3 replaced disk block-list assembly with
+manifest publication; DFS flush still assembled its output under the writer then.
 Neither phase introduces optimistic retries or changes conditions merely to move
 assembly outside the mutex.
 
@@ -74,8 +79,8 @@ the new content UUID, in the same transaction as the blob and committed block
 list. A forward-only schema migration adds manifest tables; existing monolithic
 content needs no rewrite. Resolving a committed block flattens its source window
 to physical extent slices, never chains manifests. Empty manifests remain
-distinguishable from legacy empty extent files. In-memory commits retain their
-current byte representation and quota accounting.
+distinguishable from legacy empty extent files. Step 3 did not change in-memory
+representation or accounting.
 
 Reuse the existing pinned range body for streaming, ranged MD5/CRC64, copy
 sources and DFS flush input. Snapshots, versions and deleted DFS paths already
@@ -88,7 +93,7 @@ cache, so current blobs, staging, history, deleted DFS paths and manifests share
 the same reclamation rule. Existing named checkpoints still require a matching
 schema version; upgrading a live store does not convert an older checkpoint image.
 
-Disk reads lease one of four read-only WAL connections and establish one
+Disk reads lease a read-only WAL connection and establish one
 SQLite read transaction for the complete metadata lookup and content plan.
 Writes retain the existing serialized connection. Track active read plans before
 establishing their SQLite snapshots: reclamation waits until these plans have
@@ -120,6 +125,8 @@ worker, retaining the existing 64 KiB default and recording the exact payload
 size in schema-v4 reports. Keep performance regressions and unrun checks visible.
 
 ### Accounting invariant
+
+This describes the Phase A counter through v0.5.3, not the shared budget in ADR-0084.
 
 The tracked bytes must equal the existing sum of block-blob lengths, staged block
 lengths, in-memory range extents, retained history bytes, DFS soft-deleted bytes and
@@ -166,14 +173,14 @@ transaction bookkeeping across overwrite, history, expiry, range writes, DFS
 staging, cascades and restore. Transaction-local delta accounting makes those
 changes commit together, with constant-time quota reads, but adds small per-row
 trigger work. The counter is temporary process state, never checkpoint payload.
-The quota still measures stored content, not in-flight upload reservations or
+That quota measured stored content, not in-flight upload reservations or
 total process RSS.
 
 Virtual block commit and WAL read pooling follow Phase A separately so their
 durability and performance effects remain measurable. They share the immutable
 extent lifetime boundary: read transactions protect planning until stream pins
 take over, and metadata references determine when a physical extent can retire.
-Memory mode retains its original representation and serialized connection.
+At this step, memory mode retained its original representation and serialized connection.
 
 ## Steps 3 and 4 validation
 
@@ -308,7 +315,7 @@ completed large A/B pair (disk staging 3.44 -> 2.47 op/s, commit p99
 535.56 -> 1245.29 ms), then two B2 request timeouts while builds shared the
 volume. No D: timings enter the C: averages; both binaries were rerun there.
 These end-to-end measurements cannot attribute a particular spike to a WAL
-checkpoint, extent unlink or scheduler delay. Keep this ADR **Proposed**.
+checkpoint, extent unlink or scheduler delay.
 Next, measure writer wait, upload sync, transaction commit and post-commit
 unlink separately on an idle volume with enough commits to estimate p99.
 
@@ -390,7 +397,7 @@ including dispatch, maintenance, logging and HTTP; it is not evidence of a
 WAL stall. For the six slowest small commits the corresponding residual was
 12.20 of 14.79 ms. Profiling changes timing; only untraced legs enter ABBA.
 
-**Decision: keep Proposed.** Mean run-level commit p99 improved 25.9% at
+**Result: the staging regression remains open.** Mean run-level commit p99 improved 25.9% at
 64 KiB and 53.1% at 8 MiB. Large staging gained 5.9%, but small staging
 fell **10.65%** (371.95 -> 332.32 op/s), outside the 10% throughput tolerance.
 Both small candidate legs were slower than their matched baselines. An
@@ -460,18 +467,40 @@ respectively. These intervals include filesystem work; they do not isolate
 directory-internal contention or blocking-pool dispatch. Neither the probe
 nor these independent percentiles identify a cause for the historical loss.
 
-**Decision: keep Proposed; do not change the writer or collector.** B's small
+**Decision: do not change the writer or collector on this evidence.** B's small
 staging averaged **247.90 op/s (-4.0%)**, slower in both pairs, not a recovery
 over current main. Mean commit p99 fell 21.1% for small blocks and 3.2% for
 large blocks against A (already including #254), but the large-profile
 streaming GET p95 rose **231.87 -> 469.27 ms (+102.4%)**. The spread does
 not establish that B caused the streaming regression or that it preserves
 the win. There is no evidence here for pacing unlinks, a payload-size cutoff
-or weakening durability. To qualify graduation, repeat the synchronous and
+or weakening durability. To reassess performance, repeat the synchronous and
 collector controls on an idle host; instrument enqueue-to-start separately
 from create/rename/sync if the small staging loss recurs.
 
 ## Verification criteria
+
+Evidence for the criteria below:
+
+- [Benchmark tests](../../scripts/test_benchmark.py) cover wall time, mismatched
+  settings and worker failures. The [Linux CI job at 60190fc](https://github.com/monk-eee/azuifer/actions/runs/51205645900/job/158159298622)
+  passed the real-binary disk and memory smoke test, workspace checks and audits.
+- [Upload tests](../../crates/azuifer-blob/src/store/prepared_upload.rs) cover
+  preparation under contention and cleanup after rejection, rollback and skips.
+  [Block tests](../../crates/azuifer-blob/src/store/blocks/tests.rs) cover file
+  reuse, retention, restart, shutdown and reads under an uncommitted writer.
+  [Pool tests](../../crates/azuifer-blob/src/store/read_pool.rs) cover restore
+  and reclamation. See [the integrated validation](#steps-3-and-4-validation)
+  for upgrade and seed-export results.
+- [The v0.5.3 counter tests](https://github.com/monk-eee/azuifer/blob/v0.5.3/crates/azuifer-blob/src/store/memory_quota.rs)
+  compare against the SQL sum through rollback, cascades, reset and restore.
+  That criterion is historical. The [memory-limit suite](../../tests/memory_limit_sdk.py)
+  tests the replacement budget, not the removed counter.
+- [Matched measurements](#matched-eight-worker-measurements) and the
+  [commit-tail study](#commit-tail-attribution-on-the-thread-per-core-runtime)
+  document gains and regressions. Small-block staging lost 10.65% in the
+  latter study, outside tolerance. A matched idle-host rerun remains outstanding;
+  these historical results do not qualify the amended engine.
 
 - Benchmark tests distinguish aggregate wall time from overlapping request latency,
   reject mismatched worker settings and propagate failed workers. A real-binary
