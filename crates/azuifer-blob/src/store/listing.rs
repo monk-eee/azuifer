@@ -48,8 +48,9 @@ fn query(
         .map_err(db_error)
 }
 
-/// Committed blobs, plus (when requested) names that exist only as staged blocks.
-fn listing_sql(uncommitted: bool, directories: bool) -> String {
+/// Committed blobs, plus (when requested) names that exist only as staged
+/// blocks that have not expired at the given time.
+fn listing_sql(uncommitted_at: Option<i64>, directories: bool) -> String {
     let mut sql = format!(
         "SELECT {BLOB_COLUMNS}, name, 1 FROM blobs
          WHERE account=?1 AND container=?2 AND name>?3 AND instr(name, ?4)=1"
@@ -61,16 +62,19 @@ fn listing_sql(uncommitted: bool, directories: bool) -> String {
               FROM directories WHERE account=?1 AND container=?2 AND name>?3 AND instr(name, ?4)=1",
         );
     }
-    if uncommitted {
-        sql.push_str(
+    if let Some(now) = uncommitted_at {
+        sql.push_str(&format!(
             " UNION ALL
          SELECT randomblob(16), 0, randomblob(16), 0, 0, 'application/octet-stream', '', '', '', '', '',
-                '{}', '', 0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, '', '', '', name, 0
+                '{{}}', '', 0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, '', '', '', name, 0
          FROM staged_blocks s
          WHERE account=?1 AND container=?2 AND name>?3 AND instr(name, ?4)=1
+           AND NOT EXISTS (SELECT 1 FROM staged_blobs e
+                           WHERE e.account=s.account AND e.container=s.container AND e.name=s.name
+                             AND e.expires_at<={now})
            AND NOT EXISTS (SELECT 1 FROM blobs b
                            WHERE b.account=s.account AND b.container=s.container AND b.name=s.name)",
-        );
+        ));
         if directories {
             sql.push_str(
                 " AND NOT EXISTS (SELECT 1 FROM directories d
@@ -96,7 +100,13 @@ impl Store {
             container
                 .lease
                 .check(lease, LeaseNeed::Optional, LeaseOwner::Container, now)?;
-            let sql = listing_sql(request.include.contains(&Include::Uncommitted), directories);
+            let sql = listing_sql(
+                request
+                    .include
+                    .contains(&Include::Uncommitted)
+                    .then_some(now),
+                directories,
+            );
             let limit = request.page.limit as usize;
             let prefix = request.page.prefix.as_str();
             let mut cursor = request.page.after.clone();

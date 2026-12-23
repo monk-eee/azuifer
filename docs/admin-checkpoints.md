@@ -17,7 +17,7 @@ curl -fsS -X POST "$admin/_admin/checkpoints/before-import?overwrite=true"
 curl -fsS -X DELETE "$admin/_admin/checkpoints/before-import"
 ```
 
-Create and overwrite return `201` with the name, UTC creation time, service names, SQLite bytes, and external extent count and bytes. List returns the same entries by name in `{"checkpoints":[...]}`; extent bytes are logical sizes, not a measure of free space. With `--in-memory` the extents are the content the checkpoint shares with the running stores. Restore and delete return `204`. Check `GET /status` for the effective settings:
+Create and overwrite return `201` with the name, UTC creation time, service names, whether this version can restore it (`restorable`), SQLite bytes, and external extent count and bytes. List returns the same entries by name in `{"checkpoints":[...]}`; extent bytes are logical sizes, not a measure of free space. With `--in-memory` the extents are the content the checkpoint shares with the running stores. Restore and delete return `204`. Check `GET /status` for the effective settings:
 
 | CLI flag | Environment variable | TOML key | Default |
 | --- | --- | --- | --- |
@@ -31,6 +31,8 @@ Names are 1 to 64 lowercase ASCII letters, digits, hyphens or underscores; the f
 Capture waits for admitted requests. New requests wait while Azuifer copies or restores state; downloads already streaming keep their original bytes. A checkpoint includes the shared Blob/DFS namespace, Files, Queue and Table databases for the running services, referenced content and pending Blob copies. It includes the `--test-clock` offset, not a frozen instant: elapsed wall time still counts towards expiry. It also retains fault rules in order with their remaining hits. Restore with the same services and the same clock and fault-injection settings (`409` otherwise). Account configuration, authentication keys, request history and telemetry do not rewind.
 
 ## Persistence and failure
+
+A checkpoint can only be restored by a version with the same database layout. After an upgrade that changes it, older checkpoints stay in the list with `"restorable": false`, and restoring one answers `409`. Delete them, or restore the one you need before you upgrade.
 
 With `--in-memory`, names and data disappear on exit. With `--location`, names survive restart in a private catalog below the data directory. Treat this directory as storage data: don't edit it, share it with untrusted users, or use these checkpoints as an independent backup. Changed data can require another full database copy; immutable external extents use hard links where supported. The count limit is not a byte quota. Leave room for an additional temporary copy of the current state during restore.
 

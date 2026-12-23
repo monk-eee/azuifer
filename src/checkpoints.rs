@@ -192,6 +192,7 @@ struct Entry {
     name: String,
     #[serde(flatten)]
     summary: image::Summary,
+    restorable: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -205,9 +206,10 @@ async fn list(State(admin): State<Admin>) -> Result<Json<serde_json::Value>, Api
         .run(|catalog, _, _| {
             let entries: Vec<_> = catalog
                 .list()
-                .map(|(n, s)| Entry {
+                .map(|(n, s, restorable)| Entry {
                     name: n.to_owned(),
                     summary: s.clone(),
+                    restorable,
                 })
                 .collect();
             Ok(Json(serde_json::json!({"checkpoints":entries})))
@@ -226,7 +228,12 @@ async fn create(
     admin
         .run(move |catalog, h, _| {
             let summary = catalog.create(h, name.clone(), options.overwrite)?;
-            Ok((StatusCode::CREATED, Json(Entry { name, summary })))
+            let entry = Entry {
+                name,
+                summary,
+                restorable: true,
+            };
+            Ok((StatusCode::CREATED, Json(entry)))
         })
         .await
 }

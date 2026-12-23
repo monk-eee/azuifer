@@ -96,6 +96,7 @@ struct Inner {
     clock: Clock,
     hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     pending_copies: pending_copy::Registry,
+    expired_blocks: uncommitted::CleanUp,
 }
 
 enum Mode {
@@ -224,6 +225,7 @@ impl Store {
             clock,
             hns_accounts,
             pending_copies: Default::default(),
+            expired_blocks: Default::default(),
         });
         runtime_metrics::register(
             Arc::downgrade(&inner) as std::sync::Weak<dyn runtime_metrics::Probe>

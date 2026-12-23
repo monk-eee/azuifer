@@ -466,7 +466,7 @@ pub(super) fn get(server: &Server, service: &str, path: &str) -> Response {
     send_signed(server, service, "GET", path, &[], None, vec![])
 }
 
-fn advance(server: &Server, seconds: u64) {
+pub(super) fn advance(server: &Server, seconds: u64) {
     expect(
         admin(
             server,
@@ -806,4 +806,46 @@ fn checkpoints_preserve_in_flight_copy_payloads_in_both_backends() {
             assert_eq!(done.text().unwrap(), "staged-source");
         }
     }
+}
+
+#[test]
+fn a_checkpoint_from_another_version_is_listed_as_unusable_and_says_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = start(Some(dir.path()));
+    let container = "/devstoreaccount1/box1?restype=container";
+    expect(
+        send_signed(&server, "blob", "PUT", container, &[], None, vec![]),
+        201,
+    );
+    put(&server, BLOB, b"saved");
+    op(&server, Method::POST, "/old", 201);
+    put(&server, BLOB, b"current");
+    server._child.shutdown().unwrap();
+    let image = dir
+        .path()
+        .join(".azuifer-checkpoints")
+        .join(format!("image-{}", snapshot_id(dir.path(), "old")))
+        .join("namespace.sqlite3");
+    rusqlite::Connection::open(image)
+        .unwrap()
+        .pragma_update(None, "user_version", 13)
+        .unwrap();
+
+    let server = start(Some(dir.path()));
+    op(&server, Method::POST, "/new", 201);
+    let restorable: Vec<_> = list(&server)
+        .iter()
+        .map(|entry| (entry["name"].clone(), entry["restorable"].clone()))
+        .collect();
+    assert_eq!(
+        restorable,
+        [(json!("new"), json!(true)), (json!("old"), json!(false))]
+    );
+    let refused = op(&server, Method::POST, "/old/restore", 409)
+        .text()
+        .unwrap();
+    assert!(refused.contains("another Azuifer version"), "{refused}");
+    let read = expect(get(&server, "blob", BLOB), 200);
+    assert_eq!(read.text().unwrap(), "current");
+    op(&server, Method::DELETE, "/old", 204);
 }
