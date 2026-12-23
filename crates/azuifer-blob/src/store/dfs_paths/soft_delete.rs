@@ -736,4 +736,68 @@ mod tests {
             .count();
         assert_eq!(remaining_extents, 0, "reset() leaked soft-deleted extents");
     }
+
+    /// It holds no content, so nothing but its row shows that there is something to remove.
+    #[tokio::test]
+    async fn an_expired_empty_directory_is_removed() {
+        let clock = Clock::new();
+        let store = Store::open(None, 1 << 20, clock.clone(), HashSet::from([account()])).unwrap();
+        let retention = ServiceProperties {
+            delete_retention: Some(Retention {
+                enabled: true,
+                days: Some(7),
+                allow_permanent_delete: None,
+            }),
+            ..ServiceProperties::default()
+        };
+        store
+            .set_service_properties(account(), retention)
+            .await
+            .unwrap();
+        let container = ContainerCreate {
+            metadata: Metadata::new(),
+            public_access: PublicAccess::Private,
+            encryption: Default::default(),
+        };
+        store
+            .create_container(container_key(), container)
+            .await
+            .unwrap();
+        store
+            .create_path(CreatePath {
+                key: blob_key("empty"),
+                kind: PathKind::Directory,
+                guard: Guard::default(),
+                headers: ContentHeaders::default(),
+                properties: Metadata::new(),
+                creation: Creation::default(),
+                default_owner: None,
+                lease: None,
+                expiry: None,
+                encryption: Default::default(),
+            })
+            .await
+            .unwrap();
+        store
+            .delete_tree(blob_key("empty"), Guard::default(), 10, true, None)
+            .await
+            .unwrap();
+        for (days, left) in [(6, 1), (1, 0)] {
+            clock.advance(std::time::Duration::from_secs(days * 24 * 3600));
+            store
+                .list_deleted_paths(container_key(), String::new(), None, 100, Caller::Superuser)
+                .await
+                .unwrap();
+            let rows: i64 = store
+                .run(|db, _, _| {
+                    db.query_row("SELECT COUNT(*) FROM dfs_deleted_paths", [], |row| {
+                        row.get(0)
+                    })
+                    .map_err(db_error)
+                })
+                .await
+                .unwrap();
+            assert_eq!(rows, left);
+        }
+    }
 }

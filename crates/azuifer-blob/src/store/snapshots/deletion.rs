@@ -80,6 +80,18 @@ fn purge_expired(db: &Connection, now: i64) -> Result<Vec<Uuid>> {
 
 /// Removes the soft-deleted entries that expired, and frees what they held.
 pub(in crate::store) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
+    let due: bool = db
+        .cached_row(
+            "SELECT EXISTS(SELECT 1 FROM blob_history
+                           WHERE deleted_at IS NOT NULL AND expires_at<=?1)
+                 OR EXISTS(SELECT 1 FROM dfs_deleted_paths WHERE expires_at<=?1)",
+            [now],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if !due {
+        return Ok(());
+    }
     let tx = db.transaction().map_err(db_error)?;
     let released = purge_expired(&tx, now)?;
     azuifer_core::durable::commit(tx).map_err(db_error)?;
