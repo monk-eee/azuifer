@@ -31,7 +31,7 @@ pub const STEP: usize = if cfg!(target_vendor = "apple") {
     2 << 20
 };
 /// So many small flushes may go before a large one that waits, or it might wait for ever.
-const SMALL_IN_A_ROW: usize = 32;
+const SMALL_IN_A_ROW: usize = 16;
 
 static TURNS: Turns = Turns::new(cfg!(windows));
 
