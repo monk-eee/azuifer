@@ -91,6 +91,12 @@ jobs:
     services:
       azuifer:
         image: ghcr.io/monk-eee/azuifer:0.5.3
+        env:
+          AZUIFER_BIND: 0.0.0.0
+          AZUIFER_IN_MEMORY: "true"
+          AZUIFER_SKIP_API_VERSION_CHECK: "true"
+          # The development key is public. Only this job can reach the container.
+          AZUIFER_ALLOW_DEV_KEY_ON_BIND: "true"
         ports:
           - 10000:10000
           - 10001:10001
@@ -123,6 +129,12 @@ resources:
   containers:
     - container: azuifer
       image: ghcr.io/monk-eee/azuifer:0.5.3
+      env:
+        AZUIFER_BIND: 0.0.0.0
+        AZUIFER_IN_MEMORY: "true"
+        AZUIFER_SKIP_API_VERSION_CHECK: "true"
+        # The development key is public. Only this job can reach the container.
+        AZUIFER_ALLOW_DEV_KEY_ON_BIND: "true"
       ports:
         - 10000:10000
         - 10001:10001
