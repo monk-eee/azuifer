@@ -169,7 +169,7 @@ def main(rounds, *pairs):
             os.environ.update({"STEP": "", "PRIORITY": "", "PROBE_OUT": str(probe)})
             os.environ.update(setting.split("=") for setting in settings)
             values = {}
-            for name in ("1 upload", "8 uploads", "8 block uploads", "4 uploads and 7 small writers", 8, 32):
+            for name in ("1 upload", "8 uploads", "8 block uploads"):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):

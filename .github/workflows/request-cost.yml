@@ -11,7 +11,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, cpus: ''}
-          - {os: windows-2025, cpus: ''}
+          - {os: ubuntu-24.04, cpus: '', again: 1}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -34,14 +34,16 @@ jobs:
           cargo fetch --locked
           build() {
             git worktree add --quiet --detach $1 $2
-            [ -z "$4" ] || sed -i "s/^pub const STEP: usize = 2 << 20;/pub const STEP: usize = $4 << 20;/" $1/crates/azuifer-core/src/durable.rs
-            python scripts/$3_patch.py $1
+            [ -z "$3" ] || python scripts/step_patch.py $1 $3 $4
+            python scripts/idle_patch.py $1
             (cd $1 && cargo build --release --quiet --bin azuifer)
-            cp "target/release/azuifer$e" "$1.bin$e"
+            cp target/release/azuifer $1.bin
           }
-          build before 82a03512 pool
-          build beforeidle 82a03512 idle
-          build after f7413f19b786ce5581da74931c33bf72d595c080 pool
-          build afteridle f7413f19b786ce5581da74931c33bf72d595c080 idle
-          build after8 f7413f19b786ce5581da74931c33bf72d595c080 idle 8
-          python -B scripts/pool_sweep.py 8 before=before.bin$e@0 before-idle=beforeidle.bin$e@0 after=after.bin$e@0 after-idle=afteridle.bin$e@0 after-idle-8MiB=after8.bin$e@0
+          build before 82a03512
+          S=f7413f19b786ce5581da74931c33bf72d595c080
+          build s2x1 $S 2 1
+          build s4x1 $S 4 1
+          build s2x2 $S 2 2
+          build s4x2 $S 4 2
+          build s8x2 $S 8 2
+          python -B scripts/pool_sweep.py 12 before=before.bin@0 2MiBx1=s2x1.bin@0 4MiBx1=s4x1.bin@0 2MiBx2=s2x2.bin@0 4MiBx2=s4x2.bin@0 8MiBx2=s8x2.bin@0
