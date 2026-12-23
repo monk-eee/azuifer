@@ -14,12 +14,15 @@ use axum::{
     extract::{Request, State},
     http::{
         HeaderMap, HeaderValue, Method, StatusCode, Uri,
-        header::{ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE, HOST},
+        header::{CONTENT_TYPE, HOST},
     },
     middleware::{self, Next},
     response::{IntoResponse as _, Response},
 };
-use azuifer_core::faults::{FaultSpec, error_response};
+use azuifer_core::{
+    cors::AnySite,
+    faults::{FaultSpec, error_response},
+};
 use azuniverse_runtime::{AdminAccess, AdminRefusal, AllowedHost};
 use std::{
     net::{Ipv4Addr, Ipv6Addr},
@@ -230,12 +233,7 @@ async fn check(guard: Arc<DataGuard>, request: Request, next: Next) -> Response 
     }
     let response = next.run(request).await;
     // A CORS rule can come from a client or an earlier run; what it answers shows it either way.
-    if guard.public_key
-        && response
-            .headers()
-            .get(ACCESS_CONTROL_ALLOW_ORIGIN)
-            .is_some_and(|origin| origin == "*")
-    {
+    if guard.public_key && response.extensions().get::<AnySite>().is_some() {
         static WARNED: Once = Once::new();
         WARNED.call_once(|| {
             azuifer_core::observability::record(

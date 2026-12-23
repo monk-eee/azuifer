@@ -312,7 +312,7 @@ mod tests {
         response
             .headers_mut()
             .insert("x-ms-request-id", HeaderValue::from_static("id"));
-        cors::decorate(&rules, &headers, "GET", response.headers_mut());
+        cors::decorate(&rules, &headers, "GET", &mut response);
         assert_eq!(response.headers()["access-control-allow-origin"], "*");
         assert_eq!(
             response.headers()["access-control-expose-headers"],
@@ -324,7 +324,7 @@ mod tests {
                 .contains_key("access-control-allow-credentials")
         );
         let mut untouched = Response::new(Body::empty());
-        cors::decorate(&rules, &headers, "DELETE", untouched.headers_mut());
+        cors::decorate(&rules, &headers, "DELETE", &mut untouched);
         assert!(untouched.headers().is_empty());
     }
 

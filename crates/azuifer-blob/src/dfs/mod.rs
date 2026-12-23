@@ -217,12 +217,7 @@ async fn cors_preflight(
 async fn add_cors(app: &App, parts: &Parts, response: &mut Response) {
     if parts.headers.contains_key("origin") {
         let rules = cors_rules(app, parts).await;
-        cors::decorate(
-            &rules,
-            &parts.headers,
-            parts.method.as_str(),
-            response.headers_mut(),
-        );
+        cors::decorate(&rules, &parts.headers, parts.method.as_str(), response);
     }
 }
 

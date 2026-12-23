@@ -36,6 +36,29 @@ impl Rule for CorsRule {
     }
 }
 
+/// Marks a response, in its extensions, whose CORS headers come from a rule that admits every website.
+#[derive(Clone, Copy)]
+pub struct AnySite;
+
+/// Whether an allowed origin leaves the host open: `*`, `http://*`, `https://*`, also with a port.
+fn admits_any_site(allowed: &str) -> bool {
+    allowed.split_once('*').is_some_and(|(scheme, port)| {
+        ["http://", "https://"]
+            .iter()
+            .any(|full| full.starts_with(scheme))
+            && (port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_digit())))
+    })
+}
+
+fn mark(rule: &impl Rule, response: &mut Response) {
+    if listed(rule.allowed_origins()).any(admits_any_site) {
+        response.extensions_mut().insert(AnySite);
+    }
+}
+
 /// A required preflight header that the request lacks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Missing {
@@ -78,6 +101,7 @@ impl<'a> Preflight<'a> {
         response
             .headers_mut()
             .extend(preflight(rule, self.origin, self.method, self.headers));
+        mark(rule, &mut response);
         Some(response)
     }
 }
@@ -153,7 +177,7 @@ fn insert(headers: &mut HeaderMap, name: &'static str, value: &str) {
 }
 
 /// Adds the headers for a non-preflight request that a rule allows.
-pub fn apply(rule: &impl Rule, origin: &str, headers: &mut HeaderMap) {
+fn apply(rule: &impl Rule, origin: &str, headers: &mut HeaderMap) {
     let (name, value, specific) = allow_origin(rule, origin);
     insert(headers, name, &value);
     if specific {
@@ -174,12 +198,7 @@ pub fn apply(rule: &impl Rule, origin: &str, headers: &mut HeaderMap) {
 }
 
 /// The headers of a successful preflight response.
-pub fn preflight(
-    rule: &impl Rule,
-    origin: &str,
-    method: &str,
-    requested: Option<&str>,
-) -> HeaderMap {
+fn preflight(rule: &impl Rule, origin: &str, method: &str, requested: Option<&str>) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let (name, value, specific) = allow_origin(rule, origin);
     insert(&mut headers, name, &value);
@@ -208,14 +227,7 @@ pub enum Refusal {
     NoRule,
 }
 
-/// Evaluates a preflight against `rules` and returns the `Access-Control-*` headers of
-/// the `200` answer.
-pub fn answer<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<HeaderMap, Refusal> {
-    let ask = Preflight::parse(headers).map_err(Refusal::Malformed)?;
-    let rule = find(rules, ask.origin, ask.method, ask.headers).ok_or(Refusal::NoRule)?;
-    Ok(preflight(rule, ask.origin, ask.method, ask.headers))
-}
-
+/// Evaluates a preflight against `rules` and returns the `200` answer.
 pub fn respond<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Response, Refusal> {
     Preflight::parse(headers)
         .map_err(Refusal::Malformed)?
@@ -225,12 +237,13 @@ pub fn respond<R: Rule>(headers: &HeaderMap, rules: &[R]) -> Result<Response, Re
 
 /// Adds the headers a rule allows to the response of an actual request. A request without
 /// `Origin`, or that no rule's origin and method admit, is left as it is.
-pub fn decorate<R: Rule>(rules: &[R], request: &HeaderMap, method: &str, response: &mut HeaderMap) {
+pub fn decorate<R: Rule>(rules: &[R], request: &HeaderMap, method: &str, response: &mut Response) {
     let Some(origin) = request.get("origin").and_then(|value| value.to_str().ok()) else {
         return;
     };
     if let Some(rule) = find(rules, origin, method, None) {
-        apply(rule, origin, response);
+        apply(rule, origin, response.headers_mut());
+        mark(rule, response);
     }
 }
 
@@ -319,7 +332,7 @@ mod tests {
             for (name, value) in pairs {
                 headers.insert(*name, HeaderValue::from_static(value));
             }
-            answer(&headers, &rules)
+            respond(&headers, &rules).map(|response| response.headers().clone())
         };
         let origin = ("origin", "https://a.test");
         let method = ("access-control-request-method", "GET");
@@ -348,16 +361,18 @@ mod tests {
     fn an_actual_request_without_an_origin_or_a_matching_rule_is_untouched() {
         let rules = [rule("https://a.test", "GET", "", "*")];
         let mut request = HeaderMap::new();
-        let mut response = HeaderMap::new();
-        response.insert("etag", HeaderValue::from_static("\"1\""));
+        let mut response = crate::wire::empty(StatusCode::OK);
+        let etag = HeaderValue::from_static("\"1\"");
+        response.headers_mut().insert("etag", etag);
         decorate(&rules, &request, "GET", &mut response);
         request.insert("origin", HeaderValue::from_static("https://a.test"));
         decorate(&rules, &request, "DELETE", &mut response);
-        assert_eq!(response.len(), 1);
+        assert_eq!(response.headers().len(), 1);
         decorate(&rules, &request, "GET", &mut response);
-        assert_eq!(response["access-control-allow-origin"], "https://a.test");
+        let headers = response.headers();
+        assert_eq!(headers["access-control-allow-origin"], "https://a.test");
         assert!(
-            response["access-control-expose-headers"]
+            headers["access-control-expose-headers"]
                 .to_str()
                 .unwrap()
                 .contains("etag")
@@ -416,6 +431,39 @@ mod tests {
             "http://blog.fabrikam.com",
         ] {
             assert!(find(&rules, refused, "GET", None).is_none(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_answer_is_marked_when_its_rule_admits_every_website() {
+        for (origins, marked) in [
+            ("*", true),
+            ("http*", true),
+            ("https://*", true),
+            ("https://*:8443", true),
+            ("https://a.test, https://*", true),
+            ("https://a.test", false),
+            ("https://*.test", false),
+            ("https://a*", false),
+        ] {
+            let origin = if origins.contains("8443") {
+                "https://a.test:8443"
+            } else {
+                "https://a.test"
+            };
+            let mut request = HeaderMap::new();
+            request.insert("origin", HeaderValue::from_static(origin));
+            let rules = [rule(origins, "GET", "", "")];
+            let mut actual = crate::wire::empty(StatusCode::OK);
+            decorate(&rules, &request, "GET", &mut actual);
+            let method = HeaderValue::from_static("GET");
+            request.insert("access-control-request-method", method);
+            for response in [actual, respond(&request, &rules).unwrap()] {
+                let headers = response.headers();
+                assert!(headers.contains_key("access-control-allow-origin"));
+                let found = response.extensions().get::<AnySite>().is_some();
+                assert_eq!(found, marked, "{origins}");
+            }
         }
     }
 }

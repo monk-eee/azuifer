@@ -301,11 +301,16 @@ fn an_admin_listener_for_other_containers_answers_to_private_names() {
 }
 
 #[test]
-fn a_cors_rule_for_any_origin_warns_once_when_the_public_key_is_in_use() {
+fn a_cors_rule_for_every_website_warns_once_when_the_public_key_is_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let own_key = super::account_key();
     let own = [("AZUIFER_ACCOUNT_KEY", own_key.as_str())];
-    for (name, env, warnings) in [("public", &own[..0], 1), ("own", &own[..], 0)] {
+    for (name, origins, env, warnings) in [
+        ("public", "*", &own[..0], 1),
+        ("own", "*", &own[..], 0),
+        ("pattern", "https://*", &own[..0], 1),
+        ("named", "https://*.example", &own[..0], 0),
+    ] {
         let log = dir.path().join(name);
         let location = dir.path().join(format!("{name}-data"));
         let args = [
@@ -318,10 +323,12 @@ fn a_cors_rule_for_any_origin_warns_once_when_the_public_key_is_in_use() {
         ];
         // The rule is stored with the public key; the second start only finds it there.
         let mut server = Server::start(&args, &[]);
-        let rule = "<StorageServiceProperties><Cors><CorsRule><AllowedOrigins>*</AllowedOrigins>\
+        let rule = format!(
+            "<StorageServiceProperties><Cors><CorsRule><AllowedOrigins>{origins}</AllowedOrigins>\
             <AllowedMethods>GET</AllowedMethods><MaxAgeInSeconds>5</MaxAgeInSeconds>\
             <ExposedHeaders></ExposedHeaders><AllowedHeaders></AllowedHeaders></CorsRule></Cors>\
-            </StorageServiceProperties>";
+            </StorageServiceProperties>"
+        );
         let target = "/devstoreaccount1?restype=service&comp=properties";
         let kind = Some("application/xml");
         let body = rule.as_bytes().to_vec();
@@ -344,7 +351,7 @@ fn a_cors_rule_for_any_origin_warns_once_when_the_public_key_is_in_use() {
         server._child.shutdown().unwrap();
         let text = std::fs::read_to_string(&log).unwrap();
         assert_eq!(
-            text.matches("AllowedOrigins *").count(),
+            text.matches("allows every website").count(),
             warnings,
             "{name}: {text}"
         );

@@ -19,7 +19,7 @@ Both flags can be repeated, and have an environment variable (`AZUIFER_ALLOW_HOS
 ## Alternatives and consequences
 
 - **Loopback names only on every admin listener.** Compose services and metrics scrapers would each need a flag, although no website can have such a name.
-- **Refuse a foreign `Origin` on the storage listeners.** This breaks browser applications that Azure accepts. It has a cost: the development key is public, so any website can add data by default, and a `*` CORS rule lets it read, overwrite and delete everything. The [names and websites section](../integrations.md#the-container-contract) says what is possible and to set a key of your own, and Azuifer logs a warning when a `*` rule is used with the public key.
+- **Refuse a foreign `Origin` on the storage listeners.** This breaks browser applications that Azure accepts. It has a cost: the development key is public, so any website can add data by default, and a `*` CORS rule lets it read, overwrite and delete everything. The [names and websites section](../integrations.md#the-container-contract) says what is possible and to set a key of your own, and Azuifer logs a warning when a rule for every website, such as `*` or `https://*`, is used with the public key.
 - **A switch that turns the check off.** `*.domain` covers proxies and tunnels without giving up the rule.
 
 Callers that use a public name need a flag: storage clients with a custom domain, Azure's government and China domains or `*.storage.azure.net`, and containers addressed as `container.network`. So does anything that reaches a loopback-bound admin listener by another name. This isn't authentication; a local program can send any header.
