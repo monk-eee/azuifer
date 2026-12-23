@@ -285,17 +285,7 @@ fn blob_params(key: &BlobKey) -> [&str; 3] {
 }
 
 fn remove_staged(db: &Connection, key: &BlobKey) -> Result<Vec<Uuid>> {
-    let mut query = db
-        .prepare(
-            "DELETE FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3 RETURNING id",
-        )
-        .map_err(db_error)?;
-    let mut dropped: Vec<Uuid> = query
-        .query_map(blob_params(key), |row| row.get(0))
-        .map_err(db_error)?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(db_error)?;
-    uncommitted::forget(db, key)?;
+    let mut dropped = uncommitted::discard(db, key)?;
     dropped.extend(dfs_data::drop_staged(db, key)?);
     Ok(dropped)
 }

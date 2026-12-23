@@ -222,8 +222,7 @@ impl Drop for Paused<'_> {
 }
 
 fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
-    if super::pending_copy::has_due(&inner.pending_copies, now)?
-        || inner.expired_blocks.is_due(db, now)?
+    if super::pending_copy::has_due(&inner.pending_copies, now)? || inner.expired_blocks.is_due(now)
     {
         return Ok(true);
     }

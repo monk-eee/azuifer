@@ -1,6 +1,6 @@
 use super::{
     BLOB_COLUMN_COUNT, BLOB_COLUMNS, Store, blob_row, containers::require_container, db_error,
-    entity_row,
+    entity_row, uncommitted,
 };
 use crate::domain::{BlobListing, ListEntry};
 use azuifer_core::{
@@ -63,25 +63,23 @@ fn listing_sql(uncommitted_at: Option<i64>, directories: bool) -> String {
         );
     }
     if let Some(now) = uncommitted_at {
-        sql.push_str(&format!(
+        sql.push_str(
             " UNION ALL
          SELECT randomblob(16), 0, randomblob(16), 0, 0, 'application/octet-stream', '', '', '', '', '',
-                '{{}}', '', 0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, '', '', '', name, 0
+                '{}', '', 0, NULL, 0, 0, 0, '', '', 0, 0, 0, 0, 0, '', '', '', name, 0
          FROM staged_blocks s
          WHERE account=?1 AND container=?2 AND name>?3 AND instr(name, ?4)=1
-           AND NOT EXISTS (SELECT 1 FROM staged_blobs e
-                           WHERE e.account=s.account AND e.container=s.container AND e.name=s.name
-                             AND e.expires_at<={now})
            AND NOT EXISTS (SELECT 1 FROM blobs b
                            WHERE b.account=s.account AND b.container=s.container AND b.name=s.name)",
-        ));
+        );
         if directories {
             sql.push_str(
                 " AND NOT EXISTS (SELECT 1 FROM directories d
                                   WHERE d.account=s.account AND d.container=s.container AND d.name=s.name)",
             );
         }
-        sql.push_str(" GROUP BY name");
+        let cutoff = uncommitted::cutoff(now);
+        sql.push_str(&format!(" GROUP BY name HAVING MAX(staged_at)>{cutoff}"));
     }
     sql.push_str(" ORDER BY name LIMIT ?5");
     sql

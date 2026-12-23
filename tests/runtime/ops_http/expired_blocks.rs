@@ -80,7 +80,7 @@ fn a_failing_clean_up_neither_stops_requests_nor_revives_expired_blocks() {
             .execute_batch(text)
             .unwrap();
     };
-    sql("CREATE TRIGGER broken BEFORE DELETE ON staged_blobs
+    sql("CREATE TRIGGER broken BEFORE DELETE ON staged_blocks
          BEGIN SELECT RAISE(ABORT, 'injected'); END;");
 
     let mut server = Server::start(&args, &[]);
