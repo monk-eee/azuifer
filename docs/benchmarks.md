@@ -49,12 +49,15 @@ The defaults are five warmups per workload, 100 measured passes for small reques
 
 ```sh
 python scripts/benchmark_parallel.py --baseline /path/to/previous/azuifer --candidate target/release/azuifer
+python scripts/benchmark_parallel.py --threads --baseline /path/to/previous/azuifer --candidate target/release/azuifer
 ```
 
-It exits with 1 if a size is more than 15% slower. The [Large transfers workflow](../.github/workflows/transfers.yml) runs it on both systems too. With one client, neither of these showed up:
+It exits with 1 if a size is more than 15% slower. The [Large transfers workflow](../.github/workflows/transfers.yml) runs both on Windows and Linux. By default each client is a process of its own, which measures Azuifer. With `--threads` they share one Python process, as in the Azure SDK for Python with `max_concurrency`; its threads then also wait for each other, so results vary more.
+
+One client showed neither of these:
 
 - **Flushes that overlap are slow on Windows.** A script without Azuifer flushed about 3,000 files of 64 KiB a second from one thread, 600 from two and 350 from eight. Taking turns kept the 3,000. Azuifer therefore flushes one file or commit at a time there. On Linux overlapping flushes are faster, so it doesn't wait.
-- **Headers and 64 KiB of content in one write can stall on Windows.** They are larger than the first receive window of a connection, and the rest then waits about 15 ms. Downloads fell from 1,530 to 560 a second. Azuifer sends at most 32 KiB from disk that way.
+- **Headers and 64 KiB of content in one write slow Python threads down on Windows.** Eight threads got 560 downloads a second instead of 1,530, and many took about 15 ms. Separate processes were not affected. Azuifer sends at most 32 KiB from disk that way.
 
 ## Large transfers
 

@@ -5,6 +5,9 @@
 //! files a second, two threads together 600 and eight 350. Taking turns keeps the 3,000. SQLite
 //! flushes in every commit, so commits take their turn too. On Linux flushes that overlap are the
 //! faster ones, and nothing waits here.
+//!
+//! Lock a store before taking a turn, never the other way round, and don't take a second turn while
+//! holding one. A long flush keeps everyone waiting, so large uploads flush in small steps.
 
 use rusqlite::Transaction;
 use std::{

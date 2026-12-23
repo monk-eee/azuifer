@@ -338,7 +338,7 @@ class BenchmarkSmokeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 [sys.executable, "-B", str(SCRIPT.with_name("benchmark_parallel.py")), "--baseline", binary,
-                 "--candidate", binary, "--rounds", "1", "--waves", "2", "--tolerance-pct", "100"],
+                 "--candidate", binary, "--rounds", "1", "--uploads", "2", "--tolerance-pct", "100"],
                 capture_output=True, text=True, timeout=300, cwd=directory)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(os.listdir(directory), [], "temporary emulator data must be removed")

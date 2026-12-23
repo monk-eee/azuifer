@@ -97,5 +97,10 @@ jobs:
       - name: Measure eight clients at once
         run: |
           exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          python -B scripts/benchmark_parallel.py --baseline "before$exe" --candidate "after$exe" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          slower=0
+          for clients in "" --threads; do
+            echo "### Clients: ${clients:-processes}" | tee -a "$GITHUB_STEP_SUMMARY"
+            python -B scripts/benchmark_parallel.py $clients --baseline "before$exe" --candidate "after$exe" \
+              | tee -a "$GITHUB_STEP_SUMMARY" || slower=1
+          done
+          exit "$slower"
