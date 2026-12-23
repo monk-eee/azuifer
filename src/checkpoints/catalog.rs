@@ -235,10 +235,11 @@ impl Catalog {
         Ok(Self { disk, named })
     }
 
-    pub(super) fn list(&self) -> impl Iterator<Item = (&str, &Summary)> {
+    /// The name and summary of each checkpoint, and whether this version can restore it.
+    pub(super) fn list(&self) -> impl Iterator<Item = (&str, &Summary, bool)> {
         self.named
             .iter()
-            .map(|(n, i)| (n.as_str(), &i.meta.summary))
+            .map(|(n, i)| (n.as_str(), &i.meta.summary, i.restorable))
     }
 
     pub(super) fn synced(&self) -> bool {
@@ -366,6 +367,11 @@ impl Catalog {
         {
             return Err(ApiError::Conflict(
                 "checkpoint services or test controls differ from this instance",
+            ));
+        }
+        if !image.restorable {
+            return Err(ApiError::Conflict(
+                "this checkpoint was saved by another Azuifer version and can't be restored; delete it, or restore it with the version that saved it on a copy of the data folder from before the upgrade",
             ));
         }
         let (id, before) = self.capture(h)?;

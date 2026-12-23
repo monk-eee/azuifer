@@ -51,6 +51,19 @@ pub(crate) async fn serve_until(
         });
     }
     let telemetry = Telemetry::start(&config).app()?;
+    let result = run_services(config, checkpoints, &telemetry, shutdown, announce).await;
+    // Also after a failed start: the last lines may say why.
+    telemetry.shutdown().await;
+    result
+}
+
+async fn run_services(
+    config: Arc<Config>,
+    checkpoints: Option<crate::checkpoints::Setup>,
+    telemetry: &Telemetry,
+    shutdown: impl std::future::Future<Output = std::io::Result<()>>,
+    announce: impl Fn(&str, &str),
+) -> crate::error::Result<()> {
     if config.dev_key_on_non_loopback {
         azuifer_core::observability::record(azuifer_core::observability::DevKeyNonLoopbackEvent {
             account: "devstoreaccount1",
@@ -186,7 +199,7 @@ pub(crate) async fn serve_until(
         let router = router.layer(axum::middleware::from_fn(
             azuifer_core::wire::drain_unread_body,
         ));
-        let router = telemetry::instrument(router, &telemetry, service);
+        let router = telemetry::instrument(router, telemetry, service);
         azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
             service: service.name(),
             address: address.to_string(),
@@ -214,7 +227,7 @@ pub(crate) async fn serve_until(
         &config,
         bound,
         format!("http://{admin_address}"),
-        &telemetry,
+        telemetry,
     )?);
     if config.test_clock {
         admin_router = admin_router.merge(clock::router(clock.clone()));
@@ -316,7 +329,6 @@ pub(crate) async fn serve_until(
         // running finishes first, and a success is only ever answered after its commit.
         tracing::warn!("closing the connections that are still open after the shutdown signal");
     }
-    telemetry.shutdown().await;
     shutdown_result.into_app_err("HTTP server exited unexpectedly")?;
     Ok(())
 }

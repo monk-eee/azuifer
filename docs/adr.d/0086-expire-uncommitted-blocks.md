@@ -11,6 +11,7 @@ An upload that stops before Put Block List leaves its blocks behind. Azure remov
 - **One deadline per blob.** The new table `staged_blobs` holds a row for each blob with uncommitted blocks. Every successful Put Block or Put Block From URL sets its deadline to seven days from now, so earlier blocks of a slow upload stay. A commit, overwrite or delete removes the row together with the blocks. A Data Lake rename moves it, and it follows a container into soft delete.
 - **The injected clock decides** ([ADR-0012](0012-inject-time-through-one-clock.md)), so a test can pass the week with `--test-clock`. Expired blocks are gone at exactly seven days. Learn does not give the instant, and Azure's collector probably runs later; code should not depend on either.
 - **Clean-up is lazy.** As with expired blobs, the first Blob or Data Lake request after the deadline removes the blocks before it does anything else, and their files with them. An idle server keeps the files until then.
+- **A failed clean-up does not fail the request**, which may be the delete that frees a full disk. Azuifer logs it once, tries again after ten seconds, and until then treats the expired blocks as gone: they are not listed and cannot be committed, and a Put Block on that blob or a rename over it fails rather than giving them another week.
 - **Schema.** Version 15 adds the table. Earlier releases did not record when a block arrived, so blocks already in a data directory get a week from the first start of this version.
 
 Only blocks are covered. Learn does not say that Azure discards Data Lake appends that were never flushed, so Azuifer keeps those.
@@ -26,5 +27,6 @@ An older Azuifer refuses a data directory with this schema and leaves it untouch
 ## Verification criteria
 
 - `crates/azuifer-blob/src/store/uncommitted/tests.rs`: blocks exist one millisecond before the deadline and are gone at it; a later Put Block keeps the earlier ones; a commit ends the deadline; disk files and in-memory quota are released; a rename takes the deadline along; blocks from the previous schema get one week, and a restart does not extend it.
+- `tests/runtime/ops_http/expired_blocks.rs`: with an injected failure, reads, lists, writes and deletes go on, and expired blocks stay unusable.
 - `tests/protocol/blob_http.rs`: the same over HTTP with `--test-clock`, where a read alone triggers the clean-up.
 - The [upgrade rehearsal](../../tests/upgrade_rehearsal_sdk.py) opens a data directory written by the released v0.5.3 and finds every byte and property unchanged.

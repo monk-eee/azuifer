@@ -120,6 +120,8 @@ pub(crate) struct Image {
     /// Content that an in-memory checkpoint shares with the stores.
     contents: BTreeMap<Engine, HashMap<Uuid, Bytes>>,
     held_bytes: Vec<Bytes>,
+    /// Whether its databases have the schema of this version.
+    pub(super) restorable: bool,
 }
 
 fn copy_db(source: &Connection, dest: &mut Connection) -> Result<()> {
@@ -194,6 +196,7 @@ impl Image {
             databases: BTreeMap::new(),
             contents: BTreeMap::new(),
             held_bytes: Vec::new(),
+            restorable: true,
             meta: Manifest {
                 version: 1,
                 clock: None,
@@ -216,12 +219,19 @@ impl Image {
         guard::require_file_if_present(&file)?;
         let meta: Manifest = serde_json::from_reader(fs::File::open(file)?)?;
         ensure!(meta.version == 1, "unsupported checkpoint format");
+        // A database that cannot be read is reported when somebody restores it.
+        let restorable = Engine::ALL.into_iter().all(|engine| {
+            read_db(&dir, engine)
+                .and_then(|db| Ok(guard::user_version(&db)?))
+                .map_or(true, |found| found == engine.layout(&dir).supported)
+        });
         Ok(Self {
             dir: Some(dir),
             meta,
             databases: BTreeMap::new(),
             contents: BTreeMap::new(),
             held_bytes: Vec::new(),
+            restorable,
         })
     }
 

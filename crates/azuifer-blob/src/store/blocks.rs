@@ -77,6 +77,12 @@ impl Store {
             if hierarchical {
                 namespace::check_block_target(&tx, &key)?;
             }
+            // Otherwise the new block would give expired ones another week.
+            let expired = if uncommitted::expired(&tx, &key, now)? {
+                uncommitted::discard(&tx, Some((&key.container, key.path.as_str())), now)?
+            } else {
+                Vec::new()
+            };
             let [account, container, name] = blob_params(&key);
             let (width, count): (Option<u32>, u32) = tx.query_row(
                 "SELECT MIN(width), COUNT(*) FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3",
@@ -113,7 +119,7 @@ impl Store {
             if let Some(pending) = pending {
                 pending.commit();
             }
-            if let Some((old, _)) = existing {
+            for old in existing.map(|(old, _)| old).into_iter().chain(expired) {
                 reclaim(db, mode, old);
             }
             Ok(effective)
@@ -146,7 +152,7 @@ impl Store {
             if let Some(old) = &old {
                 require_block(old.info.kind)?;
             }
-            let staged: HashMap<_, _> = staged(&tx, &key)?.into_iter().collect();
+            let staged: HashMap<_, _> = staged(&tx, &key, now)?.into_iter().collect();
             let committed: HashMap<_, _> = if let Some(old) = &old {
                 committed(
                     &tx,
@@ -270,7 +276,7 @@ impl Store {
             let uncommitted = if kind == BlockListKind::Committed {
                 None
             } else {
-                Some(staged(db, &key)?)
+                Some(staged(db, &key, now)?)
             };
             if row.is_none() && uncommitted.as_ref().is_none_or(Vec::is_empty) {
                 return Err(Error::BlobMissing);
@@ -318,7 +324,10 @@ impl Store {
     }
 }
 
-fn staged(db: &Connection, key: &BlobKey) -> Result<Vec<(String, BlockRange)>> {
+fn staged(db: &Connection, key: &BlobKey, now: i64) -> Result<Vec<(String, BlockRange)>> {
+    if uncommitted::expired(db, key, now)? {
+        return Ok(Vec::new());
+    }
     let mut query = db
         .prepare(
             "SELECT block_id, id, length, cpk_sha256 FROM staged_blocks

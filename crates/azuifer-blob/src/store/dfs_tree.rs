@@ -7,7 +7,7 @@
 use super::{
     Mode, Store, blob, container, container_encryption, db_error,
     dfs_paths::{DeleteOutcome, PathError, PathResult, located, soft_delete, touch_path},
-    immutability, namespace, remove_staged, snapshots, sqlite_int,
+    immutability, namespace, remove_staged, snapshots, sqlite_int, uncommitted,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
@@ -253,6 +253,10 @@ fn rename(
             return Err(Error::LeaseNotPresentBlob.into());
         }
         None => (),
+    }
+    // One deadline is left where both names have waiting blocks, so expired ones must not join.
+    for path in [from, to] {
+        released.extend(uncommitted::discard(&tx, Some((container_key, path)), now)?);
     }
     tx.execute_batch("PRAGMA defer_foreign_keys = ON")
         .map_err(db_error)?;
