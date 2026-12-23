@@ -2,7 +2,7 @@ use crate::error::FromAnyhow as _;
 use crate::{
     account_guard,
     config::{Config, Service},
-    host_guard::{self, AdminAccess},
+    host_guard,
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
@@ -121,7 +121,7 @@ async fn run_services(
     let faults = faults.clone();
     let namespace: &Namespace = platform.as_ref();
     let namespace = namespace.0.clone();
-    let admin_access = AdminAccess::new(&config.admin_hosts, admin_address.ip());
+    let admin_access = config.admin_access.clone().for_listener(admin_address);
     let mut services = Vec::new();
     let mut bound = Vec::new();
     let mut bound_endpoints = Vec::new();
@@ -261,7 +261,11 @@ async fn run_services(
             admin_router = cp.gate.attach(admin_router).merge(cp.router(handles));
         }
     }
-    services.push((admin, admin_access.protect(admin_router), None));
+    services.push((
+        admin,
+        host_guard::protect_admin(admin_router, admin_access),
+        None,
+    ));
     let mut bound_listeners = Vec::with_capacity(services.len());
     for (listener, router, acceptor) in services {
         let listener = match acceptor {
