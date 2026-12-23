@@ -24,7 +24,7 @@ pub(crate) fn schema_versions() -> crate::store_guard::SchemaVersions {
     }
 }
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::RwLock;
 
 /// Read admission for normal requests; an exclusive owner performs one checkpoint operation.
@@ -169,21 +169,35 @@ impl Admin {
         self,
         op: impl FnOnce(&mut Catalog, &ResetHandles, &mut bool) -> Result<T, ApiError> + Send + 'static,
     ) -> Result<T, ApiError> {
+        let (gate, catalog) = (self.gate.clone(), self.catalog.clone());
         let mut guard = self.gate.0.write_owned().await;
         if !*guard {
             return Err(ApiError::Offline);
         }
-        azuifer_core::exec::spawn_blocking(move || {
-            let mut catalog = self
-                .catalog
-                .lock()
-                .map_err(|_| ohno::app_err!("checkpoint catalog poisoned"))?;
+        let done = azuifer_core::exec::spawn_blocking(move || {
+            let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
             let result = op(&mut catalog, &self.handles, &mut guard);
             *guard &= catalog.synced();
             result
         })
-        .await
-        .map_err(|e| ApiError::Internal(e.into()))?
+        .await;
+        match done {
+            Ok(result) => result,
+            Err(e) => {
+                let synced = catalog
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .synced();
+                if !(synced && *gate.0.read().await) {
+                    // Every request would be refused from here on.
+                    azuifer_core::recover::stop(
+                        "a checkpoint operation panicked halfway. Data on disk is put right at the next start"
+                            .to_owned(),
+                    );
+                }
+                Err(ApiError::Internal(e.into()))
+            }
+        }
     }
 }
 
@@ -259,4 +273,57 @@ async fn delete(State(admin): State<Admin>, Path(n): Path<String>) -> Result<Sta
             Ok(StatusCode::NO_CONTENT)
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Options;
+
+    fn admin() -> Admin {
+        let config = Config::load_without_env_accounts(Options::default()).unwrap();
+        Admin {
+            gate: Gate(Arc::new(RwLock::new(true))),
+            catalog: Arc::new(Mutex::new(Catalog::open(None, true, 4).unwrap())),
+            handles: ResetHandles {
+                config: Arc::new(config),
+                running: Default::default(),
+                namespace: None,
+                queue: None,
+                table: None,
+                files: None,
+                faults: None,
+                clock: azuifer_core::clock::Clock::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_panic_that_changed_nothing_leaves_checkpoints_working() {
+        let listed = crate::boot::block_on(false, || async {
+            let admin = admin();
+            let failed = admin.clone().run::<()>(|_, _, _| panic!("harmless")).await;
+            assert!(matches!(failed, Err(ApiError::Internal(_))));
+            let listed = admin.run(|catalog, _, _| Ok(catalog.list().count())).await;
+            listed.ok()
+        });
+        assert_eq!(listed.unwrap(), Some(0));
+    }
+
+    #[test]
+    fn a_panic_halfway_through_a_restore_stops_the_process() {
+        let outcome = crate::boot::block_on(false, || async {
+            let failed = admin()
+                .run::<()>(|_, _, healthy| {
+                    *healthy = false;
+                    panic!("halfway")
+                })
+                .await;
+            assert!(matches!(failed, Err(ApiError::Internal(_))));
+            std::future::pending::<()>().await;
+        });
+        // `run` prints this error and exits with a failure.
+        let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
+        assert!(error.contains("the runtime stopped"), "{error}");
+    }
 }

@@ -20,7 +20,11 @@ use azuifer_core::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, params};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 mod checkpoint;
 pub use checkpoint::HeldCopy;
 
@@ -38,9 +42,7 @@ pub(super) struct Staged {
 pub(super) type Registry = Mutex<HashMap<[String; 3], Staged>>;
 
 pub(super) fn has_due(registry: &Registry, now: i64) -> Result<bool> {
-    let held = registry
-        .lock()
-        .map_err(|_| internal("poisoned pending copies"))?;
+    let held = registry.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(held.values().any(|staged| staged.due <= now))
 }
 
@@ -83,7 +85,7 @@ impl Store {
         self.0
             .pending_copies
             .lock()
-            .map_err(|_| internal("poisoned pending copies"))?
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(
                 slot(&key),
                 Staged {
@@ -126,7 +128,7 @@ impl Store {
         self.0
             .pending_copies
             .lock()
-            .map_err(|_| internal("poisoned pending copies"))?
+            .unwrap_or_else(PoisonError::into_inner)
             .remove(&slot(&aborted));
         Ok(())
     }
@@ -140,9 +142,7 @@ pub(super) fn complete_due(
     now: i64,
 ) -> Result<()> {
     let due: Vec<Staged> = {
-        let mut held = registry
-            .lock()
-            .map_err(|_| internal("poisoned pending copies"))?;
+        let mut held = registry.lock().unwrap_or_else(PoisonError::into_inner);
         if held.is_empty() {
             return Ok(());
         }

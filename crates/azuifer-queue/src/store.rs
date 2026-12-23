@@ -128,11 +128,7 @@ impl Store {
     {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
-            let mut db =
-                runtime_metrics::lock(runtime_metrics::Store::Queue, &inner.db).map_err(|_| {
-                    tracing::error!("queue metadata lock is poisoned");
-                    internal()
-                })?;
+            let mut db = runtime_metrics::lock(runtime_metrics::Store::Queue, &inner.db);
             let now = inner.clock.now_millis();
             if let Some(memory) = &inner.memory {
                 memory.bound(&db)?;

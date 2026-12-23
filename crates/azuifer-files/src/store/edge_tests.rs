@@ -41,6 +41,22 @@ async fn make_file(store: &Store, share: &str, name: &str, length: u64) {
         .unwrap();
 }
 
+#[tokio::test]
+async fn a_panicking_operation_is_rolled_back_and_later_ones_work() {
+    let store = Store::open(None, 1 << 20, Clock::new()).unwrap();
+    make_share(&store, "share", Protocol::Smb).await;
+    let interrupted: Result<()> = store
+        .run(|db, _| {
+            let tx = db.transaction().map_err(db_error)?;
+            tx.execute("DELETE FROM shares", []).map_err(db_error)?;
+            panic!("halfway through a transaction")
+        })
+        .await;
+    assert!(interrupted.is_err());
+    // Fails if the share is gone or the store refuses everything.
+    make_file(&store, "share", "file", 4).await;
+}
+
 #[test]
 fn second_store_on_same_directory_is_refused_by_lock() {
     let dir = tempfile::tempdir().unwrap();

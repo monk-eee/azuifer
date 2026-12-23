@@ -14,6 +14,7 @@ use super::{
 use azuifer_core::{
     domain::AccountName,
     memory::{Budget, Metadata},
+    recover::Guarded,
     runtime_metrics,
     sqlite::{self, require_database},
 };
@@ -69,6 +70,12 @@ struct Db {
     last: Ticks,
 }
 
+impl Guarded for Db {
+    fn connection(&self) -> &Connection {
+        &self.conn
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum WriteKind {
     Insert,
@@ -120,11 +127,7 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
+        let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &self.0.db);
         let value = f(&mut db.conn);
         if let Some(memory) = &self.0.memory {
             memory.replaced(&db.conn);
@@ -177,8 +180,7 @@ impl Store {
     {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
-            let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &inner.db)
-                .map_err(|_| internal("poisoned Table metadata lock"))?;
+            let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &inner.db);
             if let Some(memory) = &inner.memory {
                 memory.bound(&db.conn).map_err(db_error)?;
             }

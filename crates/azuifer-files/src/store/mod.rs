@@ -143,8 +143,7 @@ pub(super) enum Mode {
 
 impl Inner {
     fn locked<T>(&self, action: impl FnOnce(&mut Connection, &Env) -> Result<T>) -> Result<T> {
-        let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.db)
-            .map_err(|_| internal("poisoned metadata lock"))?;
+        let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.db);
         let Mode::Memory { metadata, .. } = &self.env.mode else {
             return action(&mut db, &self.env);
         };
@@ -162,11 +161,7 @@ impl Store {
         &self,
         f: impl FnOnce(&Connection, ExtentHome<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
+        let db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.0.db);
         let extents = match &self.0.env.mode {
             Mode::Disk { extents, .. } => ExtentHome::Disk(extents, None),
             Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
@@ -180,11 +175,7 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Connection, ExtentHome<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let mut db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
+        let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.0.db);
         let extents = match &self.0.env.mode {
             Mode::Disk {
                 extents, readers, ..

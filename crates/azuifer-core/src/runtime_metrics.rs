@@ -7,7 +7,10 @@
 //! collection. Prometheus and OTLP read the same [`SPECS`], so they cannot disagree.
 //! Labels hold only store, kind, account, and queue names; no request value is ever one.
 
-use crate::metrics::{family, sample};
+use crate::{
+    metrics::{family, sample},
+    recover::{self, Guarded},
+};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -39,7 +42,7 @@ impl Store {
         Self::Content,
     ];
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Namespace => "namespace",
             Self::Queue => "queue",
@@ -59,13 +62,21 @@ pub enum Failure {
     Busy,
     /// A filesystem error on stored content.
     Io,
-    /// A stored state that could not be used: a poisoned lock, a mismatch between metadata
-    /// and content, or a task that did not complete.
+    /// A stored state that could not be used: a mismatch between metadata and content, or a task
+    /// that did not complete.
     Internal,
+    /// An operation panicked while it held the store's lock.
+    Panic,
 }
 
 impl Failure {
-    const ALL: [Self; 4] = [Self::Database, Self::Busy, Self::Io, Self::Internal];
+    const ALL: [Self; 5] = [
+        Self::Database,
+        Self::Busy,
+        Self::Io,
+        Self::Internal,
+        Self::Panic,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -73,6 +84,7 @@ impl Failure {
             Self::Busy => "busy",
             Self::Io => "io",
             Self::Internal => "internal",
+            Self::Panic => "panic",
         }
     }
 }
@@ -296,12 +308,11 @@ impl Probes {
 }
 
 /// Locks `mutex`, counting the acquisition and the time spent waiting when another
-/// operation held it. Poisoning is reported exactly as `Mutex::lock` reports it.
-pub fn lock<T>(
-    store: Store,
-    mutex: &Mutex<T>,
-) -> Result<MutexGuard<'_, T>, PoisonError<MutexGuard<'_, T>>> {
-    RUNTIME.locks[store as usize].acquire(mutex, || {})
+/// operation held it. After a panic it is [taken over](crate::recover).
+pub fn lock<T: Guarded>(store: Store, mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    RUNTIME.locks[store as usize]
+        .acquire(mutex, || {})
+        .unwrap_or_else(|poisoned| recover::take_over(store, mutex, poisoned))
 }
 
 impl Lock {
@@ -487,7 +498,7 @@ mod tests {
 
     #[test]
     fn an_uncontended_lock_is_counted() {
-        let mutex = Mutex::new(0);
+        let mutex = Mutex::new(crate::sqlite::open_memory().unwrap());
         drop(lock(Store::Table, &mutex));
         assert!(series(LOCK_ACQUISITIONS, ("store", "table")).unwrap() >= 1.0);
     }
@@ -531,17 +542,43 @@ mod tests {
     }
 
     #[test]
-    fn a_poisoned_lock_is_reported_as_poisoned() {
-        let mutex = Mutex::new(0);
+    fn an_open_transaction_is_rolled_back_after_a_panic() {
+        let mutex = Mutex::new(crate::sqlite::open_memory().unwrap());
+        lock(Store::Table, &mutex)
+            .execute_batch("CREATE TABLE items (id INTEGER)")
+            .unwrap();
+        let panics = || {
+            let table = [("store", "table".to_owned()), ("kind", "panic".to_owned())];
+            collect(FAILURES)
+                .into_iter()
+                .find(|(labels, _)| labels[..] == table)
+                .map_or(0.0, |(_, value)| value)
+        };
+        let before = panics();
         let _ = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    let _guard = mutex.lock().unwrap();
-                    panic!("poison it");
+                    let db = mutex.lock().unwrap();
+                    // Unlike a `Transaction`, this isn't rolled back by unwinding.
+                    db.execute_batch("BEGIN; INSERT INTO items VALUES (1)")
+                        .unwrap();
+                    panic!("halfway");
                 })
                 .join()
         });
-        assert!(lock(Store::Table, &mutex).is_err());
+        let count = |db: &rusqlite::Connection| {
+            db.query_row("SELECT count(*) FROM items", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let mut db = lock(Store::Table, &mutex);
+        assert_eq!(count(&db), 0);
+        let tx = db.transaction().unwrap();
+        tx.execute("INSERT INTO items VALUES (2)", []).unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        assert!(!mutex.is_poisoned());
+        assert_eq!(count(&lock(Store::Table, &mutex)), 1);
+        assert!(panics() >= before + 1.0);
     }
 
     #[test]

@@ -61,10 +61,7 @@ impl ReadPool {
     }
 
     fn acquire(&self) -> Result<Lease<'_>> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| internal("poisoned read pool"))?;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if !state.paused && !state.idle.is_empty() {
                 let generation = state
@@ -84,7 +81,7 @@ impl ReadPool {
             state = self
                 .changed
                 .wait(state)
-                .map_err(|_| internal("poisoned read pool"))?;
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -131,22 +128,19 @@ impl ReadPool {
 
     /// The caller holds the writer connection before draining read transactions.
     pub(super) fn pause(&self) -> Result<Paused<'_>> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| internal("poisoned read pool"))?;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         while state.paused {
             state = self
                 .changed
                 .wait(state)
-                .map_err(|_| internal("poisoned read pool"))?;
+                .unwrap_or_else(PoisonError::into_inner);
         }
         state.paused = true;
         while !state.active.is_empty() {
             state = self
                 .changed
                 .wait(state)
-                .map_err(|_| internal("poisoned read pool"))?;
+                .unwrap_or_else(PoisonError::into_inner);
         }
         self.drain_unlinks();
         Ok(Paused(self))
@@ -247,8 +241,7 @@ impl Inner {
         let mut db = azuifer_core::runtime_metrics::lock(
             azuifer_core::runtime_metrics::Store::Namespace,
             &self.db,
-        )
-        .map_err(|_| internal("poisoned metadata lock"))?;
+        );
         wait.finish("writer_wait");
         super::readers::retry_leftovers(&db, &self.mode);
         let now = self.clock.now_millis();
@@ -385,5 +378,56 @@ mod tests {
             "later snapshots must not starve reclamation"
         );
         drop(newer);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_operation_is_rolled_back_and_later_ones_work() {
+        use crate::domain::ContainerCreate;
+        use azuifer_core::{
+            clock::Clock,
+            domain::{AccountName, ContainerKey, ContainerName, PublicAccess},
+        };
+
+        let key = |name: &str| ContainerKey {
+            account: AccountName::parse("testaccount").unwrap(),
+            name: ContainerName::parse(name).unwrap(),
+        };
+        let create = || ContainerCreate {
+            metadata: Default::default(),
+            public_access: PublicAccess::Private,
+            encryption: Default::default(),
+        };
+        let count = |db: &Connection| {
+            db.query_row("SELECT count(*) FROM containers", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(db_error)
+        };
+        let directory = tempfile::tempdir().unwrap();
+        for location in [None, Some(directory.path())] {
+            let store = Store::open(location, 1 << 20, Clock::new(), Default::default()).unwrap();
+            store.create_container(key("one"), create()).await.unwrap();
+            // More than there are read connections, so that none is lost.
+            for _ in 0..=capacity() {
+                let read: Result<()> = store
+                    .read(move |db, _, _| {
+                        count(db)?;
+                        panic!("in the middle of a read")
+                    })
+                    .await;
+                assert!(read.is_err());
+            }
+            let written: Result<()> = store
+                .run(|db, _, _| {
+                    let tx = db.transaction().map_err(db_error)?;
+                    tx.execute("DELETE FROM containers", []).map_err(db_error)?;
+                    panic!("halfway through a transaction")
+                })
+                .await;
+            assert!(written.is_err());
+            assert_eq!(store.read(move |db, _, _| count(db)).await.unwrap(), 1);
+            store.create_container(key("two"), create()).await.unwrap();
+            assert_eq!(store.read(move |db, _, _| count(db)).await.unwrap(), 2);
+        }
     }
 }
