@@ -20,6 +20,12 @@ use uuid::Uuid;
 /// content exactly.
 const FREE_METADATA: u64 = 4 << 20;
 
+/// Why a fixture could not be stored. The process keeps every fixture for resets, and an in-memory
+/// store holds its own copy; so does a checkpoint of the state before a reset.
+pub const SEED_FULL: &str = "there is no room left to store it. With --in-memory, fixtures take twice \
+    their size, and a checkpoint keeps the data from before a reset: raise --memory-limit, use less \
+    data, or restore or delete the checkpoint. With --location, the disk is full";
+
 #[derive(Clone)]
 pub struct Budget(Arc<Shared>);
 

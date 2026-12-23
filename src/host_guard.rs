@@ -6,7 +6,7 @@
 //! published, [`AdminAccess`] can be replaced by it.
 
 use crate::{
-    config::Service,
+    config::{Config, Service},
     error::{Result, ensure},
 };
 use axum::{
@@ -14,7 +14,7 @@ use axum::{
     extract::{Request, State},
     http::{
         HeaderMap, HeaderValue, Method, StatusCode, Uri,
-        header::{HOST, ORIGIN},
+        header::{ACCESS_CONTROL_ALLOW_ORIGIN, HOST, ORIGIN},
     },
     middleware::{self, Next},
     response::{IntoResponse as _, Response},
@@ -22,11 +22,11 @@ use axum::{
 use azuifer_core::faults::{FaultSpec, error_response};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::Arc,
+    sync::{Arc, Once},
 };
 
 /// Names under which nobody can publish an address in the public DNS.
-const PRIVATE_SUFFIXES: [&str; 4] = [".localhost", ".internal", ".local", ".invalid"];
+const PRIVATE_SUFFIXES: [&str; 5] = [".localhost", ".internal", ".local", ".test", ".invalid"];
 /// What the storage listeners accept besides: home networks (RFC 8375), and Azure's own storage
 /// domain, where only Azure can publish.
 const DATA_SUFFIXES: [&str; 2] = [".home.arpa", ".core.windows.net"];
@@ -212,6 +212,7 @@ struct DataGuard {
     admin: AdminAccess,
     service: Service,
     version: HeaderValue,
+    public_key: bool,
 }
 
 /// Guards one storage listener. The test clock, which also answers on the Blob listener, keeps the
@@ -220,14 +221,15 @@ pub(crate) fn attach(
     router: Router,
     service: Service,
     version: HeaderValue,
-    names: &Names,
+    config: &Config,
     admin: &AdminAccess,
 ) -> Router {
     let guard = DataGuard {
-        names: Arc::new(names.clone()),
+        names: Arc::new(config.data_hosts.clone()),
         admin: admin.clone(),
         service,
         version,
+        public_key: config.public_dev_key,
     };
     router.layer(middleware::from_fn_with_state(guard, check))
 }
@@ -251,7 +253,24 @@ async fn check(State(guard): State<DataGuard>, request: Request, next: Next) -> 
             &fault,
         );
     }
-    next.run(request).await
+    let response = next.run(request).await;
+    // A CORS rule can come from a client or an earlier run; what it answers shows it either way.
+    if guard.public_key
+        && response
+            .headers()
+            .get(ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_some_and(|origin| origin == "*")
+    {
+        static WARNED: Once = Once::new();
+        WARNED.call_once(|| {
+            azuifer_core::observability::record(
+                azuifer_core::observability::DevKeyAnyOriginEvent {
+                    service: guard.service.name(),
+                },
+            );
+        });
+    }
+    response
 }
 
 #[cfg(test)]
@@ -292,12 +311,13 @@ mod tests {
             ("example.org", false),
             ("other.example.com", false),
             ("x.storage.example.com", false),
-            ("devstoreaccount1.example.test", false),
-            ("account.blob.core.windows.net.example.test", false),
+            ("azuifer.test", true),
+            ("devstoreaccount1.example.com", false),
+            ("account.blob.core.windows.net.example.com", false),
             ("core.windows.net", false),
             ("notcore.windows.net", false),
-            ("localhost.example.test", false),
-            ("127.0.0.1.example.test", false),
+            ("localhost.example.com", false),
+            ("127.0.0.1.example.com", false),
             ("user@127.0.0.1", false),
             ("[::1", false),
             ("", false),
@@ -390,7 +410,8 @@ mod tests {
             ("host.docker.internal", true),
             ("localhost", true),
             ("other.example", false),
-            ("azuifer.example.test", false),
+            ("azuifer.test", true),
+            ("azuifer.example.com", false),
             ("account.blob.core.windows.net", false),
         ] {
             let sent = headers(&[("host", host)]);

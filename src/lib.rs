@@ -15,6 +15,7 @@ mod host_guard;
 mod host_reg;
 #[cfg(test)]
 mod hostile;
+mod log_writer;
 mod platform;
 mod request_log;
 mod seed;

@@ -32,12 +32,20 @@ Fault injection (`/_admin/faults`) is not reachable in a container: `--fault-inj
 
 | Listener | Works without a flag | To add a name |
 | --- | --- | --- |
-| Storage, `10000` to `10004` | `localhost`, any IP address, names without a dot such as `azuifer`, private names (`*.localhost`, `*.internal` such as `host.docker.internal`, `*.local`, `*.home.arpa`), and `*.core.windows.net` | `--allow-host NAME` or `--allow-host "*.DOMAIN"`; `AZUIFER_ALLOW_HOST`; TOML `allow_host` |
+| Storage, `10000` to `10004` | `localhost`, any IP address, names without a dot such as `azuifer`, private names (`*.localhost`, `*.internal` such as `host.docker.internal`, `*.local`, `*.test`, `*.home.arpa`), and `*.core.windows.net` | `--allow-host NAME` or `--allow-host "*.DOMAIN"`; `AZUIFER_ALLOW_HOST`; TOML `allow_host` |
 | Admin, `10005` | `localhost`, `127.0.0.1` and `[::1]`; with `--bind 0.0.0.0`, as in a container, also any IP address, names without a dot and private names. `/healthz` and `/readyz` answer to any name, so probes and health checks need nothing. | `--allow-admin-host NAME`; `AZUIFER_ALLOW_ADMIN_HOST`; TOML `allow_admin_host` |
 
-So containers, Compose services and scrapers need no flag. A public name does, for example a custom storage domain, and so does `azuifer.my-namespace` in Kubernetes; `azuifer` and `azuifer.my-namespace.svc.cluster.local` don't. The variables take a comma-separated list. Only add names you control.
+So containers, Compose services and scrapers need no flag. These do: a custom storage domain, Azure's government and China domains and `*.storage.azure.net`, Docker's `container.network` names, and `azuifer.my-namespace` in Kubernetes. `azuifer` and `azuifer.my-namespace.svc.cluster.local` don't. The variables take a comma-separated list. Only add names you control.
 
-These checks are not authentication. The admin API also refuses requests from other websites, but the storage listeners behave like Azure: a signed request works from any page, and CORS rules only decide whether the page can read the answer. The development key is public, so don't keep anything in the emulator that a page you visit shouldn't be able to change.
+**Websites and the public key.** These checks are not authentication. The admin API refuses requests from other websites; the storage listeners treat them as Azure does, where only the account key and the CORS rules decide. The development key is public, so it protects nothing:
+
+| Key and CORS rules | What any website you visit can do |
+| --- | --- |
+| Public key, no CORS rule (the default) | Add queue messages, hide existing ones for up to 7 days, create tables and add rows. The browser stops it from reading answers, overwriting and deleting. |
+| Public key, a rule with `AllowedOrigins` `*` | What the rule's methods and headers allow, up to reading, overwriting and deleting everything. Azuifer logs a warning when such a rule is used. |
+| Your own key | Nothing without the key or a SAS |
+
+Set `AZUIFER_ACCOUNT_KEY` if the data matters to you, and never combine the public key with a `*` rule; name your application's origin instead.
 
 The request inspector is reachable: start the container with `--request-log-size 1000` (or `AZUIFER_REQUEST_LOG_SIZE=1000`) and read `http://127.0.0.1:10005/_admin/requests` to see the last requests your client made, with their status, `x-ms-error-code` and client request ID ([ADR-0070](adr.d/0070-admin-request-inspector.md)). Filter with `?service=blob&status=4xx&limit=20`. The buffer is in memory, holds paths and client IDs but never bodies or credentials, and is off by default. The admin port has no authentication, so publish it on `127.0.0.1` only.
 

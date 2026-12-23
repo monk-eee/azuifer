@@ -5,6 +5,7 @@
 
 use crate::{
     config::{Config, Service},
+    log_writer::LogWriter,
     request_log::{RequestLog, Seen},
 };
 use anyhow::{Context as _, Result, bail, ensure};
@@ -35,13 +36,12 @@ use std::{
     fs::OpenOptions,
     io::IsTerminal as _,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 use tracing::Instrument as _;
 use tracing_subscriber::{
-    Layer as _, filter::LevelFilter, fmt::writer::BoxMakeWriter, layer::SubscriberExt as _,
-    util::SubscriberInitExt as _,
+    Layer as _, filter::LevelFilter, layer::SubscriberExt as _, util::SubscriberInitExt as _,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, ValueEnum)]
@@ -227,6 +227,7 @@ pub(crate) struct Telemetry {
     observer: Arc<Observer>,
     prometheus: bool,
     providers: Option<Providers>,
+    log_writer: LogWriter,
 }
 
 impl Telemetry {
@@ -259,8 +260,9 @@ impl Telemetry {
         azuifer_core::observability::disable_seismograph_recording();
         azuifer_core::observability::install_sink(azuifer_core::observability::default_sink());
         // A process that embeds the library (ADR-0077) may already own the global subscriber.
+        let log_writer = log_writer(settings)?;
         let _ = tracing_subscriber::registry()
-            .with(log_layer(settings)?)
+            .with(log_layer(settings, log_writer.clone()))
             .with(otel_layer)
             .with(settings.level_filter())
             .try_init();
@@ -278,6 +280,7 @@ impl Telemetry {
             }),
             prometheus: settings.prometheus,
             providers,
+            log_writer,
         })
     }
 
@@ -295,21 +298,21 @@ impl Telemetry {
         self.providers.is_some()
     }
 
-    /// Flushes and stops the OTLP exporters.
+    /// Flushes and stops the OTLP exporters, then writes the last log lines.
     pub(crate) async fn shutdown(self) {
-        let Some(providers) = self.providers else {
-            return;
-        };
-        let flushed = azuifer_core::exec::spawn_blocking(move || {
-            providers.tracer.shutdown()?;
-            providers.meter.shutdown()
-        })
-        .await;
-        if !matches!(flushed, Ok(Ok(()))) {
-            azuifer_core::observability::record(
-                azuifer_core::observability::OtlpFlushIncompleteEvent,
-            );
+        if let Some(providers) = self.providers {
+            let flushed = azuifer_core::exec::spawn_blocking(move || {
+                providers.tracer.shutdown()?;
+                providers.meter.shutdown()
+            })
+            .await;
+            if !matches!(flushed, Ok(Ok(()))) {
+                azuifer_core::observability::record(
+                    azuifer_core::observability::OtlpFlushIncompleteEvent,
+                );
+            }
         }
+        let _ = azuifer_core::exec::spawn_blocking(move || self.log_writer.flush()).await;
     }
 }
 
@@ -321,26 +324,32 @@ pub(crate) fn instrument(router: Router, telemetry: &Telemetry, service: Service
     ))
 }
 
-fn log_layer(
-    settings: &Settings,
-) -> Result<Box<dyn tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync>> {
-    let writer = match &settings.log_file {
-        Some(path) => BoxMakeWriter::new(Mutex::new(
+fn log_writer(settings: &Settings) -> Result<LogWriter> {
+    match &settings.log_file {
+        Some(path) => LogWriter::start(
             OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(path)
                 .context("could not open the log file")?,
-        )),
-        None => BoxMakeWriter::new(std::io::stderr),
-    };
+            settings.log_format,
+        ),
+        None => LogWriter::start(std::io::stderr(), settings.log_format),
+    }
+    .context("could not start the log writer")
+}
+
+fn log_layer(
+    settings: &Settings,
+    writer: LogWriter,
+) -> Box<dyn tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync> {
     let layer = tracing_subscriber::fmt::layer().with_writer(writer);
-    Ok(match settings.log_format {
+    match settings.log_format {
         LogFormat::Json => layer.json().boxed(),
         LogFormat::Text => layer
             .with_ansi(settings.log_file.is_none() && std::io::stderr().is_terminal())
             .boxed(),
-    })
+    }
 }
 
 fn resource() -> Resource {

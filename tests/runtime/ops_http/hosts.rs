@@ -177,7 +177,7 @@ fn the_storage_listeners_refuse_public_names_that_nobody_added() {
             vec![],
         )
     };
-    for host in ["devstoreaccount1.example.test", "localhost.example.test:80"] {
+    for host in ["devstoreaccount1.example.com", "localhost.example.com:80"] {
         for (service, target, read) in creations {
             let refused = create(service, target, host);
             assert_eq!(refused.status(), 403, "{service} {host}");
@@ -297,5 +297,59 @@ fn an_admin_listener_for_other_containers_answers_to_private_names() {
     for (host, status) in [("azuifer:10005", 200), ("other.example:10005", 403)] {
         let request = client().get(format!("{url}/status")).header("host", host);
         assert_eq!(request.send().unwrap().status(), status, "{host}");
+    }
+}
+
+#[test]
+fn a_cors_rule_for_any_origin_warns_once_when_the_public_key_is_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let own_key = super::account_key();
+    let cases: [(&str, &[(&str, &str)], usize); 2] = [
+        ("public", &[], 1),
+        ("own", &[("AZUIFER_ACCOUNT_KEY", &own_key)], 0),
+    ];
+    for (name, env, warnings) in cases {
+        let log = dir.path().join(name);
+        let location = dir.path().join(format!("{name}-data"));
+        let args = [
+            "--services",
+            "blob",
+            "--location",
+            location.to_str().unwrap(),
+            "--log-file",
+            log.to_str().unwrap(),
+        ];
+        // The rule is stored with the public key; the second start only finds it there.
+        let mut server = Server::start(&args, &[]);
+        let rule = "<StorageServiceProperties><Cors><CorsRule><AllowedOrigins>*</AllowedOrigins>\
+            <AllowedMethods>GET</AllowedMethods><MaxAgeInSeconds>5</MaxAgeInSeconds>\
+            <ExposedHeaders></ExposedHeaders><AllowedHeaders></AllowedHeaders></CorsRule></Cors>\
+            </StorageServiceProperties>";
+        let target = "/devstoreaccount1?restype=service&comp=properties";
+        let kind = Some("application/xml");
+        let body = rule.as_bytes().to_vec();
+        expect(
+            send_signed(&server, "blob", "PUT", target, &[], kind, body),
+            202,
+        );
+        server._child.shutdown().unwrap();
+        let mut server = Server::start(&args, env);
+        for _ in 0..2 {
+            let asked = [
+                ("origin", "https://app.example"),
+                ("access-control-request-method", "GET"),
+            ];
+            expect(
+                send(&server, "blob", (Method::OPTIONS, BLOB), &asked, ""),
+                200,
+            );
+        }
+        server._child.shutdown().unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            text.matches("AllowedOrigins *").count(),
+            warnings,
+            "{name}: {text}"
+        );
     }
 }

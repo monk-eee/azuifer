@@ -249,6 +249,7 @@ pub struct Config {
     /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
     pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
+    pub(crate) public_dev_key: bool,
     pub(crate) dev_key_on_non_loopback: bool,
     pub(crate) tls: Option<azuifer_core::tls::Settings>,
     pub(crate) oauth: std::sync::Arc<azuifer_core::oauth::OAuth>,
@@ -594,6 +595,7 @@ impl Config {
             async_copy_delay: (async_copy_delay_seconds > 0)
                 .then(|| Duration::from_secs(async_copy_delay_seconds)),
             disable_product_style_url: options.disable_product_style_url,
+            public_dev_key: uses_public_dev_key,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
             tls: azuifer_core::tls::Settings::resolve(options.tls, file.tls).app()?,
             oauth: std::sync::Arc::new(

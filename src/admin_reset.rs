@@ -255,7 +255,7 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             );
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to reseed Blob/DFS containers",
+                format!("failed to reseed Blob/DFS containers: {error}"),
             );
         }
     }
@@ -352,7 +352,7 @@ async fn handle_reset(State(handles): State<ResetHandles>, RawQuery(raw): RawQue
             );
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "failed to reseed FileREST store",
+                format!("failed to reseed FileREST store: {error}"),
             );
         }
     }

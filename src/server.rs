@@ -187,8 +187,7 @@ pub(crate) async fn serve_until(
         let router = account_guard::attach(&config, router, service);
         let version = HeaderValue::from_str(config.api_version.as_str())
             .into_app_err("the API version is not a header value")?;
-        let router =
-            host_guard::attach(router, service, version, &config.data_hosts, &admin_access);
+        let router = host_guard::attach(router, service, version, &config, &admin_access);
         let router = router.layer(axum::middleware::from_fn(
             azuifer_core::wire::drain_unread_body,
         ));

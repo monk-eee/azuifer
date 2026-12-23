@@ -14,7 +14,7 @@ External copies are off by default. Allow only the sources your test needs; an e
 
 ## Host names and websites
 
-Listeners bind to loopback by default and check the `Host` header; the admin listener also refuses requests from other websites. That is not authentication: any local program can use the admin API, and anyone with an account key, including the public development key, can use the storage listeners. Add names with `--allow-host` and `--allow-admin-host` only if you control them. See the [decision](docs/adr.d/0087-check-host-and-origin-headers.md).
+Listeners bind to loopback by default and check the `Host` header; the admin listener also refuses requests from other websites. That is not authentication: any local program can use the admin API, and anyone with an account key, including the public development key, can use the storage listeners. The storage listeners accept requests from websites, as Azure does. With the public development key, any website you visit can add queue messages and table rows, and with a CORS rule for `*` it can read, overwrite and delete everything. Set `AZUIFER_ACCOUNT_KEY` for data that matters, and never combine the public key with a `*` rule. Add names with `--allow-host` and `--allow-admin-host` only if you control them. See the [decision](docs/adr.d/0087-check-host-and-origin-headers.md).
 
 ## Release verification
 

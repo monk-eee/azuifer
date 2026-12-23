@@ -27,6 +27,7 @@ use auth::{Credentials, Signed};
 use axum::{
     Router,
     body::Body,
+    body::Bytes,
     extract::{Request, State},
     http::{HeaderValue, Method, request::Parts},
     response::Response,
@@ -149,8 +150,12 @@ pub async fn seed_share(
         )
         .await
         .map_err(|error| {
+            let error = match error {
+                Error::InsufficientStorage => azuifer_core::memory::SEED_FULL.to_owned(),
+                error => format!("{error:?}"),
+            };
             anyhow::anyhow!(
-                "failed to seed file `{}` in share `{}`: {error:?}",
+                "failed to seed file `{}` in share `{}`: {error}",
                 file.path.joined(),
                 name.as_str()
             )
@@ -162,7 +167,7 @@ pub async fn seed_share(
 /// A file the fixtures place in a seeded share.
 pub struct SeedFile<'a> {
     pub path: &'a EntryPath,
-    pub bytes: &'a [u8],
+    pub bytes: &'a Bytes,
     pub content_type: Option<&'a str>,
     pub metadata: &'a Metadata,
 }
@@ -185,7 +190,7 @@ async fn seed_file(store: &Store, share: &ShareRef, file: SeedFile<'_>) -> Resul
     }
     let length = file.bytes.len() as u64;
     let mut upload = store.begin_upload(length).await?;
-    upload.append(file.bytes).await?;
+    upload.push(file.bytes.clone()).await?;
     let new = store::NewFile {
         length,
         http: model::HttpProperties {
