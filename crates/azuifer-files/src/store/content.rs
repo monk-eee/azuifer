@@ -233,7 +233,7 @@ pub(super) fn publish_zeros(mode: &Mode, id: &str, length: u64) -> Result<()> {
             let committed = temp
                 .persist_noclobber(extent_path(extents, id))
                 .map_err(|error| io_error(error.error))?;
-            azuifer_core::durable::sync_file(&committed).map_err(io_error)?;
+            azuifer_core::durable::sync_file_first(&committed).map_err(io_error)?;
             azuifer_core::sqlite::sync_directory(extents).map_err(io_error)
         }
         Mode::Memory { contents, .. } => {
