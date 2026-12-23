@@ -19,8 +19,9 @@ Blob and DFS must continue sharing object identity and content.
 ## Decision and scope
 
 All four steps below shipped by [v0.4.0](https://github.com/monk-eee/azuifer/releases/tag/v0.4.0).
-Acceptance covers the design, not a performance pass. The measured regressions
-and outstanding experiments below still stand.
+Acceptance covers the design, not a performance pass. The
+[hosted rerun](#hosted-rerun-of-64-kib-staging) addresses small-block staging,
+not the other historical regressions.
 
 **Amended after [v0.5.3](https://github.com/monk-eee/azuifer/releases/tag/v0.5.3).**
 [ADR-0084](0084-use-azure-limits-and-stream-every-transfer.md) and
@@ -397,7 +398,7 @@ including dispatch, maintenance, logging and HTTP; it is not evidence of a
 WAL stall. For the six slowest small commits the corresponding residual was
 12.20 of 14.79 ms. Profiling changes timing; only untraced legs enter ABBA.
 
-**Result: the staging regression remains open.** Mean run-level commit p99 improved 25.9% at
+**Result at the time: slower staging.** Mean run-level commit p99 improved 25.9% at
 64 KiB and 53.1% at 8 MiB. Large staging gained 5.9%, but small staging
 fell **10.65%** (371.95 -> 332.32 op/s), outside the 10% throughput tolerance.
 Both small candidate legs were slower than their matched baselines. An
@@ -478,6 +479,38 @@ or weakening durability. To reassess performance, repeat the synchronous and
 collector controls on an idle host; instrument enqueue-to-start separately
 from create/rename/sync if the small staging loss recurs.
 
+### Hosted rerun of 64 KiB staging
+
+The [matched run](https://github.com/monk-eee/azuifer/actions/runs/51217116669)
+compared A, `6721b71` (the parent of [#254](https://github.com/monk-eee/azuifer/pull/254)),
+B, `d0f653e` (v0.5.3), and C, `e5923af` (main at dispatch, not a release tag).
+A is the last commit before the collector merged, not the earlier `52bef35`
+used in the original experiment.
+
+Each hosted runner built all three locked release binaries before timing.
+The [same harness](../../scripts/benchmark_commit_tail.py) ran six rounds
+in order ABC, CBA, BCA, ACB, CAB, BAC. Each leg used a fresh disk store,
+eight clients, eight warmups and 512 measured commits, checking every
+replacement by GET. The job logs include executable hashes and every result.
+Throughput is staged blocks per second, not commits per second.
+
+| Runner | Build | Six rounds (op/s, rounded) | Mean | Range |
+| --- | --- | --- | ---: | ---: |
+| [Windows 2025](https://github.com/monk-eee/azuifer/actions/runs/51217116669/job/158197739162) | A | 442, 475, 430, 405, 401, 439 | 431.90 | 401–475 |
+| Windows | B | 427, 463, 457, 428, 429, 423 | 437.82 | 423–463 |
+| Windows | C | 475, 459, 457, 441, 424, 458 | 452.12 | 424–475 |
+| [Ubuntu 24.04](https://github.com/monk-eee/azuifer/actions/runs/51217116669/job/158197738932) | A | 1366, 1409, 1502, 1509, 1374, 1350 | 1418.39 | 1350–1509 |
+| Ubuntu | B | 1105, 1241, 859, 1201, 1187, 1162 | 1125.97 | 859–1241 |
+| Ubuntu | C | 1485, 1486, 1092, 1170, 1392, 1295 | 1320.14 | 1092–1486 |
+
+**The 10.65% Windows slowdown did not recur.** C beat A in five of six
+Windows rounds and averaged 4.68% above A and 3.27% above B. On Ubuntu,
+C averaged 17.25% above B but 6.93% below A. C beat A in three rounds
+and lost three, with paired differences from −27.27% to +8.76%. Neither
+runner crossed the 10% regression threshold on mean throughput. This closes
+the original Windows staging question for this revision, not a claim of
+Linux equivalence or a result for the final v0.6.0 commit.
+
 ## Verification criteria
 
 Evidence for the criteria below:
@@ -499,8 +532,8 @@ Evidence for the criteria below:
 - [Matched measurements](#matched-eight-worker-measurements) and the
   [commit-tail study](#commit-tail-attribution-on-the-thread-per-core-runtime)
   document gains and regressions. Small-block staging lost 10.65% in the
-  latter study, outside tolerance. A matched idle-host rerun remains outstanding;
-  these historical results do not qualify the amended engine.
+  latter study, outside tolerance. See the [hosted rerun](#hosted-rerun-of-64-kib-staging)
+  for the subsequent comparison and its limits.
 
 - Benchmark tests distinguish aggregate wall time from overlapping request latency,
   reject mismatched worker settings and propagate failed workers. A real-binary
