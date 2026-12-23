@@ -12,10 +12,13 @@
 //! working, and maps the crate's errors to its own wording.
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use azuniverse_runtime::{
+    create_private_temp_dir, keep_private_or_warn, prepare_data_dir, write_private_file,
+    write_public_file,
+};
 use azuniverse_tls::{Identity, SelectionPolicy, SelfSignedLeaf, TlsError};
 use clap::Args;
 use std::{
-    io::Write as _,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -155,9 +158,7 @@ fn build(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
             let directory = match location {
                 Some(location) => location.join("tls"),
                 None => {
-                    let temporary = tempfile::Builder::new()
-                        .prefix("azuifer-tls-")
-                        .tempdir()
+                    let temporary = create_private_temp_dir("azuifer-tls-")
                         .context("could not create a temporary directory for the certificate")?;
                     let path = temporary.path().to_owned();
                     scratch = Some(temporary);
@@ -166,8 +167,9 @@ fn build(settings: &Settings, location: Option<&Path>) -> Result<Tls> {
             };
             let (cert, key) = (directory.join(DEV_CERT), directory.join(DEV_KEY));
             if !(cert.is_file() && key.is_file()) {
-                std::fs::create_dir_all(&directory)
-                    .context("could not create the TLS directory")?;
+                if !directory.exists() {
+                    prepare_data_dir(&directory).context("could not create the TLS directory")?;
+                }
                 write_development_certificate(&cert, &key)?;
             }
             generated = Some(cert.clone());
@@ -220,8 +222,31 @@ fn load_pfx(path: &Path, password: &str) -> Result<Identity> {
 
 fn write_development_certificate(cert: &Path, key: &Path) -> Result<()> {
     let leaf = development_leaf()?;
-    std::fs::write(cert, leaf.certificate_pem()).context("could not write the certificate")?;
-    write_private(key, &leaf.identity().private_key_pem())
+    write_public_file(cert, leaf.certificate_pem().as_bytes())
+        .context("could not write the certificate")?;
+    write_private_file(key, leaf.identity().private_key_pem().as_bytes())
+        .context("could not write the private key")
+}
+
+/// Protects the key and certificate that `--tls-generate` once left in `location`. Call it at
+/// every start, also without TLS: clients still trust them. Blocks.
+///
+/// Earlier versions left the permissions to the folder, where others may have been able to read
+/// the key and change the certificate.
+pub fn protect_generated(location: &Path) {
+    let directory = location.join("tls");
+    keep_private_or_warn(&directory.join(DEV_KEY));
+    // On Unix, only the owner could ever change it.
+    #[cfg(windows)]
+    {
+        let cert = directory.join(DEV_CERT);
+        if cert.is_file()
+            && let Err(error) =
+                std::fs::read(&cert).and_then(|bytes| write_public_file(&cert, &bytes))
+        {
+            tracing::warn!(%error, "could not protect {}", cert.display());
+        }
+    }
 }
 
 fn development_leaf() -> Result<SelfSignedLeaf> {
@@ -234,20 +259,6 @@ pub fn generate() -> Result<(String, String)> {
     let leaf = development_leaf()?;
     let key = leaf.identity().private_key_pem();
     Ok((leaf.certificate_pem().to_owned(), key.as_str().to_owned()))
-}
-
-fn write_private(path: &Path, contents: &str) -> Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options
-        .open(path)
-        .and_then(|mut file| file.write_all(contents.as_bytes()))
-        .context("could not write the private key")
 }
 
 /// Terminates TLS for one service. Handshakes run on their own tasks, so a slow

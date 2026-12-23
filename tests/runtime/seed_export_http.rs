@@ -17,7 +17,7 @@ use std::{
 const ACCOUNT: &str = "exportacct";
 const OTHER: &str = "otheracct";
 
-fn binary() -> Command {
+pub(super) fn binary() -> Command {
     server::command(&["AZURITE_"])
 }
 
@@ -40,14 +40,14 @@ fn token() -> String {
     )
 }
 
-struct Server {
+pub(super) struct Server {
     child: server::Process,
-    urls: BTreeMap<String, String>,
+    pub(super) urls: BTreeMap<String, String>,
     client: Client,
 }
 
 impl Server {
-    fn start(config: &Path, location: &Path) -> Self {
+    pub(super) fn start(config: &Path, location: &Path) -> Self {
         let mut command = server::serve(binary(), None, Some(location));
         let (child, listeners) = server::spawn(command.arg("--config").arg(config).args([
             "--oauth",
@@ -61,7 +61,7 @@ impl Server {
         }
     }
 
-    fn request(
+    pub(super) fn request(
         &self,
         method: &str,
         service: &str,
@@ -84,7 +84,7 @@ impl Server {
         request.body(body).send().expect("request completed")
     }
 
-    fn get(
+    pub(super) fn get(
         &self,
         service: &str,
         path: &str,
@@ -99,7 +99,7 @@ impl Server {
         response
     }
 
-    fn stop(mut self) {
+    pub(super) fn stop(mut self) {
         assert!(
             self.child
                 .shutdown()
@@ -114,11 +114,11 @@ fn json(response: reqwest::blocking::Response) -> serde_json::Value {
     serde_json::from_slice(&response.bytes().unwrap()).unwrap()
 }
 
-fn payload() -> Vec<u8> {
+pub(super) fn payload() -> Vec<u8> {
     (0..=255u8).cycle().take(3000).collect()
 }
 
-fn seed_config(dir: &Path) -> PathBuf {
+pub(super) fn seed_config(dir: &Path) -> PathBuf {
     fs::create_dir_all(dir.join("input")).unwrap();
     fs::write(dir.join("input/bin.dat"), payload()).unwrap();
     fs::write(dir.join("input/doc.bin"), b"share bytes \x00\xff").unwrap();
@@ -179,7 +179,7 @@ blobs = [{{ name = "x.txt", content = "other account" }}]
     path
 }
 
-fn export(config: &Path, location: &Path, out: &Path, extra: &[&str]) -> Output {
+pub(super) fn export(config: &Path, location: &Path, out: &Path, extra: &[&str]) -> Output {
     binary()
         .arg("--config")
         .arg(config)
@@ -192,7 +192,7 @@ fn export(config: &Path, location: &Path, out: &Path, extra: &[&str]) -> Output 
         .unwrap()
 }
 
-fn stderr(output: &Output) -> String {
+pub(super) fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 

@@ -95,7 +95,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0085: Refuse block uploads over files Data Lake created](0085-refuse-block-uploads-over-data-lake-files.md) | Accepted |
 | [ADR-0086: Discard uncommitted blocks after a week](0086-expire-uncommitted-blocks.md) | Accepted |
 | [ADR-0087: Check the Host and Origin headers](0087-check-host-and-origin-headers.md) | Accepted |
-| [ADR-0088: Accept the real date on signed requests while the test clock is on](0088-accept-the-real-date-with-a-test-clock.md) | Proposed |
+| [ADR-0088: Accept the real date on signed requests while the test clock is on](0088-accept-the-real-date-with-a-test-clock.md) | Accepted |
 
 ## Multi-PR delivery: Tracks & Dependencies
 

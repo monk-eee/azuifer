@@ -7,6 +7,7 @@ use crate::error::FromAnyhow as _;
 use crate::error::{Result, ensure, within};
 use crate::{admin_reset::ResetHandles, config::Service, store_guard as guard};
 use azuifer_core::extent_readers::ExtentHome;
+use azuniverse_runtime::keep_private_or_warn;
 use ohno::IntoAppError as _;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,7 @@ impl Disk {
             }
             Err(e) => return Err(e.into()),
         }
+        keep_private_or_warn(&root);
         if !enabled && read_index(&root)?.is_none() {
             return Ok(None);
         }

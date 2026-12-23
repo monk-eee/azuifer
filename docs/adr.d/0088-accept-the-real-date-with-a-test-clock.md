@@ -1,6 +1,6 @@
 # ADR-0088: Accept the real date on signed requests while the test clock is on
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

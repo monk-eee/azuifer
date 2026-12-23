@@ -40,7 +40,7 @@ use super::{
 use anyhow::Context as _;
 use azuifer_core::clock::Clock;
 use azuifer_core::sqlite::{
-    DirectoryLock, lock_directory, require_database, require_directory, sync_directory,
+    DirectoryLock, lock_private_directory, private_content, require_database,
 };
 use azuifer_core::{
     extent_readers::{ExtentHome, Readers},
@@ -202,16 +202,13 @@ impl Store {
     ) -> anyhow::Result<Self> {
         let (db, mode) = if let Some(root) = location {
             let root = root.join("file");
-            let lock = lock_directory(
+            let lock = lock_private_directory(
                 &root,
                 "azuifer.lock",
                 "could not create the file storage directory",
                 "the file storage directory is already in use",
             )?;
-            let extents = root.join("content");
-            std::fs::create_dir_all(&extents)?;
-            require_directory(&extents)?;
-            sync_directory(&root)?;
+            let extents = private_content(&root)?;
             require_database(&root, "metadata.sqlite3")?;
             let db = azuifer_core::sqlite::open_disk(
                 &root.join("metadata.sqlite3"),

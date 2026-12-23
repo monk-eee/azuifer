@@ -3,7 +3,8 @@
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.2...HEAD
+[v0.6.2]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.2
 [v0.6.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.1
 [v0.6.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.0
 [v0.5.3]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.3
@@ -20,7 +21,28 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
+## [v0.6.2]
+
+Released on 24 December 2026.
+
+**Security: stored data and keys are now private to you.** This matters if other people have an account on the same computer. On Linux and macOS they could read your databases, blobs and files. On Windows they could read and change everything in a data folder outside your user folder, for example on `D:`.
+
+- **The next start protects what is already there.** On Windows that takes about 0.3 milliseconds per stored blob, once. If a folder, a database or the key can't be protected, a warning names it at every start. Azuifer doesn't check stored blobs one by one.
+- **Starting takes longer on Windows with a data folder:** about 0.6 seconds, or 0.8 in a folder that others can change. On Linux it takes as long as before.
+- **If you see "other users of this computer can add and rename files in ...",** stop Azuifer and run the command in that warning, or on Windows use a copy as described below. On Windows, `--log-format text` shows the command without doubled backslashes. Azuifer doesn't change the permissions of a folder that you made. One that it creates on Windows is private.
+- **If another user or container reads the data folder directly on Linux or macOS,** run it as the same user from now on. The certificate from `--tls-generate` stays readable. Exceptions are `--in-memory`, and on Windows a data folder that Azuifer creates.
+- **`azuifer seed export --include-keys`** writes `azuifer.toml` so that only you can read it. While an export ran on Linux, others could read your account keys from a temporary file.
+- **If others may have had access:** delete the folder `tls` in your data folder, start again, and trust the new certificate instead of the old one. Change account keys that you also use elsewhere.
+
+If you can't update yet, stop Azuifer and protect the data folder yourself:
+
+- **On Windows**, copy it into your user profile, use the copy and delete the old one. Don't move it, because a moved folder keeps its old permissions. If you don't trust the other users, start with a new, empty data folder there instead, because a copy keeps anything they changed.
+- **On Linux and macOS**, run `chmod 700` on it. Other users then can't read the certificate from `--tls-generate` in it either.
+
+**Also new**
+
 - **Move the test clock to any time, or stop it.** With `--test-clock`, the admin API now has `GET /clock` and `POST /clock/set?at=...`, `/clock/advance?by=PT1H`, `/clock/freeze` and `/clock/resume`, the same as the other Azuniverse products. `azuniverse serve --test-clock` can now move Azuifer's time together with theirs. `/_azuifer/clock` works as before, and a checkpoint remembers if the clock was stopped. The Azure SDKs keep working with an account key or `UseDevelopmentStorage=true`, however far you move the clock.
+- **What is a bit slower:** small downloads beside large uploads typically take up to half a millisecond longer, for example 1.1 ms instead of 0.6 on Linux. On Windows, a small upload beside one large one typically takes 5 ms instead of 2, and with 32 clients that only upload small files about 11% fewer finish. We're working on this for the next version.
 
 ## [v0.6.1]
 

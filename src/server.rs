@@ -21,7 +21,7 @@ use azuifer_core::{
 use azuifer_files as files;
 use azuifer_queue as queue;
 use azuifer_table as table;
-use azuniverse_runtime::Shutdown;
+use azuniverse_runtime::{Shutdown, prepare_data_dir};
 use ohno::IntoAppError as _;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
@@ -43,19 +43,46 @@ pub(crate) async fn serve_until(
     announce: impl Fn(&str, &str),
 ) -> crate::error::Result<()> {
     let config = Arc::new(config);
-    // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
-    let checkpoints = crate::checkpoints::Setup::open(&config).await?;
-    if checkpoints.is_some() && !config.admin.ip().is_loopback() {
-        azuifer_core::observability::record(azuifer_core::observability::AdminNonLoopbackEvent {
-            control: "admin_checkpoints",
-            admin: config.admin.to_string(),
-        });
+    // The log file may be in the data folder.
+    if config
+        .location
+        .as_ref()
+        .is_some_and(|location| !location.exists())
+    {
+        prepare_location(&config).await?;
     }
     let telemetry = Telemetry::start(&config).app()?;
-    let result = run_services(config, checkpoints, &telemetry, shutdown, announce).await;
+    let result = async {
+        // Again, so that a warning about the folder reaches the log.
+        prepare_location(&config).await?;
+        if let Some(location) = config.location.clone() {
+            azuifer_core::exec::spawn_blocking(move || tls::protect_generated(&location)).await?;
+        }
+        // Recover an interrupted persistent restore before opening, sweeping or seeding any store.
+        let checkpoints = crate::checkpoints::Setup::open(&config).await?;
+        if checkpoints.is_some() && !config.admin.ip().is_loopback() {
+            azuifer_core::observability::record(
+                azuifer_core::observability::AdminNonLoopbackEvent {
+                    control: "admin_checkpoints",
+                    admin: config.admin.to_string(),
+                },
+            );
+        }
+        run_services(config, checkpoints, &telemetry, shutdown, announce).await
+    }
+    .await;
     // Also after a failed start: the last lines may say why.
     telemetry.shutdown().await;
     result
+}
+
+async fn prepare_location(config: &Config) -> crate::error::Result<()> {
+    let Some(location) = config.location.clone() else {
+        return Ok(());
+    };
+    azuifer_core::exec::spawn_blocking(move || prepare_data_dir(&location))
+        .await?
+        .into_app_err("could not prepare the data folder")
 }
 
 async fn run_services(
