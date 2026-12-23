@@ -19,7 +19,7 @@ use azuifer_core::conditions::{Conditions, Guard};
 use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ContentHeaders, Entity, Error, Metadata, RangeChecksum, Result},
-    extent_readers::READ_AT_ONCE,
+    extent_readers::{READ_AT_ONCE, append_file},
     lease::{LeaseAction, LeaseNeed, LeaseOwner},
 };
 use rusqlite::params;
@@ -159,12 +159,15 @@ impl Payload {
     }
 
     fn into_vec(self, size: u64) -> Result<Vec<u8>> {
-        let mut bytes = Vec::with_capacity(size as usize);
-        self.copy_into(size, |chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })?;
-        Ok(bytes)
+        match self {
+            Self::Memory(bytes) => Ok(bytes.into()),
+            Self::Ranges(body) => body.into_vec(),
+            Self::Disk(file) => {
+                let mut bytes = Vec::with_capacity(size as usize);
+                append_file(file, size, &mut bytes).map_err(io_error)?;
+                Ok(bytes)
+            }
+        }
     }
 }
 

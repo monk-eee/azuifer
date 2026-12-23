@@ -272,8 +272,8 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(12, super::snapshots::roots::SCHEMA),
     Migration::sql(13, super::block_content::SCHEMA),
     Migration::sql(14, V14),
-    // 15 was only ever on main; see there.
-    Migration::sql(16, super::uncommitted::SCHEMA),
+    Migration::sql(15, super::uncommitted::V15),
+    Migration::sql(16, super::uncommitted::V16),
 ];
 
 const SCHEMA: Schema = sqlite::schema("Blob and DFS", MIGRATIONS);

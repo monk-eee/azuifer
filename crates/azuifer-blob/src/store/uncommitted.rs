@@ -14,11 +14,28 @@ use std::sync::{
 };
 use uuid::Uuid;
 
-/// Zero is an unknown time, only between the migration and [`date_unknown`]. Builds of main between
-/// v0.5.3 and v0.6.0 kept deadlines in a table of their own, as version 15.
-pub(super) const SCHEMA: &str = "
+/// Kept deadlines in a table of their own, only in builds of main between v0.5.3 and v0.6.0. Every
+/// Put Block had to write two more pages for it.
+pub(super) const V15: &str = "
+CREATE TABLE staged_blobs (
+    account TEXT NOT NULL, container TEXT NOT NULL, name TEXT NOT NULL,
+    expires_at INTEGER,
+    PRIMARY KEY (account, container, name),
+    FOREIGN KEY (account, container) REFERENCES containers (account, name) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX staged_blobs_expiry ON staged_blobs (expires_at);
+INSERT INTO staged_blobs (account, container, name)
+    SELECT DISTINCT account, container, name FROM staged_blocks;";
+
+/// Blocks of a directory from main keep their deadline, a week (604,800,000 ms) after they arrived.
+/// Zero is an unknown time, only between the migration and [`date_unknown`].
+pub(super) const V16: &str = "
 ALTER TABLE staged_blocks ADD COLUMN staged_at INTEGER NOT NULL DEFAULT 0;
-DROP TABLE IF EXISTS staged_blobs;";
+UPDATE staged_blocks SET staged_at = known.expires_at - 604800000
+    FROM staged_blobs AS known
+    WHERE known.expires_at IS NOT NULL AND known.account = staged_blocks.account
+      AND known.container = staged_blocks.container AND known.name = staged_blocks.name;
+DROP TABLE staged_blobs;";
 
 const LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -117,8 +134,10 @@ impl Default for CleanUp {
 impl CleanUp {
     /// How long to leave a failed clean-up alone. Every attempt repeats the work that failed.
     const RETRY_MS: i64 = 10_000;
-    /// Abandoned uploads can end one after another. Each look reads all staged blocks.
+    /// Abandoned uploads can end one after another, and each look reads all staged blocks. This keeps
+    /// looking below one percent of the time, however many there are.
     const PAUSE_MS: i64 = 1_000;
+    const PAUSE_FACTOR: u128 = 100;
 
     pub(super) fn is_due(&self, now: i64) -> bool {
         // Restoring a checkpoint can turn the clock back.
@@ -135,14 +154,19 @@ impl CleanUp {
             return;
         }
         let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
-        let next = match sweep(db, mode, now) {
+        let started = std::time::Instant::now();
+        let swept = sweep(db, mode, now);
+        let pause = i64::try_from(started.elapsed().as_millis() * Self::PAUSE_FACTOR)
+            .unwrap_or(i64::MAX)
+            .max(Self::PAUSE_MS);
+        let next = match swept {
             Ok(oldest) => {
                 *logged = false;
                 // A block that arrives from now on expires in a week or later.
                 let first = oldest.map_or(now, |newest| newest.min(now));
                 first
                     .saturating_add(LIFETIME_MS)
-                    .max(now.saturating_add(Self::PAUSE_MS))
+                    .max(now.saturating_add(pause))
             }
             Err(error) => {
                 if !std::mem::replace(&mut *logged, true) {
@@ -151,7 +175,7 @@ impl CleanUp {
                         "could not remove expired uncommitted blocks; trying again later"
                     );
                 }
-                now.saturating_add(Self::RETRY_MS)
+                now.saturating_add(pause.max(Self::RETRY_MS))
             }
         };
         self.looked.store(now, Ordering::Relaxed);

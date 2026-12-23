@@ -62,7 +62,6 @@ impl RangeBody {
         Ok(Self(ReadBody::new(pieces, readers)))
     }
 
-    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Result<Vec<u8>> {
         self.0.into_vec().map_err(io_error)
     }

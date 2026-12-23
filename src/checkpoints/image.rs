@@ -411,6 +411,12 @@ impl Image {
                 );
                 fs::OpenOptions::new().write(true).open(dest)?.sync_all()?;
             }
+            (Some(dir), Some(bytes), None) => {
+                let mut dest =
+                    fs::File::create_new(dir.join(format!("held-{}", self.meta.held.len())))?;
+                io::Write::write_all(&mut dest, bytes)?;
+                dest.sync_all()?;
+            }
             (None, Some(bytes), None) => self.held_bytes.push(bytes.clone()),
             _ => ohno::bail!("pending copy backend mismatch"),
         }

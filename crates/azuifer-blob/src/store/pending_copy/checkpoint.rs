@@ -53,7 +53,9 @@ impl Store {
                     length: staged.length.0,
                 };
                 match &staged.data {
-                    UploadedData::Memory(bytes) => (item, Some(bytes), None),
+                    UploadedData::Memory(bytes) | UploadedData::Small(bytes) => {
+                        (item, Some(bytes), None)
+                    }
                     UploadedData::Disk(file) => (item, None, Some(file.path())),
                     UploadedData::Prepared { path, .. } => (item, None, path.as_deref()),
                 }

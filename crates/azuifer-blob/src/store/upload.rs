@@ -10,7 +10,7 @@ use azuifer_core::{
     memory::{self, Budget, Reservation},
     receive::{BodyError, Incoming, Receiver},
 };
-use std::{fs::File, path::Path, sync::Arc, time::Duration};
+use std::{fs::File, io::Write as _, path::Path, sync::Arc, time::Duration};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
@@ -20,7 +20,12 @@ pub struct Upload {
     sink: Sink,
 }
 
+/// Bodies up to this size are collected and hashed right here, and written in one go straight to
+/// where they stay. Handing over so little costs more than the work itself.
+const COLLECT: u64 = 64 * 1024;
+
 enum Sink {
+    Small(Vec<u8>, Hasher),
     Disk(Receiver<File>, tempfile::TempPath),
     Memory(Receiver<Vec<u8>>, Reservation),
 }
@@ -32,6 +37,8 @@ pub struct Uploaded {
 }
 
 pub(super) enum UploadedData {
+    /// For the disk, but not there yet.
+    Small(Bytes),
     Disk(NamedTempFile),
     /// Already where readers look for it, under this ID; `path` is `None` in memory.
     Prepared {
@@ -71,6 +78,7 @@ impl Store {
 
     async fn begin_upload_with(&self, length: ContentLength, digests: Hasher) -> Result<Upload> {
         let sink = match &self.0.mode {
+            Mode::Disk { .. } if length.0 <= COLLECT => Sink::Small(Vec::new(), digests),
             Mode::Disk { extents, .. } => {
                 let path = extents.clone();
                 let temp = azuifer_core::exec::spawn_blocking(move || staging_file(&path))
@@ -105,6 +113,10 @@ impl Upload {
             return Err(Error::InvalidLength);
         }
         match &mut self.sink {
+            Sink::Small(bytes, _) => {
+                bytes.extend_from_slice(&chunk);
+                Ok(())
+            }
             Sink::Disk(receiver, _) => receiver.push(chunk).await,
             Sink::Memory(receiver, _) => receiver.push(chunk).await,
         }
@@ -116,6 +128,10 @@ impl Upload {
             return Err(Error::InvalidLength);
         }
         let (data, hash) = match self.sink {
+            Sink::Small(bytes, mut hash) => {
+                hash.update(&bytes);
+                (UploadedData::Small(bytes.into()), hash)
+            }
             Sink::Disk(receiver, path) => {
                 let (file, hash) = receiver.finish().await.map_err(io_error)?;
                 (
@@ -152,15 +168,16 @@ impl UploadedData {
         }
         let stored = Stored(Some((mode, id)));
         match (self, mode) {
+            (Self::Small(bytes), Mode::Disk { extents, .. }) => {
+                write_extent(&extent(extents, id), &bytes).map_err(io_error)?;
+                sync_directory(extents).map_err(io_error)?;
+            }
             (Self::Disk(temp), Mode::Disk { extents, .. }) => {
                 let committed = temp
                     .persist_noclobber(extent(extents, id))
                     .map_err(|error| io_error(error.error))?;
                 committed.sync_all().map_err(io_error)?;
-                #[cfg(unix)]
-                File::open(extents)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(io_error)?;
+                sync_directory(extents).map_err(io_error)?;
             }
             (Self::Memory(bytes), Mode::Memory { contents, .. }) => {
                 contents.insert(id, bytes);
@@ -169,6 +186,22 @@ impl UploadedData {
         }
         Ok(stored)
     }
+}
+
+/// Writes new content to its final name and waits until it is on the disk. The caller removes it
+/// again unless a transaction refers to it, and so does the next start.
+pub(super) fn write_extent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Makes new names in a directory durable. Windows does that with the file.
+pub(super) fn sync_directory(directory: &Path) -> std::io::Result<()> {
+    if cfg!(unix) {
+        File::open(directory)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Content stored inside a transaction. It is removed again unless the transaction commits.

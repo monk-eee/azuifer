@@ -299,49 +299,9 @@ async fn a_renamed_block_replaces_one_with_the_same_id_under_the_new_name() {
 
 #[tokio::test]
 async fn blocks_from_an_earlier_release_get_a_week_from_the_first_start() {
-    let nothing: fn(&Connection) = |_| ();
-    let deadlines_in_a_table: fn(&Connection) = |db| {
-        db.execute_batch(
-            "CREATE TABLE staged_blobs (
-                 account TEXT NOT NULL, container TEXT NOT NULL, name TEXT NOT NULL,
-                 expires_at INTEGER, PRIMARY KEY (account, container, name)
-             ) STRICT, WITHOUT ROWID;
-             INSERT INTO staged_blobs VALUES ('acct', 'box', 'old', 7);
-             PRAGMA user_version = 15;",
-        )
-        .unwrap();
-    };
-    // v0.5.3, and a build of main that never became a release.
-    for (below, then) in [(14, nothing), (15, deadlines_in_a_table)] {
-        upgrade(below, then).await;
-    }
-}
-
-async fn upgrade(below: i64, then: fn(&Connection)) {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(directory.path().join("content")).unwrap();
-    {
-        let mut db = Connection::open(directory.path().join("metadata.sqlite3")).unwrap();
-        db.pragma_update(None, "journal_mode", "WAL").unwrap();
-        schema::tests::migrate_below(&mut db, below);
-        then(&db);
-        db.execute_batch(
-            "INSERT INTO containers (account, name, id, modified)
-                 VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
-             INSERT INTO staged_blocks (account, container, name, block_id, width, id, length)
-                 VALUES ('acct', 'box', 'old', 'YQ==', 1, x'00000000000000000000000000000002', 3),
-                        ('acct', 'box', 'old', 'Yg==', 1, x'00000000000000000000000000000003', 0);",
-        )
-        .unwrap();
-        std::fs::write(
-            directory
-                .path()
-                .join("content")
-                .join("extent-00000000000000000000000000000002"),
-            b"abc",
-        )
-        .unwrap();
-    }
+    // v0.5.3.
+    older_directory(directory.path(), 14, "");
     let clock = clock();
     let start = || Store::open(Some(directory.path()), 0, clock.clone(), HashSet::new()).unwrap();
     assert_eq!(uncommitted(&start(), "old").await, Some(2));
@@ -354,4 +314,54 @@ async fn upgrade(below: i64, then: fn(&Connection)) {
     );
     clock.advance(TICK);
     assert_eq!(uncommitted(&store, "old").await, None);
+}
+
+#[tokio::test]
+async fn blocks_from_a_build_of_main_keep_their_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = clock();
+    let now = clock.now_millis();
+    older_directory(
+        directory.path(),
+        16,
+        &format!(
+            "INSERT INTO staged_blobs VALUES ('acct', 'box', 'old', {}), ('acct', 'box', 'over', {now});",
+            now + 5_000
+        ),
+    );
+    let store = Store::open(Some(directory.path()), 0, clock.clone(), HashSet::new()).unwrap();
+    assert_eq!(uncommitted(&store, "over").await, None);
+    clock.advance(Duration::from_secs(5) - TICK);
+    assert_eq!(uncommitted(&store, "old").await, Some(2));
+    clock.advance(TICK);
+    assert_eq!(uncommitted(&store, "old").await, None);
+    drop(store);
+    assert_eq!(files(directory.path()), 1, "the undated block has a week");
+}
+
+/// A directory left by the schema before `below`, with two blocks waiting for `old`, one for `over`
+/// and one for `undated`.
+fn older_directory(root: &Path, below: i64, deadlines: &str) {
+    std::fs::create_dir_all(root.join("content")).unwrap();
+    let mut db = Connection::open(root.join("metadata.sqlite3")).unwrap();
+    db.pragma_update(None, "journal_mode", "WAL").unwrap();
+    schema::tests::migrate_below(&mut db, below);
+    db.execute_batch(
+        "INSERT INTO containers (account, name, id, modified)
+             VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
+         INSERT INTO staged_blocks (account, container, name, block_id, width, id, length)
+             VALUES ('acct', 'box', 'old', 'YQ==', 1, x'00000000000000000000000000000002', 3),
+                    ('acct', 'box', 'old', 'Yg==', 1, x'00000000000000000000000000000003', 0),
+                    ('acct', 'box', 'over', 'YQ==', 1, x'00000000000000000000000000000004', 3),
+                    ('acct', 'box', 'undated', 'YQ==', 1, x'00000000000000000000000000000005', 3);",
+    )
+    .unwrap();
+    db.execute_batch(deadlines).unwrap();
+    for id in [2, 4, 5] {
+        std::fs::write(
+            root.join("content").join(format!("extent-{id:032x}")),
+            b"abc",
+        )
+        .unwrap();
+    }
 }

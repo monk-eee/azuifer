@@ -225,11 +225,17 @@ impl ReadBody {
     }
 
     pub fn into_vec(self) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.copy_into(|chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })?;
+        let _held = self.pins;
+        let length: u64 = self.pieces.iter().map(Piece::length).sum();
+        let mut bytes = Vec::with_capacity(usize::try_from(length).map_err(io::Error::other)?);
+        for piece in self.pieces {
+            match piece {
+                Piece::Disk(slice) => append_file(slice.open()?, slice.length, &mut bytes)?,
+                Piece::Open(file, length) => append_file(file, length, &mut bytes)?,
+                Piece::Memory(more) => bytes.extend_from_slice(&more),
+                Piece::Zeros(length) => bytes.resize(bytes.len() + length as usize, 0),
+            }
+        }
         Ok(bytes)
     }
 
@@ -256,6 +262,14 @@ impl ReadBody {
             .flatten()
             .boxed()
     }
+}
+
+/// Appends exactly `length` bytes of a file.
+pub fn append_file(file: File, length: u64, bytes: &mut Vec<u8>) -> io::Result<()> {
+    if file.take(length).read_to_end(bytes)? as u64 != length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
 }
 
 fn copy_file(
