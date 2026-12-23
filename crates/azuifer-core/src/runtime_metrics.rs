@@ -329,7 +329,9 @@ impl Lock {
             Err(TryLockError::WouldBlock) => {
                 let started = Instant::now();
                 blocked();
+                let coming = crate::durable::Coming::new();
                 let guard = mutex.lock();
+                drop(coming);
                 let waited = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
                 self.contended.fetch_add(1, Relaxed);
                 self.wait_nanos.fetch_add(waited, Relaxed);
