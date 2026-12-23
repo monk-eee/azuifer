@@ -309,6 +309,7 @@ impl Store {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &key, now)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let encryption = resolve_create(&container_enc, &options.encryption)?;
             if hierarchical {
@@ -397,7 +398,7 @@ impl Store {
         if self.hierarchical(&key.container) && removal.selector.is_none() {
             let (directory_key, directory_guard) = (key.clone(), guard.clone());
             let removed = self
-                .run(move |db, mode, _| {
+                .run(move |db, mode, now| {
                     let tx = db.transaction().map_err(db_error)?;
                     let Some(entity) = namespace::directory(
                         &tx,
@@ -411,6 +412,7 @@ impl Store {
                         return Err(Error::LeaseNotPresentBlob);
                     }
                     directory_guard.conditions.check(Some(entity), false)?;
+                    super::expiry::make_way(&tx, mode, &directory_key, now)?;
                     let discard = namespace::remove_empty_directory(&tx, &directory_key)?;
                     azuifer_core::durable::commit(tx).map_err(db_error)?;
                     for id in discard {

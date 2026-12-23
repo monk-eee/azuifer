@@ -78,12 +78,11 @@ impl World {
         self.hidden.retain(|(_, expires)| *expires > now);
     }
 
-    /// An operation that also purges expired soft-deleted entries; if it fails its
-    /// transaction rolls back, purge included.
+    /// An operation that comes after a purge of expired soft-deleted entries.
     fn purging<T>(&mut self, operation: impl FnOnce(&mut Self) -> Outcome<T>) -> Outcome<T> {
         self.start();
-        let saved = self.clone();
         self.purge();
+        let saved = self.clone();
         let result = operation(self);
         if result.is_err() {
             *self = saved;

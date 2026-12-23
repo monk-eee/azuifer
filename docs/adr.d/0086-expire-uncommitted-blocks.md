@@ -12,6 +12,7 @@ An upload that stops before Put Block List leaves its blocks behind. Azure remov
 - **The injected clock decides** ([ADR-0012](0012-inject-time-through-one-clock.md)), so a test can pass the week with `--test-clock`. Expired blocks are gone at exactly seven days. Learn does not give the instant, and Azure's collector probably runs later; code should not depend on either.
 - **Clean-up is lazy.** As with expired blobs, a Blob or Data Lake request after the deadline removes the blocks, and their files with them. Reads, lists and commits check the time themselves, so removing them only gives back space. Azuifer remembers when the next deadline is due and looks at the table again only then, at most once a second and for less than one percent of the time. An idle server keeps the files until the next request.
 - **A failed clean-up does not fail the request**, which may be the delete that frees a full disk. Azuifer logs it once, tries again after ten seconds, and until then treats the expired blocks as gone: they are not listed and cannot be committed, and a Put Block on that blob or a rename over it fails rather than giving them another week.
+- **The same holds for other expired data**: blobs past their expiry with their snapshots, soft-deleted blobs, snapshots and versions, and soft-deleted containers. If removing them fails, reads, lists, copies and leases still treat them as gone, and they can't be restored. Only a request that puts something at the name of such an expired blob, above it or below it can fail, because the rest of the old blob has to go first. Blobs under a legal hold or a running policy don't expire, as before.
 - **Schema.** Version 16 adds the column. Version 15 kept the deadlines in a table of their own and existed only in builds of `main`; their blocks keep the deadline they had. Earlier releases did not record when a block arrived, so blocks in their data directories get a week from the first start of this version.
 
 Only blocks are covered. Learn does not say that Azure discards Data Lake appends that were never flushed, so Azuifer keeps those.
@@ -27,6 +28,7 @@ An older Azuifer refuses a data directory with this schema and leaves it untouch
 ## Verification criteria
 
 - `crates/azuifer-blob/src/store/uncommitted/tests.rs`: blocks exist one millisecond before the deadline and are gone at it; a later Put Block keeps the earlier ones; a commit ends the deadline; disk files and in-memory quota are released; a rename takes the deadline along; blocks from the previous schema get one week, and a restart does not extend it.
-- `tests/runtime/ops_http/expired_blocks.rs`: with an injected failure, reads, lists, writes and deletes go on, and expired blocks stay unusable.
+- `tests/runtime/ops_http/expired_blocks.rs`: with an injected failure, reads, lists, writes and deletes go on, and expired blocks, blobs, snapshots and containers stay unusable.
+- `crates/azuifer-blob/src/store/snapshots/model/run.rs` and `store/dfs_paths/model/run.rs`: random operations whose clean-up always fails give the same answers as the models.
 - `tests/protocol/blob_http.rs`: the same over HTTP with `--test-clock`, where a read alone triggers the clean-up.
 - The [upgrade rehearsal](../../tests/upgrade_rehearsal_sdk.py) opens a data directory written by the released v0.5.3 and finds every byte and property unchanged.

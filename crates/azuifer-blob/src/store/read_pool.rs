@@ -222,6 +222,9 @@ fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
     {
         return Ok(true);
     }
+    if inner.overdue.waits(now) {
+        return Ok(false);
+    }
     db.cached_row(
         "SELECT EXISTS(SELECT 1 FROM blob_lifecycle
                        WHERE expires_at IS NOT NULL AND expires_at<=?1 AND instr(container, '~')=0)
@@ -248,7 +251,8 @@ impl Inner {
         wait.finish("writer_wait");
         super::readers::retry_leftovers(&db, &self.mode);
         let now = self.clock.now_millis();
-        super::expiry::sweep(&mut db, &self.mode, now)?;
+        self.overdue
+            .run(now, || super::expiry::sweep(&mut db, &self.mode, now));
         self.expired_blocks.run(&mut db, &self.mode, now);
         super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;
         let Mode::Memory { metadata, .. } = &self.mode else {

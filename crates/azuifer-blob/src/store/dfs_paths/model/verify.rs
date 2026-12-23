@@ -340,6 +340,9 @@ impl Run {
             let (_, incoming) = disk_extents(root.path());
             assert_eq!(incoming, 0, "leftover incoming-* staging file {at}");
         }
+        if self.broken {
+            return;
+        }
         let actual = crate::store::cleanup_tests::held(&self.store);
         let expected = self.world.expected_extents().len();
         assert_eq!(actual, expected, "stored contents {at}");

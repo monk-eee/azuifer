@@ -97,6 +97,8 @@ struct Inner {
     hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     pending_copies: pending_copy::Registry,
     expired_blocks: uncommitted::CleanUp,
+    overdue: expiry::Sweep,
+    deleted_history: expiry::Sweep,
 }
 
 enum Mode {
@@ -227,6 +229,10 @@ impl Store {
             hns_accounts,
             pending_copies: Default::default(),
             expired_blocks: Default::default(),
+            overdue: expiry::Sweep::new("expired blobs or soft-deleted containers"),
+            deleted_history: expiry::Sweep::new(
+                "expired soft-deleted blobs, snapshots or versions",
+            ),
         });
         runtime_metrics::register(
             Arc::downgrade(&inner) as std::sync::Weak<dyn runtime_metrics::Probe>
@@ -246,6 +252,23 @@ impl Store {
         F: FnOnce(&mut Connection, &Mode, i64) -> Result<T> + Send + 'static,
     {
         self.run_to(Access::Write, action).await
+    }
+
+    /// [`run`](Self::run) for what works with soft-deleted data: whatever has expired of it is
+    /// removed first, or left for later when that fails.
+    async fn run_after_purge<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection, &Mode, i64) -> Result<T> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        self.run(move |db, mode, now| {
+            inner
+                .deleted_history
+                .run(now, || snapshots::purge(db, mode, now));
+            action(db, mode, now)
+        })
+        .await
     }
 
     async fn run_to<T, F>(&self, access: Access, action: F) -> Result<T>
@@ -502,6 +525,11 @@ fn container(db: &Connection, key: &ContainerKey) -> Result<Entity> {
 }
 
 fn blob(db: &Connection, key: &BlobKey, now: i64) -> Result<Option<BlobRow>> {
+    Ok(stored_blob(db, key, now)?.filter(|row| !row.info.lifecycle.is_overdue(now)))
+}
+
+/// The blob even when it is past its expiry and not removed yet.
+fn stored_blob(db: &Connection, key: &BlobKey, now: i64) -> Result<Option<BlobRow>> {
     let row = db
         .cached_row(
             &format!(

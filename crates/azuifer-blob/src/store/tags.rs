@@ -135,12 +135,14 @@ impl Store {
         filter: TagFilter,
         page: PageRequest,
     ) -> Result<Page<TaggedBlob>> {
-        self.read(move |db, _, _| {
+        self.read(move |db, _, now| {
             if let Some(scope) = &scope {
                 container(db, scope)?;
             }
-            let mut sql = String::from(
-                "SELECT b.container, b.name FROM blobs b WHERE b.account=? AND instr(b.container, '~')=0",
+            let lasts = super::expiry::blob_lasts("b", &now.to_string());
+            let mut sql = format!(
+                "SELECT b.container, b.name FROM blobs b
+                 WHERE b.account=? AND instr(b.container, '~')=0 AND {lasts}"
             );
             let mut values: Vec<Value> = vec![account.as_str().to_owned().into()];
             if let Some(scope) = &scope {

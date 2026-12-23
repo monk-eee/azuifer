@@ -66,6 +66,7 @@ struct Reach<'a> {
     caller: &'a Caller,
     top: &'a str,
     searchable: HashMap<String, bool>,
+    now: i64,
 }
 
 impl Reach<'_> {
@@ -105,7 +106,7 @@ impl Reach<'_> {
             let allowed = match self.searchable.get(&directory) {
                 Some(allowed) => *allowed,
                 None => {
-                    let Some(found) = located(db, key, &directory)? else {
+                    let Some(found) = located(db, key, &directory, self.now)? else {
                         return Ok(false);
                     };
                     let allowed = self.searches(&found.attributes);
@@ -125,7 +126,7 @@ impl Store {
         &self,
         request: RecursiveAcl,
     ) -> PathResult<RecursiveOutcome> {
-        self.run_path(move |db, _, _| {
+        self.run_path(move |db, _, now| {
             let RecursiveAcl {
                 key,
                 path,
@@ -139,11 +140,12 @@ impl Store {
             let tx = db.transaction().map_err(db_error)?;
             container(&tx, &key)?;
             let root = path.as_ref().map_or("", BlobPath::as_str);
-            let top = located(&tx, &key, root)?.ok_or(Error::BlobMissing)?;
+            let top = located(&tx, &key, root, now)?.ok_or(Error::BlobMissing)?;
             let mut reach = Reach {
                 caller: &caller,
                 top: root,
                 searchable: HashMap::new(),
+                now,
             };
             // The directory a request names must be searchable by the caller, or Azure refuses the
             // whole request (live, D-15).
@@ -188,7 +190,7 @@ impl Store {
                     more = true;
                     break;
                 }
-                let Some(found) = located(&tx, &key, &name)? else {
+                let Some(found) = located(&tx, &key, &name, now)? else {
                     continue;
                 };
                 handled += 1;
