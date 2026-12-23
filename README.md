@@ -63,6 +63,8 @@ gh attestation verify azuifer-0.5.3-x86_64-unknown-linux-gnu.tar.gz --repo monk-
 
 **Option A — native binary (fastest, works on Linux, macOS, and Windows):** binds `127.0.0.1` so `UseDevelopmentStorage=true` works with no secret.
 
+`UseDevelopmentStorage=true` uses a public key. On your own machine that means any website you visit can add queue messages and table rows, and with a CORS rule for `*` it can read and delete everything. Set `AZUIFER_ACCOUNT_KEY` for data that matters, and don't use a `*` rule with the public key ([details](docs/integrations.md#the-container-contract)).
+
 ```yaml
 jobs:
   test:
