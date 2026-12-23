@@ -410,7 +410,7 @@ impl Store {
                 }
                 items.push(item);
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             snapshots::release(db, mode, &purged);
             let next = if more {
                 items.last().map_or_else(String::new, |item| {
@@ -466,7 +466,7 @@ impl Store {
                 .map_err(db_error)?;
             let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
                 if !released.is_empty() {
-                    tx.commit().map_err(db_error)?;
+                    azuifer_core::durable::commit(tx).map_err(db_error)?;
                     snapshots::release(db, mode, &released);
                 }
                 return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
@@ -546,7 +546,7 @@ impl Store {
                 .map_err(db_error)?;
                 PathKind::File
             };
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             snapshots::release(db, mode, &released);
             Ok(Undeleted {
                 entity: Entity {

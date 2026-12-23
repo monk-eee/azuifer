@@ -176,7 +176,7 @@ impl UploadedData {
                 let committed = temp
                     .persist_noclobber(extent(extents, id))
                     .map_err(|error| io_error(error.error))?;
-                committed.sync_all().map_err(io_error)?;
+                azuifer_core::durable::sync_file(&committed).map_err(io_error)?;
                 sync_directory(extents).map_err(io_error)?;
             }
             (Self::Memory(bytes), Mode::Memory { contents, .. }) => {
@@ -193,7 +193,7 @@ impl UploadedData {
 pub(super) fn write_extent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = File::create_new(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    azuifer_core::durable::sync_file(&file)
 }
 
 /// Makes new names in a directory durable. Windows does that with the file.

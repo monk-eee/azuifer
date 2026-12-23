@@ -139,7 +139,7 @@ impl Store {
             }
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let value = action(&tx, now).and_then(|value| {
-                tx.commit()?;
+                azuifer_core::durable::commit(tx)?;
                 Ok(value)
             });
             if let Some(memory) = &inner.memory {

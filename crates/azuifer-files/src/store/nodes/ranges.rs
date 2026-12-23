@@ -218,7 +218,7 @@ impl Store {
             })();
             match result {
                 Ok(free) => {
-                    if let Err(error) = tx.commit().map_err(db_error) {
+                    if let Err(error) = azuifer_core::durable::commit(tx).map_err(db_error) {
                         if let Some(extent) = created_extent {
                             content::discard(env, std::slice::from_ref(&extent));
                         }

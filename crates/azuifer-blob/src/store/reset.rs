@@ -58,7 +58,7 @@ impl Store {
             ] {
                 tx.cached_execute(sql, []).map_err(db_error)?;
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
 
             for id in extents {
                 match mode {

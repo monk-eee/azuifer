@@ -105,7 +105,7 @@ impl Store {
             written.finish("upload_rename");
             let sync = super::commit_tail::Timer::start(&owner.mode);
             if let Some(file) = file {
-                file.sync_all().map_err(io_error)?;
+                azuifer_core::durable::sync_file(&file).map_err(io_error)?;
             }
             sync_directory(extents).map_err(io_error)?;
             sync.finish("upload_sync");

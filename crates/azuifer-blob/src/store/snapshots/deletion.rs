@@ -504,7 +504,7 @@ impl Store {
                     }
                 }
             };
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             release(db, mode, &released);
             Ok(outcome)
         })
@@ -564,7 +564,7 @@ impl Store {
                 super::roots::remember(&tx, &key, state, now)?;
             }
             purge_soft_deleted_state(&tx, &key, kind, state, &mut released)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             release(db, mode, &released);
             Ok(Deletion::Permanent)
         })
@@ -613,7 +613,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             release(db, mode, &[released, restored].concat());
             Ok(())
         })

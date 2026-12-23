@@ -81,7 +81,7 @@ impl Store {
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             let stored = upload.data.persist(mode, id)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             stored.keep();
             if let Some(pending) = pending {
                 pending.commit();
@@ -119,7 +119,7 @@ impl Store {
             .map_err(db_error)?;
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(entity)
         })
         .await

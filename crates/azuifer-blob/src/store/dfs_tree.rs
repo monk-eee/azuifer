@@ -307,7 +307,7 @@ fn rename(
             entity = touch_path(&tx, container_key, to, PathKind::File, now)?;
         }
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok((entity, effective))
 }
@@ -596,7 +596,7 @@ fn delete_tree(
             deletion_id = None;
         }
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok(DeleteOutcome {
         continuation: remaining.then(|| path.to_owned()),

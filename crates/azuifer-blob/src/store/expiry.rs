@@ -241,7 +241,7 @@ pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
             None => clear(&tx, &key)?,
         }
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok(())
 }
@@ -293,7 +293,7 @@ impl Store {
             let mut lifecycle = row.info.lifecycle;
             lifecycle.expires = option.deadline(row.info.created, now)?;
             write(&tx, &key, &lifecycle)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(row.info.entity)
         })
         .await

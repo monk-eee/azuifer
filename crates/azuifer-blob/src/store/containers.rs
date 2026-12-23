@@ -254,7 +254,7 @@ impl Store {
                 params![json, key.account.as_str(), key.name.as_str()],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(entity)
         })
         .await
@@ -284,7 +284,7 @@ impl Store {
                 ],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(entity)
         })
         .await
@@ -310,7 +310,7 @@ impl Store {
                 &[key.account.as_str(), key.name.as_str()],
                 &outcome.lease,
             )?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(LeaseResult {
                 entity: row.info.entity,
                 id: outcome.id,
@@ -333,10 +333,10 @@ impl Store {
             super::immutability::check_container(&tx, &key, now)?;
             if let Some(retention) = snapshots::retention(&tx, &key.account)? {
                 super::deleted_containers::retire(&tx, &key, retention, now)?;
-                return tx.commit().map_err(db_error);
+                return azuifer_core::durable::commit(tx).map_err(db_error);
             }
             let erased = erase(&tx, key.account.as_str(), key.name.as_str())?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             erased.finish(db, mode);
             Ok(())
         })
@@ -360,11 +360,11 @@ impl Store {
             super::immutability::check_container(&tx, &key, now)?;
             if let Some(retention) = snapshots::retention(&tx, &key.account)? {
                 super::deleted_containers::retire(&tx, &key, retention, now)?;
-                tx.commit().map_err(db_error)?;
+                azuifer_core::durable::commit(tx).map_err(db_error)?;
                 return Ok(());
             }
             let erased = erase(&tx, key.account.as_str(), key.name.as_str())?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             erased.finish(db, mode);
             Ok(())
         })

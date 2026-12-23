@@ -29,7 +29,7 @@ impl Store {
                 params![account.as_str(), json],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(())
         })
         .await

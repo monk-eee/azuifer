@@ -219,14 +219,14 @@ impl Store {
                     });
                     if !force {
                         // Azure stops at the first failure and offers no continuation (live, D-15).
-                        tx.commit().map_err(db_error)?;
+                        azuifer_core::durable::commit(tx).map_err(db_error)?;
                         return Ok(outcome);
                     }
                     last = Some(name);
                 }
             }
             outcome.next = if more { last } else { None };
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(outcome)
         })
         .await

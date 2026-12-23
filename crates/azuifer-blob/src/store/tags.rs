@@ -104,7 +104,7 @@ impl Store {
                 .check(guard.lease, LeaseNeed::Optional, LeaseOwner::Blob, now)?;
             guard.conditions.check_tags(Some(&row.info.tags))?;
             replace(&tx, &key, state, &tags)?;
-            tx.commit().map_err(db_error)
+            azuifer_core::durable::commit(tx).map_err(db_error)
         })
         .await
     }

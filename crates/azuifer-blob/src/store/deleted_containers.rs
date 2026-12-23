@@ -125,7 +125,7 @@ pub(super) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
         )
         .map_err(db_error)?;
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     for erased in erased {
         erased.finish(db, mode);
     }
@@ -242,7 +242,7 @@ impl Store {
             )
             .map_err(db_error)?;
             let entity = super::container(&tx, &dest)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(entity)
         })
         .await

@@ -309,7 +309,7 @@ impl Store {
                 },
             )?;
             let free = reclaim.finish(&tx)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);
             }

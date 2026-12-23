@@ -343,7 +343,7 @@ impl Store {
             let (entity, stored) = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             stored.keep();
             if let Some(pending) = pending {
                 pending.commit();
@@ -412,7 +412,7 @@ impl Store {
                     }
                     directory_guard.conditions.check(Some(entity), false)?;
                     let discard = namespace::remove_empty_directory(&tx, &directory_key)?;
-                    tx.commit().map_err(db_error)?;
+                    azuifer_core::durable::commit(tx).map_err(db_error)?;
                     for id in discard {
                         reclaim(db, mode, id);
                     }
@@ -470,7 +470,7 @@ impl Store {
                 )
                 .map_err(db_error)?;
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             pages::discard(db, mode, &free);
             Ok((entity, sequence))
         })
@@ -503,7 +503,7 @@ impl Store {
                 params![json, account, container, name],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok((entity, effective))
         })
         .await
@@ -591,7 +591,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(was_archived && tier != AccessTier::Archive)
         })
         .await
@@ -610,7 +610,7 @@ impl Store {
             conditions.check_tags(Some(&row.info.tags))?;
             let outcome = row.lease.apply(action, now)?;
             write_lease(&tx, "blobs", &blob_params(&key), &outcome.lease)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(LeaseResult {
                 entity: row.info.entity,
                 id: outcome.id,

@@ -333,7 +333,7 @@ impl Store {
             ] {
                 tx.execute(sql, []).map_err(db_error)?;
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             content::discard(env, &extents);
             Ok(FilesReset {
                 shares: u64::try_from(shares).unwrap_or(0),

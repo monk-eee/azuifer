@@ -137,7 +137,7 @@ impl Store {
             .map_err(db_error)?;
             let stored = upload.data.persist(mode, id)?;
             let commit = super::commit_tail::Timer::start(mode);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             stored.keep();
             commit.finish("stage_commit");
             if let Some(pending) = pending {
@@ -276,7 +276,7 @@ impl Store {
             }
             metadata.finish("list_metadata");
             let commit = super::commit_tail::Timer::start(mode);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             commit.finish("list_commit");
             let unlink = super::commit_tail::Timer::start(mode);
             super::readers::unlink(mode, files);

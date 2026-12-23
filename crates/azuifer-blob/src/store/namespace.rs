@@ -69,7 +69,7 @@ pub(super) fn restore_parents(
             })?;
         }
     }
-    tx.commit().context("could not update the HNS namespace")
+    azuifer_core::durable::commit(tx).context("could not update the HNS namespace")
 }
 
 impl Store {

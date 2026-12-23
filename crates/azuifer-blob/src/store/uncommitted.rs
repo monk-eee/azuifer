@@ -205,7 +205,7 @@ fn sweep(db: &mut Connection, mode: &Mode, first: Option<i64>, now: i64) -> Resu
         readers::retire(&tx, id, &mut files)?;
     }
     let next = oldest(&tx)?;
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     readers::unlink(mode, files);
     Ok(next)
 }

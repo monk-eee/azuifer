@@ -394,7 +394,7 @@ fn append(
             plan,
             candidates,
         )?;
-        tx.commit().map_err(db_error)?;
+        azuifer_core::durable::commit(tx).map_err(db_error)?;
         [stored, published.merged]
             .into_iter()
             .flatten()
@@ -415,7 +415,7 @@ fn append(
     }
     let reported = plan.finish(&tx, &key, &row.lease, now)?;
     let free = free_extents(&tx, candidates)?;
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     if let Some(stored) = stored {
         stored.keep();
     }
@@ -488,7 +488,7 @@ fn flush(
         plan,
         Vec::new(),
     )?;
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     if let Some(merged) = published.merged {
         merged.keep();
     }

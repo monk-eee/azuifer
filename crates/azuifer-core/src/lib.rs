@@ -10,6 +10,7 @@ pub mod copy_state;
 pub mod cors;
 pub mod delegation;
 pub mod domain;
+pub mod durable;
 pub mod exec;
 pub mod extent_readers;
 pub mod faults;

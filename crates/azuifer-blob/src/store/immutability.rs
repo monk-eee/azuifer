@@ -359,7 +359,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(protection)
         })
         .await
@@ -468,7 +468,7 @@ impl Store {
                 ],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(Ok(ContainerImmutabilityPolicy {
                 retention_days,
                 locked,
@@ -517,7 +517,7 @@ impl Store {
                 params![key.account.as_str(), key.name.as_str()],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(Ok(()))
         })
         .await?

@@ -391,7 +391,7 @@ impl Store {
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             discard.extend(reclaim.finish(&tx)?);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);
             }
@@ -467,7 +467,7 @@ impl Store {
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             let stored = staged.map(|(id, data)| data.persist(mode, id)).transpose()?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(stored) = stored {
                 stored.keep();
             }
@@ -580,7 +580,7 @@ impl Store {
             let entity = snapshots::finish_write(&tx, &dest, entity, version, Some(created))?;
             save_window(&tx, &dest, &RangeMap::new(src.info.length.0), &rows)?;
             discard.extend(reclaim.finish(&tx)?);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);
             }
