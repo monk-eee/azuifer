@@ -1,8 +1,6 @@
-name: ADR-0080 matched staging
+name: ADR-0080 final matched comparison
 
 on:
-  push:
-    branches: [bench/adr0080-matched]
   workflow_dispatch:
     inputs:
       candidate:
@@ -20,9 +18,9 @@ jobs:
       matrix:
         os: [windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    timeout-minutes: 210
     env:
-      CANDIDATE: ${{ inputs.candidate || 'e5923af6c11a0b61dae2001ae10b08fb77054021' }}
+      CANDIDATE: ${{ inputs.candidate }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,11 +31,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build release binaries before measurement
+        id: builds
         shell: python
         run: |
           import os, re, shutil, subprocess
           from pathlib import Path
-          refs = {'A': '6721b7154b18a7ce2e3fd411b9c7737f0fde222a',
+          refs = {'P': 'caad2fb3d9c1b42eeab4c201545dec9bd296c732',
+                  'A': '6721b7154b18a7ce2e3fd411b9c7737f0fde222a',
                   'B': 'd0f653ee30e5574c9f8126e22d9bf231d1ba5e86',
                   'C': os.environ['CANDIDATE']}
           Path('results').mkdir()
@@ -53,29 +53,19 @@ jobs:
               shutil.copy2(Path('target/release/azuifer' + exe), Path(label + '/azuifer' + exe))
               with open('results/commits.txt','a') as f:
                   print(label, ref, file=f)
-      - name: Six matched rounds, balanced for order and position
-        shell: python
-        run: |
-          import json, os, platform, statistics, subprocess, sys
-          from pathlib import Path
-          exe = '.exe' if os.name == 'nt' else ''
-          Path('disk').mkdir()
-          measured = {key: [] for key in 'ABC'}
-          print(platform.platform(), platform.processor(), os.cpu_count(), flush=True)
-          for i, order in enumerate(('ABC','CBA','BCA','ACB','CAB','BAC'), 1):
-              for label in order:
-                  raw = subprocess.check_output([sys.executable, '-B', 'scripts/benchmark_commit_tail.py',
-                      label + '/azuifer' + exe, '--data-root', 'disk', '--commits', '512', '--block-bytes', '65536'])
-                  Path(f'results/{i}-{label}.json').write_bytes(raw)
-                  result = json.loads(raw)
-                  assert result['staging']['samples'] == 4096 and result['commits']['samples'] == 512
-                  stage = result['staging']['ops_per_second']
-                  measured[label].append(stage)
-                  print('LEG', i, label, stage, result['commits']['latency_ms']['p99'], result['sha256'], flush=True)
-          for label, series in measured.items():
-              print('RESULT', label, statistics.mean(series), statistics.median(series), min(series), max(series))
+      - name: Small block staging, disk, pre-collector vs v0.5.3 vs candidate
+        run: python -B scripts/matched_adr0080.py stage
+      - name: All operations and peak RSS, 64 KiB, Phase A vs v0.5.3 vs candidate
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        run: python -B scripts/matched_adr0080.py small
+      - name: All operations and peak RSS, 8 MiB, Phase A vs v0.5.3 vs candidate
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        run: python -B scripts/matched_adr0080.py large
+      - name: Extended large disk commit tails, v0.5.3 vs candidate
+        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        run: python -B scripts/matched_adr0080.py tail
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: staging-${{ matrix.os }}
+          name: adr0080-${{ matrix.os }}
           path: results
