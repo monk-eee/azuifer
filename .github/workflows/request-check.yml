@@ -1,22 +1,44 @@
-name: Check the request cost fix
+name: Go back from v0.6.1 to v0.6.0
 on:
   push:
     branches: [bench/v060-request-check]
 permissions:
   contents: read
 jobs:
-  check:
+  back:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 5a2997e9641a1dfbdc6daac431098c7d7c8b6658
           persist-credentials: false
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-features
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 17f89bb2d517e499a05b1e41a1976aa7e95cbec5
+          path: new
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: cargo build --locked
+        working-directory: new
+      - name: Fill a folder with v0.6.0, use it with v0.6.1 and read it with v0.6.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if [ "$RUNNER_OS" = Windows ]; then e=.exe; p='*x86_64-pc-windows*'; else e=; p='*x86_64-unknown-linux*'
+            echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost" | sudo tee -a /etc/hosts; fi
+          python -m pip install --quiet azure-storage-blob azure-storage-queue azure-storage-file-share azure-storage-file-datalake azure-data-tables
+          gh release download v0.6.0 -R monk-eee/azuifer -p "$p" -D old
+          python -c "import glob,shutil; shutil.unpack_archive(glob.glob('old/azuifer*')[0],'old')"
+          old=$(find old -type f -name "azuifer$e" | head -1); chmod +x "$old"
+          "$old" --version; "new/target/debug/azuifer$e" --version
+          python scripts/going_back.py "$old" "new/target/debug/azuifer$e" new
