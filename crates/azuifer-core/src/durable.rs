@@ -9,6 +9,9 @@
 //! A large flush keeps the disk busy, and everything else waits for it. Large uploads therefore
 //! flush every [`STEP`], and small flushes go before large ones that wait.
 //!
+//! macOS keeps large steps without turns. There a flush also empties the drive's own cache, which can
+//! take many milliseconds however little there is to write, so small steps could slow an upload down.
+//!
 //! Lock a store before taking a turn, never the other way round, and don't take a second turn while
 //! holding one.
 
@@ -20,7 +23,11 @@ use std::{
 };
 
 /// How much of an upload may wait for the disk. Whatever is larger counts as a large flush.
-pub const STEP: usize = 2 << 20;
+pub const STEP: usize = if cfg!(target_vendor = "apple") {
+    64 << 20
+} else {
+    2 << 20
+};
 /// So many small flushes may go before a large one that waits, or it might wait for ever.
 const SMALL_IN_A_ROW: usize = 16;
 
@@ -34,7 +41,9 @@ enum Size {
 
 struct Turns {
     state: Mutex<State>,
-    changed: Condvar,
+    /// Apart, so that a turn wakes only the one that is next. Hundreds may wait.
+    small: Condvar,
+    large: Condvar,
 }
 
 struct State {
@@ -72,7 +81,15 @@ impl Turns {
                 large_waiting: 0,
                 small_in_a_row: 0,
             }),
-            changed: Condvar::new(),
+            small: Condvar::new(),
+            large: Condvar::new(),
+        }
+    }
+
+    fn queue(&self, size: Size) -> &Condvar {
+        match size {
+            Size::Small => &self.small,
+            Size::Large => &self.large,
         }
     }
 
@@ -84,7 +101,7 @@ impl Turns {
         let mut state = self.state();
         *state.waiting(size) += 1;
         state = self
-            .changed
+            .queue(size)
             .wait_while(state, |state| !state.is_next(size))
             .unwrap_or_else(PoisonError::into_inner);
         *state.waiting(size) -= 1;
@@ -101,13 +118,21 @@ struct Turn<'a>(&'a Turns);
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.0.state().taken = false;
-        self.0.changed.notify_all();
+        let mut state = self.0.state();
+        state.taken = false;
+        let next = if state.is_next(Size::Large) {
+            Size::Large
+        } else {
+            Size::Small
+        };
+        drop(state);
+        self.0.queue(next).notify_one();
     }
 }
 
 fn turn(size: Size) -> Option<Turn<'static>> {
-    (cfg!(windows) || size == Size::Large).then(|| TURNS.take(size))
+    let takes_turns = cfg!(windows) || size == Size::Large && !cfg!(target_vendor = "apple");
+    takes_turns.then(|| TURNS.take(size))
 }
 
 /// Returns once the content and the metadata of `file` are on the disk.
