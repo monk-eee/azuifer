@@ -62,20 +62,35 @@ def quantile(values, share):
     return values[min(len(values) - 1, int(len(values) * share))]
 
 
-def beside_uploads(ports, key, count, seconds=4):
+def beside_uploads(ports, key, count, blocks=False, writers=1, seconds=4):
     result = {}
     with client(ports, key) as small:
         small.setup()
         stop = threading.Event()
         uploaded = [0] * count
+        block = bytes(4 * w.MIB)
+        written = [0] * (writers - 1)
+
+        def write(i):
+            with client(ports, key) as other:
+                while not stop.is_set():
+                    other.call("blob", "PUT", f"/small/w{i}", 201, headers=w.BLOB_TYPE, body=w.SMALL_BLOB)
+                    written[i] += 1
+
 
         def upload(i):
             with client(ports, key, 128 * w.MIB) as other:
                 while not stop.is_set():
+                    if blocks:
+                        n = uploaded[i] // 4 % 90 + 10
+                        other.call("blob", "PUT", f"/stream/data{i}?comp=block&blockid={n}AA", 201, body=block)
+                        uploaded[i] += 4
+                        continue
                     other.call("blob", "PUT", f"/stream/data{i}", 201, headers=w.BLOB_TYPE, stream=True)
                     uploaded[i] += 128
 
         threads = [threading.Thread(target=upload, args=(i,)) for i in range(count)]
+        threads += [threading.Thread(target=write, args=(i,)) for i in range(writers - 1)]
         for thread in threads:
             thread.start()
         time.sleep(0.3)
@@ -89,6 +104,9 @@ def beside_uploads(ports, key, count, seconds=4):
         for thread in threads:
             thread.join()
         result["the uploads, MiB/s"] = sum(uploaded) / (time.monotonic() - started + 0.3)
+        result["rounds of small requests/s"] = len(small.samples["blob.put_small"]) / seconds
+        if written:
+            result["other small uploads/s"] = sum(written) / seconds
         for op in ("queue.dequeue", "blob.put_small", "blob.get_small"):
             values = [ns / 1e6 for ns in small.samples[op]]
             result[f"{op} p50, ms"] = quantile(values, .5)
@@ -151,20 +169,13 @@ def main(rounds, *pairs):
             os.environ.update({"STEP": "", "PRIORITY": "", "PROBE_OUT": str(probe)})
             os.environ.update(setting.split("=") for setting in settings)
             values = {}
-            for name in ("1 upload", "4 uploads", "8 uploads", 8):
+            for name in ("1 upload", "8 uploads", "8 block uploads", "4 uploads and 7 small writers", 8, 32):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):
                         if isinstance(name, str):
                             values["memory at the start, MiB"] = memory(process)
-                            before = machine()
-                            result = beside_uploads(ports, key, int(name[0]))
-                            result.update(usage(before, machine()))
-                            time.sleep(.4)
-                            for line in probe.read_text().splitlines():
-                                what, _, p50, p99 = line.split("|")
-                                result[f"{what} p50, ms"] = float(p50)
-                                result[f"{what} p99, ms"] = float(p99)
+                            result = beside_uploads(ports, key, int(name[0]), "block" in name, 8 if "writers" in name else 1)
                         else:
                             with client(ports, key) as one:
                                 one.setup()
