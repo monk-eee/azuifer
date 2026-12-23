@@ -2,7 +2,7 @@ name: Nightly Mac checks
 
 on:
   schedule:
-    - cron: '40 15 * * *'
+    - cron: '20 12 * * *'
 
 permissions:
   contents: read
