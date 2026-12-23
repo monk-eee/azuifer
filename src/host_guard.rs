@@ -146,7 +146,7 @@ impl AdminAccess {
     pub(crate) fn new(names: &Names, listener: IpAddr) -> Self {
         Self {
             names: Arc::new(names.clone()),
-            private_names: !listener.is_loopback(),
+            private_names: !listener.to_canonical().is_loopback(),
         }
     }
 
@@ -396,6 +396,22 @@ mod tests {
             for path in ["/status", "/readyz"] {
                 let sent = [("host", "localhost:1"), ("origin", origin)];
                 assert_eq!(refusal(path, &sent), Some(ADMIN_ORIGIN), "{path} {origin}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_admin_listener_on_any_loopback_address_keeps_to_loopback_names() {
+        for listener in ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"] {
+            let access = AdminAccess::new(&Names::default(), listener.parse().unwrap());
+            for (host, accepted) in [
+                ("localhost", true),
+                ("azuifer", false),
+                ("azuifer.test", false),
+            ] {
+                let sent = headers(&[("host", host)]);
+                let refusal = access.refusal(&Uri::from_static("/status"), &sent);
+                assert_eq!(refusal.is_none(), accepted, "{listener} {host}");
             }
         }
     }
