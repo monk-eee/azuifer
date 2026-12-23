@@ -1,68 +1,81 @@
-name: Large transfers
+name: ADR-0080 matched staging
 
-# Compares large uploads and downloads between two commits on one runner. It takes too long and
-# varies too much between runners to gate a merge, so it runs only when someone asks: dispatch it,
-# or push a throwaway `bench/` branch when the workflow is not on `main` yet.
 on:
+  push:
+    branches: [bench/adr0080-matched]
   workflow_dispatch:
     inputs:
-      baseline:
-        description: 'Commit or ref to compare with'
+      candidate:
+        description: Full candidate commit SHA
+        required: true
         type: string
-        default: origin/main
-  push:
-    branches: ['bench/**']
 
 permissions:
   contents: read
 
 jobs:
   measure:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    env:
+      CANDIDATE: ${{ inputs.candidate || 'e5923af6c11a0b61dae2001ae10b08fb77054021' }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: rustup show
-      - name: Build both commits
-        env:
-          BASELINE: ${{ inputs.baseline || 'origin/main' }}
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Build release binaries before measurement
+        shell: python
         run: |
-          cargo build --release --locked
-          mkdir -p "$RUNNER_TEMP/bin"
-          cp target/release/azuifer "$RUNNER_TEMP/bin/after"
-          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE"
-          (cd "$RUNNER_TEMP/baseline" && cargo build --release --locked)
-          cp target/release/azuifer "$RUNNER_TEMP/bin/before"
-          rm -rf target
-      - name: Measure
+          import os, re, shutil, subprocess
+          from pathlib import Path
+          refs = {'A': '6721b7154b18a7ce2e3fd411b9c7737f0fde222a',
+                  'B': 'd0f653ee30e5574c9f8126e22d9bf231d1ba5e86',
+                  'C': os.environ['CANDIDATE']}
+          Path('results').mkdir()
+          exe = '.exe' if os.name == 'nt' else ''
+          for label, ref in refs.items():
+              if not re.fullmatch('[0-9a-f]{40}', ref):
+                  raise ValueError('Need full commit SHA')
+              subprocess.run(['git', 'merge-base', '--is-ancestor', ref, 'origin/main'], check=True)
+              print(label, ref, flush=True)
+              subprocess.run(['git', 'worktree', 'add', '--quiet', '--detach', label, ref], check=True)
+              subprocess.run(['rustc', '-Vv'], cwd=label, check=True)
+              subprocess.run(['cargo', 'build', '--quiet', '--locked', '--release', '--bin', 'azuifer'], cwd=label, check=True)
+              shutil.copy2(Path('target/release/azuifer' + exe), Path(label + '/azuifer' + exe))
+              with open('results/commits.txt','a') as f:
+                  print(label, ref, file=f)
+      - name: Six matched rounds, balanced for order and position
+        shell: python
         run: |
-          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/report"
-          measure() {
-            label=$1 binary=$2 root=$3
-            shift 3
-            python -B scripts/benchmark_transfers.py --binary "$RUNNER_TEMP/bin/$binary" --label "$label" \
-              --data-root "$root" --output "$RUNNER_TEMP/report/${label//[^a-zA-Z]/-}.json" "$@" \
-              | tee -a "$RUNNER_TEMP/report/summary.md" || true
-            echo >> "$RUNNER_TEMP/report/summary.md"
-          }
-          nproc; free -m; df -h "$RUNNER_TEMP" /dev/shm
-          # The baseline refuses these sizes by default; its flags show how fast it is without that.
-          raised=(--server-arg=--max-blob-bytes=5242880000 --server-arg=--upload-timeout-seconds=600
-            --server-arg=--max-assembled-blob-bytes=17179869184)
-          measure "Before, default limits" before "$RUNNER_TEMP/data"
-          measure "Before, limits raised" before "$RUNNER_TEMP/data" "${raised[@]}"
-          measure "After, default limits" after "$RUNNER_TEMP/data"
-          # The runner's disk is the slowest part above. Files in memory show what Azuifer itself costs.
-          small=(--only put_blob_1gib --only dfs_appends_2gib --only files_ranges_2gib --only parallel_32x128mib)
-          measure "Before, limits raised, files in memory" before /dev/shm "${raised[@]}" "${small[@]}"
-          measure "After, files in memory" after /dev/shm "${small[@]}"
-          cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          import json, os, platform, statistics, subprocess, sys
+          from pathlib import Path
+          exe = '.exe' if os.name == 'nt' else ''
+          Path('disk').mkdir()
+          measured = {key: [] for key in 'ABC'}
+          print(platform.platform(), platform.processor(), os.cpu_count(), flush=True)
+          for i, order in enumerate(('ABC','CBA','BCA','ACB','CAB','BAC'), 1):
+              for label in order:
+                  raw = subprocess.check_output([sys.executable, '-B', 'scripts/benchmark_commit_tail.py',
+                      label + '/azuifer' + exe, '--data-root', 'disk', '--commits', '512', '--block-bytes', '65536'])
+                  Path(f'results/{i}-{label}.json').write_bytes(raw)
+                  result = json.loads(raw)
+                  assert result['staging']['samples'] == 4096 and result['commits']['samples'] == 512
+                  stage = result['staging']['ops_per_second']
+                  measured[label].append(stage)
+                  print('LEG', i, label, stage, result['commits']['latency_ms']['p99'], result['sha256'], flush=True)
+          for label, series in measured.items():
+              print('RESULT', label, statistics.mean(series), statistics.median(series), min(series), max(series))
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: transfers
-          path: ${{ runner.temp }}/report
+          name: staging-${{ matrix.os }}
+          path: results
