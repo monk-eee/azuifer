@@ -2912,6 +2912,42 @@ fn listings_collapse_delimited_prefixes_and_page_through_them() {
 }
 
 #[test]
+fn uncommitted_blocks_are_gone_a_week_after_the_last_put_block() {
+    const PENDING: &str = "/testaccount/container/pending";
+    const DAY: u64 = 24 * 60 * 60;
+    let server = Emulator::clocked();
+    server.create_container();
+    let stage = |id: &str| {
+        let path = format!("{PENDING}?comp=block&blockid={id}");
+        server.request(Method::PUT, &path, &[], b"abc").expect(201);
+    };
+    let list = || {
+        let path = format!("{PENDING}?comp=blocklist&blocklisttype=uncommitted");
+        server.request(Method::GET, &path, &[], b"")
+    };
+    stage("QQ==");
+    server.advance(6 * DAY);
+    stage("Qg==");
+    // An hour of margin: the test clock also runs in real time.
+    server.advance(7 * DAY - 3600);
+    let blocks = list().text().unwrap();
+    assert!(
+        blocks.contains("QQ==") && blocks.contains("Qg=="),
+        "{blocks}"
+    );
+    server.advance(3600);
+    list().expect_error(404, "BlobNotFound");
+    server
+        .request(
+            Method::PUT,
+            &format!("{PENDING}?comp=blocklist"),
+            &[],
+            b"<BlockList><Latest>QQ==</Latest></BlockList>",
+        )
+        .expect_error(400, "InvalidBlockList");
+}
+
+#[test]
 fn access_tiers_are_stored_and_archived_blobs_cannot_be_read() {
     let server = Emulator::start(None, &[]);
     server.create_container();

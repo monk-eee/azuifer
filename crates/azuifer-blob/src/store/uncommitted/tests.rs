@@ -1,0 +1,243 @@
+use super::super::{Store, dfs_tree::Rename, schema};
+use super::*;
+use crate::{
+    blob::encryption::EncryptionRequest,
+    domain::{BlobWrite, ContainerCreate},
+};
+use azuifer_core::{
+    clock::Clock,
+    conditions::Guard,
+    domain::{
+        AccountName, BlobPath, BlockId, BlockListKind, BlockSelection, BlockSource, ContainerKey,
+        ContainerName, ContentLength, Error, PublicAccess,
+    },
+};
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{Duration, SystemTime},
+};
+
+const WEEK: Duration = Duration::from_millis(LIFETIME_MS as u64);
+const TICK: Duration = Duration::from_millis(1);
+
+fn key(name: &str) -> BlobKey {
+    BlobKey {
+        container: ContainerKey {
+            account: AccountName::parse("acct").unwrap(),
+            name: ContainerName::parse("box").unwrap(),
+        },
+        path: BlobPath::parse(name.to_owned()).unwrap(),
+    }
+}
+
+fn clock() -> Clock {
+    Clock::fixed(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+}
+
+async fn open(root: Option<&Path>, limit: u64, clock: &Clock) -> Store {
+    let hns = HashSet::from([key("a").container.account]);
+    let store = Store::open(root, limit, clock.clone(), hns).unwrap();
+    let options = ContainerCreate {
+        metadata: Default::default(),
+        public_access: PublicAccess::Private,
+        encryption: Default::default(),
+    };
+    store
+        .create_container(key("a").container, options)
+        .await
+        .unwrap();
+    store
+}
+
+async fn stage(store: &Store, name: &str, id: &str, bytes: &[u8]) -> Result<()> {
+    let mut upload = store
+        .begin_upload(ContentLength(bytes.len() as u64))
+        .await?;
+    upload.append(bytes).await?;
+    let upload = upload.finish(None).await?;
+    let block = BlockId::parse(id).unwrap();
+    store
+        .put_block(
+            key(name),
+            block,
+            upload,
+            None,
+            false,
+            EncryptionRequest::default(),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn commit(store: &Store, name: &str, id: &str) -> Result<()> {
+    let options = BlobWrite {
+        headers: Default::default(),
+        metadata: Default::default(),
+        guard: Guard::default(),
+        tier: None,
+        copy: None,
+        md5: None,
+        tags: Default::default(),
+        protection: Default::default(),
+        create_only: false,
+        encryption: Default::default(),
+    };
+    let block = BlockSelection {
+        id: BlockId::parse(id).unwrap(),
+        source: BlockSource::Uncommitted,
+    };
+    store
+        .commit_blocks(key(name), options, vec![block], 1024)
+        .await?;
+    Ok(())
+}
+
+/// The number of uncommitted blocks, or `None` when the name is free.
+async fn uncommitted(store: &Store, name: &str) -> Option<usize> {
+    match store
+        .blocks(key(name), BlockListKind::Uncommitted, Guard::default())
+        .await
+    {
+        Ok(list) => Some(list.uncommitted.unwrap().len()),
+        Err(Error::BlobMissing) => None,
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
+fn files(root: &Path) -> usize {
+    std::fs::read_dir(root.join("content")).unwrap().count()
+}
+
+#[tokio::test]
+async fn blocks_expire_a_week_after_the_last_put_block_on_their_blob() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = clock();
+    let store = open(Some(directory.path()), 0, &clock).await;
+    stage(&store, "slow", "YQ==", b"first").await.unwrap();
+    stage(&store, "other", "YQ==", b"other").await.unwrap();
+
+    clock.advance(WEEK - TICK);
+    stage(&store, "slow", "Yg==", b"second").await.unwrap();
+    clock.advance(TICK);
+    assert_eq!(
+        uncommitted(&store, "other").await,
+        None,
+        "exactly a week is over"
+    );
+    assert_eq!(
+        uncommitted(&store, "slow").await,
+        Some(2),
+        "a new block keeps the old ones"
+    );
+    assert_eq!(files(directory.path()), 2);
+
+    clock.advance(WEEK - TICK - TICK);
+    assert_eq!(uncommitted(&store, "slow").await, Some(2));
+    clock.advance(TICK);
+    assert!(matches!(
+        commit(&store, "slow", "YQ==").await,
+        Err(Error::InvalidBlockList)
+    ));
+    drop(store);
+    assert_eq!(files(directory.path()), 0, "the disk space is free again");
+}
+
+#[tokio::test]
+async fn committed_blocks_do_not_expire_and_later_ones_get_their_own_week() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = clock();
+    let store = open(Some(directory.path()), 0, &clock).await;
+    stage(&store, "blob", "YQ==", b"kept").await.unwrap();
+    commit(&store, "blob", "YQ==").await.unwrap();
+    clock.advance(WEEK - TICK);
+    stage(&store, "blob", "Yg==", b"dropped").await.unwrap();
+    clock.advance(WEEK - TICK);
+    assert_eq!(uncommitted(&store, "blob").await, Some(1));
+    clock.advance(TICK);
+    assert_eq!(
+        uncommitted(&store, "blob").await,
+        Some(0),
+        "the blob itself stays"
+    );
+    drop(store);
+    assert_eq!(files(directory.path()), 1);
+}
+
+#[tokio::test]
+async fn expired_blocks_free_their_memory() {
+    let clock = clock();
+    let store = open(None, 10, &clock).await;
+    stage(&store, "old", "YQ==", b"12345678").await.unwrap();
+    let full = stage(&store, "new", "YQ==", b"12345678").await;
+    assert!(matches!(full, Err(Error::QuotaExceeded)), "{full:?}");
+    clock.advance(WEEK);
+    assert_eq!(uncommitted(&store, "old").await, None);
+    stage(&store, "new", "YQ==", b"12345678").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_rename_takes_the_deadline_along() {
+    let clock = clock();
+    let store = open(None, 1024, &clock).await;
+    // Blocks already waiting under the new name join the renamed ones.
+    stage(&store, "to/blob", "Yg==", b"waiting").await.unwrap();
+    clock.advance(TICK);
+    stage(&store, "from/file", "YQ==", b"file").await.unwrap();
+    commit(&store, "from/file", "YQ==").await.unwrap();
+    stage(&store, "from/blob", "YQ==", b"staged").await.unwrap();
+    store
+        .rename_path(Rename {
+            source: key("from"),
+            destination: key("to"),
+            source_guard: Guard::default(),
+            destination_guard: Guard::default(),
+            properties: None,
+            encryption: EncryptionRequest::default(),
+        })
+        .await
+        .unwrap();
+    clock.advance(WEEK - TICK);
+    assert_eq!(uncommitted(&store, "to/blob").await, Some(2));
+    clock.advance(TICK);
+    assert_eq!(uncommitted(&store, "to/blob").await, None);
+}
+
+#[tokio::test]
+async fn blocks_from_an_earlier_release_get_a_week_from_the_first_start() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(directory.path().join("content")).unwrap();
+    {
+        let mut db = Connection::open(directory.path().join("metadata.sqlite3")).unwrap();
+        db.pragma_update(None, "journal_mode", "WAL").unwrap();
+        schema::tests::migrate_below(&mut db, 14);
+        db.execute_batch(
+            "INSERT INTO containers (account, name, id, modified)
+                 VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
+             INSERT INTO staged_blocks (account, container, name, block_id, width, id, length)
+                 VALUES ('acct', 'box', 'old', 'YQ==', 1, x'00000000000000000000000000000002', 3),
+                        ('acct', 'box', 'old', 'Yg==', 1, x'00000000000000000000000000000003', 0);",
+        )
+        .unwrap();
+        std::fs::write(
+            directory
+                .path()
+                .join("content")
+                .join("extent-00000000000000000000000000000002"),
+            b"abc",
+        )
+        .unwrap();
+    }
+    let clock = clock();
+    let start = || Store::open(Some(directory.path()), 0, clock.clone(), HashSet::new()).unwrap();
+    assert_eq!(uncommitted(&start(), "old").await, Some(2));
+    clock.advance(WEEK - TICK);
+    let store = start();
+    assert_eq!(
+        uncommitted(&store, "old").await,
+        Some(2),
+        "a restart does not extend the week"
+    );
+    clock.advance(TICK);
+    assert_eq!(uncommitted(&store, "old").await, None);
+}

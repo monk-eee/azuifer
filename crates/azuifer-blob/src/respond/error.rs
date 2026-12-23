@@ -142,6 +142,11 @@ fn describe(error: Error) -> (StatusCode, &'static str, &'static str) {
             "BlobOperationNotSupported",
             "The path conflicts with a file or directory.",
         ),
+        Error::DataLakeFile => (
+            S::CONFLICT,
+            "BlobOperationNotSupported",
+            "The operation is not supported in this scenario. This file was created through the Data Lake API, so Put Block and Put Block List cannot overwrite it. Use Put Blob or the Data Lake API.",
+        ),
         Error::DirectoryWriteConflict => (
             S::CONFLICT,
             "OperationNotAllowedInCurrentState",

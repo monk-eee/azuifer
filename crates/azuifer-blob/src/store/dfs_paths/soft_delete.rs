@@ -154,7 +154,7 @@ pub(in crate::store) fn archive_file(
             md5, metadata, access_tier, access_tier_changed,
             blob_type, sequence_number, append_count, sealed,
             posix_owner, posix_group, posix_acl, posix_sticky,
-            encryption_scope, cpk_sha256, bytes, deleted_at, expires_at
+            encryption_scope, cpk_sha256, bytes, dfs_created, deleted_at, expires_at
          )
          SELECT account, container, name, ?4, 0, ?5,
             id, COALESCE(etag, id), modified, created, length,
@@ -162,7 +162,7 @@ pub(in crate::store) fn archive_file(
             md5, metadata, access_tier, access_tier_changed,
             blob_type, sequence_number, append_count, sealed,
             posix_owner, posix_group, posix_acl, posix_sticky,
-            encryption_scope, cpk_sha256, bytes, ?6, ?7
+            encryption_scope, cpk_sha256, bytes, dfs_created, ?6, ?7
          FROM blobs WHERE account=?1 AND container=?2 AND name=?3",
         params![
             account,
@@ -245,14 +245,14 @@ fn restore_file_row(
             md5, metadata, access_tier, access_tier_changed,
             blob_type, sequence_number, append_count, sealed,
             posix_owner, posix_group, posix_acl, posix_sticky,
-            encryption_scope, cpk_sha256, bytes
+            encryption_scope, cpk_sha256, bytes, dfs_created
          )
          SELECT account, container, name, content_id, etag, modified, created, length,
             content_type, content_encoding, content_language, content_disposition, cache_control,
             md5, metadata, access_tier, access_tier_changed,
             blob_type, sequence_number, append_count, sealed,
             posix_owner, posix_group, posix_acl, posix_sticky,
-            encryption_scope, cpk_sha256, bytes
+            encryption_scope, cpk_sha256, bytes, dfs_created
          FROM dfs_deleted_paths
          WHERE account=?1 AND container=?2 AND name=?3 AND deletion_id=?4",
         params![account, container_name, name, deletion_id],

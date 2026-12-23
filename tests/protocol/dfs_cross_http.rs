@@ -23,6 +23,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+#[path = "dfs_cross_http/block_overwrite.rs"]
+mod block_overwrite;
 #[path = "dfs_cross_http/encryption_soft_delete.rs"]
 mod encryption_soft_delete;
 #[path = "dfs_cross_http/worm.rs"]

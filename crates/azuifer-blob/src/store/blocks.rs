@@ -2,7 +2,7 @@ use super::{
     RowWrite, Store, Uploaded, blob, blob_params,
     blobs::{check_overwrite, guard_write},
     block_content, container, container_encryption, db_error, internal, namespace, reclaim,
-    remove_staged, row_uint, save_row, snapshots, sqlite_int,
+    remove_staged, row_uint, save_row, snapshots, sqlite_int, uncommitted,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
@@ -74,6 +74,9 @@ impl Store {
                 None if lease.is_some() => return Err(Error::LeaseNotPresentBlob),
                 None => (),
             }
+            if hierarchical {
+                namespace::check_block_target(&tx, &key)?;
+            }
             let [account, container, name] = blob_params(&key);
             let (width, count): (Option<u32>, u32) = tx.query_row(
                 "SELECT MIN(width), COUNT(*) FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3",
@@ -101,6 +104,7 @@ impl Store {
                         sqlite_int(upload.length.0)?,
                         effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
+            uncommitted::extend(&tx, &key, now)?;
             let stored = upload.data.persist(mode, id)?;
             let commit = super::commit_tail::Timer::start(mode);
             tx.commit().map_err(db_error)?;
@@ -135,6 +139,9 @@ impl Store {
             let old = blob(&tx, &key, now)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
+            if hierarchical {
+                namespace::check_block_target(&tx, &key)?;
+            }
             let protection = options.protection.resolve(now)?;
             if let Some(old) = &old {
                 require_block(old.info.kind)?;
