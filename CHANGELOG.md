@@ -31,6 +31,8 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 - **A crash is reported even if nobody reads the log,** and no longer hangs Azuifer when standard error is a full pipe.
 - **Small writes no longer wait behind large uploads.** While large files were being uploaded, a small upload, a queue message or a table row could take half a second or more. Small writes now go first, and one slow job no longer holds up all others. Beside four large uploads, several small clients together write two to four times as much. On Windows a typical small write is about three times faster there. On Linux the longest waits drop from about half a second or more to about 50 ms.
 - **What that costs:** on Linux with a slower disk, a typical small upload beside one or two large ones can take about 20 ms instead of 6 to 9, and a queue message about 10 ms instead of 3 to 4, although the slowest ones are far faster and more of them finish. Beside four large uploads and several other small uploads it can take up to 1.7 times as long there. Large uploads can be up to 10% slower while many small files are written through Azure Files. Clients that only send small files can be up to 7% slower. With 256 busy clients Azuifer uses up to 6 MiB more memory and several times as many threads, and on Windows the slowest writes take about 0.7 seconds instead of 0.5. macOS keeps the way it writes large uploads.
+- **The warning about CORS rules for every website now covers patterns.** With the public key, `http://*` and `https://*` open your data to any website you visit, just like `*`, but only `*` was logged.
+- **Dependencies are updated** to their newest compatible versions.
 
 ## [v0.6.0]
 
