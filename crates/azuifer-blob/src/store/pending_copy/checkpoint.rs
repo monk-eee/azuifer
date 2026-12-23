@@ -53,7 +53,9 @@ impl Store {
                     length: staged.length.0,
                 };
                 match &staged.data {
-                    UploadedData::Memory(bytes) => (item, Some(bytes), None),
+                    UploadedData::Memory(bytes) | UploadedData::Small(bytes) => {
+                        (item, Some(bytes), None)
+                    }
                     UploadedData::Disk(file) => (item, None, Some(file.path())),
                     UploadedData::Prepared { path, .. } => (item, None, path.as_deref()),
                 }
@@ -135,6 +137,7 @@ impl Store {
             metadata.replaced(&db);
         }
         restored?;
+        self.0.expired_blocks.look_again();
         // The copied versioning table mirrors startup options, not client-written state.
         snapshots::set_versioned_accounts(&mut db, versioned.iter().map(AccountName::as_str))?;
         *copies = replacement;

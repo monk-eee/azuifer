@@ -141,6 +141,20 @@ pub(super) enum Mode {
     },
 }
 
+impl Inner {
+    fn locked<T>(&self, action: impl FnOnce(&mut Connection, &Env) -> Result<T>) -> Result<T> {
+        let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.db)
+            .map_err(|_| internal("poisoned metadata lock"))?;
+        let Mode::Memory { metadata, .. } = &self.env.mode else {
+            return action(&mut db, &self.env);
+        };
+        metadata.bound(&db).map_err(db_error)?;
+        let result = action(&mut db, &self.env);
+        metadata.settle(&db);
+        result
+    }
+}
+
 impl Store {
     /// Runs `f` on the database and the extent directory (`None` in memory) so a
     /// checkpoint can capture them.
@@ -267,18 +281,26 @@ impl Store {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
             let extent = data.map(|data| data.publish(&inner)).transpose()?;
-            let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &inner.db)
-                .map_err(|_| internal("poisoned metadata lock"))?;
-            let Mode::Memory { metadata, .. } = &inner.env.mode else {
-                return action(&mut db, &inner.env, extent);
-            };
-            metadata.bound(&db).map_err(db_error)?;
-            let result = action(&mut db, &inner.env, extent);
-            metadata.settle(&db);
-            result
+            inner.locked(|db, env| action(db, env, extent))
         })
         .await
         .map_err(|_| internal("metadata operation did not complete"))?
+    }
+
+    /// Runs `action` under the metadata lock and then `after`, still off the async workers, when
+    /// other requests can go on again.
+    async fn run_then<T, U>(
+        &self,
+        action: impl FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
+        after: impl FnOnce(T) -> Result<U> + Send + 'static,
+    ) -> Result<U>
+    where
+        U: Send + 'static,
+    {
+        let inner = self.0.clone();
+        azuifer_core::exec::spawn_blocking(move || inner.locked(action).and_then(after))
+            .await
+            .map_err(|_| internal("metadata operation did not complete"))?
     }
 
     /// Clears all shares, directories, files, links, ranges, snapshots, soft-deleted shares,
@@ -311,7 +333,7 @@ impl Store {
             ] {
                 tx.execute(sql, []).map_err(db_error)?;
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             content::discard(env, &extents);
             Ok(FilesReset {
                 shares: u64::try_from(shares).unwrap_or(0),

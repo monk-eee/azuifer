@@ -170,7 +170,7 @@ impl Staged {
             (Data::Disk(temp, file), Mode::Disk { extents, .. }) => {
                 temp.persist_noclobber(extent_path(extents, &extent.id))
                     .map_err(|error| io_error(error.error))?;
-                file.sync_all().map_err(io_error)?;
+                azuifer_core::durable::sync_file(&file).map_err(io_error)?;
                 azuifer_core::sqlite::sync_directory(extents).map_err(io_error)?;
             }
             (Data::Memory(bytes), Mode::Memory { contents, .. }) => {
@@ -233,7 +233,7 @@ pub(super) fn publish_zeros(mode: &Mode, id: &str, length: u64) -> Result<()> {
             let committed = temp
                 .persist_noclobber(extent_path(extents, id))
                 .map_err(|error| io_error(error.error))?;
-            committed.sync_all().map_err(io_error)?;
+            azuifer_core::durable::sync_file(&committed).map_err(io_error)?;
             azuifer_core::sqlite::sync_directory(extents).map_err(io_error)
         }
         Mode::Memory { contents, .. } => {
@@ -470,8 +470,8 @@ impl FileBody {
                 } => match &env.mode {
                     Mode::Disk { extents, .. } => {
                         let path = extent_path(extents, &extent);
-                        azuifer_core::sqlite::require_file_if_present(&path).map_err(io_error)?;
-                        let size = std::fs::metadata(&path).map_err(io_error)?.len();
+                        let size =
+                            azuifer_core::sqlite::regular_file_length(&path).map_err(io_error)?;
                         if size < extent_offset + length {
                             return Err(internal("extent is shorter than its range"));
                         }

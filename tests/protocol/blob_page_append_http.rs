@@ -1832,7 +1832,7 @@ fn an_interrupted_page_or_append_write_leaves_the_previous_content() {
     let location = root.path().join("store");
     let mut server = Emulator::start(Some(&location), &[]);
     server.create_container();
-    assert_eq!(server.create_page(PAGE, 4096, &[]).status(), 201);
+    assert_eq!(server.create_page(PAGE, 128 * 1024, &[]).status(), 201);
     assert_eq!(
         server.write_pages(PAGE, 0, &[b'a'; 1024], &[]).status(),
         201
@@ -1847,15 +1847,15 @@ fn an_interrupted_page_or_append_write_leaves_the_previous_content() {
         &format!("{PAGE}?comp=page"),
         &[
             ("x-ms-page-write", "update"),
-            ("x-ms-range", "bytes=0-1023"),
+            ("x-ms-range", "bytes=0-131071"),
         ],
-        1024,
+        128 * 1024,
         &[b'z'; 100],
     );
     let append_socket = server.start_partial_request(
         &format!("{APPEND}?comp=appendblock"),
         &[],
-        50,
+        100_000,
         b"incomplete",
     );
     wait_for_staged_uploads(&location, 2);

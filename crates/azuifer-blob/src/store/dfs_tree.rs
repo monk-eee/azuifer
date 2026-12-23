@@ -27,17 +27,19 @@ mod tests;
 
 /// The tables that key rows by container path. Child tables of `blobs` and `blob_history`
 /// either cascade the rename or are rewritten with the foreign keys deferred.
-const PATH_TABLES: [&str; 9] = [
+const PATH_TABLES: [&str; 8] = [
     "blobs",
     "directories",
     "staged_blocks",
-    "staged_blobs",
     "committed_blocks",
     "blob_history",
     "history_blocks",
     "history_ranges",
     "blob_tags",
 ];
+
+/// Those of them whose foreign key to a renamed row has no `ON UPDATE CASCADE`.
+const UNCASCADED: [&str; 3] = ["committed_blocks", "history_blocks", "history_ranges"];
 
 pub(crate) struct Rename {
     pub(crate) source: BlobKey,
@@ -254,80 +256,27 @@ fn rename(
         }
         None => (),
     }
-    // Waiting blocks under both names join under one deadline. Expired ones must not.
-    for path in [from, to] {
-        released.extend(uncommitted::discard(&tx, Some((container_key, path)), now)?);
+    // SQLite throws away every compiled statement of the connection for this, so only when needed.
+    if has_uncascaded_children(&tx, container_key, from, &src_high)? {
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON")
+            .map_err(db_error)?;
     }
-    tx.execute_batch("PRAGMA defer_foreign_keys = ON")
-        .map_err(db_error)?;
-    let (low, high) = subtree(from);
-    // Blocks can already wait under a new name. They join the renamed ones, except where both have
-    // the same ID: as after a second Put Block, the renamed one stays.
-    let (to_low, to_high) = subtree(to);
-    let replaced = tx
-        .prepare(
-            "DELETE FROM staged_blocks
-             WHERE account=?1 AND container=?2 AND (name=?3 OR (name>=?5 AND name<?6))
-               AND EXISTS(SELECT 1 FROM staged_blocks AS renamed
-                          WHERE renamed.account=?1 AND renamed.container=?2
-                            AND renamed.name = ?4 || substr(staged_blocks.name, length(?3)+1)
-                            AND renamed.block_id = staged_blocks.block_id)
-             RETURNING id",
-        )
+    released.extend(join_staged(&tx, container_key, from, to, now)?);
+    for table in PATH_TABLES {
+        // `from` and everything below it lie between `from` and `from0`, and so does `from-other`.
+        tx.prepare_cached(&format!(
+            "UPDATE {table} SET name = ?3 || substr(name, length(?4)+1)
+             WHERE account=?1 AND container=?2 AND name>=?4 AND name<?6 AND (name=?4 OR name>=?5)"
+        ))
         .map_err(db_error)?
-        .query_map(
-            params![
-                container_key.account.as_str(),
-                container_key.name.as_str(),
-                to,
-                from,
-                to_low,
-                to_high
-            ],
-            |row| row.get::<_, Uuid>(0),
-        )
-        .map_err(db_error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(db_error)?;
-    released.extend(replaced);
-    // All blocks under one name have one deadline, so the later one has to win.
-    tx.execute(
-        "UPDATE staged_blobs AS moved SET expires_at = max(moved.expires_at, waiting.expires_at)
-         FROM staged_blobs AS waiting
-         WHERE moved.account=?1 AND moved.container=?2
-           AND (moved.name=?4 OR (moved.name>=?5 AND moved.name<?6))
-           AND waiting.account=?1 AND waiting.container=?2
-           AND waiting.name = ?3 || substr(moved.name, length(?4)+1)",
-        params![
+        .execute(params![
             container_key.account.as_str(),
             container_key.name.as_str(),
             to,
             from,
-            low,
-            high
-        ],
-    )
-    .map_err(db_error)?;
-    for table in PATH_TABLES {
-        let conflict = if table == "staged_blobs" {
-            "OR REPLACE"
-        } else {
-            ""
-        };
-        tx.execute(
-            &format!(
-                "UPDATE {conflict} {table} SET name = ?3 || substr(name, length(?4)+1)
-                 WHERE account=?1 AND container=?2 AND (name=?4 OR (name>=?5 AND name<?6))"
-            ),
-            params![
-                container_key.account.as_str(),
-                container_key.name.as_str(),
-                to,
-                from,
-                low,
-                high
-            ],
-        )
+            src_low,
+            src_high
+        ])
         .map_err(db_error)?;
     }
     let mut entity = found.entity;
@@ -358,9 +307,101 @@ fn rename(
             entity = touch_path(&tx, container_key, to, PathKind::File, now)?;
         }
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok((entity, effective))
+}
+
+/// Whether rows refer to a path between `from` and `below` that a rename does not carry along by
+/// itself. Their foreign keys can only hold again once all tables are rewritten.
+fn has_uncascaded_children(
+    db: &Connection,
+    container: &ContainerKey,
+    from: &str,
+    below: &str,
+) -> Result<bool> {
+    let rows = |table: &str| {
+        format!(
+            "EXISTS(SELECT 1 FROM {table} WHERE account=?1 AND container=?2 AND name>=?3 AND name<?4)"
+        )
+    };
+    let sql = UNCASCADED.map(rows).join(" OR ");
+    db.prepare_cached(&format!("SELECT {sql}"))
+        .map_err(db_error)?
+        .query_row(
+            [
+                container.account.as_str(),
+                container.name.as_str(),
+                from,
+                below,
+            ],
+            |row| row.get(0),
+        )
+        .map_err(db_error)
+}
+
+/// Prepares blocks that already wait under the new name for joining the renamed ones, and returns the
+/// content that is no longer used. Of two blocks with the same ID the renamed one stays, as after a
+/// second Put Block, and takes over the later time of the two. Expired blocks must not join, because
+/// the newest block sets the deadline of all.
+fn join_staged(
+    db: &Connection,
+    container: &ContainerKey,
+    from: &str,
+    to: &str,
+    now: i64,
+) -> Result<Vec<Uuid>> {
+    let (_, from_end) = subtree(from);
+    let (to_low, to_end) = subtree(to);
+    let (account, name) = (container.account.as_str(), container.name.as_str());
+    let waiting: bool = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM staged_blocks
+                           WHERE account=?1 AND container=?2 AND name>=?3 AND name<?4)",
+        )
+        .map_err(db_error)?
+        .query_row([account, name, to, to_end.as_str()], |row| row.get(0))
+        .map_err(db_error)?;
+    if !waiting {
+        return Ok(Vec::new());
+    }
+    let mut dropped = uncommitted::discard_expired(db, Some((container, from, &from_end)), now)?;
+    dropped.extend(uncommitted::discard_expired(
+        db,
+        Some((container, to, &to_end)),
+        now,
+    )?);
+    db.execute(
+        "UPDATE staged_blocks SET staged_at = waiting.staged_at
+             FROM staged_blocks AS waiting
+             WHERE waiting.account=?1 AND waiting.container=?2
+               AND waiting.name>=?3 AND waiting.name<?6 AND (waiting.name=?3 OR waiting.name>=?5)
+               AND staged_blocks.account=?1 AND staged_blocks.container=?2
+               AND staged_blocks.name = ?4 || substr(waiting.name, length(?3)+1)
+               AND staged_blocks.block_id = waiting.block_id
+               AND staged_blocks.staged_at < waiting.staged_at",
+        params![account, name, to, from, to_low, to_end],
+    )
+    .map_err(db_error)?;
+    let replaced: Vec<Uuid> = db
+        .prepare(
+            "DELETE FROM staged_blocks
+             WHERE account=?1 AND container=?2 AND name>=?3 AND name<?6 AND (name=?3 OR name>=?5)
+               AND EXISTS(SELECT 1 FROM staged_blocks AS renamed
+                          WHERE renamed.account=?1 AND renamed.container=?2
+                            AND renamed.name = ?4 || substr(staged_blocks.name, length(?3)+1)
+                            AND renamed.block_id = staged_blocks.block_id)
+             RETURNING id",
+        )
+        .map_err(db_error)?
+        .query_map(params![account, name, to, from, to_low, to_end], |row| {
+            row.get(0)
+        })
+        .map_err(db_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(db_error)?;
+    dropped.extend(replaced);
+    Ok(dropped)
 }
 
 fn delete_tree(
@@ -568,7 +609,7 @@ fn delete_tree(
             deletion_id = None;
         }
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok(DeleteOutcome {
         continuation: remaining.then(|| path.to_owned()),

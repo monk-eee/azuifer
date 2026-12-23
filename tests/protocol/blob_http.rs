@@ -1010,7 +1010,7 @@ fn uploads_that_stall_do_not_hold_up_other_requests() {
     server.create_container();
     server.put(BLOB, &[], b"keep me").expect(201);
     let stalled: Vec<_> = (0..64)
-        .map(|_| server.start_partial_upload(BLOB, 32, b"incomplete"))
+        .map(|_| server.start_partial_upload(BLOB, 100_000, b"incomplete"))
         .collect();
     wait_for_staged_uploads(&location.path().join("content"), stalled.len());
     let current = server.request(Method::GET, BLOB, &[], b"").expect(200);
@@ -1874,7 +1874,7 @@ fn restart_preserves_acknowledged_data_and_recovers_an_interrupted_upload() {
     let content = location.join("content");
 
     let partially_sent = "/testaccount/container/incomplete";
-    let socket = server.start_partial_upload(partially_sent, 50, b"incomplete bytes");
+    let socket = server.start_partial_upload(partially_sent, 100_000, b"incomplete bytes");
     wait_for_staged_uploads(&content, 1);
     server.process.crash();
     drop(socket);

@@ -8,6 +8,7 @@
 //! earlier independently deleted paths.
 
 use super::{Caller, Need, PathResult, check_access, located};
+use crate::store::Cached as _;
 use crate::{
     blob::encryption::BlobEncryption,
     blob::lifecycle::LifecycleError,
@@ -109,7 +110,7 @@ pub(in crate::store) fn unique_deletion_id(
     loop {
         let candidate = ticks.to_string();
         let taken: bool = db
-            .query_row(
+            .cached_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM dfs_deleted_paths
                     WHERE account=?1 AND container=?2
@@ -146,7 +147,7 @@ pub(in crate::store) fn archive_file(
     guard_delete(guard, &old, ctx.now)?;
     let deletion_id = unique_deletion_id(tx, &key.container, key.path.as_str(), ctx.now)?;
     let [account, container_name, name] = blob_params(key);
-    tx.execute(
+    tx.cached_execute(
         "INSERT INTO dfs_deleted_paths (
             account, container, name, deletion_id, is_directory, parent_deletion_id,
             content_id, etag, modified, created, length,
@@ -176,12 +177,12 @@ pub(in crate::store) fn archive_file(
     )
     .map_err(db_error)?;
     released.extend(remove_staged(tx, key)?);
-    tx.execute(
+    tx.cached_execute(
         "DELETE FROM blob_tags WHERE account=?1 AND container=?2 AND name=?3 AND state=0",
         params![account, container_name, name],
     )
     .map_err(db_error)?;
-    tx.execute("DELETE FROM blobs WHERE id=?1", [old.info.entity.id])
+    tx.cached_execute("DELETE FROM blobs WHERE id=?1", [old.info.entity.id])
         .map_err(db_error)?;
     Ok(deletion_id)
 }
@@ -199,7 +200,7 @@ pub(in crate::store) fn archive_directory(
         None => unique_deletion_id(tx, &key.container, key.path.as_str(), ctx.now)?,
     };
     let [account, container_name, name] = blob_params(key);
-    tx.execute(
+    tx.cached_execute(
         "INSERT INTO dfs_deleted_paths (
             account, container, name, deletion_id, is_directory, parent_deletion_id,
             content_id, etag, modified, created, length,
@@ -223,7 +224,7 @@ pub(in crate::store) fn archive_directory(
     )
     .map_err(db_error)?;
     released.extend(remove_staged(tx, key)?);
-    tx.execute(
+    tx.cached_execute(
         "DELETE FROM directories WHERE account=?1 AND container=?2 AND name=?3",
         params![account, container_name, name],
     )
@@ -238,7 +239,7 @@ fn restore_file_row(
     name: &str,
     deletion_id: &str,
 ) -> Result<()> {
-    tx.execute(
+    tx.cached_execute(
         "INSERT INTO blobs (
             account, container, name, id, etag, modified, created, length,
             content_type, content_encoding, content_language, content_disposition, cache_control,
@@ -268,7 +269,7 @@ fn restore_directory_row(
     name: &str,
     deletion_id: &str,
 ) -> Result<()> {
-    tx.execute(
+    tx.cached_execute(
         "INSERT INTO directories (
             account, container, name, id, modified, etag,
             posix_owner, posix_group, posix_acl, posix_sticky,
@@ -409,7 +410,7 @@ impl Store {
                 }
                 items.push(item);
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             snapshots::release(db, mode, &purged);
             let next = if more {
                 items.last().map_or_else(String::new, |item| {
@@ -443,7 +444,7 @@ impl Store {
             container(&tx, &key.container)?;
             let [account, container_name, name] = blob_params(&key);
             let target = tx
-                .query_row(
+                .cached_row(
                     "SELECT is_directory, content_id, etag, modified, encryption_scope, cpk_sha256,
                             COALESCE(NULLIF(parent_deletion_id, ''), deletion_id)
                      FROM dfs_deleted_paths
@@ -465,7 +466,7 @@ impl Store {
                 .map_err(db_error)?;
             let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
                 if !released.is_empty() {
-                    tx.commit().map_err(db_error)?;
+                    azuifer_core::durable::commit(tx).map_err(db_error)?;
                     snapshots::release(db, mode, &released);
                 }
                 return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
@@ -524,7 +525,7 @@ impl Store {
                         }
                     }
                 }
-                tx.execute(
+                tx.cached_execute(
                     "DELETE FROM dfs_deleted_paths
                      WHERE account=?1 AND container=?2
                        AND ((name=?3 AND deletion_id=?4) OR (parent_deletion_id=?5 AND name>=?6 AND name<?7))",
@@ -537,7 +538,7 @@ impl Store {
                 if let Some(id) = content_id {
                     released.push(id);
                 }
-                tx.execute(
+                tx.cached_execute(
                     "DELETE FROM dfs_deleted_paths
                      WHERE account=?1 AND container=?2 AND name=?3 AND deletion_id=?4",
                     params![account, container_name, name, deletion_id],
@@ -545,7 +546,7 @@ impl Store {
                 .map_err(db_error)?;
                 PathKind::File
             };
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             snapshots::release(db, mode, &released);
             Ok(Undeleted {
                 entity: Entity {

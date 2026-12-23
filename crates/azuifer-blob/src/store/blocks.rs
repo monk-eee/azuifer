@@ -4,6 +4,7 @@ use super::{
     block_content, container, container_encryption, db_error, internal, namespace, reclaim,
     remove_staged, row_uint, save_row, snapshots, sqlite_int, uncommitted,
 };
+use crate::store::Origin;
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
     blob::page::require_block,
@@ -70,60 +71,84 @@ impl Store {
                     super::blobs::check_copy_idle(&row)?;
                     row.lease
                         .check(lease, LeaseNeed::Required, LeaseOwner::Blob, now)?;
+                    if hierarchical {
+                        namespace::check_block_target(&tx, &key)?;
+                    }
                 }
                 None if lease.is_some() => return Err(Error::LeaseNotPresentBlob),
                 None => (),
             }
-            if hierarchical {
-                namespace::check_block_target(&tx, &key)?;
-            }
-            // Otherwise the new block would give expired ones another week.
-            let expired = if uncommitted::expired(&tx, &key, now)? {
-                uncommitted::discard(&tx, Some((&key.container, key.path.as_str())), now)?
-            } else {
-                Vec::new()
-            };
             let [account, container, name] = blob_params(&key);
-            let (width, count): (Option<u32>, u32) = tx.query_row(
-                "SELECT MIN(width), COUNT(*) FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3",
-                [account, container, name], |row| Ok((row.get(0)?, row.get(1)?)),
-            ).map_err(db_error)?;
+            let (mut width, mut count, newest): (Option<u32>, u32, Option<i64>) = tx
+                .prepare_cached(
+                    "SELECT MIN(width), COUNT(*), MAX(staged_at) FROM staged_blocks
+                     WHERE account=?1 AND container=?2 AND name=?3",
+                )
+                .map_err(db_error)?
+                .query_row([account, container, name], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .map_err(db_error)?;
+            // Otherwise the new block would give expired ones another week.
+            let mut replaced = Vec::new();
+            if newest.is_some_and(|newest| newest <= uncommitted::cutoff(now)) {
+                replaced = uncommitted::discard(&tx, &key)?;
+                (width, count) = (None, 0);
+            }
             if width.is_some_and(|width| width as usize != block.width) {
                 return Err(Error::BlockIdWidthMismatch);
             }
-            let existing = tx.query_row(
-                "SELECT id, length FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3 AND block_id=?4",
-                [account, container, name, block.as_str()], |row| Ok((row.get::<_, Uuid>(0)?, row_uint(row, 1)?)),
-            ).optional().map_err(db_error)?;
+            let existing: Option<Uuid> = tx
+                .prepare_cached(
+                    "SELECT id FROM staged_blocks
+                     WHERE account=?1 AND container=?2 AND name=?3 AND block_id=?4",
+                )
+                .map_err(db_error)?
+                .query_row([account, container, name, block.as_str()], |row| row.get(0))
+                .optional()
+                .map_err(db_error)?;
             if existing.is_none() && count >= MAX_STAGED_BLOCKS {
                 return Err(Error::BlockCountExceeded);
             }
+            replaced.extend(existing);
             let id = upload.data.id();
-            tx.execute(
-                "INSERT INTO staged_blocks
-                    (account, container, name, block_id, width, id, length, encryption_scope, cpk_sha256)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+            tx.prepare_cached(
+                "INSERT INTO staged_blocks (account, container, name, block_id, width, id, length,
+                    encryption_scope, cpk_sha256, staged_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                  ON CONFLICT(account,container,name,block_id) DO UPDATE SET
                     id=excluded.id, length=excluded.length,
-                    encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256",
-                params![account, container, name, block.as_str(), block.width as u32, id,
-                        sqlite_int(upload.length.0)?,
-                        effective.stored_scope(), effective.stored_cpk()],
-            ).map_err(db_error)?;
-            uncommitted::extend(&tx, &key, now)?;
+                    encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256,
+                    staged_at=excluded.staged_at",
+            )
+            .map_err(db_error)?
+            .execute(params![
+                account,
+                container,
+                name,
+                block.as_str(),
+                block.width as u32,
+                id,
+                sqlite_int(upload.length.0)?,
+                effective.stored_scope(),
+                effective.stored_cpk(),
+                now
+            ])
+            .map_err(db_error)?;
             let stored = upload.data.persist(mode, id)?;
             let commit = super::commit_tail::Timer::start(mode);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             stored.keep();
             commit.finish("stage_commit");
             if let Some(pending) = pending {
                 pending.commit();
             }
-            for old in existing.map(|(old, _)| old).into_iter().chain(expired) {
+            for old in replaced {
                 reclaim(db, mode, old);
             }
             Ok(effective)
-        }).await
+        })
+        .await
     }
 
     pub(crate) async fn commit_blocks(
@@ -216,6 +241,7 @@ impl Store {
                     encryption: &encryption,
                     length: ContentLength(total),
                     computed_md5: None,
+                    origin: Origin::default(),
                 },
                 now,
             )?;
@@ -250,7 +276,7 @@ impl Store {
             }
             metadata.finish("list_metadata");
             let commit = super::commit_tail::Timer::start(mode);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             commit.finish("list_commit");
             let unlink = super::commit_tail::Timer::start(mode);
             super::readers::unlink(mode, files);
@@ -324,20 +350,19 @@ impl Store {
     }
 }
 
+/// The staged blocks of a blob, or none when their week is over.
 fn staged(db: &Connection, key: &BlobKey, now: i64) -> Result<Vec<(String, BlockRange)>> {
-    if uncommitted::expired(db, key, now)? {
-        return Ok(Vec::new());
-    }
-    let mut query = db
-        .prepare(
-            "SELECT block_id, id, length, cpk_sha256 FROM staged_blocks
-         WHERE account=?1 AND container=?2 AND name=?3 ORDER BY block_id",
+    let mut newest = i64::MIN;
+    let blocks: Vec<_> = db
+        .prepare_cached(
+            "SELECT block_id, id, length, cpk_sha256, staged_at FROM staged_blocks
+             WHERE account=?1 AND container=?2 AND name=?3 ORDER BY block_id",
         )
-        .map_err(db_error)?;
-    query
+        .map_err(db_error)?
         .query_map(blob_params(key), |row| {
             let length = row_uint(row, 2)?;
             let cpk: String = row.get(3)?;
+            newest = newest.max(row.get(4)?);
             Ok((
                 row.get(0)?,
                 BlockRange {
@@ -351,7 +376,12 @@ fn staged(db: &Connection, key: &BlobKey, now: i64) -> Result<Vec<(String, Block
         })
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
-        .map_err(db_error)
+        .map_err(db_error)?;
+    Ok(if newest > uncommitted::cutoff(now) {
+        blocks
+    } else {
+        Vec::new()
+    })
 }
 
 fn committed(

@@ -1,6 +1,6 @@
 //! Materializes sparse range windows for downloads and staged copies.
 
-use super::super::{Mode, extent, internal, io_error, memory_slice, require_file_if_present};
+use super::super::{Mode, extent, internal, io_error, memory_slice};
 use super::{RangeSource, load_source_window};
 use axum::body::Bytes;
 use azuifer_core::{
@@ -38,8 +38,8 @@ impl RangeBody {
                 } => match mode {
                     Mode::Disk { extents, .. } => {
                         let path = extent(extents, id);
-                        require_file_if_present(&path).map_err(io_error)?;
-                        let size = std::fs::metadata(&path).map_err(io_error)?.len();
+                        let size =
+                            azuifer_core::sqlite::regular_file_length(&path).map_err(io_error)?;
                         if size < extent_offset + length {
                             return Err(internal("extent is shorter than its range"));
                         }
@@ -62,7 +62,6 @@ impl RangeBody {
         Ok(Self(ReadBody::new(pieces, readers)))
     }
 
-    #[cfg(test)]
     pub(crate) fn into_vec(self) -> Result<Vec<u8>> {
         self.0.into_vec().map_err(io_error)
     }

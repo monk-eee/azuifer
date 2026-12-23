@@ -6,6 +6,7 @@ use super::{
     BlobRow, Caller, Mode, Need, Store, blob, blob_params, db_error, dfs_paths, namespace,
     require_blob, snapshots,
 };
+use crate::store::Cached as _;
 use crate::{
     blob::expiry::ExpiryOption,
     blob::immutability::{PolicyMode, Protection},
@@ -88,7 +89,7 @@ pub(super) fn load_container(
 pub(super) fn write(db: &Connection, key: &BlobKey, lifecycle: &Lifecycle) -> Result<()> {
     let [account, container, name] = blob_params(key);
     let protection = &lifecycle.protection;
-    db.execute(
+    db.cached_execute(
         "INSERT INTO blob_lifecycle (account, container, name, expires_at, immutable_until,
             immutability_mode, legal_hold, incremental_source, incremental_destination)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -124,7 +125,7 @@ pub(super) fn write_incremental(
     incremental: Incremental,
 ) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "INSERT INTO blob_lifecycle (account, container, name, incremental_source,
             incremental_destination)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -240,13 +241,13 @@ pub(super) fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
             None => clear(&tx, &key)?,
         }
     }
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok(())
 }
 
 fn clear_raw(db: &Connection, account: &str, container: &str, name: &str) -> Result<()> {
-    db.execute(
+    db.cached_execute(
         "DELETE FROM blob_lifecycle WHERE account=?1 AND container=?2 AND name=?3",
         params![account, container, name],
     )
@@ -292,7 +293,7 @@ impl Store {
             let mut lifecycle = row.info.lifecycle;
             lifecycle.expires = option.deadline(row.info.created, now)?;
             write(&tx, &key, &lifecycle)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(row.info.entity)
         })
         .await

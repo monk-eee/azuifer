@@ -8,6 +8,8 @@
 //! sticky bit are columns on the container (the filesystem root), directory and blob
 //! tables, so a rename carries them and a Blob-created path simply has the defaults.
 
+use crate::store::Cached as _;
+use crate::store::Origin;
 use crate::store::{
     Content, Mode, blob, blob_params, blobs::guard_write, container, db_error, namespace, pages,
     remove_staged, save_blob, snapshots, upload::Stored, write_lease,
@@ -104,7 +106,7 @@ pub(super) fn create_directory(
     save_attributes(tx, &key.container, name, PathKind::Directory, &attributes)?;
     let metadata = serde_json::to_string(&properties)
         .map_err(|_| crate::store::internal("could not encode metadata"))?;
-    tx.execute(
+    tx.cached_execute(
         "UPDATE directories SET metadata=?1 WHERE account=?2 AND container=?3 AND name=?4",
         params![
             metadata,
@@ -230,6 +232,10 @@ pub(in crate::store) fn create_file<'a>(
         length: ContentLength(0),
         data: empty_upload(mode)?.data,
         computed_md5: None,
+        origin: Origin {
+            created: None,
+            data_lake: true,
+        },
     };
     let version = snapshots::begin_write(tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
     let (entity, stored) = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
@@ -241,11 +247,6 @@ pub(in crate::store) fn create_file<'a>(
         Some(snapshots::Created::unprotected(&options.tags)),
     )?;
     save_attributes(tx, &key.container, name, PathKind::File, &attributes)?;
-    tx.execute(
-        "UPDATE blobs SET dfs_created=1 WHERE account=?1 AND container=?2 AND name=?3",
-        blob_params(&key),
-    )
-    .map_err(db_error)?;
     if deadline.is_some() {
         let lifecycle = Lifecycle {
             expires: deadline,

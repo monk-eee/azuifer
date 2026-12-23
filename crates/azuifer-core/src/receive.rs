@@ -13,8 +13,9 @@ const BATCH: usize = 1 << 20;
 /// A client may send tiny chunks; each still costs a slot, so a batch is also cut by count.
 const BATCH_CHUNKS: usize = 1024;
 /// How far a body may run ahead of the disk. Without it the operating system keeps a whole upload in
-/// its cache and the final sync writes it all, which takes twice as long and delays the answer.
-const UNSYNCED: usize = 64 << 20;
+/// its cache and the final sync writes it all, which takes twice as long and delays the answer. On
+/// Windows, where flushes take turns, smaller steps let other requests in between.
+const UNSYNCED: usize = if cfg!(windows) { 8 << 20 } else { 64 << 20 };
 /// Below this, handing MD5 to a second thread costs more than it saves.
 const SPLIT: usize = 64 * 1024;
 
@@ -127,7 +128,9 @@ impl Writeback {
             self.settle().await?;
             self.unsynced = 0;
             let file = self.file.clone();
-            self.running = Some(exec::spawn_blocking(move || file.sync_data()));
+            self.running = Some(exec::spawn_blocking(move || {
+                crate::durable::sync_data(&file)
+            }));
         }
         Ok(())
     }

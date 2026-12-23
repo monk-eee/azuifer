@@ -1,6 +1,7 @@
 //! The namespace store's view for the lease gauge.
 
 use super::Inner;
+use crate::store::Cached as _;
 use azuifer_core::runtime_metrics::{Gauges, Probe};
 
 /// Leases that still hold writers off: held, or being broken but not yet broken.
@@ -11,7 +12,7 @@ impl Probe for Inner {
         let Ok(db) = self.db.lock() else { return };
         let now = self.clock.now_millis();
         for (kind, table) in [("blob", "blobs"), ("container", "containers")] {
-            let count = db.query_row(
+            let count = db.cached_row(
                 &format!("SELECT COUNT(*) FROM {table} WHERE {ACTIVE}"),
                 [now],
                 |row| row.get::<_, i64>(0),

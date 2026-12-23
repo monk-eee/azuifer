@@ -11,6 +11,8 @@ use super::{
     container_encryption, db_error, internal, remove_staged, require_blob, row_uint, save_row,
     snapshots, sqlite_int,
 };
+use crate::store::Cached as _;
+use crate::store::Origin;
 use crate::{
     blob::encryption::{BlobEncryption, check_existing_write, resolve_create},
     blob::page::{
@@ -194,7 +196,7 @@ pub(super) fn save_window(
 pub(super) fn set_kind(db: &Connection, key: &BlobKey, kind: BlobKind) -> Result<()> {
     let [account, container, name] = blob_params(key);
     let (code, sequence, committed, sealed) = kind.columns();
-    db.execute(
+    db.cached_execute(
         "UPDATE blobs SET blob_type=?1, sequence_number=?2, append_count=?3, sealed=?4
          WHERE account=?5 AND container=?6 AND name=?7",
         params![code, sequence, committed, sealed, account, container, name],
@@ -254,7 +256,7 @@ impl Reclaim {
         let mut free = Vec::new();
         for id in self.0 {
             let referenced: bool = db
-                .query_row(
+                .cached_row(
                     "SELECT EXISTS(SELECT 1 FROM blob_ranges WHERE extent=?1
                                    UNION ALL SELECT 1 FROM history_ranges WHERE extent=?1)",
                     [id],
@@ -312,7 +314,7 @@ pub(super) fn apply_change(
     let mut current = sequence;
     if let Some(action) = change.sequence {
         current = action.apply(sequence)?;
-        db.execute(
+        db.cached_execute(
             "UPDATE blobs SET sequence_number=?1 WHERE account=?2 AND container=?3 AND name=?4",
             params![sqlite_int(current)?, account, container, name],
         )
@@ -330,7 +332,7 @@ pub(super) fn apply_change(
             save_window(db, key, &before, &after)?;
             free = reclaim.finish(db)?;
         }
-        db.execute(
+        db.cached_execute(
             "UPDATE blobs SET length=?1 WHERE account=?2 AND container=?3 AND name=?4",
             params![sqlite_int(length)?, account, container, name],
         )
@@ -381,6 +383,7 @@ impl Store {
                     encryption: &encryption,
                     length,
                     computed_md5: None,
+                    origin: Origin::default(),
                 },
                 now,
             )?;
@@ -388,7 +391,7 @@ impl Store {
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             discard.extend(reclaim.finish(&tx)?);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);
             }
@@ -464,7 +467,7 @@ impl Store {
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             let stored = staged.map(|(id, data)| data.persist(mode, id)).transpose()?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(stored) = stored {
                 stored.keep();
             }
@@ -568,6 +571,7 @@ impl Store {
                     encryption: &encryption,
                     length: src.info.length,
                     computed_md5: None,
+                    origin: Origin::default(),
                 },
                 now,
             )?;
@@ -576,7 +580,7 @@ impl Store {
             let entity = snapshots::finish_write(&tx, &dest, entity, version, Some(created))?;
             save_window(&tx, &dest, &RangeMap::new(src.info.length.0), &rows)?;
             discard.extend(reclaim.finish(&tx)?);
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);
             }

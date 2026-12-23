@@ -4,6 +4,8 @@ use super::{
     new_entity, open_extent, pages, reclaim, remove_staged, require_blob, save_blob, snapshots,
     sqlite_int, write_lease,
 };
+use crate::store::Cached as _;
+use crate::store::Origin;
 use crate::{
     blob::encryption::{
         BlobEncryption, EncryptionRequest, check_existing_write, check_read, resolve_create,
@@ -17,7 +19,7 @@ use azuifer_core::conditions::{Conditions, Guard};
 use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ContentHeaders, Entity, Error, Metadata, RangeChecksum, Result},
-    extent_readers::READ_AT_ONCE,
+    extent_readers::{READ_AT_ONCE, append_file},
     lease::{LeaseAction, LeaseNeed, LeaseOwner},
 };
 use rusqlite::params;
@@ -112,7 +114,7 @@ pub(super) fn ensure_parents(
 
 pub(super) fn touch(db: &rusqlite::Connection, key: &BlobKey, now: i64) -> Result<Entity> {
     let entity = new_entity(now)?;
-    db.execute(
+    db.cached_execute(
         "UPDATE blobs SET etag=?1, modified=?2 WHERE account=?3 AND container=?4 AND name=?5",
         params![
             entity.id,
@@ -157,12 +159,15 @@ impl Payload {
     }
 
     fn into_vec(self, size: u64) -> Result<Vec<u8>> {
-        let mut bytes = Vec::with_capacity(size as usize);
-        self.copy_into(size, |chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })?;
-        Ok(bytes)
+        match self {
+            Self::Memory(bytes) => Ok(bytes.into()),
+            Self::Ranges(body) => body.into_vec(),
+            Self::Disk(file) => {
+                let mut bytes = Vec::with_capacity(size as usize);
+                append_file(file, size, &mut bytes).map_err(io_error)?;
+                Ok(bytes)
+            }
+        }
     }
 }
 
@@ -333,11 +338,12 @@ impl Store {
                 length: upload.length,
                 data: upload.data,
                 computed_md5: upload.checksums.md5,
+                origin: Origin::default(),
             };
             let (entity, stored) = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             stored.keep();
             if let Some(pending) = pending {
                 pending.commit();
@@ -406,7 +412,7 @@ impl Store {
                     }
                     directory_guard.conditions.check(Some(entity), false)?;
                     let discard = namespace::remove_empty_directory(&tx, &directory_key)?;
-                    tx.commit().map_err(db_error)?;
+                    azuifer_core::durable::commit(tx).map_err(db_error)?;
                     for id in discard {
                         reclaim(db, mode, id);
                     }
@@ -444,7 +450,7 @@ impl Store {
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             if replace {
                 let [account, container, name] = blob_params(&key);
-                tx.execute(
+                tx.cached_execute(
                     "UPDATE blobs SET content_type=?1, content_encoding=?2, content_language=?3,
                         content_disposition=?4, cache_control=?5, md5=?6
                      WHERE account=?7 AND container=?8 AND name=?9",
@@ -464,7 +470,7 @@ impl Store {
                 )
                 .map_err(db_error)?;
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             pages::discard(db, mode, &free);
             Ok((entity, sequence))
         })
@@ -492,12 +498,12 @@ impl Store {
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             let [account, container, name] = blob_params(&key);
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE blobs SET metadata=?1 WHERE account=?2 AND container=?3 AND name=?4",
                 params![json, account, container, name],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok((entity, effective))
         })
         .await
@@ -561,7 +567,7 @@ impl Store {
             let changed = sqlite_int(super::seconds(now)?)?;
             match history {
                 None => {
-                    tx.execute(
+                    tx.cached_execute(
                         "UPDATE blobs SET access_tier=?1, access_tier_changed=?2
                          WHERE account=?3 AND container=?4 AND name=?5",
                         params![tier.name(), changed, account, container, name],
@@ -569,7 +575,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
                 Some((kind, state_id)) => {
-                    tx.execute(
+                    tx.cached_execute(
                         "UPDATE blob_history SET access_tier=?1, access_tier_changed=?2
                          WHERE account=?3 AND container=?4 AND name=?5 AND kind=?6 AND state_id=?7",
                         params![
@@ -585,7 +591,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(was_archived && tier != AccessTier::Archive)
         })
         .await
@@ -604,7 +610,7 @@ impl Store {
             conditions.check_tags(Some(&row.info.tags))?;
             let outcome = row.lease.apply(action, now)?;
             write_lease(&tx, "blobs", &blob_params(&key), &outcome.lease)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(LeaseResult {
                 entity: row.info.entity,
                 id: outcome.id,

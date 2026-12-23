@@ -529,7 +529,7 @@ pub(super) fn set_versioned_accounts<'a>(
     for account in accounts {
         tx.execute("INSERT INTO versioned_accounts VALUES (?1)", [account])?;
     }
-    tx.commit()
+    azuifer_core::durable::commit(tx)
 }
 
 impl Store {
@@ -586,7 +586,7 @@ impl Store {
                 )
                 .map_err(db_error)?;
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             release(db, mode, &released);
             Ok(Snapshot {
                 entity: row.info.entity,

@@ -265,15 +265,20 @@ async fn next_piece(
 }
 
 /// Runs `scan` over the blob. The first piece is ready when the headers are sent, so a short answer
-/// leaves in one write.
-async fn answer(scan: Scan, blob: Body) -> Body {
-    match next_piece((scan, blob.into_data_stream())).await {
-        Ok(None) => Body::empty(),
-        Ok(Some((first, rest))) => Body::from_stream(
-            stream::once(async { Ok(first) }).chain(stream::try_unfold(rest, next_piece)),
-        ),
-        Err(error) => Body::from_stream(stream::once(async { Err::<Bytes, _>(error) })),
-    }
+/// leaves in one write, and content that cannot be read is still answered with an error.
+async fn answer(scan: Scan, blob: Body) -> Result<Body> {
+    let first = next_piece((scan, blob.into_data_stream()));
+    Ok(
+        match first.await.map_err(|error| {
+            tracing::error!(%error, "could not read the content of a query");
+            Error::Internal
+        })? {
+            None => Body::empty(),
+            Some((first, rest)) => Body::from_stream(
+                stream::once(async { Ok(first) }).chain(stream::try_unfold(rest, next_piece)),
+            ),
+        },
+    )
 }
 
 pub(crate) async fn execute(
@@ -353,7 +358,7 @@ pub(crate) async fn execute(
         headers.remove(name);
     }
     headers.insert("content-type", HeaderValue::from_static("avro/binary"));
-    *response.body_mut() = answer(scan, content).await;
+    *response.body_mut() = answer(scan, content).await?;
     Ok(response)
 }
 

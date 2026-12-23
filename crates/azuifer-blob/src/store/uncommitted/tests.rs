@@ -160,6 +160,9 @@ async fn committed_blocks_do_not_expire_and_later_ones_get_their_own_week() {
         Some(0),
         "the blob itself stays"
     );
+    // The content goes with the next look at the table, which is at most a second away.
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(uncommitted(&store, "blob").await, Some(0));
     drop(store);
     assert_eq!(files(directory.path()), 1);
 }
@@ -178,7 +181,13 @@ async fn expired_blocks_free_their_memory() {
 
 #[tokio::test]
 async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
-    for newest in ["from/blob", "to/blob"] {
+    // The newest block has an ID of its own, or replaces the other one or is replaced by it.
+    for (newest, id, left) in [
+        ("from/blob", "Yg==", 2),
+        ("to/blob", "Yg==", 2),
+        ("from/blob", "YQ==", 1),
+        ("to/blob", "YQ==", 1),
+    ] {
         let clock = clock();
         let store = open(None, 1024, &clock).await;
         stage(&store, "from/file", "YQ==", b"file").await.unwrap();
@@ -190,7 +199,7 @@ async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
         };
         stage(&store, oldest, "YQ==", b"old").await.unwrap();
         clock.advance(WEEK - TICK);
-        stage(&store, newest, "Yg==", b"new").await.unwrap();
+        stage(&store, newest, id, b"new").await.unwrap();
         store
             .rename_path(Rename {
                 source: key("from"),
@@ -203,9 +212,13 @@ async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
             .await
             .unwrap();
         clock.advance(WEEK - TICK);
-        assert_eq!(uncommitted(&store, "to/blob").await, Some(2), "{newest}");
+        assert_eq!(
+            uncommitted(&store, "to/blob").await,
+            Some(left),
+            "{newest} {id}"
+        );
         clock.advance(TICK);
-        assert_eq!(uncommitted(&store, "to/blob").await, None, "{newest}");
+        assert_eq!(uncommitted(&store, "to/blob").await, None, "{newest} {id}");
     }
 }
 
@@ -297,28 +310,8 @@ async fn a_renamed_block_replaces_one_with_the_same_id_under_the_new_name() {
 #[tokio::test]
 async fn blocks_from_an_earlier_release_get_a_week_from_the_first_start() {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(directory.path().join("content")).unwrap();
-    {
-        let mut db = Connection::open(directory.path().join("metadata.sqlite3")).unwrap();
-        db.pragma_update(None, "journal_mode", "WAL").unwrap();
-        schema::tests::migrate_below(&mut db, 14);
-        db.execute_batch(
-            "INSERT INTO containers (account, name, id, modified)
-                 VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
-             INSERT INTO staged_blocks (account, container, name, block_id, width, id, length)
-                 VALUES ('acct', 'box', 'old', 'YQ==', 1, x'00000000000000000000000000000002', 3),
-                        ('acct', 'box', 'old', 'Yg==', 1, x'00000000000000000000000000000003', 0);",
-        )
-        .unwrap();
-        std::fs::write(
-            directory
-                .path()
-                .join("content")
-                .join("extent-00000000000000000000000000000002"),
-            b"abc",
-        )
-        .unwrap();
-    }
+    // v0.5.3.
+    older_directory(directory.path(), 14, "");
     let clock = clock();
     let start = || Store::open(Some(directory.path()), 0, clock.clone(), HashSet::new()).unwrap();
     assert_eq!(uncommitted(&start(), "old").await, Some(2));
@@ -331,4 +324,54 @@ async fn blocks_from_an_earlier_release_get_a_week_from_the_first_start() {
     );
     clock.advance(TICK);
     assert_eq!(uncommitted(&store, "old").await, None);
+}
+
+#[tokio::test]
+async fn blocks_from_a_build_of_main_keep_their_deadline() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = clock();
+    let now = clock.now_millis();
+    older_directory(
+        directory.path(),
+        16,
+        &format!(
+            "INSERT INTO staged_blobs VALUES ('acct', 'box', 'old', {}), ('acct', 'box', 'over', {now});",
+            now + 5_000
+        ),
+    );
+    let store = Store::open(Some(directory.path()), 0, clock.clone(), HashSet::new()).unwrap();
+    assert_eq!(uncommitted(&store, "over").await, None);
+    clock.advance(Duration::from_secs(5) - TICK);
+    assert_eq!(uncommitted(&store, "old").await, Some(2));
+    clock.advance(TICK);
+    assert_eq!(uncommitted(&store, "old").await, None);
+    drop(store);
+    assert_eq!(files(directory.path()), 1, "the undated block has a week");
+}
+
+/// A directory left by the schema before `below`, with two blocks waiting for `old`, one for `over`
+/// and one for `undated`.
+fn older_directory(root: &Path, below: i64, deadlines: &str) {
+    std::fs::create_dir_all(root.join("content")).unwrap();
+    let mut db = Connection::open(root.join("metadata.sqlite3")).unwrap();
+    db.pragma_update(None, "journal_mode", "WAL").unwrap();
+    schema::tests::migrate_below(&mut db, below);
+    db.execute_batch(
+        "INSERT INTO containers (account, name, id, modified)
+             VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);
+         INSERT INTO staged_blocks (account, container, name, block_id, width, id, length)
+             VALUES ('acct', 'box', 'old', 'YQ==', 1, x'00000000000000000000000000000002', 3),
+                    ('acct', 'box', 'old', 'Yg==', 1, x'00000000000000000000000000000003', 0),
+                    ('acct', 'box', 'over', 'YQ==', 1, x'00000000000000000000000000000004', 3),
+                    ('acct', 'box', 'undated', 'YQ==', 1, x'00000000000000000000000000000005', 3);",
+    )
+    .unwrap();
+    db.execute_batch(deadlines).unwrap();
+    for id in [2, 4, 5] {
+        std::fs::write(
+            root.join("content").join(format!("extent-{id:032x}")),
+            b"abc",
+        )
+        .unwrap();
+    }
 }

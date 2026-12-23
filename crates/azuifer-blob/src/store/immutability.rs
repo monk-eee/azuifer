@@ -8,6 +8,7 @@ use super::{
     dfs_paths::{PathError, PathResult},
     require_blob, snapshots,
 };
+use crate::store::Cached as _;
 use crate::{
     blob::immutability::{PolicyMode, PolicyRequest, Protection},
     blob::lifecycle::LifecycleError,
@@ -136,7 +137,7 @@ fn check_scope(
         (Some(s.path), s.low, s.high, s.versions)
     });
     let held: Option<i64> = db
-        .query_row(
+        .cached_row(
             "SELECT legal_hold FROM (
                 SELECT legal_hold FROM blob_lifecycle
                 WHERE account=?1 AND container=?2
@@ -190,7 +191,7 @@ pub(super) fn container_policy(
     key: &ContainerKey,
 ) -> Result<Option<ContainerImmutabilityPolicy>> {
     let row: Option<(i64, i64, String)> = db
-        .query_row(
+        .cached_row(
             "SELECT immutability_retention_days, immutability_locked, immutability_etag
              FROM containers WHERE account=?1 AND name=?2",
             params![key.account.as_str(), key.name.as_str()],
@@ -258,7 +259,7 @@ pub(super) fn check_tree_container_policy(
     let retention_ms = i64::from(policy.retention_days).saturating_mul(DAY_MILLIS);
     let cutoff_ms = now_ms.saturating_sub(retention_ms);
     let protected: bool = db
-        .query_row(
+        .cached_row(
             "SELECT EXISTS(
                 SELECT 1 FROM blobs
                 WHERE account=?1 AND container=?2
@@ -303,7 +304,7 @@ pub(super) fn check_blob_expiry_policy(
 pub(super) fn check_blob_snapshots(db: &Connection, key: &BlobKey, now: i64) -> Result<()> {
     let [account, container, name] = blob_params(key);
     let held: Option<i64> = db
-        .query_row(
+        .cached_row(
             "SELECT legal_hold FROM blob_history
              WHERE account=?1 AND container=?2 AND name=?3 AND kind=1 AND deleted_at IS NULL
                AND (legal_hold=1 OR (immutability_mode<>'' AND immutable_until>?4))
@@ -340,7 +341,7 @@ impl Store {
                 }
                 Target::History { kind, state, .. } => {
                     let [account, container, name] = blob_params(&key);
-                    tx.execute(
+                    tx.cached_execute(
                         "UPDATE blob_history
                          SET immutable_until=?1, immutability_mode=?2, legal_hold=?3
                          WHERE account=?4 AND container=?5 AND name=?6 AND kind=?7 AND state_id=?8",
@@ -358,7 +359,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
             }
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(protection)
         })
         .await
@@ -430,7 +431,7 @@ impl Store {
         self.run(move |db, _, _| {
             let tx = db.transaction().map_err(db_error)?;
             let row: Option<(i64, i64, String)> = tx
-                .query_row(
+                .cached_row(
                     "SELECT immutability_retention_days, immutability_locked, immutability_etag
                      FROM containers WHERE account=?1 AND name=?2",
                     params![key.account.as_str(), key.name.as_str()],
@@ -454,7 +455,7 @@ impl Store {
                 }
             }
             let etag = format!("\"{}\"", Uuid::new_v4().simple());
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE containers
                  SET immutability_retention_days=?1, immutability_locked=?2, immutability_etag=?3
                  WHERE account=?4 AND name=?5",
@@ -467,7 +468,7 @@ impl Store {
                 ],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(Ok(ContainerImmutabilityPolicy {
                 retention_days,
                 locked,
@@ -486,7 +487,7 @@ impl Store {
         self.run(move |db, _, _| {
             let tx = db.transaction().map_err(db_error)?;
             let row: Option<(i64, i64, String)> = tx
-                .query_row(
+                .cached_row(
                     "SELECT immutability_retention_days, immutability_locked, immutability_etag
                      FROM containers WHERE account=?1 AND name=?2",
                     params![key.account.as_str(), key.name.as_str()],
@@ -509,14 +510,14 @@ impl Store {
             if existing_locked != 0 {
                 return Ok(Err(ContainerPolicyError::Locked));
             }
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE containers
                  SET immutability_retention_days=0, immutability_locked=0, immutability_etag=''
                  WHERE account=?1 AND name=?2",
                 params![key.account.as_str(), key.name.as_str()],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(Ok(()))
         })
         .await?

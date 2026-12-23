@@ -49,6 +49,18 @@ pub fn require_file_if_present(path: &Path) -> io::Result<()> {
     guard(azuniverse_store::require_file_if_present(path))
 }
 
+/// The length of a regular file, looked up once. Anything else is refused.
+pub fn regular_file_length(path: &Path) -> io::Result<u64> {
+    let metadata = fs::symlink_metadata(path)?;
+    if is_link(&metadata) {
+        return Err(io_error(StoreError::Link { path: path.into() }));
+    }
+    if !metadata.is_file() {
+        return Err(io_error(StoreError::NotAFile { path: path.into() }));
+    }
+    Ok(metadata.len())
+}
+
 /// Checks the database and its write-ahead and shared-memory files.
 pub fn require_database(directory: &Path, file_name: &str) -> io::Result<()> {
     guard(azuniverse_store::require_database(directory, file_name))
@@ -233,6 +245,7 @@ mod tests {
             for error in [
                 require_directory(&link).unwrap_err(),
                 require_file_if_present(&link).unwrap_err(),
+                regular_file_length(&link).unwrap_err(),
             ] {
                 let error = error.to_string();
                 assert!(
