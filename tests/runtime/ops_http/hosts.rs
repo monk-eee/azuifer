@@ -304,11 +304,8 @@ fn an_admin_listener_for_other_containers_answers_to_private_names() {
 fn a_cors_rule_for_any_origin_warns_once_when_the_public_key_is_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let own_key = super::account_key();
-    let cases: [(&str, &[(&str, &str)], usize); 2] = [
-        ("public", &[], 1),
-        ("own", &[("AZUIFER_ACCOUNT_KEY", &own_key)], 0),
-    ];
-    for (name, env, warnings) in cases {
+    let own = [("AZUIFER_ACCOUNT_KEY", own_key.as_str())];
+    for (name, env, warnings) in [("public", &own[..0], 1), ("own", &own[..], 0)] {
         let log = dir.path().join(name);
         let location = dir.path().join(format!("{name}-data"));
         let args = [
