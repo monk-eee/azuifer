@@ -5,6 +5,7 @@
 //! Each block's own row holds the time it arrived, so a Put Block writes nothing else for this.
 
 use super::{Mode, blob_params, db_error, readers};
+use crate::store::Cached as _;
 use azuifer_core::domain::{BlobKey, ContainerKey, Result};
 use rusqlite::{Connection, params};
 use std::sync::{
@@ -27,7 +28,7 @@ pub(super) fn cutoff(now: i64) -> i64 {
 /// Earlier releases did not record when a block arrived. Those blocks get a full week from the
 /// first start of this one.
 pub(super) fn date_unknown(db: &Connection, now: i64) -> rusqlite::Result<usize> {
-    db.execute(
+    db.cached_execute(
         "UPDATE staged_blocks SET staged_at=?1 WHERE staged_at=0",
         [now],
     )

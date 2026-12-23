@@ -9,6 +9,7 @@ use super::{
     blobs::{guard_write, touch},
     container_encryption, db_error, internal, require_blob, snapshots, sqlite_int,
 };
+use crate::store::Cached as _;
 use crate::{
     blob::encryption::{BlobEncryption, check_existing_write},
     blob::page::{AppendWrite, BlobKind, MAX_APPEND_BLOCKS, PageError},
@@ -62,7 +63,7 @@ impl Store {
             )?;
             let id = upload.data.id();
             let [account, container, name] = blob_params(&key);
-            tx.execute(
+            tx.cached_execute(
                 "INSERT INTO blob_ranges (account, container, name, offset, length, extent, extent_offset)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
                 params![account, container, name, sqlite_int(offset)?, sqlite_int(size)?, id],
@@ -71,7 +72,7 @@ impl Store {
             let end = offset
                 .checked_add(size)
                 .ok_or_else(|| internal("append length overflow"))?;
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE blobs SET length=?1, append_count=?2
                  WHERE account=?3 AND container=?4 AND name=?5",
                 params![sqlite_int(end)?, sqlite_int(committed)?, account, container, name],
@@ -111,7 +112,7 @@ impl Store {
             let version =
                 snapshots::begin_write(&tx, &key, Some(&old), snapshots::Change::Properties, now)?;
             let [account, container, name] = blob_params(&key);
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE blobs SET sealed=1 WHERE account=?1 AND container=?2 AND name=?3",
                 params![account, container, name],
             )

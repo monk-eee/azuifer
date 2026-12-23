@@ -9,6 +9,7 @@ use super::{
     db_error,
 };
 use crate::domain::ContainerInfo;
+use crate::store::Cached as _;
 use azuifer_core::{
     domain::{AccountName, ContainerKey, Entity, Error, Page, PageRequest, Result},
     stamp::Ticks,
@@ -43,7 +44,7 @@ pub(crate) struct ListedContainer {
 fn rename(tx: &Connection, account: &str, from: &str, to: &str) -> Result<()> {
     tx.execute_batch("PRAGMA defer_foreign_keys = ON")
         .map_err(db_error)?;
-    tx.execute(
+    tx.cached_execute(
         "UPDATE containers SET name=?3 WHERE account=?1 AND name=?2",
         params![account, from, to],
     )
@@ -62,7 +63,7 @@ fn rename(tx: &Connection, account: &str, from: &str, to: &str) -> Result<()> {
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
     for table in tables {
-        tx.execute(
+        tx.cached_execute(
             &format!("UPDATE \"{table}\" SET container=?3 WHERE account=?1 AND container=?2"),
             params![account, from, to],
         )
@@ -76,13 +77,13 @@ pub(super) fn retire(tx: &Connection, key: &ContainerKey, retention: i64, now: i
     let version = format!("{:016X}", Ticks::from_millis(now).0);
     let hidden = format!("deleted{HIDDEN}{version}{HIDDEN}{}", key.name.as_str());
     rename(tx, key.account.as_str(), key.name.as_str(), &hidden)?;
-    tx.execute(
+    tx.cached_execute(
         "UPDATE containers SET lease_id=NULL, lease_state=0, lease_duration=0, lease_expiry=0
          WHERE account=?1 AND name=?2",
         params![key.account.as_str(), hidden],
     )
     .map_err(db_error)?;
-    tx.execute(
+    tx.cached_execute(
         "INSERT INTO deleted_containers VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             key.account.as_str(),
@@ -118,7 +119,7 @@ pub(super) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
     let mut erased = Vec::new();
     for (account, hidden) in due {
         erased.push(erase(&tx, &account, &hidden)?);
-        tx.execute(
+        tx.cached_execute(
             "DELETE FROM deleted_containers WHERE account=?1 AND hidden=?2",
             params![account, hidden],
         )
@@ -132,7 +133,7 @@ pub(super) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
 }
 
 fn live(db: &Connection, key: &ContainerKey) -> Result<bool> {
-    db.query_row(
+    db.cached_row(
         "SELECT EXISTS(SELECT 1 FROM containers WHERE account=?1 AND name=?2)",
         params![key.account.as_str(), key.name.as_str()],
         |row| row.get(0),
@@ -225,7 +226,7 @@ impl Store {
                 return Err(Error::ContainerExists);
             }
             let hidden: Option<String> = tx
-                .query_row(
+                .cached_row(
                     "SELECT hidden FROM deleted_containers
                      WHERE account=?1 AND name=?2 AND version=?3 AND expires_at>?4",
                     params![account, deleted_name, version, now],
@@ -235,7 +236,7 @@ impl Store {
                 .map_err(db_error)?;
             let hidden = hidden.ok_or(Error::ContainerMissing)?;
             rename(&tx, account, &hidden, dest.name.as_str())?;
-            tx.execute(
+            tx.cached_execute(
                 "DELETE FROM deleted_containers WHERE account=?1 AND hidden=?2",
                 params![account, hidden],
             )

@@ -3,6 +3,7 @@ use super::{
     entity_row, new_entity, row_uint, sqlite_int,
 };
 use crate::blob::encryption::BlobEncryption;
+use crate::store::Cached as _;
 use anyhow::Context as _;
 use azuifer_core::{
     domain::{
@@ -168,7 +169,7 @@ fn list(
 
 /// Whether Data Lake Path - Create made the current file (ADR-0085).
 pub(super) fn created_by_data_lake(db: &Connection, key: &BlobKey) -> Result<bool> {
-    db.query_row(
+    db.cached_row(
         "SELECT dfs_created FROM blobs WHERE account=?1 AND container=?2 AND name=?3",
         super::blob_params(key),
         |row| row.get(0),
@@ -192,7 +193,7 @@ pub(super) fn directory_metadata(
     key: &ContainerKey,
     name: &str,
 ) -> Result<azuifer_core::domain::Metadata> {
-    db.query_row(
+    db.cached_row(
         "SELECT metadata FROM directories WHERE account=?1 AND container=?2 AND name=?3",
         [key.account.as_str(), key.name.as_str(), name],
         |row| super::metadata_column(row, 0),
@@ -205,7 +206,7 @@ pub(super) fn directory_encryption(
     key: &ContainerKey,
     name: &str,
 ) -> Result<BlobEncryption> {
-    db.query_row(
+    db.cached_row(
         "SELECT encryption_scope, cpk_sha256 FROM directories
          WHERE account=?1 AND container=?2 AND name=?3",
         [key.account.as_str(), key.name.as_str(), name],
@@ -220,7 +221,7 @@ pub(super) fn save_directory_encryption(
     name: &str,
     encryption: &BlobEncryption,
 ) -> Result<()> {
-    db.execute(
+    db.cached_execute(
         "UPDATE directories SET encryption_scope=?1, cpk_sha256=?2
          WHERE account=?3 AND container=?4 AND name=?5",
         params![
@@ -325,7 +326,7 @@ pub(super) fn remove_empty_directory(db: &Connection, key: &BlobKey) -> Result<V
     let prefix = format!("{path}/");
     // '/' and '0' are adjacent in the binary collation used by the path index.
     let upper = format!("{path}0");
-    let has_children: bool = db.query_row(
+    let has_children: bool = db.cached_row(
         "SELECT EXISTS(SELECT 1 FROM namespace_entries WHERE account=?1 AND container=?2 AND name>=?3 AND name<?4)",
         params![account, container, prefix, upper],
         |row| row.get(0),
@@ -344,7 +345,7 @@ pub(super) fn remove_empty_directory(db: &Connection, key: &BlobKey) -> Result<V
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
-    db.execute(
+    db.cached_execute(
         "DELETE FROM directories WHERE account=?1 AND container=?2 AND name=?3",
         [account, container, path],
     )

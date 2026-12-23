@@ -1,6 +1,7 @@
 //! Live reset of the shared Blob and DFS namespace store (ADR-0063).
 
 use super::{Mode, Store, db_error, extent};
+use crate::store::Cached as _;
 use azuifer_core::domain::Result;
 use serde::Serialize;
 use uuid::Uuid;
@@ -39,7 +40,7 @@ impl Store {
 
             let tx = db.transaction().map_err(db_error)?;
             let count = |sql: &str| -> Result<u64> {
-                let raw: i64 = tx.query_row(sql, [], |row| row.get(0)).map_err(db_error)?;
+                let raw: i64 = tx.cached_row(sql, [], |row| row.get(0)).map_err(db_error)?;
                 Ok(u64::try_from(raw).unwrap_or(0))
             };
             let cleared = NamespaceReset {
@@ -55,7 +56,7 @@ impl Store {
                 "DELETE FROM directories",
                 "DELETE FROM containers",
             ] {
-                tx.execute(sql, []).map_err(db_error)?;
+                tx.cached_execute(sql, []).map_err(db_error)?;
             }
             tx.commit().map_err(db_error)?;
 

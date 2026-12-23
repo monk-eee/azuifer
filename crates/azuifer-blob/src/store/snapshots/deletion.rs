@@ -4,6 +4,7 @@ use super::{
     Archived, DELETED_TAGS, Kind, Tombstone, allows_permanent_delete, archive, drop_tags, find,
     is_versioned, missing, move_tags, move_tags_to, release, retention, unique_ticks,
 };
+use crate::store::Cached as _;
 use crate::{
     blob::immutability::Protection,
     blob::snapshot::{DeleteSnapshots, Removal, Selector},
@@ -56,7 +57,7 @@ pub(in crate::store) fn purge_expired(db: &Connection, now: i64) -> Result<Vec<U
             _ => None,
         };
         if let Some(tag_state) = tag_state {
-            db.execute(
+            db.cached_execute(
                 "DELETE FROM blob_tags WHERE account=?1 AND container=?2 AND name=?3 AND state=?4",
                 params![account, container, name, tag_state],
             )
@@ -98,7 +99,7 @@ pub(crate) enum Deletion {
 
 fn count_snapshots(db: &Connection, key: &BlobKey) -> Result<i64> {
     let [account, container, name] = blob_params(key);
-    db.query_row(
+    db.cached_row(
         "SELECT COUNT(*) FROM blob_history
          WHERE account=?1 AND container=?2 AND name=?3 AND kind=1 AND deleted_at IS NULL",
         params![account, container, name],
@@ -121,7 +122,7 @@ fn remove_states(
     let all = i64::from(state.is_none());
     let state = state.map_or(0, |state| state.0);
     if let Some(retention) = retention(db, &key.container.account)? {
-        db.execute(
+        db.cached_execute(
             "UPDATE blob_history SET deleted_at=?6, expires_at=?7
              WHERE account=?1 AND container=?2 AND name=?3 AND kind=?4 AND deleted_at IS NULL
                AND (?8 OR state_id=?5)",
@@ -164,7 +165,7 @@ fn remove_states(
     for (id, state) in gone {
         released.push(id);
         if kind == Kind::Version {
-            db.execute(
+            db.cached_execute(
                 "DELETE FROM blob_tags WHERE account=?1 AND container=?2 AND name=?3 AND state=?4",
                 params![account, container, name, state],
             )
@@ -216,7 +217,7 @@ fn retire_current(
                     params![account, container, name],
                 )?;
                 let replaced = db
-                    .query_row(
+                    .cached_row(
                         "DELETE FROM blob_history WHERE account=?1 AND container=?2 AND name=?3
                            AND kind=3 RETURNING content_id",
                         params![account, container, name],
@@ -250,7 +251,7 @@ fn retire_current(
     };
     // A page or append blob keeps its extents through any history row copy of its ranges.
     released.extend(pages::retire(db, key, row.info.kind)?);
-    db.execute("DELETE FROM blobs WHERE id=?1", [id])
+    db.cached_execute("DELETE FROM blobs WHERE id=?1", [id])
         .map_err(db_error)?;
     released.push(id);
     Ok(outcome)
@@ -316,7 +317,7 @@ pub(in crate::store) fn expire(
         drop_tags(db, key, 0)?;
     }
     released.extend(pages::retire(db, key, row.info.kind)?);
-    db.execute("DELETE FROM blobs WHERE id=?1", [id])
+    db.cached_execute("DELETE FROM blobs WHERE id=?1", [id])
         .map_err(db_error)?;
     released.push(id);
     Ok(())
@@ -392,7 +393,7 @@ fn purge_soft_deleted_state(
         params![account, container, name, kind.code(), state.0],
     )?;
     let content_id: Option<Uuid> = db
-        .query_row(
+        .cached_row(
             "DELETE FROM blob_history
              WHERE account=?1 AND container=?2 AND name=?3 AND kind=?4 AND state_id=?5
                AND deleted_at IS NOT NULL
@@ -428,7 +429,7 @@ fn restore_current(
     drop_tags(db, key, 0)?;
     move_tags_to(db, key, DELETED_TAGS, 0)?;
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "INSERT INTO blobs (account, container, name, id, etag, modified, created, length,
             content_type, content_encoding, content_language, content_disposition, cache_control,
             md5, metadata, bytes, access_tier, access_tier_changed, copy_id, copy_source,
@@ -444,14 +445,14 @@ fn restore_current(
     )
     .map_err(db_error)?;
     page_history::restore_ranges(db, key)?;
-    db.execute(
+    db.cached_execute(
         "INSERT INTO committed_blocks
          SELECT account, container, name, position, block_id, offset, length
          FROM history_blocks WHERE account=?1 AND container=?2 AND name=?3 AND kind=3",
         params![account, container, name],
     )
     .map_err(db_error)?;
-    db.query_row(
+    db.cached_row(
         "DELETE FROM blob_history WHERE account=?1 AND container=?2 AND name=?3 AND kind=3
          RETURNING content_id",
         params![account, container, name],
@@ -604,7 +605,7 @@ impl Store {
                         restored.extend(restore_current(&tx, &key, hierarchical, now)?);
                     }
                 } else {
-                    tx.execute(
+                    tx.cached_execute(
                         "UPDATE blob_history SET deleted_at=NULL, expires_at=NULL
                          WHERE account=?1 AND container=?2 AND name=?3 AND kind=?4 AND state_id=?5",
                         params![account, container, name, kind, state],

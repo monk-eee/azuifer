@@ -21,6 +21,8 @@ use super::{
     upload::Stored,
     write_lease,
 };
+use crate::store::Cached as _;
+use crate::store::Origin;
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, check_existing_write},
     domain::BlobWrite,
@@ -187,7 +189,7 @@ pub(super) fn free_extents(
     let mut free = Vec::new();
     for id in candidates.into_iter().collect::<BTreeSet<_>>() {
         let used: bool = db
-            .query_row(
+            .cached_row(
                 "SELECT EXISTS(SELECT 1 FROM dfs_staged WHERE extent=?1)",
                 [id],
                 |row| row.get(0),
@@ -213,7 +215,7 @@ fn save_window(
     let new_rows: std::collections::BTreeMap<u64, &Mapping<Uuid>> = new.mappings().collect();
     for (offset, mapping) in &old_rows {
         if new_rows.get(offset) != Some(mapping) {
-            db.execute(
+            db.cached_execute(
                 "DELETE FROM dfs_staged WHERE account=?1 AND container=?2 AND name=?3 AND offset=?4",
                 params![account, container, name, sqlite_int(*offset)?],
             )
@@ -222,7 +224,7 @@ fn save_window(
     }
     for (offset, mapping) in &new_rows {
         if old_rows.get(offset) != Some(mapping) {
-            db.execute(
+            db.cached_execute(
                 "INSERT INTO dfs_staged (account, container, name, offset, length, extent, extent_offset, content)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
@@ -456,7 +458,7 @@ fn flush(
     super::immutability::check_file_container_policy(&tx, &key.container, old.info.created, now)?;
     let [account, container_name, name] = blob_params(&key);
     let pending: bool = tx
-        .query_row(
+        .cached_row(
             "SELECT dfs_pending IS NOT NULL AND dfs_pending=id FROM blobs
              WHERE account=?1 AND container=?2 AND name=?3",
             [account, container_name, name],
@@ -588,7 +590,7 @@ fn publish<'a>(
             snapshots::begin_write(tx, key, Some(old), snapshots::Change::Properties, now)?;
         let touched = touch(tx, key, now)?;
         entity = snapshots::finish_write(tx, key, touched, version, None)?;
-        tx.execute(
+        tx.cached_execute(
             "UPDATE blobs SET content_type=?1, content_encoding=?2, content_language=?3,
                 content_disposition=?4, cache_control=?5, md5=COALESCE(?6, md5), dfs_pending=NULL
              WHERE account=?7 AND container=?8 AND name=?9",
@@ -613,7 +615,11 @@ fn publish<'a>(
         content = id;
         let assembled = assemble(tx, mode, old, committed, &chain)?;
         let version = snapshots::begin_write(tx, key, Some(old), snapshots::Change::Content, now)?;
-        let dfs_created = namespace::created_by_data_lake(tx, key)?;
+        // Flushing completes the same file.
+        let origin = Origin {
+            created: Some(old.info.created),
+            data_lake: namespace::created_by_data_lake(tx, key)?,
+        };
         let saved = save_row(
             tx,
             key,
@@ -623,6 +629,7 @@ fn publish<'a>(
                 encryption: &old.info.encryption,
                 length: ContentLength(position),
                 computed_md5: None,
+                origin,
             },
             now,
         )?;
@@ -633,18 +640,6 @@ fn publish<'a>(
             version,
             Some(snapshots::Created::unprotected(&options.tags)),
         )?;
-        tx.execute(
-            "UPDATE blobs SET created=?1, dfs_created=?5
-             WHERE account=?2 AND container=?3 AND name=?4",
-            params![
-                sqlite_int(old.info.created)?,
-                account,
-                container_name,
-                name,
-                dfs_created
-            ],
-        )
-        .map_err(db_error)?;
         // Flushing completes the same file, so a deadline set at creation stays with it.
         if old.info.lifecycle.expires.is_some() {
             expiry::write(tx, key, &old.info.lifecycle)?;
@@ -683,7 +678,7 @@ fn publish<'a>(
     if retain {
         // Only new content changes the ID that staged data belongs to; the entity has a new one after
         // every flush, as its ETag.
-        tx.execute(
+        tx.cached_execute(
             "UPDATE dfs_staged SET content=?1 WHERE account=?2 AND container=?3 AND name=?4",
             params![content, account, container_name, name],
         )

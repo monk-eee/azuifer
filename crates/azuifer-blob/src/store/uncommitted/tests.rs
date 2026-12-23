@@ -160,6 +160,9 @@ async fn committed_blocks_do_not_expire_and_later_ones_get_their_own_week() {
         Some(0),
         "the blob itself stays"
     );
+    // The content goes with the next look at the table, which is at most a second away.
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(uncommitted(&store, "blob").await, Some(0));
     drop(store);
     assert_eq!(files(directory.path()), 1);
 }

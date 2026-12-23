@@ -3,6 +3,7 @@
 
 use super::{BlobRow, Store, blob, blob_params, container, db_error, require_blob, snapshots};
 use crate::blob::tags::{TagFilter, Tags, Term};
+use crate::store::Cached as _;
 use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{BlobKey, ContainerKey, Error, Page, PageRequest, Result},
@@ -45,7 +46,7 @@ pub(super) fn load_named(
 /// Replaces the tags of the current blob (state 0) or of one version.
 pub(super) fn replace(db: &Connection, key: &BlobKey, state: i64, tags: &Tags) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "DELETE FROM blob_tags WHERE account=?1 AND container=?2 AND name=?3 AND state=?4",
         params![account, container, name, state],
     )

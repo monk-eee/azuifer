@@ -3,6 +3,7 @@ use super::{
     snapshots, sqlite_int, write_lease,
 };
 use crate::domain::{ContainerCreate, ContainerInfo};
+use crate::store::Cached as _;
 use azuifer_core::conditions::Guard;
 use azuifer_core::{
     domain::{
@@ -58,7 +59,7 @@ pub(super) fn require_container(
     key: &ContainerKey,
     now: i64,
 ) -> Result<ContainerRow> {
-    db.query_row(
+    db.cached_row(
         &format!("SELECT {CONTAINER_COLUMNS} FROM containers WHERE account=?1 AND name=?2"),
         params![key.account.as_str(), key.name.as_str()],
         |row| container_row(row, now),
@@ -72,7 +73,7 @@ pub(super) fn container_encryption(
     db: &Connection,
     key: &ContainerKey,
 ) -> Result<crate::blob::encryption::ContainerEncryption> {
-    db.query_row(
+    db.cached_row(
         "SELECT default_encryption_scope, deny_encryption_scope_override
          FROM containers WHERE account=?1 AND name=?2",
         params![key.account.as_str(), key.name.as_str()],
@@ -90,7 +91,7 @@ pub(super) fn container_encryption(
 
 fn touch(db: &Connection, key: &ContainerKey, now: i64) -> Result<Entity> {
     let entity = new_entity(now)?;
-    db.execute(
+    db.cached_execute(
         "UPDATE containers SET etag=?1, modified=?2 WHERE account=?3 AND name=?4",
         params![
             entity.id,
@@ -141,7 +142,7 @@ pub(super) fn erase(tx: &Connection, account: &str, name: &str) -> Result<Erased
     let history_ranges = super::page_history::container_extents(tx, account, name)?;
     reclaimed.extend(super::pages::retire_container(tx, account, name)?);
     let retained = snapshots::history_ids(tx, account, name)?;
-    tx.execute(
+    tx.cached_execute(
         "DELETE FROM containers WHERE account=?1 AND name=?2",
         values,
     )
@@ -160,7 +161,7 @@ impl Store {
     pub async fn enable_immutable_versioning(&self, key: ContainerKey) -> Result<()> {
         self.run(move |db, _, _| {
             let changed = db
-                .execute(
+                .cached_execute(
                     "UPDATE containers SET immutable_storage_with_versioning=1
                      WHERE account=?1 AND name=?2",
                     params![key.account.as_str(), key.name.as_str()],
@@ -184,7 +185,7 @@ impl Store {
             let metadata = serde_json::to_string(&options.metadata)
                 .map_err(|_| internal("could not encode metadata"))?;
             let changed = db
-                .execute(
+                .cached_execute(
                     "INSERT INTO containers (account, name, id, modified, etag, metadata, \
                         public_access, default_encryption_scope, deny_encryption_scope_override)
                      VALUES (?1, ?2, ?3, ?4, ?3, ?5, ?6, ?7, ?8) ON CONFLICT(account, name) DO NOTHING",
@@ -248,7 +249,7 @@ impl Store {
             let json = serde_json::to_string(&metadata)
                 .map_err(|_| internal("could not encode metadata"))?;
             let entity = touch(&tx, &key, now)?;
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE containers SET metadata=?1 WHERE account=?2 AND name=?3",
                 params![json, key.account.as_str(), key.name.as_str()],
             )
@@ -273,7 +274,7 @@ impl Store {
             let json = serde_json::to_string(&identifiers)
                 .map_err(|_| internal("could not encode access policies"))?;
             let entity = touch(&tx, &key, now)?;
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE containers SET public_access=?1, acl=?2 WHERE account=?3 AND name=?4",
                 params![
                     public_access.name().unwrap_or_default(),

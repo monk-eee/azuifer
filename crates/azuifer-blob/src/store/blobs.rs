@@ -4,6 +4,8 @@ use super::{
     new_entity, open_extent, pages, reclaim, remove_staged, require_blob, save_blob, snapshots,
     sqlite_int, write_lease,
 };
+use crate::store::Cached as _;
+use crate::store::Origin;
 use crate::{
     blob::encryption::{
         BlobEncryption, EncryptionRequest, check_existing_write, check_read, resolve_create,
@@ -111,7 +113,7 @@ pub(super) fn ensure_parents(
 
 pub(super) fn touch(db: &rusqlite::Connection, key: &BlobKey, now: i64) -> Result<Entity> {
     let entity = new_entity(now)?;
-    db.execute(
+    db.cached_execute(
         "UPDATE blobs SET etag=?1, modified=?2 WHERE account=?3 AND container=?4 AND name=?5",
         params![
             entity.id,
@@ -317,7 +319,16 @@ impl Store {
                 data: upload.data,
                 computed_md5: upload.checksums.md5,
             };
-            let (entity, stored) = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
+            let (entity, stored) = save_blob(
+                &tx,
+                mode,
+                &key,
+                &options,
+                &encryption,
+                content,
+                Origin::default(),
+                now,
+            )?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;
@@ -427,7 +438,7 @@ impl Store {
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             if replace {
                 let [account, container, name] = blob_params(&key);
-                tx.execute(
+                tx.cached_execute(
                     "UPDATE blobs SET content_type=?1, content_encoding=?2, content_language=?3,
                         content_disposition=?4, cache_control=?5, md5=?6
                      WHERE account=?7 AND container=?8 AND name=?9",
@@ -475,7 +486,7 @@ impl Store {
             let entity = touch(&tx, &key, now)?;
             let entity = snapshots::finish_write(&tx, &key, entity, version, None)?;
             let [account, container, name] = blob_params(&key);
-            tx.execute(
+            tx.cached_execute(
                 "UPDATE blobs SET metadata=?1 WHERE account=?2 AND container=?3 AND name=?4",
                 params![json, account, container, name],
             )
@@ -544,7 +555,7 @@ impl Store {
             let changed = sqlite_int(super::seconds(now)?)?;
             match history {
                 None => {
-                    tx.execute(
+                    tx.cached_execute(
                         "UPDATE blobs SET access_tier=?1, access_tier_changed=?2
                          WHERE account=?3 AND container=?4 AND name=?5",
                         params![tier.name(), changed, account, container, name],
@@ -552,7 +563,7 @@ impl Store {
                     .map_err(db_error)?;
                 }
                 Some((kind, state_id)) => {
-                    tx.execute(
+                    tx.cached_execute(
                         "UPDATE blob_history SET access_tier=?1, access_tier_changed=?2
                          WHERE account=?3 AND container=?4 AND name=?5 AND kind=?6 AND state_id=?7",
                         params![

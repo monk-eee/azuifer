@@ -4,6 +4,7 @@ use super::{
     block_content, container, container_encryption, db_error, internal, namespace, reclaim,
     remove_staged, row_uint, save_row, snapshots, sqlite_int, uncommitted,
 };
+use crate::store::Origin;
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
     blob::page::require_block,
@@ -240,6 +241,7 @@ impl Store {
                     encryption: &encryption,
                     length: ContentLength(total),
                     computed_md5: None,
+                    origin: Origin::default(),
                 },
                 now,
             )?;

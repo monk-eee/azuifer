@@ -208,6 +208,7 @@ impl Store {
             )
         };
         schema::migrate(&mut db).context("could not migrate metadata")?;
+        db.set_prepared_statement_cache_capacity(CACHED_STATEMENTS);
         uncommitted::date_unknown(&db, clock.now_millis())
             .context("could not date uncommitted blocks")?;
         namespace::restore_parents(&mut db, &hns_accounts, clock.now_millis())?;
@@ -276,6 +277,36 @@ fn memory_slice(contents: &Contents, id: Uuid, offset: u64, length: u64) -> Resu
     Ok(bytes.slice(slice))
 }
 
+/// Statements that are compiled once per connection. Compiling is often dearer than running them.
+trait Cached {
+    fn cached_execute(&self, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize>;
+    fn cached_row<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T>;
+}
+
+impl Cached for Connection {
+    fn cached_execute(&self, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize> {
+        self.prepare_cached(sql)?.execute(params)
+    }
+
+    fn cached_row<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        self.prepare_cached(sql)?.query_row(params, read)
+    }
+}
+
+/// How many statements the writer keeps. All services of the namespace together use fewer than twice
+/// as many, and a busy server repeats a few dozen.
+const CACHED_STATEMENTS: usize = 128;
+
 fn blob_params(key: &BlobKey) -> [&str; 3] {
     [
         key.container.account.as_str(),
@@ -319,6 +350,16 @@ struct RowWrite<'a> {
     encryption: &'a crate::blob::encryption::BlobEncryption,
     length: ContentLength,
     computed_md5: Option<[u8; 16]>,
+    origin: Origin,
+}
+
+/// Where a file came from, for a write that has to say so.
+#[derive(Clone, Copy, Default)]
+struct Origin {
+    /// When it was created, if that was before this write.
+    created: Option<u64>,
+    /// Data Lake Path - Create made it (ADR-0085).
+    data_lake: bool,
 }
 
 fn save_blob<'a>(
@@ -328,6 +369,7 @@ fn save_blob<'a>(
     options: &crate::domain::BlobWrite,
     encryption: &crate::blob::encryption::BlobEncryption,
     content: Content,
+    origin: Origin,
     now: i64,
 ) -> Result<(Entity, upload::Stored<'a>)> {
     let Content {
@@ -345,6 +387,7 @@ fn save_blob<'a>(
             encryption,
             length,
             computed_md5,
+            origin,
         },
         now,
     )?;
@@ -352,8 +395,8 @@ fn save_blob<'a>(
     Ok((entity, stored))
 }
 
-/// Publishes the blob row and resets its type to a block blob and its origin to the Blob API; page,
-/// append and Data Lake callers set theirs afterwards. Content persistence is the caller's job.
+/// Publishes the blob row and resets its type to a block blob; page and append callers set their
+/// type afterwards. Content persistence is the caller's job.
 fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Result<Entity> {
     let RowWrite {
         id,
@@ -361,6 +404,7 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
         encryption,
         length,
         computed_md5,
+        origin,
     } = write;
     let entity = entity_with_id(now, id)?;
     let metadata = serde_json::to_string(&options.metadata)
@@ -379,12 +423,12 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
             )
         },
     );
-    db.execute(
+    db.cached_execute(
         "INSERT INTO blobs (account, container, name, id, etag, modified, created, length, \
             content_type, content_encoding, content_language, content_disposition, cache_control, \
             md5, metadata, access_tier, access_tier_changed, copy_id, copy_source, \
-            copy_completed, encryption_scope, cpk_sha256, copy_state)
-         VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+            copy_completed, encryption_scope, cpk_sha256, copy_state, dfs_created)
+         VALUES (?1,?2,?3,?4,?4,?5,?22,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?23)
          ON CONFLICT(account,container,name) DO UPDATE SET
            id=excluded.id, etag=excluded.etag, modified=excluded.modified, created=excluded.created,
            length=excluded.length, content_type=excluded.content_type,
@@ -395,7 +439,8 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
            copy_id=excluded.copy_id, copy_source=excluded.copy_source,
            copy_completed=excluded.copy_completed, copy_state=excluded.copy_state,
            encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256,
-           blob_type=0, sequence_number=0, append_count=0, sealed=0, dfs_created=0",
+           blob_type=0, sequence_number=0, append_count=0, sealed=0,
+           dfs_created=excluded.dfs_created",
         params![
             account,
             container,
@@ -422,10 +467,12 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
             encryption.stored_scope(),
             encryption.stored_cpk(),
             copy_state,
+            sqlite_int(origin.created.unwrap_or(entity.modified))?,
+            origin.data_lake,
         ],
     )
     .map_err(db_error)?;
-    db.execute(
+    db.cached_execute(
         "DELETE FROM committed_blocks WHERE account=?1 AND container=?2 AND name=?3",
         blob_params(key),
     )
@@ -435,7 +482,7 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
 }
 
 fn container(db: &Connection, key: &ContainerKey) -> Result<Entity> {
-    db.query_row(
+    db.cached_row(
         "SELECT id,modified,COALESCE(etag, id) FROM containers WHERE account=?1 AND name=?2",
         params![key.account.as_str(), key.name.as_str()],
         entity_row,
@@ -447,7 +494,7 @@ fn container(db: &Connection, key: &ContainerKey) -> Result<Entity> {
 
 fn blob(db: &Connection, key: &BlobKey, now: i64) -> Result<Option<BlobRow>> {
     let row = db
-        .query_row(
+        .cached_row(
             &format!(
                 "SELECT {BLOB_COLUMNS}, version_id FROM blobs
                  WHERE account=?1 AND container=?2 AND name=?3"
@@ -547,7 +594,8 @@ fn write_lease(db: &Connection, table: &str, key: &[&str], lease: &StoredLease) 
     let kind = lease.kind.code();
     let mut values: Vec<&dyn rusqlite::ToSql> = vec![&id, &kind, &lease.duration, &lease.deadline];
     values.extend(key.iter().map(|part| part as &dyn rusqlite::ToSql));
-    db.execute(sql, values.as_slice()).map_err(db_error)?;
+    db.cached_execute(sql, values.as_slice())
+        .map_err(db_error)?;
     Ok(())
 }
 

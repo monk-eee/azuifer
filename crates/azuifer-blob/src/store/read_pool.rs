@@ -1,6 +1,7 @@
 //! Bounded WAL snapshots and the gap between a metadata read and its content pins.
 
 use super::{Inner, Mode, Store, db_error, extent, internal};
+use crate::store::Cached as _;
 use azuifer_core::{domain::Result, extent_readers::Readers};
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -226,7 +227,7 @@ fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
     {
         return Ok(true);
     }
-    db.query_row(
+    db.cached_row(
         "SELECT EXISTS(SELECT 1 FROM blob_lifecycle
                        WHERE expires_at IS NOT NULL AND expires_at<=?1 AND instr(container, '~')=0)
              OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
