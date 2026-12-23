@@ -24,6 +24,12 @@ pub fn sync_file(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Returns once the content of `file` so far is on the disk.
+pub fn sync_data(file: &File) -> io::Result<()> {
+    let _turn = turn();
+    file.sync_data()
+}
+
 /// Commits, which with a database on disk returns once the change is there.
 pub fn commit(transaction: Transaction<'_>) -> rusqlite::Result<()> {
     let _turn = turn();

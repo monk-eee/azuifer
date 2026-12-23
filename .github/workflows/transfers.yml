@@ -66,3 +66,36 @@ jobs:
         with:
           name: transfers
           path: ${{ runner.temp }}/report
+
+  parallel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup show
+      - name: Build both commits
+        env:
+          BASELINE: ${{ inputs.baseline || 'origin/main' }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          cargo build --release --locked
+          cp "target/release/azuifer$exe" "after$exe"
+          git worktree add --detach baseline "$BASELINE"
+          (cd baseline && cargo build --release --locked)
+          cp "target/release/azuifer$exe" "before$exe"
+      - name: Measure eight clients at once
+        run: |
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          python -B scripts/benchmark_parallel.py --baseline "before$exe" --candidate "after$exe" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
