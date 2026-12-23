@@ -76,7 +76,13 @@ impl Drop for Turn {
 }
 
 fn turn(size: Size) -> Turn {
-    if size == Size::Small && !cfg!(windows) && !*APART { return Turn(None); }
+    if size == Size::Small && !cfg!(windows) && !*APART {
+        // Never waits, but a large one gets its turn after so many.
+        let mut state = STATE.lock().unwrap();
+        state.row = if state.large_waiting > 0 { state.row + 1 } else { 0 };
+        if state.due() { wake(state); }
+        return Turn(None);
+    }
     let mut state = STATE.lock().unwrap();
     match size {
         Size::Small => {

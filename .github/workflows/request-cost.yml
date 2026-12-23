@@ -12,7 +12,6 @@ jobs:
         include:
           - {os: ubuntu-24.04, cpus: ''}
           - {os: ubuntu-24.04, cpus: '', again: 1}
-          - {os: windows-2025, cpus: ''}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -42,7 +41,5 @@ jobs:
           }
           cargo fetch --locked
           build v060 dc7b6f38 pool
-          build one 700452e9ba5baf46ebad3410e2d8070999dbdfde pool lab
           build idle 700452e9ba5baf46ebad3410e2d8070999dbdfde idle lab
-          a=AHEAD=1@APART=1
-          python -B scripts/pool_sweep.py 7 v0.6.0=v060.bin$e@0 now+threads=idle.bin$e@0 ahead16+threads=idle.bin$e@0@$a ahead8+threads=idle.bin$e@0@ROW=8@$a ahead4+threads=idle.bin$e@0@ROW=4@$a ahead8=one.bin$e@0@ROW=8@$a
+          python -B scripts/pool_sweep.py 8 v0.6.0=v060.bin@0 apart=idle.bin@0@AHEAD=1@APART=1 overlap=idle.bin@0@AHEAD=1 apart-8MiB=idle.bin@0@AHEAD=1@APART=1@STEP=8 overlap-32=idle.bin@0@AHEAD=1@ROW=32
