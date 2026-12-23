@@ -542,7 +542,7 @@ fn publish<'a>(
     if position > limit {
         return Err(Error::TooLarge.into());
     }
-    let content = old.info.entity.id;
+    let mut content = old.info.entity.id;
     candidates.extend(drop_stale(tx, key, content)?);
     let rows = staged(tx, key, content, committed, u64::MAX / 2)?;
     let mut chain: Rows = Vec::new();
@@ -610,6 +610,7 @@ fn publish<'a>(
         .map_err(db_error)?;
     } else {
         let id = Uuid::new_v4();
+        content = id;
         let assembled = assemble(tx, mode, old, committed, &chain)?;
         let version = snapshots::begin_write(tx, key, Some(old), snapshots::Change::Content, now)?;
         let saved = save_row(
@@ -672,9 +673,11 @@ fn publish<'a>(
     };
     candidates.extend(dropped);
     if retain {
+        // Only new content changes the ID that staged data belongs to; the entity has a new one after
+        // every flush, as its ETag.
         tx.execute(
             "UPDATE dfs_staged SET content=?1 WHERE account=?2 AND container=?3 AND name=?4",
-            params![entity.id, account, container_name, name],
+            params![content, account, container_name, name],
         )
         .map_err(db_error)?;
     }
