@@ -232,13 +232,13 @@ pub(in crate::store) fn create_file<'a>(
         length: ContentLength(0),
         data: empty_upload(mode)?.data,
         computed_md5: None,
+        origin: Origin {
+            created: None,
+            data_lake: true,
+        },
     };
     let version = snapshots::begin_write(tx, &key, old.as_ref(), snapshots::Change::Content, now)?;
-    let origin = Origin {
-        created: None,
-        data_lake: true,
-    };
-    let (entity, stored) = save_blob(tx, mode, &key, &options, &encryption, content, origin, now)?;
+    let (entity, stored) = save_blob(tx, mode, &key, &options, &encryption, content, now)?;
     let entity = snapshots::finish_write(
         tx,
         &key,

@@ -318,17 +318,9 @@ impl Store {
                 length: upload.length,
                 data: upload.data,
                 computed_md5: upload.checksums.md5,
+                origin: Origin::default(),
             };
-            let (entity, stored) = save_blob(
-                &tx,
-                mode,
-                &key,
-                &options,
-                &encryption,
-                content,
-                Origin::default(),
-                now,
-            )?;
+            let (entity, stored) = save_blob(&tx, mode, &key, &options, &encryption, content, now)?;
             let created = snapshots::Created::new(&options.tags, protection);
             let entity = snapshots::finish_write(&tx, &key, entity, version, Some(created))?;
             tx.commit().map_err(db_error)?;

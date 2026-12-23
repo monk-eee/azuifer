@@ -18,7 +18,7 @@ Only blocks are covered. Learn does not say that Azure discards Data Lake append
 
 ## Alternatives and consequences
 
-- **One row per blob with its deadline.** This was the first version. It made each Put Block write two more database pages, the row and its index, and cost 22% of the throughput for 64 KiB blocks on Windows. With the time on each block, finding what has expired reads all waiting blocks, but only when a deadline has passed.
+- **One row per blob with its deadline.** This was the first version. It made each Put Block write two more database pages, the row and its index, and cost 4% of the throughput for 64 KiB blocks on Linux and 8% on Windows. With the time on each block, finding what has expired reads all waiting blocks, but only when a deadline has passed.
 - **A background timer.** It would add a task that wakes an idle process, and tests would have to wait for it.
 - **Date existing blocks from their files.** Copying or restoring a data directory changes file times, and an upload in progress could disappear at the upgrade.
 

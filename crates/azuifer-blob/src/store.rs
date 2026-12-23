@@ -341,6 +341,7 @@ struct Content {
     length: ContentLength,
     data: UploadedData,
     computed_md5: Option<[u8; 16]>,
+    origin: Origin,
 }
 
 /// Inputs to [`save_row`] that describe the blob metadata and content to publish.
@@ -369,13 +370,13 @@ fn save_blob<'a>(
     options: &crate::domain::BlobWrite,
     encryption: &crate::blob::encryption::BlobEncryption,
     content: Content,
-    origin: Origin,
     now: i64,
 ) -> Result<(Entity, upload::Stored<'a>)> {
     let Content {
         length,
         data,
         computed_md5,
+        origin,
     } = content;
     crate::blob::page::check_tier(crate::blob::page::BlobKind::Block, options.tier)?;
     let entity = save_row(
