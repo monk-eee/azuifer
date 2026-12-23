@@ -299,12 +299,32 @@ async fn a_renamed_block_replaces_one_with_the_same_id_under_the_new_name() {
 
 #[tokio::test]
 async fn blocks_from_an_earlier_release_get_a_week_from_the_first_start() {
+    let nothing: fn(&Connection) = |_| ();
+    let deadlines_in_a_table: fn(&Connection) = |db| {
+        db.execute_batch(
+            "CREATE TABLE staged_blobs (
+                 account TEXT NOT NULL, container TEXT NOT NULL, name TEXT NOT NULL,
+                 expires_at INTEGER, PRIMARY KEY (account, container, name)
+             ) STRICT, WITHOUT ROWID;
+             INSERT INTO staged_blobs VALUES ('acct', 'box', 'old', 7);
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+    };
+    // v0.5.3, and a build of main that never became a release.
+    for (below, then) in [(14, nothing), (15, deadlines_in_a_table)] {
+        upgrade(below, then).await;
+    }
+}
+
+async fn upgrade(below: i64, then: fn(&Connection)) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(directory.path().join("content")).unwrap();
     {
         let mut db = Connection::open(directory.path().join("metadata.sqlite3")).unwrap();
         db.pragma_update(None, "journal_mode", "WAL").unwrap();
-        schema::tests::migrate_below(&mut db, 14);
+        schema::tests::migrate_below(&mut db, below);
+        then(&db);
         db.execute_batch(
             "INSERT INTO containers (account, name, id, modified)
                  VALUES ('acct', 'box', x'00000000000000000000000000000001', 5);

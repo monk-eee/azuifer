@@ -14,9 +14,11 @@ use std::sync::{
 };
 use uuid::Uuid;
 
-/// Zero is an unknown time, only between the migration and [`date_unknown`].
-pub(super) const SCHEMA: &str =
-    "ALTER TABLE staged_blocks ADD COLUMN staged_at INTEGER NOT NULL DEFAULT 0;";
+/// Zero is an unknown time, only between the migration and [`date_unknown`]. Builds of main between
+/// v0.5.3 and v0.6.0 kept deadlines in a table of their own, as version 15.
+pub(super) const SCHEMA: &str = "
+ALTER TABLE staged_blocks ADD COLUMN staged_at INTEGER NOT NULL DEFAULT 0;
+DROP TABLE IF EXISTS staged_blobs;";
 
 const LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
