@@ -11,7 +11,7 @@ use crate::{
     protocol::Operation, respond, store::PathRead,
 };
 use axum::{
-    body::{Body, Bytes},
+    body::{Body, BodyDataStream, Bytes},
     http::{HeaderValue, StatusCode},
     response::Response,
 };
@@ -21,7 +21,7 @@ use azuifer_core::{
     xml_tree,
 };
 use format::Format;
-use futures_util::{TryStreamExt as _, stream};
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use sql::{Query, Scope, SqlError};
 use std::io;
 
@@ -237,32 +237,48 @@ fn complete_characters(bytes: &[u8]) -> usize {
     bytes.len()
 }
 
-/// Runs `scan` over the blob as the client reads the answer.
-fn answer(scan: Scan, blob: Body) -> Body {
-    let start = (scan, blob.into_data_stream());
-    Body::from_stream(stream::try_unfold(start, |(mut scan, mut blob)| async {
-        while !scan.done {
-            let wanted = scan.wanted();
-            let mut last = false;
-            while scan.text.len() < wanted && !last {
-                match blob.try_next().await.map_err(io::Error::other)? {
-                    Some(chunk) => scan.text.extend_from_slice(&chunk),
-                    None => last = true,
-                }
-            }
-            let (output, stepped) = azuifer_core::exec::spawn_blocking(move || {
-                let output = scan.step(last);
-                (output, scan)
-            })
-            .await
-            .map_err(io::Error::other)?;
-            scan = stepped;
-            if !output.is_empty() {
-                return Ok(Some((Bytes::from(output), (scan, blob))));
+/// The next piece of the answer, read and evaluated when the client asks for it.
+async fn next_piece(
+    (mut scan, mut blob): (Scan, BodyDataStream),
+) -> io::Result<Option<(Bytes, (Scan, BodyDataStream))>> {
+    while !scan.done {
+        let wanted = scan.wanted();
+        let mut last = false;
+        while scan.text.len() < wanted && !last {
+            match blob.try_next().await.map_err(io::Error::other)? {
+                Some(chunk) => scan.text.extend_from_slice(&chunk),
+                None => last = true,
             }
         }
-        Ok::<_, io::Error>(None)
-    }))
+        let (output, stepped) = azuifer_core::exec::spawn_blocking(move || {
+            let output = scan.step(last);
+            (output, scan)
+        })
+        .await
+        .map_err(io::Error::other)?;
+        scan = stepped;
+        if !output.is_empty() {
+            return Ok(Some((Bytes::from(output), (scan, blob))));
+        }
+    }
+    Ok(None)
+}
+
+/// Runs `scan` over the blob. The first piece is ready when the headers are sent, so a short answer
+/// leaves in one write, and content that cannot be read is still answered with an error.
+async fn answer(scan: Scan, blob: Body) -> Result<Body> {
+    let first = next_piece((scan, blob.into_data_stream()));
+    Ok(
+        match first.await.map_err(|error| {
+            tracing::error!(%error, "could not read the content of a query");
+            Error::Internal
+        })? {
+            None => Body::empty(),
+            Some((first, rest)) => Body::from_stream(
+                stream::once(async { Ok(first) }).chain(stream::try_unfold(rest, next_piece)),
+            ),
+        },
+    )
 }
 
 pub(crate) async fn execute(
@@ -342,7 +358,7 @@ pub(crate) async fn execute(
         headers.remove(name);
     }
     headers.insert("content-type", HeaderValue::from_static("avro/binary"));
-    *response.body_mut() = answer(scan, content);
+    *response.body_mut() = answer(scan, content).await?;
     Ok(response)
 }
 

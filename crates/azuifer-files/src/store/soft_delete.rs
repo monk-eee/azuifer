@@ -124,7 +124,7 @@ pub(super) fn sweep(db: &mut Connection, env: &super::Env, now: i64) -> Result<(
         .map_err(db_error)?;
     }
     let free = reclaim.finish(&tx)?;
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     content::discard(env, &free);
     Ok(())
 }
@@ -214,7 +214,7 @@ impl Store {
             .map_err(db_error)?;
             let info = load_share_by_name(&tx, account.as_str(), &destination)?
                 .ok_or(Error::ShareNotFound)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(info)
         })
         .await

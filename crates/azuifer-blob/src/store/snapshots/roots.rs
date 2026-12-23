@@ -1,6 +1,7 @@
 //! Listing-only metadata after the final retained version is purged (ADR-0074).
 //! `content_id` preserves entity identity for the shared row reader, not a content pin.
 
+use crate::store::Cached as _;
 use crate::store::{blob_params, db_error};
 use azuifer_core::{
     domain::{BlobKey, Result},
@@ -35,7 +36,7 @@ const COLUMNS: &str = "account, container, name, content_id, modified, etag, cre
 /// Called inside the deletion transaction before the last version row disappears.
 pub(super) fn remember(db: &Connection, key: &BlobKey, state: Ticks, now: i64) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         &format!(
             "INSERT INTO deleted_version_roots ({COLUMNS}, expires_at)
              SELECT {COLUMNS}, ?5 FROM blob_history h
@@ -63,7 +64,7 @@ pub(super) fn remember(db: &Connection, key: &BlobKey, state: Ticks, now: i64) -
 
 pub(super) fn clear(db: &Connection, key: &BlobKey) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "DELETE FROM deleted_version_roots WHERE account=?1 AND container=?2 AND name=?3",
         params![account, container, name],
     )
@@ -72,7 +73,7 @@ pub(super) fn clear(db: &Connection, key: &BlobKey) -> Result<()> {
 }
 
 pub(in crate::store) fn purge_expired(db: &Connection, now: i64) -> Result<()> {
-    db.execute(
+    db.cached_execute(
         "DELETE FROM deleted_version_roots WHERE expires_at<=?1",
         [now],
     )

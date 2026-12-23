@@ -393,6 +393,13 @@ pub struct ListeningEvent {
     pub address: String,
 }
 
+#[event("azuifer.server.no_delay_failed")]
+#[warning("could not turn off delayed sending for a connection; answers may take longer")]
+pub struct NoDelayFailedEvent {
+    #[unredacted]
+    pub error: String,
+}
+
 #[event("azuifer.server.dev_key_non_loopback")]
 #[warning(
     "serving the well-known public development Shared Key on a non-loopback interface; use only inside an isolated container or private development network"

@@ -21,42 +21,50 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
 ## [v0.6.0]
 
-**Before you upgrade:**
+### What may break
+
+- **Requests from other websites, and to names Azuifer doesn't know, get `403`.** Until now any website you visited could send commands to the admin API on `10005`, for example to delete all data where `--admin-reset` is on. These names always work: `localhost`, `127.0.0.1` and `[::1]`; in a container also IP addresses, service names such as `http://azuifer:10005`, and `host.docker.internal`; and for storage `*.localhost` and `*.core.windows.net`. Compose files, health checks and scrapers need no change. You need `--allow-host`, or `--allow-admin-host` for the admin API, if your clients use a custom domain, an Azure government or China domain, `*.storage.azure.net`, a Docker `container.network` name, or `azuifer.my-namespace` in Kubernetes. See the [names table](docs/integrations.md#the-container-contract).
+- **Blocks can't replace a file made through the Data Lake API.** On accounts with a hierarchical namespace, Put Block and Put Block List answer `409 BlobOperationNotSupported`, as Azure does. Upload with the Data Lake SDK, or with a single Put Blob. Files already in your folder keep accepting blocks until the Data Lake API creates them again. See the [Data Lake notes](docs/compatibility/dfs.md#replacing-data-lake-files-through-the-blob-api).
+- **Tests that provoke `413` through the old, smaller limits** need `--max-blob-bytes` or `--max-assembled-blob-bytes`. Put Block now stops at Azure's 4,000 MiB; it used to accept 5,000.
+- **`--in-memory` in a container with less than 256 MiB holds less than before,** because the limit is now a quarter of the memory: 32 MiB in a 128 MiB container instead of 64. If that is too little, give the container more memory or store data on disk with `--location`. A higher `--memory-limit` in such a small container risks that the system kills it.
+
+### Before you upgrade
 
 1. **Copy your data folder if you might want to go back.** v0.6.0 upgrades the Blob and Data Lake database the first time it opens a folder, and that can't be undone.
 2. **Restore any checkpoint you still need, with the version you have now.** v0.6.0 can't restore checkpoints saved by an earlier version. They stay in the list with `"restorable": false`.
-3. **Set your own key if you use a CORS rule for `*`.** `UseDevelopmentStorage=true` uses a public key, and together with such a rule any website you visit can read, overwrite and delete your data. Set `AZUIFER_ACCOUNT_KEY`, or name your origins in the rule. This was so in earlier versions too.
+3. **Set your own key if you use a CORS rule for `*`.** `UseDevelopmentStorage=true` uses a public key, and together with such a rule any website you visit can read, overwrite and delete your data. Set `AZUIFER_ACCOUNT_KEY`, or name your origins in the rule. This was so in earlier versions too. Azuifer now logs a warning.
 
-If you start v0.5.3 or older on an upgraded folder, it stops with "written by a newer Azuifer (schema 15; this build reads up to 13)". That isn't damage: nothing in the folder is changed or lost. Start v0.6.0 on it again, or use v0.5.3 with your copy. Folders from v0.1.0 onwards can be upgraded, and `--in-memory` isn't affected.
+If you start v0.5.3 or older on an upgraded folder, it stops with "written by a newer Azuifer (schema 16; this build reads up to 13)". That isn't damage: nothing in the folder is changed or lost. Start v0.6.0 on it again, or use v0.5.3 with your copy. Folders from v0.1.0 onwards can be upgraded, and `--in-memory` isn't affected.
 
-- **What's new:** uploads up to Azure's own sizes work without any settings, slow uploads are no longer cut off after 60 seconds, and `--in-memory` holds a quarter of the machine's or container's memory instead of 64 MiB.
-- **What may break a setup that works today:** on accounts with a hierarchical namespace, Put Block and Put Block List can no longer replace a file made through the Data Lake API. Azure refuses this too. Tests that provoke `413` through the old small limits need `--max-blob-bytes` or `--max-assembled-blob-bytes`. Clients that use a custom domain, an Azure government or China domain, a Docker `container.network` name or `azuifer.my-namespace` in Kubernetes need `--allow-host`; see below. In a container with less than 256 MiB, `--in-memory` now holds less than the old 64 MiB (32 MiB in a 128 MiB container), so set `--memory-limit` if you need more.
-- **What v0.5.3 could lose:** a Data Lake append that wasn't flushed yet, if the client sent it again and the database reported an error right after saving it. Data that had been flushed was safe in our tests.
+**One reason not to wait:** v0.5.3 could lose a Data Lake append that wasn't flushed yet, if the client sent it again and the database reported an error right after saving it. Data that had been flushed was safe in our tests.
 
-### New and changed
+### New
 
-- **Large uploads work with the default settings.** A single Put Blob used to stop at 256 MiB, a committed blob or Data Lake file at 512 MiB, and a Data Lake append at 100 MiB. The defaults are now Azure's: 5,000 MiB, about 190.7 TiB and 4,000 MiB. Put Block goes down from 5,000 to Azure's 4,000 MiB.
-- **Slow uploads finish.** `--upload-timeout-seconds` now counts only the time in which nothing arrives, and it can be longer than 600.
+- **Large uploads work with the default settings.** A single Put Blob used to stop at 256 MiB, a committed blob or Data Lake file at 512 MiB, and a Data Lake append at 100 MiB. The limits are now Azure's: 5,000 MiB, about 190.7 TiB and 4,000 MiB.
+- **Slow uploads finish.** An upload was cut off after 60 seconds even while it was still sending. `--upload-timeout-seconds` now counts only the time in which nothing arrives, and it can be longer than 600.
 - **Busy servers no longer answer `503 ServerBusy`.** Only 16 Blob, Data Lake or Files requests ran at once, so a few slow uploads could block everything else. That cap is gone.
-- **`--in-memory` has one limit for everything.** All services and uploads in progress share it, so replacing a blob needs room for both versions until it finishes. When it is full, clients get `507 InsufficientStorage` and the message says which setting to change. You can raise `--memory-limit`, but at a third of the memory or more a busy small container can be killed.
-- **Large transfers are faster in the same memory.** Data Lake flushes no longer copy the file, uploads reach the disk while they arrive, downloads read ahead, and Query Blob works through a blob in pieces. See the [measurements](docs/benchmarks.md#large-transfers) and [ADR-0084](docs/adr.d/0084-use-azure-limits-and-stream-every-transfer.md).
-- **Blocks no longer replace Data Lake files, as in Azure.** The answer is `409 BlobOperationNotSupported`. Upload with the Data Lake SDK, or with a single Put Blob. Files already in your folder keep accepting blocks until the Data Lake API creates them again. See the [Data Lake notes](docs/compatibility/dfs.md#replacing-data-lake-files-through-the-blob-api).
+- **`--in-memory` holds a quarter of the memory of your machine or container** instead of 64 MiB. All services and uploads in progress share that limit, so replacing a blob needs room for both versions until it finishes. When it is full, clients get `507 InsufficientStorage` and the message says which setting to change. You can raise `--memory-limit`, but from a third of the memory on, a busy small container can be killed.
 - **Abandoned uploads are cleaned up.** Blocks that were never committed used to stay forever. They are now removed a week after the last Put Block on that blob, as in Azure. Blocks already in your folder get a week from the first start of this version. If removing them fails, for example on a full disk, other requests go on and Azuifer tries again later. See [ADR-0086](docs/adr.d/0086-expire-uncommitted-blocks.md).
-- **The listeners check which name a request uses.** Before, they answered to any name, and the admin API on `10005` also carried out requests from other websites. Those now get `403`. `localhost`, `127.0.0.1` and `[::1]` always work; in a container, so do IP addresses, service names such as `http://azuifer:10005` and `host.docker.internal`, so Compose files, health checks and scrapers need no change. The storage listeners also answer to `*.localhost` and `*.core.windows.net`. Public names need `--allow-host`, or `--allow-admin-host` for the admin API: a custom domain, Azure's government and China domains, `*.storage.azure.net`, Docker's `container.network` names, and `azuifer.my-namespace` in Kubernetes.
-- **A warning about the public key.** Azuifer logs it once when a CORS rule for `*` is used with that key. Without any CORS rule, a website you visit can still add queue messages and table rows, so set your own key for data that matters. See the [names table](docs/integrations.md#the-container-contract).
 - **Fixtures can be larger than 4 MiB.** They now count against `--memory-limit`, because Azuifer keeps them in memory for resets. With `--in-memory` they take twice their size. An error names the fixture that doesn't fit and what to do.
-- **A Query Blob over malformed JSON** returns the rows before the bad record, then the error.
+
+### Faster
+
+- **Small downloads on Linux** took over 40 ms when the file was on disk. They now take about a millisecond.
+- **Several uploads at once on Windows** are more than twice as fast. With eight clients, Azuifer stored about 500 blobs of 64 KiB a second; now it is about 1,270.
+- **Data Lake files** are created, flushed and renamed 15 to 60% faster.
+- **Large transfers** are faster too: a flush no longer copies the file, uploads reach the disk while they arrive, and downloads read ahead. Each upload in progress uses up to 2 MiB of memory for this, whatever its size. See the [measurements](docs/benchmarks.md#large-transfers).
 
 ### Fixed
 
 - Replacing an append that wasn't flushed yet could lose both versions, as described above. Other writes could answer `500` although they had been saved.
 - A Data Lake flush with `retainUncommittedData=true` could delete the data it was told to keep. A later flush of that data then failed with `400`.
-- A script that started Azuifer with a pipe for its log and never read it soon got no more answers; on Windows after about five requests. Log lines that nobody takes are now dropped, and the log says how many. A start that fails now also writes its last log lines and its error.
+- A script that started Azuifer with a pipe for its log and never read it soon got no more answers; on Windows after about five requests. Log lines that nobody takes are now dropped, and the log says how many. A start that fails now also writes its last log lines and its error. If you kill Azuifer, the last 20 ms of its log can be missing; errors and crash messages are written at once.
 - Clients on Windows often saw a dropped connection when Azuifer refused an upload over 1 MiB. They now see the error.
 - A full disk answers `507 InsufficientStorage`.
 - Stopping Azuifer waits at most 5 seconds for open requests, so one slow upload can't hold it up. Uploads still running then are cut off, and their clients get a connection error.
 - Some Data Lake renames failed with `500` when unfinished uploads used the same block ID under both names.
 - `commit_block_list([])` in the Python SDK works and creates an empty blob.
+- A Query Blob over malformed JSON returns the rows before the bad record, then the error.
 - Requests that Azuifer refused could leave unused content behind, on disk until the next start.
 
 ## [v0.5.3]

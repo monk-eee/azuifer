@@ -8,17 +8,17 @@ An upload that stops before Put Block List leaves its blocks behind. Azure remov
 
 ## Decision and scope
 
-- **One deadline per blob.** The new table `staged_blobs` holds a row for each blob with uncommitted blocks. Every successful Put Block or Put Block From URL sets its deadline to seven days from now, so earlier blocks of a slow upload stay. A commit, overwrite or delete removes the row together with the blocks. A Data Lake rename moves it, or keeps the later deadline when blocks are waiting under both names, and it follows a container into soft delete.
+- **The newest block sets the deadline.** Each block's row holds the time it arrived, in the new column `staged_at`. A blob's blocks are gone a week after the newest of them, so another Put Block or Put Block From URL keeps the earlier blocks of a slow upload. Put Block writes nothing else for this. A Data Lake rename and a soft-deleted container take the rows along; when blocks wait under both names of a rename, the newest one decides for all.
 - **The injected clock decides** ([ADR-0012](0012-inject-time-through-one-clock.md)), so a test can pass the week with `--test-clock`. Expired blocks are gone at exactly seven days. Learn does not give the instant, and Azure's collector probably runs later; code should not depend on either.
-- **Clean-up is lazy.** As with expired blobs, the first Blob or Data Lake request after the deadline removes the blocks before it does anything else, and their files with them. An idle server keeps the files until then.
+- **Clean-up is lazy.** As with expired blobs, a Blob or Data Lake request after the deadline removes the blocks, and their files with them. Reads, lists and commits check the time themselves, so removing them only gives back space. Azuifer remembers when the next deadline is due and looks at the table again only then, at most once a second and for less than one percent of the time. An idle server keeps the files until the next request.
 - **A failed clean-up does not fail the request**, which may be the delete that frees a full disk. Azuifer logs it once, tries again after ten seconds, and until then treats the expired blocks as gone: they are not listed and cannot be committed, and a Put Block on that blob or a rename over it fails rather than giving them another week.
-- **Schema.** Version 15 adds the table. Earlier releases did not record when a block arrived, so blocks already in a data directory get a week from the first start of this version.
+- **Schema.** Version 16 adds the column. Version 15 kept the deadlines in a table of their own and existed only in builds of `main`; their blocks keep the deadline they had. Earlier releases did not record when a block arrived, so blocks in their data directories get a week from the first start of this version.
 
 Only blocks are covered. Learn does not say that Azure discards Data Lake appends that were never flushed, so Azuifer keeps those.
 
 ## Alternatives and consequences
 
-- **A timestamp on each block.** Azure's rule depends on the newest block, so finding the expired blobs would compare all blocks of each candidate, or each Put Block would update every earlier row.
+- **One row per blob with its deadline.** This was the first version. It made each Put Block write two more database pages, the row and its index, and cost 4% of the throughput for 64 KiB blocks on Linux and 8% on Windows. With the time on each block, finding what has expired reads all waiting blocks, but only when a deadline has passed.
 - **A background timer.** It would add a task that wakes an idle process, and tests would have to wait for it.
 - **Date existing blocks from their files.** Copying or restoring a data directory changes file times, and an upload in progress could disappear at the upgrade.
 

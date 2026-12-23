@@ -1,12 +1,13 @@
 //! Durable incoming content is prepared before entering the metadata mutex.
 
-use super::{Inner, Mode, Store, Uploaded, UploadedData, extent, internal, io_error};
+use super::{
+    Inner, Mode, Store, Uploaded, UploadedData, extent, internal, io_error,
+    upload::{sync_directory, write_extent},
+};
 use azuifer_core::{
     domain::Result,
     extent_readers::{ExtentSlice, Piece, ReadBody},
 };
-#[cfg(unix)]
-use std::fs::File;
 use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -73,9 +74,6 @@ impl Store {
                 checksums,
                 data,
             } = upload;
-            let UploadedData::Disk(temp) = data else {
-                return Err(internal("upload backend mismatch"));
-            };
             let id = Uuid::new_v4();
             let path: Arc<Path> = extent(extents, id).into();
             let pins = ReadBody::new(
@@ -86,25 +84,30 @@ impl Store {
                 })],
                 Some(readers),
             );
-            let rename = super::commit_tail::Timer::start(&owner.mode);
-            let file = temp
-                .persist_noclobber(&path)
-                .map_err(|error| io_error(error.error))?;
             let pending = PendingExtent {
                 owner: owner.clone(),
                 id,
                 _pins: pins,
                 committed: false,
             };
-            rename.finish("upload_rename");
+            let written = super::commit_tail::Timer::start(&owner.mode);
+            let file = match data {
+                UploadedData::Small(bytes) => {
+                    write_extent(&path, &bytes).map_err(io_error)?;
+                    None
+                }
+                UploadedData::Disk(temp) => Some(
+                    temp.persist_noclobber(&path)
+                        .map_err(|error| io_error(error.error))?,
+                ),
+                _ => return Err(internal("upload backend mismatch")),
+            };
+            written.finish("upload_rename");
             let sync = super::commit_tail::Timer::start(&owner.mode);
-            let synced = file.sync_all().map_err(io_error);
-            drop(file);
-            synced?;
-            #[cfg(unix)]
-            File::open(extents)
-                .and_then(|directory| directory.sync_all())
-                .map_err(io_error)?;
+            if let Some(file) = file {
+                azuifer_core::durable::sync_file(&file).map_err(io_error)?;
+            }
+            sync_directory(extents).map_err(io_error)?;
             sync.finish("upload_sync");
             Ok((
                 Uploaded {

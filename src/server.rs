@@ -201,9 +201,6 @@ async fn run_services(
         let version = HeaderValue::from_str(config.api_version.as_str())
             .into_app_err("the API version is not a header value")?;
         let router = host_guard::attach(router, service, version, &config, &admin_access);
-        let router = router.layer(axum::middleware::from_fn(
-            azuifer_core::wire::drain_unread_body,
-        ));
         let router = telemetry::instrument(router, telemetry, service);
         azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
             service: service.name(),
@@ -289,6 +286,7 @@ async fn run_services(
         handles.push(azuifer_core::exec::spawn(async move {
             match listener {
                 BoundListener::Plain(listener) => {
+                    let listener = crate::serve_arty::at_once(listener);
                     crate::serve_arty::serve(listener, router, draining).await;
                 }
                 BoundListener::Tls(listener) => {

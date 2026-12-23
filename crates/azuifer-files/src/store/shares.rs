@@ -332,7 +332,7 @@ impl Store {
             .map_err(db_error)?;
             super::save_node(&tx, id, &root)?;
             let row = load_share(&tx, &target)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(row.info)
         })
         .await
@@ -559,7 +559,7 @@ impl Store {
                     now,
                     days,
                 )?;
-                tx.commit().map_err(db_error)?;
+                azuifer_core::durable::commit(tx).map_err(db_error)?;
                 return Ok(());
             }
             let mut reclaim = content::Reclaim::default();
@@ -576,7 +576,7 @@ impl Store {
                 .map_err(db_error)?;
             }
             let free = reclaim.finish(&tx)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             content::discard(env, &free);
             Ok(())
         })
@@ -674,7 +674,7 @@ impl Store {
                     ..target
                 },
             )?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(row.info)
         })
         .await

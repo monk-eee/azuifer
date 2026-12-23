@@ -30,7 +30,7 @@ fn try_reclaim(db: &Connection, mode: &Mode, id: Uuid) -> Result<()> {
     let tx = db.unchecked_transaction().map_err(db_error)?;
     let mut files = Vec::new();
     retire(&tx, id, &mut files)?;
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     for id in files {
         match mode {
             Mode::Disk {

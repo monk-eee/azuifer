@@ -80,8 +80,9 @@ fn a_failing_clean_up_neither_stops_requests_nor_revives_expired_blocks() {
             .execute_batch(text)
             .unwrap();
     };
-    sql("CREATE TRIGGER broken BEFORE DELETE ON staged_blobs
-         BEGIN SELECT RAISE(ABORT, 'injected'); END;");
+    let broken = "CREATE TRIGGER broken BEFORE DELETE ON staged_blocks
+                  BEGIN SELECT RAISE(ABORT, 'injected'); END;";
+    sql(broken);
 
     let mut server = Server::start(&args, &[]);
     let mut client = Client {
@@ -116,10 +117,22 @@ fn a_failing_clean_up_neither_stops_requests_nor_revives_expired_blocks() {
     expect(client.stage("Yg=="), 201);
     let left = client.text(&blocks);
     assert!(left.contains("Yg==") && !left.contains("YQ=="), "{left}");
+
+    // The next failures are logged too, also when an overwrite ended the ones before.
+    for _ in 0..2 {
+        sql(broken);
+        advance(&server, 8 * DAY);
+        client.ahead += 8 * DAY;
+        client.text(LISTING);
+        sql("DROP TRIGGER broken");
+        expect(client.call("PUT", OLD, b"overwritten"), 201);
+        advance(&server, 11);
+        expect(client.stage("Yg=="), 201);
+    }
     server._child.shutdown().unwrap();
     let text = std::fs::read_to_string(&log).unwrap();
     let warnings = text
         .matches("could not remove expired uncommitted blocks")
         .count();
-    assert_eq!(warnings, 1, "{text}");
+    assert_eq!(warnings, 3, "{text}");
 }

@@ -125,7 +125,11 @@ impl Store {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
-        f(&mut db.conn)
+        let value = f(&mut db.conn);
+        if let Some(memory) = &self.0.memory {
+            memory.replaced(&db.conn);
+        }
+        value
     }
 
     /// Opens the Table store in `<location>/table`, or in memory when `location` is `None`.
@@ -342,7 +346,7 @@ impl Store {
                 params![account.as_str(), document],
             )
             .map_err(db_error)?;
-            tx.commit().map_err(db_error)
+            azuifer_core::durable::commit(tx).map_err(db_error)
         })
         .await
     }
@@ -362,7 +366,7 @@ impl Store {
             tx.execute("DELETE FROM tables", []).map_err(db_error)?;
             tx.execute("DELETE FROM service_properties", [])
                 .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(TableReset {
                 tables: u64::try_from(tables).unwrap_or(0),
                 entities: u64::try_from(entities).unwrap_or(0),
@@ -652,7 +656,7 @@ fn apply_all(
         let result = apply_one(&tx, last, account, tbl, op, now);
         written.push(result.map_err(|error| Failure { index, error })?);
     }
-    tx.commit().map_err(|e| first(db_error(e)))?;
+    azuifer_core::durable::commit(tx).map_err(|e| first(db_error(e)))?;
     Ok(written)
 }
 

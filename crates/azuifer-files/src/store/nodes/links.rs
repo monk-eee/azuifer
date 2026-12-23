@@ -57,7 +57,7 @@ impl Store {
             inode.change = now * TICKS_PER_MILLI;
             touch(&mut inode, now);
             save_node(&tx, share.id, &inode)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             inode.parent_id = Some(parent.file_id);
             inode.name = name.to_owned();
             inode.entry = Some(entry);
@@ -95,7 +95,7 @@ impl Store {
             let smb = for_share(&share, smb);
             apply_smb(&tx, &target, &mut node, &smb, &parent.permission_key, now)?;
             insert_node(&tx, share.id, &mut node)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(node)
         })
         .await

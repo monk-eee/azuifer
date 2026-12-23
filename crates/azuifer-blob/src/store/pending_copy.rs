@@ -11,6 +11,7 @@ use super::{
     Mode, Store, Uploaded, blob, blob_params, db_error, internal, new_entity, reclaim,
     require_blob, sqlite_int,
 };
+use crate::store::Cached as _;
 use crate::{blob::encryption::BlobEncryption, domain::BlobWrite};
 use azuifer_core::{
     copy_state::{CopyState, CopyStatus},
@@ -182,7 +183,7 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
     let length = length.0;
     let entity = new_entity(now)?;
     let [account, container, name] = blob_params(&key);
-    tx.execute(
+    tx.cached_execute(
         "UPDATE blobs SET id=?1, etag=?1, modified=?2, length=?3, md5=?4,
                 copy_completed=?2, copy_state=''
          WHERE account=?5 AND container=?6 AND name=?7",
@@ -198,7 +199,7 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
     )
     .map_err(db_error)?;
     let stored = data.persist(mode, entity.id)?;
-    tx.commit().map_err(db_error)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
     stored.keep();
     reclaim(db, mode, row.info.entity.id);
     Ok(())
@@ -207,7 +208,7 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
 /// Records how a copy ended and when, without touching the blob's content or ETag.
 fn set_state(db: &Connection, key: &BlobKey, state: &CopyState, now: i64) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "UPDATE blobs SET copy_state=?1, copy_completed=?2
          WHERE account=?3 AND container=?4 AND name=?5",
         params![state.encode(), now / 1000, account, container, name],
@@ -229,7 +230,7 @@ pub(super) fn fail_interrupted(db: &Connection, now: i64) -> Result<()> {
         .map_err(db_error)?;
     for (account, container, name, text) in held {
         let state = CopyState::decode(&text).ended(CopyStatus::Failed, INTERRUPTED);
-        db.execute(
+        db.cached_execute(
             "UPDATE blobs SET copy_state=?1, copy_completed=?2
              WHERE account=?3 AND container=?4 AND name=?5",
             params![state.encode(), now / 1000, account, container, name],

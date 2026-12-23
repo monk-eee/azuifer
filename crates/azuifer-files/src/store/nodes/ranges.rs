@@ -12,11 +12,13 @@ use crate::{
     lease::{Kind, Use, after_write},
     model::{NodeInfo, TimeSpec},
     name::EntryPath,
+    store::Mode,
     time::TICKS_PER_MILLI,
 };
-use azuifer_core::ranges::RangeMap;
+use azuifer_core::{extent_readers::READ_AT_ONCE, ranges::RangeMap};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use md5::{Digest as _, Md5};
+use rusqlite::Connection;
 use std::ops::Range;
 
 const MAX_MD5_RANGE: u64 = 4 * 1024 * 1024;
@@ -216,7 +218,7 @@ impl Store {
             })();
             match result {
                 Ok(free) => {
-                    if let Err(error) = tx.commit().map_err(db_error) {
+                    if let Err(error) = azuifer_core::durable::commit(tx).map_err(db_error) {
                         if let Some(extent) = created_extent {
                             content::discard(env, std::slice::from_ref(&extent));
                         }
@@ -243,7 +245,7 @@ impl Store {
         path: EntryPath,
         options: ReadOptions,
     ) -> Result<FileRead> {
-        self.run(move |db, env| {
+        let find = move |db: &mut Connection, env: &Env| {
             let ReadOptions {
                 lease_id,
                 conditions,
@@ -282,24 +284,25 @@ impl Store {
                 return Err(Error::InvalidHeaderValue);
             }
             if !with_body {
-                return Ok(FileRead {
-                    info: node,
-                    range: window,
-                    body: content::FileBody::empty(),
-                    md5: None,
-                });
+                return Ok((node, window, content::FileBody::empty(), None));
             }
             let map = content::load_window(db, share.id, node.file_id, node.length, span.clone())?;
-            let mut body = content::FileBody::open(env, &map, span.start, span.end - span.start)?;
+            let body = content::FileBody::open(env, &map, span.start, span.end - span.start)?;
+            // Pinned, so nothing can remove it once the lock is free.
+            let small = span.end - span.start <= READ_AT_ONCE;
+            let whole = want_md5 || small && matches!(env.mode, Mode::Disk { .. });
+            Ok((node, window, body, whole.then_some(want_md5)))
+        };
+        self.run_then(find, |(info, range, mut body, whole)| {
             let mut md5 = None;
-            if want_md5 {
+            if let Some(want_md5) = whole {
                 let bytes = body.into_vec()?;
-                md5 = Some(STANDARD.encode(Md5::digest(&bytes)));
+                md5 = want_md5.then(|| STANDARD.encode(Md5::digest(&bytes)));
                 body = content::FileBody::from_vec(bytes);
             }
             Ok(FileRead {
-                info: node,
-                range: window,
+                info,
+                range,
                 body,
                 md5,
             })

@@ -372,7 +372,7 @@ impl Store {
                 PathKind::Directory => create_directory(&tx, request, now)?,
                 PathKind::File => {
                     let (created, discard, stored) = create_file(&tx, mode, request, now)?;
-                    tx.commit().map_err(db_error)?;
+                    azuifer_core::durable::commit(tx).map_err(db_error)?;
                     stored.keep();
                     for id in discard {
                         super::reclaim(db, mode, id);
@@ -380,7 +380,7 @@ impl Store {
                     return Ok(created);
                 }
             };
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok(created)
         })
         .await
@@ -534,7 +534,7 @@ impl Store {
                 .map_err(db_error)?;
                 (entity, effective)
             };
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             Ok((entity, effective))
         })
         .await
@@ -578,7 +578,7 @@ impl Store {
                 attributes.replace_acl(acl, found.kind);
             }
             save_attributes(&tx, &key, name, found.kind, &attributes)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             // Live Azure (D-19 / DirectoryApiTests) preserves ETag and Last-Modified on setAccessControl.
             Ok(found.entity)
         })

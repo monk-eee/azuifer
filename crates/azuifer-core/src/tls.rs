@@ -309,7 +309,7 @@ async fn accept_loop(
                 }
             },
         };
-        let _ = stream.set_nodelay(true);
+        crate::wire::send_at_once(&stream);
         let (acceptor, sender) = (acceptor.clone(), sender.clone());
         crate::exec::spawn_balanced(async move {
             let _permit = permit;

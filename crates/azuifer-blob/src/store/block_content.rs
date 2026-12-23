@@ -1,6 +1,7 @@
 //! Immutable block manifests keyed by content identity, independent of blob names.
 
 use super::{Mode, db_error, internal, pages::RangeBody, row_uint, sqlite_int};
+use crate::store::Cached as _;
 use azuifer_core::{
     domain::Result,
     ranges::{Mapping, RangeMap, Segment},
@@ -38,7 +39,7 @@ type Slice = (u64, Mapping<Uuid>);
 
 pub(super) fn contains(db: &Connection, id: Uuid, length: u64) -> Result<bool> {
     let stored = db
-        .query_row(
+        .cached_row(
             "SELECT length FROM block_contents WHERE id=?1",
             [id],
             |row| row_uint(row, 0),
@@ -154,7 +155,7 @@ pub(super) fn save(
         .map_err(|_| internal("new block manifest is inconsistent"))?;
     // Validate durable files before publishing references, without copying their bytes.
     RangeBody::open(mode, &map, 0, length)?;
-    db.execute(
+    db.cached_execute(
         "INSERT INTO block_contents (id, length) VALUES (?1, ?2)",
         params![id, sqlite_int(length)?],
     )
@@ -191,7 +192,7 @@ pub(super) fn body(
 }
 
 pub(super) fn purge_unreferenced(db: &Connection) -> rusqlite::Result<()> {
-    db.execute(
+    db.cached_execute(
         "DELETE FROM block_contents WHERE NOT EXISTS
          (SELECT 1 FROM namespace_content_refs WHERE id=block_contents.id)",
         [],

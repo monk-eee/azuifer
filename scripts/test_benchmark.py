@@ -16,10 +16,11 @@ import unittest
 from unittest import mock
 
 if __package__:
-    from . import benchmark, benchmark_commit_tail, benchmark_workloads as workload
+    from . import benchmark, benchmark_commit_tail, benchmark_parallel, benchmark_workloads as workload
 else:
     import benchmark
     import benchmark_commit_tail
+    import benchmark_parallel
     import benchmark_workloads as workload
 
 SCRIPT = Path(__file__).with_name("benchmark.py").resolve()
@@ -124,6 +125,11 @@ class BenchmarkTests(unittest.TestCase):
         for elapsed in (0, -1, True):
             with self.subTest(elapsed=elapsed), self.assertRaisesRegex(ValueError, "elapsed time"):
                 benchmark.summarize(samples, elapsed_ns=elapsed)
+
+    def test_eight_client_comparison_reports_a_size_that_is_slower_than_the_tolerance(self):
+        old, new = {("put", 64): 100, ("get", 64): 100}, {("put", 64): 90, ("get", 64): 40}
+        rows = benchmark_parallel.compare([(old, new), (old, {**new, ("put", 64): 84})], 15)
+        self.assertEqual([(row[0], row[-1]) for row in rows], [("put", False), ("get", True)])
 
     def test_schema_rejects_bad_versions_missing_operations_and_invalid_data(self):
         benchmark.validate(json.loads(json.dumps(report(), allow_nan=False)))
@@ -326,6 +332,17 @@ class BenchmarkSmokeTest(unittest.TestCase):
             report["modes"]["in_memory"]["peak_rss_kib"], report["parameters"]["stream_bytes"] // 1024,
             "an in-memory run must account for at least one resident payload",
         )
+
+    def test_eight_clients_complete_and_verify_every_size(self):
+        binary = str(Path(os.environ["AZUIFER_BENCHMARK_BINARY"]).resolve())
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [sys.executable, "-B", str(SCRIPT.with_name("benchmark_parallel.py")), "--baseline", binary,
+                 "--candidate", binary, "--rounds", "1", "--uploads", "2", "--tolerance-pct", "100"],
+                capture_output=True, text=True, timeout=300, cwd=directory)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(os.listdir(directory), [], "temporary emulator data must be removed")
+        self.assertEqual(result.stdout.count("KiB"), 16, result.stdout)
 
     @unittest.skipIf(sys.platform == "darwin", "the transfer benchmark reads process counters macOS lacks")
     def test_large_transfers_complete_and_verify_at_a_small_scale(self):

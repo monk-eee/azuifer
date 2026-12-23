@@ -17,6 +17,8 @@ use super::{
     },
     require_blob, save_row, snapshots,
 };
+use crate::store::Cached as _;
+use crate::store::Origin;
 use crate::{
     blob::lifecycle::{Incremental, LifecycleError},
     blob::page::{BlobKind, RangeQuery},
@@ -36,7 +38,7 @@ use uuid::Uuid;
 /// Copies the live blob's range rows into the history row `(kind, state)`.
 pub(super) fn archive_ranges(db: &Connection, key: &BlobKey, kind: i64, state: i64) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "INSERT INTO history_ranges
          SELECT account, container, name, ?4, ?5, offset, length, extent, extent_offset
          FROM blob_ranges WHERE account=?1 AND container=?2 AND name=?3",
@@ -49,7 +51,7 @@ pub(super) fn archive_ranges(db: &Connection, key: &BlobKey, kind: i64, state: i
 /// Moves a soft-deleted blob's ranges back to the live blob, which must already exist.
 pub(super) fn restore_ranges(db: &Connection, key: &BlobKey) -> Result<()> {
     let [account, container, name] = blob_params(key);
-    db.execute(
+    db.cached_execute(
         "INSERT INTO blob_ranges
          SELECT account, container, name, offset, length, extent, extent_offset
          FROM history_ranges WHERE account=?1 AND container=?2 AND name=?3 AND kind=3",
@@ -290,6 +292,7 @@ impl Store {
                     encryption: &encryption,
                     length,
                     computed_md5: None,
+                    origin: Origin::default(),
                 },
                 now,
             )?;
@@ -306,7 +309,7 @@ impl Store {
                 },
             )?;
             let free = reclaim.finish(&tx)?;
-            tx.commit().map_err(db_error)?;
+            azuifer_core::durable::commit(tx).map_err(db_error)?;
             if let Some(old) = old {
                 super::reclaim(db, mode, old.info.entity.id);
             }

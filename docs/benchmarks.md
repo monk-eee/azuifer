@@ -43,6 +43,22 @@ Time is measured with `perf_counter_ns()` from sending the request until the bod
 
 The defaults are five warmups per workload, 100 measured passes for small requests, and ten measured 32 MiB streaming PUT/GET pairs. Set `--warmup`, `--iterations`, `--stream-iterations`, or `--stream-mib` to change them. `--quick` defaults to one warmup, two measured small-workload passes, and one measured 2 MiB streaming pair. CI runs `--quick` against the real binary on Linux, macOS, and Windows to check behavior and unit conversions, not to compare performance across shared runners.
 
+## Eight clients at once
+
+[`benchmark_parallel.py`](../scripts/benchmark_parallel.py) compares two binaries with eight clients that upload and download at the same time, at 32, 64, 65 and 256 KiB. Run it on Windows and Linux before a release, and whenever a change touches blocking work, disk flushes or how answers are sent:
+
+```sh
+python scripts/benchmark_parallel.py --baseline /path/to/previous/azuifer --candidate target/release/azuifer
+python scripts/benchmark_parallel.py --threads --baseline /path/to/previous/azuifer --candidate target/release/azuifer
+```
+
+It exits with 1 if a size is more than 15% slower. The [Large transfers workflow](../.github/workflows/transfers.yml) runs both on Windows and Linux. By default each client is a process of its own, which measures Azuifer. With `--threads` they share one Python process, as in the Azure SDK for Python with `max_concurrency`; its threads then also wait for each other, so results vary more.
+
+One client showed neither of these:
+
+- **Flushes that overlap are slow on Windows.** A script without Azuifer flushed about 3,000 files of 64 KiB a second from one thread, 600 from two and 350 from eight. Taking turns kept the 3,000. Azuifer therefore flushes one file or commit at a time there. On Linux overlapping flushes are faster, so it doesn't wait.
+- **Headers and 64 KiB of content in one write slow Python threads down on Windows.** Eight threads got 560 downloads a second instead of 1,530, and many took about 15 ms. Separate processes were not affected. Azuifer sends at most 32 KiB from disk that way.
+
 ## Large transfers
 
 [`benchmark_transfers.py`](../scripts/benchmark_transfers.py) moves files of 1 to 5 GiB through a running server and compares each upload with writing the same bytes straight to the same disk. It covers one Put Blob, a block upload, Data Lake appends, Azure Files ranges and 32 transfers at once. Every download is checked byte for byte. Each workload gets a fresh server, so its peak memory is its own. It runs on Linux and Windows.

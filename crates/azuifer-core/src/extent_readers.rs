@@ -140,12 +140,31 @@ pub enum ExtentHome<'a> {
     Memory(&'a Contents),
 }
 
+/// Content up to this size is read together with its metadata, so that it leaves in one write with
+/// the headers and needs no second turn on the blocking pool.
+///
+/// Do not raise this without measuring a Python client with eight threads on Windows, which is how the
+/// Azure SDK for Python downloads in parallel. With 64 KiB it got 560 downloads of that size a second
+/// instead of 1,530, because its threads then kept each other waiting for about 15 ms. Eight separate
+/// processes don't have that problem and gain only 5% from 64 KiB.
+pub const READ_AT_ONCE: u64 = 32 * 1024;
+
 pub enum Piece {
     Disk(ExtentSlice),
     /// The next bytes of a file that is already open.
     Open(File, u64),
     Memory(Bytes),
     Zeros(u64),
+}
+
+impl Piece {
+    fn length(&self) -> u64 {
+        match self {
+            Self::Disk(slice) => slice.length,
+            Self::Open(_, length) | Self::Zeros(length) => *length,
+            Self::Memory(bytes) => bytes.len() as u64,
+        }
+    }
 }
 
 pub struct ExtentSlice {
@@ -188,7 +207,8 @@ impl ReadBody {
 
     pub fn copy_into(self, mut sink: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
         let _held = self.pins;
-        let mut buffer = vec![0; CHUNK];
+        let longest = self.pieces.iter().map(Piece::length).max().unwrap_or(0);
+        let mut buffer = vec![0; longest.min(CHUNK as u64) as usize];
         for piece in self.pieces {
             match piece {
                 Piece::Disk(slice) => {
@@ -210,11 +230,17 @@ impl ReadBody {
     }
 
     pub fn into_vec(self) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.copy_into(|chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })?;
+        let _held = self.pins;
+        let length: u64 = self.pieces.iter().map(Piece::length).sum();
+        let mut bytes = Vec::with_capacity(usize::try_from(length).map_err(io::Error::other)?);
+        for piece in self.pieces {
+            match piece {
+                Piece::Disk(slice) => append_file(slice.open()?, slice.length, &mut bytes)?,
+                Piece::Open(file, length) => append_file(file, length, &mut bytes)?,
+                Piece::Memory(more) => bytes.extend_from_slice(&more),
+                Piece::Zeros(length) => bytes.resize(bytes.len() + length as usize, 0),
+            }
+        }
         Ok(bytes)
     }
 
@@ -241,6 +267,17 @@ impl ReadBody {
             .flatten()
             .boxed()
     }
+}
+
+/// Appends exactly `length` bytes of a file.
+pub fn append_file(mut file: File, length: u64, bytes: &mut Vec<u8>) -> io::Result<()> {
+    let start = bytes.len();
+    // `read_to_end` would avoid the zeros, but starts with small reads.
+    bytes.resize(
+        start + usize::try_from(length).map_err(io::Error::other)?,
+        0,
+    );
+    file.read_exact(&mut bytes[start..])
 }
 
 fn copy_file(
