@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn an_uncontended_lock_is_counted() {
         let mutex = Mutex::new(crate::sqlite::open_memory().unwrap());
-        drop(lock(Store::Table, &mutex));
+        drop(lock(Store::Table, &mutex, Access::Read));
         assert!(series(LOCK_ACQUISITIONS, ("store", "table")).unwrap() >= 1.0);
     }
 
@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn an_open_transaction_is_rolled_back_after_a_panic() {
         let mutex = Mutex::new(crate::sqlite::open_memory().unwrap());
-        lock(Store::Table, &mutex)
+        lock(Store::Table, &mutex, Access::Read)
             .execute_batch("CREATE TABLE items (id INTEGER)")
             .unwrap();
         let panics = || {
@@ -583,14 +583,14 @@ mod tests {
             db.query_row("SELECT count(*) FROM items", [], |row| row.get::<_, i64>(0))
                 .unwrap()
         };
-        let mut db = lock(Store::Table, &mutex);
+        let mut db = lock(Store::Table, &mutex, Access::Read);
         assert_eq!(count(&db), 0);
         let tx = db.transaction().unwrap();
         tx.execute("INSERT INTO items VALUES (2)", []).unwrap();
         tx.commit().unwrap();
         drop(db);
         assert!(!mutex.is_poisoned());
-        assert_eq!(count(&lock(Store::Table, &mutex)), 1);
+        assert_eq!(count(&lock(Store::Table, &mutex, Access::Read)), 1);
         assert!(panics() >= before + 1.0);
     }
 
