@@ -155,11 +155,11 @@ impl CleanUp {
         }
         let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
         let started = std::time::Instant::now();
-        let swept = sweep(db, mode, now);
+        let found = oldest(db);
         let pause = i64::try_from(started.elapsed().as_millis() * Self::PAUSE_FACTOR)
             .unwrap_or(i64::MAX)
             .max(Self::PAUSE_MS);
-        let next = match swept {
+        let next = match found.and_then(|first| sweep(db, mode, first, now)) {
             Ok(oldest) => {
                 *logged = false;
                 // A block that arrives from now on expires in a week or later.
@@ -183,18 +183,19 @@ impl CleanUp {
     }
 }
 
-/// Removes what has expired. Returns when the newest block of the blob that expires next arrived.
-fn sweep(db: &mut Connection, mode: &Mode, now: i64) -> Result<Option<i64>> {
-    let oldest = |db: &Connection| -> Result<Option<i64>> {
-        db.prepare_cached(
-            "SELECT MIN(newest) FROM (SELECT MAX(staged_at) AS newest FROM staged_blocks
-                                      GROUP BY account, container, name)",
-        )
-        .map_err(db_error)?
-        .query_row([], |row| row.get(0))
-        .map_err(db_error)
-    };
-    let first = oldest(db)?;
+/// When the newest block of the blob that expires next arrived.
+fn oldest(db: &Connection) -> Result<Option<i64>> {
+    db.prepare_cached(
+        "SELECT MIN(newest) FROM (SELECT MAX(staged_at) AS newest FROM staged_blocks
+                                  GROUP BY account, container, name)",
+    )
+    .map_err(db_error)?
+    .query_row([], |row| row.get(0))
+    .map_err(db_error)
+}
+
+/// Removes what has expired, if `first` says anything has. Returns what is the [`oldest`] then.
+fn sweep(db: &mut Connection, mode: &Mode, first: Option<i64>, now: i64) -> Result<Option<i64>> {
     if first.is_none_or(|newest| newest > cutoff(now)) {
         return Ok(first);
     }

@@ -412,6 +412,7 @@ impl Image {
                 fs::OpenOptions::new().write(true).open(dest)?.sync_all()?;
             }
             (Some(dir), Some(bytes), None) => {
+                ensure!(bytes.len() as u64 == held.length, "incomplete pending copy");
                 let mut dest =
                     fs::File::create_new(dir.join(format!("held-{}", self.meta.held.len())))?;
                 io::Write::write_all(&mut dest, bytes)?;
@@ -545,7 +546,7 @@ mod tests {
         fs::write(&payload, b"abc").unwrap();
 
         assert!(
-            disk.save_held(held(3), Some(&Bytes::from_static(b"abc")), None)
+            disk.save_held(held(4), Some(&Bytes::from_static(b"abc")), None)
                 .is_err()
         );
         assert!(memory.save_held(held(3), None, Some(&payload)).is_err());
@@ -556,14 +557,19 @@ mod tests {
         memory
             .save_held(held(3), Some(&Bytes::from_static(b"abc")), None)
             .unwrap();
-        assert_eq!(fs::read(dir.path().join("held-0")).unwrap(), b"abc");
+        // Small ones are not in a file yet.
+        disk.save_held(held(3), Some(&Bytes::from_static(b"abc")), None)
+            .unwrap();
+        for name in ["held-0", "held-1"] {
+            assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"abc");
+        }
         assert_eq!(memory.held_bytes(0).unwrap(), b"abc".as_slice());
         assert!(memory.held_bytes(1).is_err());
         assert!(
             memory.held_file(0).is_err(),
             "memory images have no directory"
         );
-        assert!(disk.held_file(1).is_err(), "no such payload");
+        assert!(disk.held_file(2).is_err(), "no such payload");
         assert!(disk.held_file(0).is_ok());
     }
 
