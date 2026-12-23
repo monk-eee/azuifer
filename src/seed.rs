@@ -518,8 +518,12 @@ pub(crate) async fn seed_containers(store: &NamespaceStore, config: &Config) -> 
             }
             for blob in &seed.blobs {
                 seed_blob(store, &key, blob).await.map_err(|error| {
+                    let error = match error {
+                        Error::QuotaExceeded => azuifer_core::memory::SEED_FULL.to_owned(),
+                        error => format!("{error:?}"),
+                    };
                     ohno::app_err!(
-                        "failed to seed blob `{}` in container `{}`: {error:?}",
+                        "failed to seed blob `{}` in container `{}`: {error}",
                         blob.name.as_str(),
                         seed.name.as_str()
                     )
@@ -540,7 +544,7 @@ async fn seed_blob(
     let mut upload = store
         .begin_upload(ContentLength(data.bytes.len() as u64))
         .await?;
-    upload.append(&data.bytes).await?;
+    upload.push(data.bytes.clone()).await?;
     store
         .ensure_blob(
             BlobKey {
