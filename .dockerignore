@@ -11,3 +11,5 @@
 src/hostile/__fuzz__/
 !specs/
 !specs/**
+!prebuilt/
+!prebuilt/**
