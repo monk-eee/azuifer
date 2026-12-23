@@ -77,12 +77,6 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, second
                 small.call("table", "POST", "/Benchmark", 204, headers=w.TABLE_JSON,
                            body=b'{"PartitionKey":"q","RowKey":"%d","Value":"%s"}' % (row, b"x" * 200))
 
-        def read(i):
-            with client(ports, key) as other:
-                while not stop.is_set():
-                    other.call("table", "GET", "/Benchmark()?%24filter=PartitionKey%20eq%20'q'", 200, headers=w.TABLE_JSON)
-                    queries[i] += 1
-
         def write(i):
             with client(ports, key) as other:
                 while not stop.is_set():
@@ -103,7 +97,9 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, second
 
         threads = [threading.Thread(target=upload, args=(i,)) for i in range(count)]
         threads += [threading.Thread(target=write, args=(i,)) for i in range(writers - 1)]
-        threads += [threading.Thread(target=read, args=(i,)) for i in range(readers)]
+        import json as js, subprocess as sp
+        apart = [sp.Popen([sys.executable, "-B", __file__, "--reader", js.dumps(ports), key.hex(), str(seconds)],
+                          stdout=sp.PIPE, text=True) for _ in range(readers)]
         for thread in threads:
             thread.start()
         time.sleep(0.3)
@@ -119,7 +115,7 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, second
         result["the uploads, MiB/s"] = sum(uploaded) / (time.monotonic() - started + 0.3)
         result["rounds of small requests/s"] = len(small.samples["blob.put_small"]) / seconds
         if readers:
-            result["table queries/s"] = sum(queries) / seconds
+            result["table queries/s"] = sum(int(one.communicate()[0]) for one in apart) / seconds
         if written:
             result["other small uploads/s"] = sum(written) / seconds
         for op in ("queue.dequeue", "blob.put_small", "blob.get_small"):
@@ -184,7 +180,7 @@ def main(rounds, *pairs):
             os.environ.update({"STEP": "", "ROW": "", "AHEAD": "", "APART": "", "PROBE_OUT": str(probe)})
             os.environ.update(setting.split("=") for setting in settings)
             values = {}
-            for name in ("1 upload", "8 uploads", "8 block uploads", "4 uploads and 7 small writers", "2 uploads and 6 table readers", 8, 32):
+            for name in ("2 uploads and 6 table readers", "2 uploads"):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):
@@ -208,5 +204,19 @@ def main(rounds, *pairs):
         print("TABLE|" + "|".join([op, *cells]), flush=True)
 
 
+def reader(ports, key, seconds):
+    import json as js
+    done = 0
+    with client(js.loads(ports), bytes.fromhex(key)) as one:
+        end = time.monotonic() + float(seconds)
+        while time.monotonic() < end:
+            one.call("table", "GET", "/Benchmark()?%24filter=PartitionKey%20eq%20'q'", 200, headers=w.TABLE_JSON)
+            done += 1
+    print(done)
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1] == "--reader":
+        reader(*sys.argv[2:])
+    else:
+        main(*sys.argv[1:])

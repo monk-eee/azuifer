@@ -36,11 +36,11 @@ jobs:
           build() {
             git worktree add --quiet --detach $1 $2
             [ -z "$3" ] || sed -i "s/^const LIMIT: Duration = Duration::from_millis(50);/const LIMIT: Duration = Duration::from_millis($3);/" $1/crates/azuifer-core/src/durable.rs
+            [ -z "$4" ] || (cd $1 && git show $4 -- Cargo.toml Cargo.lock | git apply)
             (cd $1 && cargo build --locked --release --quiet --bin azuifer)
             cp "target/release/azuifer$e" "$1.bin$e"
           }
           build v060 v0.6.0
           build new d52d32ac0dc2a6a631587a0ad5e7c086e88decaa
-          build new150 d52d32ac0dc2a6a631587a0ad5e7c086e88decaa 150
-          grep -H "^const LIMIT" new*/crates/azuifer-core/src/durable.rs
-          python -B scripts/pool_sweep.py 9 v0.6.0=v060.bin$e@0 new=new.bin$e@0 new-150ms=new150.bin$e@0
+          build threads v0.6.0 '' d52d32ac0dc2a6a631587a0ad5e7c086e88decaa
+          python -B scripts/pool_sweep.py 12 v0.6.0=v060.bin$e@0 new=new.bin$e@0 threads-only=threads.bin$e@0
