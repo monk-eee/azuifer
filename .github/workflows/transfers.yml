@@ -1,24 +1,20 @@
-name: ADR-0080 final matched comparison
+name: ADR-0080 Windows isolation
 
 on:
   workflow_dispatch:
     inputs:
       candidate:
-        description: Full candidate commit SHA
-        required: true
+        description: Final full commit SHA
         type: string
+        default: 7fa4448acbe6a9967020a2a6a06273369646b6f8
 
 permissions:
   contents: read
 
 jobs:
-  measure:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 210
+  isolate:
+    runs-on: windows-2025
+    timeout-minutes: 90
     env:
       CANDIDATE: ${{ inputs.candidate }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -30,42 +26,22 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Build release binaries before measurement
-        id: builds
+      - name: Build all binaries then run four balanced rounds
         shell: python
         run: |
-          import os, re, shutil, subprocess
-          from pathlib import Path
-          refs = {'P': 'caad2fb3d9c1b42eeab4c201545dec9bd296c732',
-                  'A': '6721b7154b18a7ce2e3fd411b9c7737f0fde222a',
-                  'B': 'd0f653ee30e5574c9f8126e22d9bf231d1ba5e86',
-                  'C': os.environ['CANDIDATE']}
-          Path('results').mkdir()
-          exe = '.exe' if os.name == 'nt' else ''
-          for label, ref in refs.items():
+          import os, re, shutil, subprocess, sys
+          refs = ['5f75d17f00213dd31a01dc25e1a418338170acb1',
+                  '806c5c149779391714b1fd6a4e76f715d04eb0ce',
+                  'bde5da7375ed3807aeb1a9ddee64cd3dd64fc714', os.environ['CANDIDATE']]
+          args = []
+          for ref in refs:
               if not re.fullmatch('[0-9a-f]{40}', ref):
-                  raise ValueError('Need full commit SHA')
-              subprocess.run(['git', 'merge-base', '--is-ancestor', ref, 'origin/main'], check=True)
-              print(label, ref, flush=True)
+                  raise ValueError('Expected full commit SHA')
+              label = ref[:7]
+              print(ref, flush=True)
               subprocess.run(['git', 'worktree', 'add', '--quiet', '--detach', label, ref], check=True)
-              subprocess.run(['rustc', '-Vv'], cwd=label, check=True)
-              subprocess.run(['cargo', 'build', '--quiet', '--locked', '--release', '--bin', 'azuifer'], cwd=label, check=True)
-              shutil.copy2(Path('target/release/azuifer' + exe), Path(label + '/azuifer' + exe))
-              with open('results/commits.txt','a') as f:
-                  print(label, ref, file=f)
-      - name: Small block staging, disk, pre-collector vs v0.5.3 vs candidate
-        run: python -B scripts/matched_adr0080.py stage
-      - name: All operations and peak RSS, 64 KiB, Phase A vs v0.5.3 vs candidate
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
-        run: python -B scripts/matched_adr0080.py small
-      - name: All operations and peak RSS, 8 MiB, Phase A vs v0.5.3 vs candidate
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
-        run: python -B scripts/matched_adr0080.py large
-      - name: Extended large disk commit tails, v0.5.3 vs candidate
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
-        run: python -B scripts/matched_adr0080.py tail
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: adr0080-${{ matrix.os }}
-          path: results
+              subprocess.run(['cargo', 'build', '--locked', '--release', '--quiet', '--bin', 'azuifer'],
+                             cwd=label, check=True)
+              shutil.copy2('target/release/azuifer.exe', label + '.exe')
+              args.append(label + '=' + label + '.exe')
+          subprocess.run([sys.executable, '-B', 'scripts/isolate_0080.py', *args], check=True)
