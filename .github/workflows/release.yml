@@ -1,5 +1,7 @@
 name: Release
 
+# Started by hand, this is a preview: it builds and tests everything. A tag
+# publishes the exact files that a passed preview of the same commit tested.
 on:
   push:
     tags: ['v*']
@@ -38,7 +40,6 @@ jobs:
         run: |
           python3 packaging/release_notes.py --version "v$RELEASE_VERSION" --output release-notes.md
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
-          printf '\n---\n\n### Full PR Changelog\n' >> release-notes.md
       - name: Save validated notes for preview and publication
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -52,10 +53,12 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
   verify:
+    if: github.event_name == 'workflow_dispatch'
     needs: metadata
     uses: ./.github/workflows/rust.yml
 
   archives:
+    if: github.event_name == 'workflow_dispatch'
     needs: verify
     strategy:
       fail-fast: false
@@ -74,6 +77,7 @@ jobs:
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env:
       RELEASE_BINARY: ${{ endsWith(matrix.target, '-linux-gnu') && 'release-bin/azuifer' || format('target/{0}/release/azuifer{1}', matrix.target, endsWith(matrix.target, '-windows-msvc') && '.exe' || '') }}
       RUSTFLAGS: -D warnings
@@ -88,7 +92,8 @@ jobs:
         run: docker build --platform ${{ startsWith(matrix.target, 'aarch64') && 'linux/arm64' || 'linux/amd64' }} --target linux-binary --output type=local,dest=release-bin .
       - if: runner.os != 'Linux'
         run: rustup target add ${{ matrix.target }}
-      - if: runner.os != 'Linux'
+      # The shared checks already ran these tests on an Intel Mac.
+      - if: runner.os != 'Linux' && matrix.target != 'x86_64-apple-darwin'
         run: cargo test --locked --workspace --all-features --target ${{ matrix.target }}
       # The shared checks use an Intel Mac, so repeat their built-binary tests on Apple silicon.
       - name: Test the benchmark and setup action on Apple silicon before packaging
@@ -113,6 +118,14 @@ jobs:
               --mount "type=bind,source=$PWD/$RELEASE_BINARY,target=/azuifer,readonly" \
               --entrypoint /azuifer "$distro" --version
           done
+      - name: Refuse a Linux binary that needs glibc newer than 2.35
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          needed=$(readelf --version-info "$RELEASE_BINARY" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | cut -d_ -f2 | sort -V | tail -1)
+          echo "This binary needs glibc $needed"
+          test -n "$needed"
+          dpkg --compare-versions "$needed" le 2.35
       - name: Check the executable and package it with its license texts
         env:
           RELEASE_TARGET: ${{ matrix.target }}
@@ -123,7 +136,98 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Built once from the archives' own binaries. A tag publishes this exact image.
+  image:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [metadata, archives]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GHCR_IMAGE: ${{ needs.metadata.outputs.ghcr_image }}
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-*-unknown-linux-gnu
+          path: dist
+          merge-multiple: true
+      - name: Stage the archived binaries, not a second build
+        run: |
+          set -euo pipefail
+          mkdir -p prebuilt/data
+          for pair in amd64:x86_64 arm64:aarch64; do
+            dest="prebuilt/linux/${pair%:*}"
+            mkdir -p "$dest"
+            tar -xzf "dist/azuifer-${RELEASE_VERSION}-${pair#*:}-unknown-linux-gnu.tar.gz" -C "$dest" azuifer
+          done
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          target: prebuilt
+          platforms: linux/amd64,linux/arm64
+          push: false
+          outputs: type=oci,dest=azuifer.oci.tar
+          tags: ${{ env.GHCR_IMAGE }}:${{ env.RELEASE_VERSION }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
+            org.opencontainers.image.licenses=MIT OR Apache-2.0
+          annotations: |
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.revision=${{ github.sha }}
+            index:org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
+            index:org.opencontainers.image.licenses=MIT OR Apache-2.0
+          sbom: true
+          provenance: mode=max
+      # Last, so that rerunning a failed job never uploads this file twice.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-candidate
+          path: azuifer.oci.tar
+          if-no-files-found: error
+          compression-level: 0
+
+  image-smoke:
+    name: Container image (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch'
+    needs: [metadata, image]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: image-candidate
+      - name: Load the image for this architecture and check its version
+        env:
+          ARCH: ${{ matrix.arch }}
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          skopeo --override-arch "$ARCH" copy oci-archive:azuifer.oci.tar docker-daemon:azuifer:ci
+          test "$(docker image inspect --format '{{.Architecture}}' azuifer:ci)" = "$ARCH"
+          test "$(docker run --rm azuifer:ci --version)" = "azuifer $RELEASE_VERSION"
+      - run: python3 tests/compose_smoke.py
+      - run: python3 tests/compose_smoke.py --azurite
+      - run: python3 tests/azurite_drop_in_smoke.py
+
   bundle:
+    if: github.event_name == 'workflow_dispatch'
     needs: [metadata, archives]
     runs-on: ubuntu-24.04
     env:
@@ -148,15 +252,56 @@ jobs:
           merge-multiple: true
       - run: python3 packaging/release.py checksums --directory dist
       - run: python3 packaging/homebrew.py --version "v${{ env.RELEASE_VERSION }}" --checksums dist/SHA256SUMS --repo "${{ github.repository }}" --output dist/azuifer.rb
+      # Last, so that rerunning a failed job never uploads these files twice.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'release-preview' || 'release-bundle' }}
+          name: release-preview
           path: dist/*
           if-no-files-found: error
 
-  publish:
-    needs: [metadata, bundle]
+  tested:
+    name: Fetch the files that a preview of this commit tested
     if: github.event_name == 'push'
+    needs: metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      by: ${{ steps.fetch.outputs.by }}
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: fetch
+        run: |
+          set -euo pipefail
+          by=$(python3 scripts/preview.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --version "$RELEASE_VERSION" --output dist --image azuifer.oci.tar --unlisted azuifer.rb)
+          echo "$by" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "by=$by" >> "$GITHUB_OUTPUT"
+      - name: Check the version inside the binary
+        run: |
+          tar -xzf "dist/azuifer-$RELEASE_VERSION-x86_64-unknown-linux-gnu.tar.gz" azuifer
+          test "$(./azuifer --version)" = "azuifer $RELEASE_VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-bundle
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-candidate
+          path: azuifer.oci.tar
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [metadata, tested]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -165,6 +310,17 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
+      - name: Stop if this version is already released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A later preview of this commit is a different build. A failed lookup stops here too.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$releases"; then
+            echo "::error::$GITHUB_REF_NAME is already released. Publish a new version instead"
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-bundle
@@ -181,12 +337,15 @@ jobs:
       - name: Publish the tagged GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          TESTED_BY: ${{ needs.tested.outputs.by }}
         shell: bash
         run: |
+          set -euo pipefail
           flags=()
           if [[ "$RELEASE_VERSION" == *-* ]]; then
             flags+=(--prerelease)
           fi
+          printf '\n%s\n\n---\n\n### Full PR Changelog\n' "$TESTED_BY" >> notes/release-notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --notes-file notes/release-notes.md --title "Azuifer $RELEASE_VERSION" "${flags[@]}" dist/*
 
@@ -216,129 +375,40 @@ jobs:
       artifact: release-bundle
       dry_run: false
 
-  ghcr-build:
-    name: Build the Azure Linux image for GHCR (${{ matrix.platform }})
-    needs: [metadata, publish]
-    if: github.event_name == 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            platform: linux/amd64
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            platform: linux/arm64
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      packages: write
-    env:
-      GHCR_IMAGE: ${{ needs.metadata.outputs.ghcr_image }}
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - id: image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
-            org.opencontainers.image.licenses=MIT OR Apache-2.0
-          annotations: |
-            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            index:org.opencontainers.image.revision=${{ github.sha }}
-            index:org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
-            index:org.opencontainers.image.licenses=MIT OR Apache-2.0
-          sbom: true
-          provenance: mode=max
-      - name: Record the pushed platform digest
-        env:
-          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-          IMAGE_ARCH: ${{ matrix.arch }}
-        shell: bash
-        run: |
-          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "unexpected platform image digest: $IMAGE_DIGEST" >&2
-            exit 1
-          fi
-          mkdir -p digests
-          printf '%s\n' "$IMAGE_DIGEST" > "digests/${IMAGE_ARCH}.digest"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ghcr-digest-${{ matrix.arch }}
-          path: digests/${{ matrix.arch }}.digest
-          if-no-files-found: error
-          retention-days: 1
-
   ghcr:
     name: Publish the Azure Linux image to GHCR
-    needs: [metadata, ghcr-build]
-    if: github.event_name == 'push'
+    needs: [metadata, publish]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
     env:
-      GHCR_IMAGE: ${{ needs.metadata.outputs.ghcr_image }}
+      IMAGE: ${{ needs.metadata.outputs.ghcr_image }}
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: ghcr-digest-*
-          path: digests
-          merge-multiple: true
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+          name: image-candidate
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - id: image
-        name: Assemble and tag the multi-architecture index
-        shell: bash
-        run: |
-          amd64=$(tr -d '[:space:]' < digests/amd64.digest)
-          arm64=$(tr -d '[:space:]' < digests/arm64.digest)
-          for digest in "$amd64" "$arm64"; do
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "unexpected platform image digest: $digest" >&2
-              exit 1
-            fi
-          done
-          docker buildx imagetools create \
-            --tag "${GHCR_IMAGE}:${RELEASE_VERSION}" \
-            --annotation "index:org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --annotation "index:org.opencontainers.image.version=${RELEASE_VERSION}" \
-            --annotation "index:org.opencontainers.image.licenses=MIT OR Apache-2.0" \
-            --metadata-file metadata.json \
-            "${GHCR_IMAGE}@${amd64}" \
-            "${GHCR_IMAGE}@${arm64}"
-          digest=$(python3 packaging/release.py index-digest --metadata metadata.json)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          docker buildx imagetools inspect "${GHCR_IMAGE}@${digest}"
+        name: Publish the tested image under its version
+        run: &publish-image |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          skopeo copy --all --preserve-digests --digestfile digest.txt \
+            oci-archive:azuifer.oci.tar "docker://$IMAGE:$RELEASE_VERSION"
+          echo "digest=$(cat digest.txt)" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
-          subject-name: ${{ env.GHCR_IMAGE }}
+          subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
@@ -346,8 +416,9 @@ jobs:
   docker-hub:
     name: Publish the Azure Linux image to Docker Hub
     needs: [metadata, publish]
-    if: github.event_name == 'push' && vars.DOCKERHUB_IMAGE != ''
+    if: vars.DOCKERHUB_IMAGE != ''
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment: dockerhub
     permissions:
       contents: read
@@ -355,11 +426,9 @@ jobs:
       attestations: write
     env:
       DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+      IMAGE: docker.io/${{ vars.DOCKERHUB_IMAGE }}
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
       - name: Validate the Docker Hub destination
         shell: bash
         run: |
@@ -367,31 +436,19 @@ jobs:
             echo 'DOCKERHUB_IMAGE must be a Docker Hub namespace/repository without a tag.' >&2
             exit 1
           fi
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+          name: image-candidate
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - id: image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: docker.io/${{ env.DOCKERHUB_IMAGE }}:${{ env.RELEASE_VERSION }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.RELEASE_VERSION }}
-            org.opencontainers.image.licenses=MIT OR Apache-2.0
-          sbom: true
-          provenance: mode=max
+        name: Publish the tested image under its version
+        run: *publish-image
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
-          subject-name: docker.io/${{ env.DOCKERHUB_IMAGE }}
+          subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
           create-storage-record: false

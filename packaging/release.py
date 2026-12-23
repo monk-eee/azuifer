@@ -11,12 +11,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SHA256_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 GHCR_REPO = re.compile(r"[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*")
-INDEX_MEDIA_TYPES = {
-    "application/vnd.oci.image.index.v1+json",
-    "application/vnd.docker.distribution.manifest.list.v2+json",
-}
 TARGETS = (
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -54,29 +49,6 @@ def ghcr_image(repository):
     if not GHCR_REPO.fullmatch(normalized):
         raise ValueError(f"invalid GitHub repository for GHCR image: {repository!r}")
     return f"ghcr.io/{normalized}"
-
-
-def validate_digest(digest):
-    normalized = digest.strip()
-    if not SHA256_DIGEST.fullmatch(normalized):
-        raise ValueError(f"expected a sha256 image digest, got {digest!r}")
-    return normalized
-
-
-def index_digest(metadata_path):
-    document = json.loads(metadata_path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict):
-        raise ValueError(f"{metadata_path.name}: expected a JSON object")
-    descriptor = document.get("containerimage.descriptor")
-    if not isinstance(descriptor, dict):
-        raise ValueError(f"{metadata_path.name}: missing containerimage.descriptor")
-    media_type = descriptor.get("mediaType")
-    if media_type not in INDEX_MEDIA_TYPES:
-        raise ValueError(f"{metadata_path.name}: unexpected index mediaType {media_type!r}")
-    raw_digest = descriptor.get("digest")
-    if not isinstance(raw_digest, str):
-        raise ValueError(f"{metadata_path.name}: missing containerimage.descriptor.digest")
-    return validate_digest(raw_digest)
 
 
 def archive_name(release_version, target):
@@ -169,8 +141,6 @@ def main():
     commands.add_parser("version").add_argument("--tag")
     ghcr = commands.add_parser("ghcr-image")
     ghcr.add_argument("--repository", required=True)
-    idx = commands.add_parser("index-digest")
-    idx.add_argument("--metadata", type=Path, required=True)
     archive = commands.add_parser("archive")
     archive.add_argument("--target", choices=TARGETS, required=True)
     archive.add_argument("--binary", type=Path, required=True)
@@ -181,9 +151,6 @@ def main():
     try:
         if args.command == "ghcr-image":
             print(ghcr_image(args.repository))
-            return
-        if args.command == "index-digest":
-            print(index_digest(args.metadata))
             return
         release_version = version(getattr(args, "tag", None))
         if args.command == "version":

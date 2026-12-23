@@ -1,0 +1,36 @@
+name: Nightly Mac checks
+
+on:
+  schedule:
+    - cron: '40 15 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  # Finds out whether the newest commit on main has passed the Mac checks, here or
+  # in a release preview. If GitHub doesn't say, they run. This can't be in rust.yml:
+  # the release calls that without the permission to read checks.
+  due:
+    name: Look for Mac checks main still needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    outputs:
+      rust: ${{ steps.due.outputs.rust }}
+    steps:
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" \
+            --jq '.check_runs[] | select(.conclusion == "success") | .name') || passed=""
+          due() { if grep -qF "$1" <<< "$passed"; then echo false; else echo true; fi; }
+          echo "rust=$(due 'Rust checks (macos-latest)')" | tee -a "$GITHUB_OUTPUT"
+
+  rust:
+    name: Nightly (macos-latest)
+    needs: due
+    if: ${{ !cancelled() && needs.due.outputs.rust != 'false' }}
+    uses: ./.github/workflows/rust.yml

@@ -20,6 +20,29 @@ Use the [Azure contract tests](docs/compatibility/azure-contracts.md) to record 
 
 For docs-only changes, run `python scripts/audit-docs.py`: it checks that links, anchors and code-formatted paths resolve, ADRs are indexed, and documented operation, cassette, exchange and discrepancy counts match the conformance manifests. Also confirm that public docs contain no credentials or private references.
 
+## Mac checks
+
+Macs are scarce, so neither pull requests nor merges run the Mac checks. A change
+that breaks macOS shows up the next night or in a release preview:
+
+- **Every night** they run on `main`, but only if its newest commit hasn't passed them
+  yet. If they fail, hang or never get a Mac, an issue opens automatically.
+  Cancelling a run by hand doesn't open one.
+- **A release preview** runs them on the exact commit to release.
+
+Run them before merging if you change:
+
+- how files or folders are read, written, renamed, locked or deleted
+- paths, links or temporary folders
+- HTTPS, certificates or keys
+- starting or stopping processes
+- signals, sockets, pipes or shutdown
+
+To do that, add the `mac` label to the pull request before your next push. The
+label keeps the Mac checks on until you remove it. To test a branch without
+pushing, run `gh workflow run rust.yml --ref your-branch` and link the run in the
+pull request.
+
 ## Governor and wire evidence
 
 The [governor rules](.github/governor.md) and [configuration](.github/governor.json)
@@ -39,7 +62,7 @@ python scripts/audit-docs.py
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-These run in CI on Linux, macOS (Intel), and Windows. A newer push to a PR cancels
+These run in CI on Linux and Windows, and on macOS at night. A newer push to a PR cancels
 that PR's older checks only. The wire ledger audit and its tests
 are also available through the [local pre-commit hooks](.pre-commit-config.yaml)
 with `pre-commit run --all-files`.

@@ -70,50 +70,6 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "GHCR image"):
                 release.ghcr_image(bad)
 
-    def test_index_digest_requires_an_oci_index_descriptor_with_sha256(self):
-        valid_digest = "sha256:" + "0123456789abcdef" * 4
-        with tempfile.TemporaryDirectory() as folder:
-            metadata = Path(folder) / "metadata.json"
-            metadata.write_text(
-                json.dumps({
-                    "containerimage.descriptor": {
-                        "mediaType": "application/vnd.oci.image.index.v1+json",
-                        "digest": valid_digest,
-                        "size": 1234,
-                    },
-                    "image.name": "ghcr.io/monk-eee/azuifer",
-                }),
-                encoding="utf-8",
-            )
-            self.assertEqual(release.index_digest(metadata), valid_digest)
-
-            for payload, pattern in (
-                ("[]", "JSON object"),
-                (json.dumps({}), "containerimage.descriptor"),
-                (
-                    json.dumps({
-                        "containerimage.descriptor": {
-                            "mediaType": "application/vnd.oci.image.manifest.v1+json",
-                            "digest": valid_digest,
-                        }
-                    }),
-                    "mediaType",
-                ),
-                (
-                    json.dumps({
-                        "containerimage.descriptor": {
-                            "mediaType": "application/vnd.oci.image.index.v1+json",
-                            "digest": "sha256:not-a-full-digest",
-                        }
-                    }),
-                    "sha256 image digest",
-                ),
-            ):
-                with self.subTest(pattern=pattern):
-                    metadata.write_text(payload, encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, pattern):
-                        release.index_digest(metadata)
-
     def test_archives_preserve_the_binary_name_and_unix_execute_bit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -259,7 +215,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_release_workflow_targets_and_non_linux_build_steps_stay_aligned(self):
         workflow = (release.ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        targets = tuple(re.findall(r"^\s*target:\s*(\S+)\s*$", workflow, re.M))
+        targets = tuple(re.findall(r"^\s*- runner: \S+\n\s*target: (\S+)$", workflow, re.M))
         self.assertEqual(targets, release.TARGETS)
         # Keep cargo test and cargo build in separate steps so Windows PowerShell cannot
         # swallow a failing cargo test exit code and still package a release archive.
