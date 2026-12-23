@@ -22,15 +22,16 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
 ## [v0.6.1]
 
+Released on 24 December 2026.
+
 **Upgrading from v0.6.0:** replace the program or the image and restart it. The data folder keeps its format, so you can go back to v0.6.0.
 
-**Coming from v0.5.3 or older?** First read [What may break](#what-may-break) and [Before you upgrade](#before-you-upgrade) under v0.6.0. That upgrade changes the Blob and Data Lake database, and you can't go back to v0.5.3 without a copy of your data folder.
+**Coming from v0.5.3 or older?** First read "What may break" and "Before you upgrade" in the [v0.6.0 notes](https://github.com/monk-eee/azuifer/releases/tag/v0.6.0). That upgrade changes the Blob and Data Lake database, and you can't go back to v0.5.3 without a copy of your data folder.
 
 - **A bug in one request no longer blocks a whole service.** If Azuifer hit an internal error (a panic) during a database call, every later request to that service was refused until a restart. The failed request is now undone and later ones work. If Azuifer can't put its data right, it stops and says why. We know of no request that causes this today.
 - **Azure Files keeps new content if a clean-up fails.** If Azuifer hit such an error just after saving a file, while it removed the old content, it deleted the new content too.
-- **Old data that can't be removed no longer stops everything.** If a blob had passed its expiry time, or the retention of a deleted container had ended, and removing it failed, for example on a full disk, every Blob and Data Lake request got `500`, even a delete that would have freed space. Other requests now go on, the expired data stays out of reach, and Azuifer tries again later.
-- **The warning about CORS rules for every website now covers patterns.** With the public key, `http://*` and `https://*` open your data to any website you visit, just like `*`, but only `*` was logged.
 - **A crash is reported even if nobody reads the log,** and no longer hangs Azuifer when standard error is a full pipe.
+- **Old data that can't be removed no longer stops everything.** If a blob had passed its expiry time, or the retention of a deleted container had ended, and removing it failed, for example on a full disk, every Blob and Data Lake request got `500`, even a delete that would have freed space. Other requests now go on, the expired data stays out of reach, and Azuifer tries again later.
 - **Small writes no longer wait behind large uploads.** While large files were being uploaded, a small upload, a queue message or a table row could take half a second or more. Small writes now go first, and one slow job no longer holds up all others. Beside four large uploads, several small clients together write two to four times as much. On Windows a typical small write is about three times faster there. On Linux the longest waits drop from about half a second or more to about 50 ms.
 - **What that costs:** on Linux with a slower disk, a typical small upload beside one or two large ones can take about 20 ms instead of 6 to 9, and a queue message about 10 ms instead of 3 to 4, although the slowest ones are far faster and more of them finish. Beside four large uploads and several other small uploads it can take up to 1.7 times as long there. Large uploads can be up to 10% slower while many small files are written through Azure Files. Clients that only send small files can be up to 7% slower. With 256 busy clients Azuifer uses up to 6 MiB more memory and several times as many threads, and on Windows the slowest writes take about 0.7 seconds instead of 0.5. macOS keeps the way it writes large uploads.
 - **The warning about CORS rules for every website now covers patterns.** With the public key, `http://*` and `https://*` open your data to any website you visit, just like `*`, but only `*` was logged.
