@@ -91,7 +91,7 @@ async fn containers_page_and_skip_blobs_that_cannot_be_fixtures() {
         other => panic!("unexpected request {other}"),
     })
     .await;
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(4096);
     let found = containers(&client, "acct", &mut budget).await.unwrap();
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].public_access.as_deref(), Some("blob"));
@@ -110,7 +110,7 @@ async fn containers_page_and_skip_blobs_that_cannot_be_fixtures() {
     for why in [
         "not a block blob",
         "customer-provided key",
-        "larger than 4 MiB",
+        "does not fit in the memory",
     ] {
         assert!(skipped.contains(why), "{why}: {skipped}");
     }
@@ -136,7 +136,7 @@ async fn a_failing_service_stops_the_export_and_names_the_error_code() {
         ),
     })
     .await;
-    let error = containers(&client, "acct", &mut Budget::default())
+    let error = containers(&client, "acct", &mut Budget::new(4096))
         .await
         .err()
         .unwrap();
@@ -147,7 +147,7 @@ async fn a_failing_service_stops_the_export_and_names_the_error_code() {
     );
 
     let invalid = scripted(|_, _| ok("<not-closed")).await;
-    let error = containers(&invalid, "acct", &mut Budget::default())
+    let error = containers(&invalid, "acct", &mut Budget::new(4096))
         .await
         .err()
         .unwrap();
@@ -181,7 +181,7 @@ async fn queues_report_a_truncated_peek_and_refuse_an_unreadable_expiry() {
         other => panic!("unexpected request {other}"),
     })
     .await;
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(4096);
     let found = queues(&client, "acct", &mut budget).await.unwrap();
     assert_eq!(found[0].messages.len(), 32);
     assert_eq!(found[0].messages[0].ttl_seconds, -1);
@@ -197,7 +197,7 @@ async fn queues_report_a_truncated_peek_and_refuse_an_unreadable_expiry() {
         )),
     })
     .await;
-    let error = queues(&bad, "acct", &mut Budget::default())
+    let error = queues(&bad, "acct", &mut Budget::new(4096))
         .await
         .err()
         .unwrap();
@@ -307,7 +307,7 @@ async fn shares_skip_nfs_walk_directories_and_read_headers_as_metadata() {
         other => panic!("unexpected request {other}"),
     })
     .await;
-    let mut budget = Budget::default();
+    let mut budget = Budget::new(4096);
     let found = shares(&client, "acct", &mut budget).await.unwrap();
     let [posix, docs] = found.as_slice() else {
         panic!("two shares");

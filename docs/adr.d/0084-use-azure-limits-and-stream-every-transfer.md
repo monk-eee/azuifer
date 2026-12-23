@@ -1,6 +1,6 @@
 # ADR-0084: Use Azure's size limits and stream every transfer
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
