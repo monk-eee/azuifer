@@ -1,0 +1,53 @@
+name: Cost of every request
+on:
+  push:
+    branches: [bench/v060-request-cost]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
+      RUSTFLAGS: -C force-frame-pointers=yes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Build
+        shell: python
+        run: |
+          import os, shutil, subprocess, sys
+          end = '.exe' if os.name == 'nt' else ''
+          for label, ref, *more in (('v053', 'd0f653e'), ('deps', '5bc20fa'), ('main', '7fa4448a', 'switches')):
+              subprocess.run(['git', 'worktree', 'add', '--quiet', '--detach', label, ref], check=True)
+              subprocess.run([sys.executable, 'scripts/cause_patch.py', label, *more], check=True)
+              subprocess.run(['cargo', 'build', '--locked', '--release', '--quiet', '--bin', 'azuifer'], cwd=label, check=True)
+              shutil.copy2(f'target/release/azuifer{end}', f'{label}.bin{end}')
+      - name: Matched turns
+        shell: bash
+        run: |
+          e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
+          python -B scripts/request_cost.py 64 v053=v053.bin$e same=v053.bin$e deps=deps.bin$e main=main.bin$e \
+            nolog=main.bin$e@log nomem=main.bin$e@mem nohost=main.bin$e@host none=main.bin$e@log,mem,host
+      - name: Instructions, system calls and samples
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -yq linux-tools-common "linux-tools-$(uname -r)" strace valgrind > /dev/null
+          sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          for label in v053 main; do
+            python -B scripts/request_profile.py profile $label $label.bin in_memory
+            python -B scripts/request_profile.py callgrind $label $label.bin in_memory
+          done
