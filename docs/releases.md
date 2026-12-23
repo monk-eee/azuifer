@@ -55,17 +55,15 @@ Right after pushing tag `vX.Y.Z`, complete these checks so `main` never keeps st
 
 ## Native package managers (`cargo-binstall` and Homebrew)
 
-Tagged releases (currently [`v0.5.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.5.0)) publish all six native archives, `SHA256SUMS`, `azuifer.rb`, and signed build provenance:
+Tagged releases (currently [`v0.5.3`](https://github.com/monk-eee/azuifer/releases/tag/v0.5.3)) publish all six native archives, `SHA256SUMS`, `azuifer.rb`, and signed build provenance:
 
-- **`cargo-binstall`:** [Cargo.toml](../Cargo.toml) declares `[package.metadata.binstall]` pointing at the tagged GitHub Release archives (`azuifer-<version>-<target>.tar.gz` on Unix and `azuifer-<version>-<target>.zip` on Windows). Azuifer is not on crates.io until the [ADR-0081](adr.d/0081-crates-io-trusted-publishing-and-homebrew-tap.md) rollout publishes it; `cargo-binstall` users can install directly from the repository manifest without compiling from source:
-
-  ```sh
-  cargo binstall --git https://github.com/monk-eee/azuifer azuifer
-  ```
+- **Cargo:** [Azuifer is on crates.io](https://crates.io/crates/azuifer). Use `cargo install azuifer --locked` to build from source or `cargo binstall azuifer` for a native archive. [Cargo.toml](../Cargo.toml) maps `cargo-binstall` to the tagged GitHub Release archives (`azuifer-<version>-<target>.tar.gz` on Unix and `azuifer-<version>-<target>.zip` on Windows).
 
 - **Homebrew formula (`azuifer.rb`):** Every release workflow run (including manual `workflow_dispatch` previews) runs [homebrew.py](../packaging/homebrew.py) against the verified `SHA256SUMS` manifest to emit `azuifer.rb` covering macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`) and Linux (`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`). The formula is attached as a GitHub Release asset and covered by the workflow's build-provenance attestation so it can be verified with `gh attestation verify` and installed directly or synced into a Homebrew tap.
 
-- **Planned crates.io and shared Homebrew tap rollout:** Neither crates.io publication nor a synced Homebrew tap is live yet. [ADR-0081](adr.d/0081-crates-io-trusted-publishing-and-homebrew-tap.md) (Proposed) defines the planned rollout — crates.io Trusted Publishing via GitHub OIDC (enabling `cargo install azuifer` and plain `cargo binstall azuifer`) and the shared `monk-eee/homebrew-tap` repository (`brew install monk-eee/tap/azuifer`). The crates.io packaging gate and the [publish-crates.yml](../.github/workflows/publish-crates.yml) workflow are in place; no crate is published until a maintainer runs the one-time bootstrap described in the ADR. The tap sync workflow, [sync-homebrew-tap.yml](../.github/workflows/sync-homebrew-tap.yml), is also in place. It stays off until `monk-eee/homebrew-tap` exists, its `homebrew-tap` environment holds `HOMEBREW_TAP_TOKEN`, and the repository variable `HOMEBREW_TAP_SYNC` is `true`.
+- **Shared Homebrew tap:** Install with `brew install monk-eee/tap/azuifer` from [monk-eee/homebrew-tap](https://github.com/monk-eee/homebrew-tap).
+
+The [v0.5.3 tag run](https://github.com/monk-eee/azuifer/actions/runs/50403095920) skipped both package-manager jobs. For stable tags, [release.yml](../.github/workflows/release.yml) gates crates.io Trusted Publishing on `CRATES_IO_TRUSTED_PUBLISHING` and tap sync on `HOMEBREW_TAP_SYNC`. Check both jobs separately from the GitHub Release. [ADR-0081](adr.d/0081-crates-io-trusted-publishing-and-homebrew-tap.md#verification-criteria) records the manual publication history and remaining automation checks.
 
 ## GitHub Container Registry
 
