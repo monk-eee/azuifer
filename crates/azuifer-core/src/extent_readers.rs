@@ -148,6 +148,16 @@ pub enum Piece {
     Zeros(u64),
 }
 
+impl Piece {
+    fn length(&self) -> u64 {
+        match self {
+            Self::Disk(slice) => slice.length,
+            Self::Open(_, length) | Self::Zeros(length) => *length,
+            Self::Memory(bytes) => bytes.len() as u64,
+        }
+    }
+}
+
 pub struct ExtentSlice {
     pub path: Arc<Path>,
     pub offset: u64,
@@ -188,7 +198,8 @@ impl ReadBody {
 
     pub fn copy_into(self, mut sink: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
         let _held = self.pins;
-        let mut buffer = vec![0; CHUNK];
+        let longest = self.pieces.iter().map(Piece::length).max().unwrap_or(0);
+        let mut buffer = vec![0; longest.min(CHUNK as u64) as usize];
         for piece in self.pieces {
             match piece {
                 Piece::Disk(slice) => {
