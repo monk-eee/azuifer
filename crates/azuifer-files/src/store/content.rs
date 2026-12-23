@@ -110,11 +110,12 @@ impl From<BodyError> for Error {
 }
 
 impl Upload {
+    #[cfg(test)]
     pub(crate) async fn append(&mut self, data: &[u8]) -> Result<()> {
         self.push(Bytes::copy_from_slice(data)).await
     }
 
-    async fn push(&mut self, chunk: Bytes) -> Result<()> {
+    pub(crate) async fn push(&mut self, chunk: Bytes) -> Result<()> {
         self.received += chunk.len() as u64;
         if self.received > self.expected {
             return Err(Error::InvalidInput);

@@ -590,6 +590,36 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
     assert_eq!(saved.bytes().unwrap().as_ref(), b"abcdef");
 }
 
+/// Most SDKs send the whole body before they look for an answer.
+#[test]
+fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
+    let server = Emulator::start(None, &["--memory-limit", "1048576"]);
+    server.create_container();
+    let body = vec![7; 40 << 20];
+    for attempt in 0..10 {
+        let mut socket = server.start_partial_upload(BLOB, body.len(), b"");
+        let sent = socket.write_all(&body);
+        assert!(sent.is_ok(), "attempt {attempt}: {sent:?}");
+        let mut reply = String::new();
+        let read = socket.read_to_string(&mut reply);
+        assert!(read.is_ok(), "attempt {attempt}: {read:?}");
+        assert!(reply.starts_with("HTTP/1.1 507 "), "{attempt}: {reply}");
+        assert!(reply.contains("InsufficientStorage"), "{reply}");
+    }
+    // A client that waits for the answer first gets it without sending the rest, and one that goes
+    // silent is not kept for ever.
+    let mut socket = server.start_partial_upload(BLOB, body.len(), b"first");
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let started = std::time::Instant::now();
+    let mut reply = [0; 12];
+    socket.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, b"HTTP/1.1 507");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    socket.read_to_end(&mut Vec::new()).unwrap();
+}
+
 #[test]
 fn a_slow_upload_cannot_hold_up_a_shutdown() {
     let location = tempfile::tempdir().unwrap();
