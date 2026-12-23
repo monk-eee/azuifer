@@ -10,9 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {os: ubuntu-24.04, cpus: '', again: 1}
+          - {os: ubuntu-24.04, cpus: '', again: 2}
           - {os: windows-2025, cpus: '', again: 1}
-          - {os: windows-2025, cpus: '', again: 2}
-          - {os: windows-2025, cpus: '', again: 3}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -47,4 +47,5 @@ jobs:
           }
           build v060 v0.6.0
           build new $S
-          python -B scripts/many_clients.py 12 v0.6.0=v060.bin$e new=new.bin$e
+          build warm $S 1da063d0755a527213c3af80f71ab2763c78e864
+          python -B scripts/pool_sweep.py 8 v0.6.0=v060.bin$e@0 with-0.3.7=new.bin$e@0 warm=warm.bin$e@0
