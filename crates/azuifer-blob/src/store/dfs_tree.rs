@@ -38,6 +38,9 @@ const PATH_TABLES: [&str; 8] = [
     "blob_tags",
 ];
 
+/// Those of them whose foreign key to a renamed row has no `ON UPDATE CASCADE`.
+const UNCASCADED: [&str; 3] = ["committed_blocks", "history_blocks", "history_ranges"];
+
 pub(crate) struct Rename {
     pub(crate) source: BlobKey,
     pub(crate) destination: BlobKey,
@@ -253,8 +256,11 @@ fn rename(
         }
         None => (),
     }
-    tx.execute_batch("PRAGMA defer_foreign_keys = ON")
-        .map_err(db_error)?;
+    // SQLite throws away every compiled statement of the connection for this, so only when needed.
+    if has_uncascaded_children(&tx, container_key, from, &src_high)? {
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON")
+            .map_err(db_error)?;
+    }
     released.extend(join_staged(&tx, container_key, from, to, now)?);
     for table in PATH_TABLES {
         // `from` and everything below it lie between `from` and `from0`, and so does `from-other`.
@@ -304,6 +310,34 @@ fn rename(
     tx.commit().map_err(db_error)?;
     snapshots::release(db, mode, &released);
     Ok((entity, effective))
+}
+
+/// Whether rows refer to a path between `from` and `below` that a rename does not carry along by
+/// itself. Their foreign keys can only hold again once all tables are rewritten.
+fn has_uncascaded_children(
+    db: &Connection,
+    container: &ContainerKey,
+    from: &str,
+    below: &str,
+) -> Result<bool> {
+    let rows = |table: &str| {
+        format!(
+            "EXISTS(SELECT 1 FROM {table} WHERE account=?1 AND container=?2 AND name>=?3 AND name<?4)"
+        )
+    };
+    let sql = UNCASCADED.map(rows).join(" OR ");
+    db.prepare_cached(&format!("SELECT {sql}"))
+        .map_err(db_error)?
+        .query_row(
+            [
+                container.account.as_str(),
+                container.name.as_str(),
+                from,
+                below,
+            ],
+            |row| row.get(0),
+        )
+        .map_err(db_error)
 }
 
 /// Prepares blocks that already wait under the new name for joining the renamed ones, and returns the
