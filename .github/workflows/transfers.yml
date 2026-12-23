@@ -1,23 +1,24 @@
-name: ADR-0080 Windows isolation
-
+name: v0.6.0 regression cause
 on:
-  workflow_dispatch:
-    inputs:
-      candidate:
-        description: Final full commit SHA
-        type: string
-        default: 7fa4448acbe6a9967020a2a6a06273369646b6f8
-
+  push:
+    branches: [bench/v060-cause]
 permissions:
   contents: read
-
 jobs:
-  isolate:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: stage
+            refs: v053=d0f653ee before302=5f75d17f after302=806c5c14 after312=bde5da73 main=7fa4448a nodeadline=7fa4448a
+          - profile: small
+            refs: v053=d0f653ee deps=5bc20fa after298=f3e6e44 after305=60190fc after304=5f75d17f after302=806c5c14 main=7fa4448a
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
-      CANDIDATE: ${{ inputs.candidate }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      REFS: ${{ matrix.refs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,22 +27,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Build all binaries then run four balanced rounds
+      - name: Build, then measure in six rotated rounds
         shell: python
         run: |
-          import os, re, shutil, subprocess, sys
-          refs = ['5f75d17f00213dd31a01dc25e1a418338170acb1',
-                  '806c5c149779391714b1fd6a4e76f715d04eb0ce',
-                  'bde5da7375ed3807aeb1a9ddee64cd3dd64fc714', os.environ['CANDIDATE']]
+          import os, shutil, subprocess, sys
           args = []
-          for ref in refs:
-              if not re.fullmatch('[0-9a-f]{40}', ref):
-                  raise ValueError('Expected full commit SHA')
-              label = ref[:7]
-              print(ref, flush=True)
+          for pair in os.environ['REFS'].split():
+              label, ref = pair.split('=')
               subprocess.run(['git', 'worktree', 'add', '--quiet', '--detach', label, ref], check=True)
-              subprocess.run(['cargo', 'build', '--locked', '--release', '--quiet', '--bin', 'azuifer'],
-                             cwd=label, check=True)
+              if label == 'nodeadline':
+                  subprocess.run([sys.executable, 'scripts/no_deadline.py', label], check=True)
+              subprocess.run(['cargo', 'build', '--locked', '--release', '--quiet', '--bin', 'azuifer'], cwd=label, check=True)
               shutil.copy2('target/release/azuifer.exe', label + '.exe')
-              args.append(label + '=' + label + '.exe')
-          subprocess.run([sys.executable, '-B', 'scripts/isolate_0080.py', *args], check=True)
+              args.append(f'{label}={label}.exe')
+          subprocess.run([sys.executable, '-B', 'scripts/cause.py', '${{ matrix.profile }}', *args], check=True)
