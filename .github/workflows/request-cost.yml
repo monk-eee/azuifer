@@ -47,5 +47,22 @@ jobs:
           }
           build v060 v0.6.0
           build new $S
-          build warm $S 1da063d0755a527213c3af80f71ab2763c78e864
+          build warm $S 80a835ad65f3fb929c749f4c6f166876510f2739
           python -B scripts/pool_sweep.py 8 v0.6.0=v060.bin$e@0 with-0.3.7=new.bin$e@0 warm=warm.bin$e@0
+  stress:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: monk-eee/azuniverse
+          ref: 80a835ad65f3fb929c749f4c6f166876510f2739
+          persist-credentials: false
+      - name: No job is left behind in 25 minutes
+        env:
+          STRESS_SECONDS: 1500
+        run: cargo test --locked --release -p azuniverse-runtime --all-features --lib blocking::tests -- --nocapture
