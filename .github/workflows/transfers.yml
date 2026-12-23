@@ -1,7 +1,7 @@
 name: v0.6.0 regression cause
 on:
   push:
-    branches: [bench/v060-cause]
+    branches: [bench/v060-cause-linux]
 permissions:
   contents: read
 jobs:
@@ -10,11 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - profile: stage
-            refs: v053=d0f653ee before302=5f75d17f after302=806c5c14 after312=bde5da73 main=7fa4448a nodeadline=7fa4448a
           - profile: small
             refs: v053=d0f653ee deps=5bc20fa after298=f3e6e44 after305=60190fc after304=5f75d17f after302=806c5c14 main=7fa4448a
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -38,6 +36,6 @@ jobs:
               if label == 'nodeadline':
                   subprocess.run([sys.executable, 'scripts/no_deadline.py', label], check=True)
               subprocess.run(['cargo', 'build', '--locked', '--release', '--quiet', '--bin', 'azuifer'], cwd=label, check=True)
-              shutil.copy2('target/release/azuifer.exe', label + '.exe')
-              args.append(f'{label}={label}.exe')
+              shutil.copy2('target/release/azuifer', label + '.bin')
+              args.append(f'{label}={label}.bin')
           subprocess.run([sys.executable, '-B', 'scripts/cause.py', '${{ matrix.profile }}', *args], check=True)
