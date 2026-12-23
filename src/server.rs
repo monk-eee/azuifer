@@ -2,6 +2,7 @@ use crate::error::FromAnyhow as _;
 use crate::{
     account_guard,
     config::{Config, Service},
+    host_guard::{self, AdminAccess},
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
@@ -9,7 +10,7 @@ use crate::{
     platform::{Namespace, Platform},
     telemetry::{self, Telemetry},
 };
-use axum::Router;
+use axum::{Router, http::HeaderValue};
 use azuifer_blob::{App, Store, blob, dfs};
 use azuifer_core::{
     clock::{self, Clock},
@@ -107,6 +108,7 @@ pub(crate) async fn serve_until(
     let faults = faults.clone();
     let namespace: &Namespace = platform.as_ref();
     let namespace = namespace.0.clone();
+    let admin_access = AdminAccess::new(&config.admin_hosts, admin_address.ip());
     let mut services = Vec::new();
     let mut bound = Vec::new();
     let mut bound_endpoints = Vec::new();
@@ -183,6 +185,10 @@ pub(crate) async fn serve_until(
             None => router,
         };
         let router = account_guard::attach(&config, router, service);
+        let version = HeaderValue::from_str(config.api_version.as_str())
+            .into_app_err("the API version is not a header value")?;
+        let router =
+            host_guard::attach(router, service, version, &config.data_hosts, &admin_access);
         let router = router.layer(axum::middleware::from_fn(
             azuifer_core::wire::drain_unread_body,
         ));
@@ -246,7 +252,7 @@ pub(crate) async fn serve_until(
             admin_router = cp.gate.attach(admin_router).merge(cp.router(handles));
         }
     }
-    services.push((admin, admin_router, None));
+    services.push((admin, admin_access.protect(admin_router), None));
     let mut bound_listeners = Vec::with_capacity(services.len());
     for (listener, router, acceptor) in services {
         let listener = match acceptor {

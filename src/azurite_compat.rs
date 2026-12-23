@@ -227,6 +227,19 @@ where
     Ok(get_env(name)?.filter(|value| !value.trim().is_empty()))
 }
 
+/// The comma-separated names in an environment variable.
+fn names_env<F>(get_env: &mut F, name: &str) -> Result<Vec<String>>
+where
+    F: FnMut(&str) -> Result<Option<String>>,
+{
+    let names = non_empty_env(get_env, name)?;
+    Ok(names
+        .iter()
+        .flat_map(|names| names.split(','))
+        .map(str::to_owned)
+        .collect())
+}
+
 fn bool_env<F>(get_env: &mut F, name: &str) -> Result<Option<bool>>
 where
     F: FnMut(&str) -> Result<Option<String>>,
@@ -391,6 +404,8 @@ impl AzuriteCli {
         options.compatibility_allow = non_empty_env(&mut get_env, "AZUIFER_COMPATIBILITY_ALLOW")?;
         options.hns_accounts = non_empty_env(&mut get_env, "AZUIFER_HNS_ACCOUNTS")?;
         options.versioning_accounts = non_empty_env(&mut get_env, "AZUIFER_VERSIONING_ACCOUNTS")?;
+        options.allow_host = names_env(&mut get_env, "AZUIFER_ALLOW_HOST")?;
+        options.allow_admin_host = names_env(&mut get_env, "AZUIFER_ALLOW_ADMIN_HOST")?;
         options.admin_reset = bool_env(&mut get_env, "AZUIFER_ADMIN_RESET")?;
         options.disable_product_style_url = self.disable_product_style_url;
         // Explicit `azuifer azurite` drop-in invocation opts into the public dev key on

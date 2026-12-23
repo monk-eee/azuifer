@@ -120,7 +120,7 @@ All ports are configurable. The proposed defaults are:
 | FileREST | `10004` |
 | Administration, health, and metrics | `10005` |
 
-Support path-style addresses such as `http://127.0.0.1:10000/{account}/{container}/{blob}` and host-style addresses such as `http://{account}.blob.localhost:10000/{container}/{blob}`, with corresponding `dfs`, `file`, `queue`, and `table` forms. Bind to loopback by default; non-loopback binding requires explicit configuration. Support TLS using PEM, PFX/PKCS#12, or optional generated development certificates, with shared or per-service certificates.
+Support path-style addresses such as `http://127.0.0.1:10000/{account}/{container}/{blob}` and host-style addresses such as `http://{account}.blob.localhost:10000/{container}/{blob}`, with corresponding `dfs`, `file`, `queue`, and `table` forms. Bind to loopback by default; non-loopback binding requires explicit configuration. The admin listener answers to loopback names and addresses, to private names when it is bound beyond loopback, and to names given with `--allow-admin-host`; it refuses an `Origin` other than its own, and only `/healthz` and `/readyz` answer to any name. The storage listeners answer to IP addresses, names without a dot, private names, `*.core.windows.net` and names given with `--allow-host` ([ADR-0087](../adr.d/0087-check-host-and-origin-headers.md)). Support TLS using PEM, PFX/PKCS#12, or optional generated development certificates, with shared or per-service certificates.
 
 ## 9. Authentication and authorization
 

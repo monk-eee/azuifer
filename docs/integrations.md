@@ -28,6 +28,17 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 
 Fault injection (`/_admin/faults`) is not reachable in a container: `--fault-injection` requires a loopback bind, and a container must bind `0.0.0.0`. Use the native binary when a test needs injected faults.
 
+**Names.** The table shows which names a request may use in its URL; the port does not matter ([ADR-0087](adr.d/0087-check-host-and-origin-headers.md)). Anything else gets `403`.
+
+| Listener | Works without a flag | To add a name |
+| --- | --- | --- |
+| Storage, `10000` to `10004` | `localhost`, any IP address, names without a dot such as `azuifer`, private names (`*.localhost`, `*.internal` such as `host.docker.internal`, `*.local`, `*.home.arpa`), and `*.core.windows.net` | `--allow-host NAME` or `--allow-host "*.DOMAIN"`; `AZUIFER_ALLOW_HOST`; TOML `allow_host` |
+| Admin, `10005` | `localhost`, `127.0.0.1` and `[::1]`; with `--bind 0.0.0.0`, as in a container, also any IP address, names without a dot and private names. `/healthz` and `/readyz` answer to any name, so probes and health checks need nothing. | `--allow-admin-host NAME`; `AZUIFER_ALLOW_ADMIN_HOST`; TOML `allow_admin_host` |
+
+So containers, Compose services and scrapers need no flag. A public name does, for example a custom storage domain, and so does `azuifer.my-namespace` in Kubernetes; `azuifer` and `azuifer.my-namespace.svc.cluster.local` don't. The variables take a comma-separated list. Only add names you control.
+
+These checks are not authentication. The admin API also refuses requests from other websites, but the storage listeners behave like Azure: a signed request works from any page, and CORS rules only decide whether the page can read the answer. The development key is public, so don't keep anything in the emulator that a page you visit shouldn't be able to change.
+
 The request inspector is reachable: start the container with `--request-log-size 1000` (or `AZUIFER_REQUEST_LOG_SIZE=1000`) and read `http://127.0.0.1:10005/_admin/requests` to see the last requests your client made, with their status, `x-ms-error-code` and client request ID ([ADR-0070](adr.d/0070-admin-request-inspector.md)). Filter with `?service=blob&status=4xx&limit=20`. The buffer is in memory, holds paths and client IDs but never bodies or credentials, and is off by default. The admin port has no authentication, so publish it on `127.0.0.1` only.
 
 ## Replacing Azurite

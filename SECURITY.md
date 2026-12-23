@@ -12,6 +12,10 @@ Azuifer currently has no software releases. The proposed emulator is for local d
 
 External copies are off by default. Allow only the sources your test needs; an exact address can grant access to a private service. Equivalent IPv6 spellings match the same address, but an explicit port must still match. The configured fetch timeout covers name resolution and the response transfer. See the [external copy decision](docs/adr.d/0024-fetch-external-copy-sources-only-from-allowlisted-hosts.md).
 
+## Host names and websites
+
+Listeners bind to loopback by default and check the `Host` header; the admin listener also refuses requests from other websites. That is not authentication: any local program can use the admin API, and anyone with an account key, including the public development key, can use the storage listeners. Add names with `--allow-host` and `--allow-admin-host` only if you control them. See the [decision](docs/adr.d/0087-check-host-and-origin-headers.md).
+
 ## Release verification
 
 The [release workflow](.github/workflows/release.yml) checks that the SPDX SBOM includes every registry package and version pinned in `Cargo.lock` before creating `SHA256SUMS`. See the [release guide](docs/releases.md) for verifying checksums and signed build provenance. GitHub attestations are not operating-system code signatures.

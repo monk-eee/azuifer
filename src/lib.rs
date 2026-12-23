@@ -11,6 +11,7 @@ mod config;
 mod conformance;
 mod error;
 mod health;
+mod host_guard;
 mod host_reg;
 #[cfg(test)]
 mod hostile;

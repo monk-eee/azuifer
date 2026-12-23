@@ -92,7 +92,11 @@ pub(crate) fn status(admin_url: &str, json: bool, ready: bool) -> Result<()> {
     let (code, _) = http_get(admin_url, "/healthz").map_err(|error| unreachable(&error))?;
     ensure!(code == 200, "{admin_url}/healthz returned HTTP {code}");
     let (code, body) = http_get(admin_url, "/status").map_err(|error| unreachable(&error))?;
-    ensure!(code == 200, "{admin_url}/status returned HTTP {code}");
+    ensure!(
+        code == 200,
+        "{admin_url}/status returned HTTP {code}: {}",
+        body.trim()
+    );
     if json {
         println!("{}", body.trim_end());
         return Ok(());
