@@ -1,4 +1,7 @@
-use crate::domain::{Entity, Error, Metadata, Result};
+use crate::{
+    domain::{Entity, Error, Metadata, Result},
+    exec,
+};
 use axum::{
     body::{Body, BodyDataStream, Bytes, HttpBody as _},
     extract::Request,
@@ -15,11 +18,17 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// Maximum unread request-body bytes drained on an early response to avoid TCP RST while
-/// bounding work against oversized or hostile uploads.
+/// Up to this much of an unread body is read before the answer, so that the connection can be used
+/// again. Longer bodies are answered first.
 const EARLY_ERROR_DRAIN_LIMIT: usize = 1024 * 1024;
-/// Total wall-clock budget for draining an unread request body before closing the socket.
+/// How long that may delay the answer.
 const EARLY_ERROR_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
+/// After the answer the rest is thrown away for as long as it keeps arriving, because closing a
+/// socket with unread bytes resets it and the client may never see the answer (RFC 9112, 9.6).
+const DISCARD_IDLE: Duration = Duration::from_secs(5);
+/// The largest body of any request in Azure (Put Blob, 5,000 MiB). Nobody who sends more than this
+/// is waiting for the answer.
+const DISCARD_LIMIT: usize = 5000 << 20;
 
 pub fn empty(status: StatusCode) -> Response {
     let mut response = Response::new(Body::empty());
@@ -240,7 +249,7 @@ struct UnreadBody {
 }
 
 /// Forwards chunks without locking; if dropped before EOF, hands the remaining stream back so
-/// the HTTP edge middleware can perform a bounded drain before Hyper closes the socket.
+/// [`drain_unread_body`] can deal with it before Hyper closes the socket.
 struct WatchStream {
     stream: Option<BodyDataStream>,
     polled: bool,
@@ -289,9 +298,9 @@ impl Drop for WatchStream {
     }
 }
 
-/// Drains bounded unread request bodies when a handler returns early (RFC 9112 §9.6) so
-/// HTTP/1.1 clients receive the error response instead of a TCP reset and can reuse healthy
-/// keep-alive sockets; falls back to `Connection: close` if the body exceeds the cap or stalls.
+/// Makes sure that HTTP/1.1 clients see an answer given before their whole body was read, such as an
+/// error. A short rest is read first and the connection stays usable; otherwise the answer goes out
+/// with `Connection: close` and the rest is discarded behind it.
 pub async fn drain_unread_body(request: Request, next: Next) -> Response {
     drain_unread_body_with(
         EARLY_ERROR_DRAIN_LIMIT,
@@ -317,11 +326,6 @@ where
     }
 
     let version = request.version();
-    let declared = request
-        .headers()
-        .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok());
     let expect_100_continue = request
         .headers()
         .get_all(header::EXPECT)
@@ -333,15 +337,12 @@ where
             })
         });
 
-    // Skip wrapping bodies declared above the drain cap so large uploads keep Hyper's native
-    // Body (and exact size_hint) with zero hot-path overhead.
-    if declared.is_some_and(|length| length > limit as u64) {
-        let mut response = run(request).await;
-        if response.status().is_client_error() || response.status().is_server_error() {
-            mark_connection_close(version, &mut response);
-        }
-        return response;
-    }
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
 
     let returned = Arc::new(Mutex::new(None));
     let (parts, body) = request.into_parts();
@@ -354,29 +355,41 @@ where
     let mut response = run(Request::from_parts(parts, wrapped)).await;
 
     let unread = returned.lock().ok().and_then(|mut slot| slot.take());
-    let Some(unread) = unread else {
+    let Some(mut unread) = unread else {
         return response;
     };
     if response.status().is_informational() {
         return response;
     }
-
-    let should_drain = !(expect_100_continue && !unread.polled) && !is_timeout_response(&response);
-    let drained_cleanly = if should_drain {
+    // Neither of these clients is sending: one waits to be told to, the other fell silent.
+    let silent = (expect_100_continue && !unread.polled) || is_timeout_response(&response);
+    if !silent && declared <= limit {
         let budget = limit.saturating_sub(unread.read);
-        tokio::time::timeout(timeout, drain_stream(unread.stream, budget))
-            .await
-            .unwrap_or(false)
-    } else {
-        false
-    };
-    if !drained_cleanly {
-        mark_connection_close(version, &mut response);
+        let drained = tokio::time::timeout(timeout, drain_stream(&mut unread.stream, budget));
+        if matches!(drained.await, Ok(true)) {
+            return response;
+        }
+    }
+    mark_connection_close(version, &mut response);
+    // HTTP/2 can end one stream without closing the connection.
+    if !silent && version < Version::HTTP_2 {
+        exec::spawn(discard(unread.stream));
     }
     response
 }
 
-async fn drain_stream(mut stream: BodyDataStream, budget: usize) -> bool {
+/// Hyper keeps the connection open while somebody still reads the body.
+async fn discard(mut stream: BodyDataStream) {
+    let mut discarded = 0usize;
+    while let Ok(Some(Ok(chunk))) = tokio::time::timeout(DISCARD_IDLE, stream.next()).await {
+        discarded = discarded.saturating_add(chunk.len());
+        if discarded > DISCARD_LIMIT {
+            return;
+        }
+    }
+}
+
+async fn drain_stream(stream: &mut BodyDataStream, budget: usize) -> bool {
     let mut drained = 0usize;
     while let Some(chunk) = stream.next().await {
         let Ok(chunk) = chunk else {
