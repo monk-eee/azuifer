@@ -262,7 +262,7 @@ mod tests {
                     .1
                     .split(' ')
                     .next()?
-                    .parse()
+                    .parse::<usize>()
                     .ok()
             })
             .sum::<usize>();
