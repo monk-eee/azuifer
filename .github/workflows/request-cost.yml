@@ -1,4 +1,4 @@
-name: Cost of one blocking thread
+name: How many blocking threads
 on:
   push:
     branches: [bench/v060-request-cost]
@@ -9,11 +9,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        include:
+          - {os: ubuntu-24.04, cpus: ''}
+          - {os: ubuntu-24.04, cpus: '0'}
+          - {os: ubuntu-24.04, cpus: '0,1'}
+          - {os: windows-2025, cpus: ''}
+    name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      SERVER_CPUS: ${{ matrix.cpus }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,8 +33,17 @@ jobs:
         run: |
           set -e
           e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
-          git worktree add --quiet --detach main c881e3fa
-          python scripts/pool_patch.py main
-          (cd main && cargo build --locked --release --quiet --bin azuifer)
-          cp "$CARGO_TARGET_DIR/release/azuifer$e" "main.bin$e" || cp "target/release/azuifer$e" "main.bin$e"
-          python -B scripts/pool_cost.py 6 now=main.bin$e warm16=main.bin$e@16 warm64=main.bin$e@64
+          build() {
+            git worktree add --quiet --detach $1 $2
+            python scripts/pool_patch.py $1
+            (cd $1 && cargo build --locked --release --quiet --bin azuifer)
+            cp "target/release/azuifer$e" "$1.bin$e"
+          }
+          build now c881e3fa
+          if [ "$RUNNER_OS" = Windows ]; then
+            build turns 60e436a8
+            python -B scripts/pool_sweep.py 6 now-1=now.bin$e@0 now-4=now.bin$e@4 now-8=now.bin$e@8 now-16=now.bin$e@16 now-32=now.bin$e@32 \
+              turns-1=turns.bin$e@0 turns-4=turns.bin$e@4 turns-8=turns.bin$e@8 turns-16=turns.bin$e@16 turns-32=turns.bin$e@32
+          else
+            python -B scripts/pool_sweep.py 6 now-1=now.bin@0 now-4=now.bin@4 now-8=now.bin@8 now-16=now.bin@16 now-32=now.bin@32
+          fi
