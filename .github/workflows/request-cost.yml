@@ -12,6 +12,7 @@ jobs:
         include:
           - {os: ubuntu-24.04, cpus: ''}
           - {os: ubuntu-24.04, cpus: '', again: 1}
+          - {os: windows-2025, cpus: ''}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -34,12 +35,13 @@ jobs:
           cargo fetch --locked
           build() {
             git worktree add --quiet --detach $1 $2
-            [ -z "$4" ] || python scripts/$4_patch.py $1
+            [ -z "$4" ] || sed -i "s/^const SMALL_IN_A_ROW: usize = 32;/const SMALL_IN_A_ROW: usize = $4;/" $1/crates/azuifer-core/src/durable.rs
             python scripts/$3_patch.py $1
             (cd $1 && cargo build --release --quiet --bin azuifer)
             cp "target/release/azuifer$e" "$1.bin$e"
           }
           cargo fetch --locked
           build v060 dc7b6f38 pool
-          build idle 700452e9ba5baf46ebad3410e2d8070999dbdfde idle lab
-          python -B scripts/pool_sweep.py 8 v0.6.0=v060.bin@0 apart=idle.bin@0@AHEAD=1@APART=1 overlap=idle.bin@0@AHEAD=1 apart-8MiB=idle.bin@0@AHEAD=1@APART=1@STEP=8 overlap-32=idle.bin@0@AHEAD=1@ROW=32
+          build new32 55c3757c7480800d67e3df52817a5506f1a3bfc9 idle
+          build new16 55c3757c7480800d67e3df52817a5506f1a3bfc9 idle 16
+          python -B scripts/pool_sweep.py 9 v0.6.0=v060.bin$e@0 new-32=new32.bin$e@0 new-16=new16.bin$e@0
