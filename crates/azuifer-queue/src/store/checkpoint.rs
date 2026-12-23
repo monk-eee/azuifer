@@ -10,6 +10,10 @@ impl Store {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("queue lock poisoned"))?;
-        f(&mut db)
+        let value = f(&mut db);
+        if let Some(memory) = &self.0.memory {
+            memory.replaced(&db);
+        }
+        value
     }
 }

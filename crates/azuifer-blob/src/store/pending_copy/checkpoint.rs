@@ -130,7 +130,11 @@ impl Store {
             } => ExtentHome::Disk(extents, Some(readers)),
             Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
         };
-        restore_db(&mut db, dir)?;
+        let restored = restore_db(&mut db, dir);
+        if let Mode::Memory { metadata, .. } = &self.0.mode {
+            metadata.replaced(&db);
+        }
+        restored?;
         // The copied versioning table mirrors startup options, not client-written state.
         snapshots::set_versioned_accounts(&mut db, versioned.iter().map(AccountName::as_str))?;
         *copies = replacement;

@@ -206,16 +206,16 @@ fn is_data_host(name: &str, names: &Names) -> bool {
             && (DATA_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)) || names.contain(&name))
 }
 
-#[derive(Clone)]
 struct DataGuard {
-    names: Arc<Names>,
+    names: Names,
     admin: AdminAccess,
     service: Service,
     version: HeaderValue,
     public_key: bool,
 }
 
-/// Guards one storage listener. The test clock, which also answers on the Blob listener, keeps the
+/// Guards one storage listener, and deals with bodies that were not read when the answer is known
+/// (`wire::drain_unread_body`). The test clock, which also answers on the Blob listener, keeps the
 /// admin rule there.
 pub(crate) fn attach(
     router: Router,
@@ -224,17 +224,25 @@ pub(crate) fn attach(
     config: &Config,
     admin: &AdminAccess,
 ) -> Router {
-    let guard = DataGuard {
-        names: Arc::new(config.data_hosts.clone()),
+    let guard = Arc::new(DataGuard {
+        names: config.data_hosts.clone(),
         admin: admin.clone(),
         service,
         version,
         public_key: config.public_dev_key,
-    };
-    router.layer(middleware::from_fn_with_state(guard, check))
+    });
+    // One layer for both, because axum copies every inner layer for each layer of each request.
+    router.layer(middleware::from_fn_with_state(
+        guard,
+        |State(guard): State<Arc<DataGuard>>, request: Request, next: Next| {
+            azuifer_core::wire::drain_unread_body(request, move |request| {
+                check(guard, request, next)
+            })
+        },
+    ))
 }
 
-async fn check(State(guard): State<DataGuard>, request: Request, next: Next) -> Response {
+async fn check(guard: Arc<DataGuard>, request: Request, next: Next) -> Response {
     let (uri, headers) = (request.uri(), request.headers());
     if uri.path().starts_with("/_azuifer/") {
         if let Some(text) = guard.admin.refusal(uri, headers) {

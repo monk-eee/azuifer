@@ -601,4 +601,56 @@ mod tests {
             "memory still matches the last durable index"
         );
     }
+
+    /// A restore replaces the database behind SQLite's own count of changes.
+    #[test]
+    fn a_restored_database_counts_against_the_memory_limit_at_once() {
+        use rusqlite::{Connection, backup::Backup};
+        use std::collections::HashSet;
+
+        let clock = azuifer_core::clock::Clock::new();
+        let budget = azuifer_core::memory::Budget::from(8 << 20);
+        let restore_larger = |db: &mut Connection| {
+            let mut saved = Connection::open_in_memory()?;
+            Backup::new(db, &mut saved)?.step(-1)?;
+            saved.execute_batch("CREATE TABLE padding AS SELECT zeroblob(6 << 20)")?;
+            Backup::new(&saved, db)?.step(-1)?;
+            anyhow::Ok(())
+        };
+        let charged = |service: &str| {
+            assert!(budget.reserve(budget.limit()).is_none(), "{service}");
+        };
+
+        let blobs =
+            azuifer_blob::Store::open(None, budget.clone(), clock.clone(), HashSet::new()).unwrap();
+        blobs
+            .with_checkpoint_target(
+                &HashSet::new(),
+                [],
+                |_| unreachable!(),
+                |_, _| unreachable!(),
+                |db, _| restore_larger(db),
+            )
+            .unwrap();
+        charged("blob");
+        drop(blobs);
+
+        let queues = azuifer_queue::Store::open_within(None, &budget, clock.clone()).unwrap();
+        queues.with_db(restore_larger).unwrap();
+        charged("queue");
+        drop(queues);
+
+        let tables = azuifer_table::Store::open_within(None, &budget).unwrap();
+        tables.with_db(restore_larger).unwrap();
+        charged("table");
+        drop(tables);
+
+        let files = azuifer_files::Store::open(None, budget.clone(), clock).unwrap();
+        files
+            .with_checkpoint_target(|db, _| restore_larger(db))
+            .unwrap();
+        charged("file");
+        drop(files);
+        assert!(budget.reserve(budget.limit()).is_some());
+    }
 }
