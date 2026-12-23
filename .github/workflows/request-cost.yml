@@ -12,6 +12,7 @@ jobs:
         include:
           - {os: ubuntu-24.04, cpus: ''}
           - {os: ubuntu-24.04, cpus: '', again: 1}
+          - {os: windows-2025, cpus: ''}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -34,16 +35,14 @@ jobs:
           cargo fetch --locked
           build() {
             git worktree add --quiet --detach $1 $2
-            [ -z "$3" ] || python scripts/step_patch.py $1 $3 $4
-            python scripts/idle_patch.py $1
+            [ -z "$4" ] || python scripts/$4_patch.py $1
+            python scripts/$3_patch.py $1
             (cd $1 && cargo build --release --quiet --bin azuifer)
-            cp target/release/azuifer $1.bin
+            cp "target/release/azuifer$e" "$1.bin$e"
           }
-          build before 82a03512
-          S=f7413f19b786ce5581da74931c33bf72d595c080
-          build s2x1 $S 2 1
-          build s4x1 $S 4 1
-          build s2x2 $S 2 2
-          build s4x2 $S 4 2
-          build s8x2 $S 8 2
-          python -B scripts/pool_sweep.py 12 before=before.bin@0 2MiBx1=s2x1.bin@0 4MiBx1=s4x1.bin@0 2MiBx2=s2x2.bin@0 4MiBx2=s4x2.bin@0 8MiBx2=s8x2.bin@0
+          cargo fetch --locked
+          build v060 dc7b6f38 pool
+          build one 700452e9ba5baf46ebad3410e2d8070999dbdfde pool lab
+          build idle 700452e9ba5baf46ebad3410e2d8070999dbdfde idle lab
+          a=AHEAD=1@APART=1
+          python -B scripts/pool_sweep.py 7 v0.6.0=v060.bin$e@0 now+threads=idle.bin$e@0 ahead16+threads=idle.bin$e@0@$a ahead8+threads=idle.bin$e@0@ROW=8@$a ahead4+threads=idle.bin$e@0@ROW=4@$a ahead8=one.bin$e@0@ROW=8@$a
