@@ -22,6 +22,8 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 - **A bug in one request no longer blocks a whole service.** If Azuifer hit an internal error (a panic) during a database call, every later request to that service was refused until a restart. The failed request is now undone and later ones work. If Azuifer can't put its data right, it stops and says why. We know of no request that causes this today.
 - **Azure Files keeps new content if a clean-up fails.** If Azuifer hit such an error just after saving a file, while it removed the old content, it deleted the new content too.
 - **A crash is reported even if nobody reads the log,** and no longer hangs Azuifer when standard error is a full pipe.
+- **Small writes no longer wait behind large uploads.** While large files were being uploaded, a small upload or a queue message could take half a second or more. Small writes now go first, and one slow job no longer holds up all others. On Windows small writes are several times faster beside large uploads. On Linux the longest waits drop from about a second to about 50 ms.
+- **What that costs on Linux:** on a slower disk, a typical small upload beside one or two large ones can take about 20 ms instead of 6 to 9, although the slowest ones are far faster and more of them finish. Beside four large uploads and several small writers it takes about one and a half times as long. Many clients that only send small files can be up to 7% slower. macOS keeps the way it writes large uploads.
 
 ## [v0.6.0]
 
