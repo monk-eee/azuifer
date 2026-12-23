@@ -31,13 +31,17 @@ jobs:
         run: |
           set -e
           e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
-          build() {
-            git worktree add --quiet --detach $1 $2
-            python scripts/$3_patch.py $1
-            (cd $1 && cargo build --release --quiet --bin azuifer)
-            cp "target/release/azuifer$e" "$1.bin$e"
-          }
-          cargo fetch --locked
-          build after 976cf0d6 pool
-          build afteridle 976cf0d6 idle
-          python -B scripts/pool_sweep.py 10 one=after.bin$e@0 sixteen=after.bin$e@16 idle=afteridle.bin$e@0
+          for kind in pool idle; do
+            git worktree add --quiet --detach $kind 976cf0d6
+            cargo fetch --locked
+            python scripts/${kind}_patch.py $kind
+            python scripts/probe_patch.py $kind
+            (cd $kind && cargo build --release --quiet --bin azuifer)
+            cp "target/release/azuifer$e" "$kind.bin$e"
+          done
+          i=idle.bin$e@0
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -B scripts/pool_sweep.py 6 one=pool.bin$e@0 idle=$i idle-first=$i@PRIORITY=1 idle-2MiB=$i@STEP=2 idle-2MiB-first=$i@STEP=2@PRIORITY=1
+          else
+            python -B scripts/pool_sweep.py 6 one=pool.bin$e@0 idle=$i idle-8MiB=$i@STEP=8 idle-turns=$i@PRIORITY=1 idle-8MiB-turns=$i@STEP=8@PRIORITY=1
+          fi

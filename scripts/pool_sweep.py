@@ -37,6 +37,26 @@ def client(ports, key, size=8 * w.MIB):
     return closing(w.Workloads(ports, key, size))
 
 
+def machine():
+    if sys.platform == "win32":
+        import ctypes
+        idle, kernel, user = (ctypes.c_ulonglong() for _ in range(3))
+        ctypes.windll.kernel32.GetSystemTimes(*map(ctypes.byref, (idle, kernel, user)))
+        return [idle.value, kernel.value + user.value, 0, 0]
+    cpu = [int(n) for n in Path("/proc/stat").read_text().split("\n")[0].split()[1:9]]
+    busy = sum(int(line.split()[12]) for line in Path("/proc/diskstats").read_text().splitlines()
+               if re.search(r" (sd[a-z]|nvme\dn\d) ", line))
+    return [cpu[3] + cpu[4], sum(cpu), busy, time.monotonic() * 1000]
+
+
+def usage(before, after):
+    idle, total, busy, wall = (b - a for a, b in zip(before, after))
+    result = {"machine: CPU busy, %": 100 * (1 - idle / total)}
+    if wall:
+        result["machine: disks busy, %"] = 100 * busy / wall
+    return result
+
+
 def quantile(values, share):
     values = sorted(values)
     return values[min(len(values) - 1, int(len(values) * share))]
@@ -119,22 +139,32 @@ def main(rounds, *pairs):
     specs = []
     for pair in pairs:
         label, _, rest = pair.partition("=")
-        path, _, size = rest.partition("@")
-        specs.append((label, Path(path).resolve(), size))
-    found = {label: {} for label, _, _ in specs}
+        path, size, *settings = rest.split("@")
+        specs.append((label, Path(path).resolve(), size, settings))
+    found = {label: {} for label, *_ in specs}
     for i in range(int(rounds)):
         turn = i % len(specs)
         order = specs[turn:] + specs[:turn]
-        for label, binary, size in (order[::-1] if i % 2 else order):
+        for label, binary, size, settings in (order[::-1] if i % 2 else order):
             os.environ["POOL"] = size
+            probe = Path("probe.txt").resolve()
+            os.environ.update({"STEP": "", "PRIORITY": "", "PROBE_OUT": str(probe)})
+            os.environ.update(setting.split("=") for setting in settings)
             values = {}
-            for name in ("1 upload", "4 uploads", "8 uploads", 1, 8, 32):
+            for name in ("1 upload", "4 uploads", "8 uploads", 8):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):
                         if isinstance(name, str):
                             values["memory at the start, MiB"] = memory(process)
+                            before = machine()
                             result = beside_uploads(ports, key, int(name[0]))
+                            result.update(usage(before, machine()))
+                            time.sleep(.4)
+                            for line in probe.read_text().splitlines():
+                                what, _, p50, p99 = line.split("|")
+                                result[f"{what} p50, ms"] = float(p50)
+                                result[f"{what} p99, ms"] = float(p99)
                         else:
                             with client(ports, key) as one:
                                 one.setup()
@@ -144,10 +174,10 @@ def main(rounds, *pairs):
                     values[f"{name} clients: {op}" if isinstance(name, int) else f"beside {name}: {op}"] = value
             for op, value in values.items():
                 found[label].setdefault(op, []).append(value)
-    labels = [label for label, _, _ in specs]
+    labels = [label for label, *_ in specs]
     print("TABLE|" + "|".join(["measure", *labels]))
-    for op in found[labels[0]]:
-        cells = [f"{median(found[label][op]):.1f} ({min(found[label][op]):.1f}-{max(found[label][op]):.1f})"
+    for op in dict.fromkeys(op for label in labels for op in found[label]):
+        cells = [f"{median(found[label][op]):.1f} ({min(found[label][op]):.1f}-{max(found[label][op]):.1f})" if op in found[label] else "-"
                  for label in labels]
         print("TABLE|" + "|".join([op, *cells]), flush=True)
 
