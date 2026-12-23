@@ -11,8 +11,6 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, cpus: ''}
-          - {os: ubuntu-24.04, cpus: '0'}
-          - {os: ubuntu-24.04, cpus: '0,1'}
           - {os: windows-2025, cpus: ''}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
@@ -40,12 +38,6 @@ jobs:
             cp "target/release/azuifer$e" "$1.bin$e"
           }
           cargo fetch --locked
-          build now c881e3fa pool
-          build nowidle c881e3fa idle
-          if [ "$RUNNER_OS" = Windows ]; then
-            build turns 60e436a8 pool
-            build turnsidle 60e436a8 idle
-            python -B scripts/pool_sweep.py 6 now-1=now.bin$e@0 now-idle=nowidle.bin$e@0 turns-1=turns.bin$e@0 turns-16=turns.bin$e@16 turns-idle=turnsidle.bin$e@0
-          else
-            python -B scripts/pool_sweep.py 6 now-1=now.bin@0 now-4=now.bin@4 now-16=now.bin@16 now-idle=nowidle.bin@0
-          fi
+          build after 976cf0d6 pool
+          build afteridle 976cf0d6 idle
+          python -B scripts/pool_sweep.py 10 one=after.bin$e@0 sixteen=after.bin$e@16 idle=afteridle.bin$e@0
