@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: a0abc06c0764a323abcbe8f517b0a366bdb76c02
+          ref: 747f247fc4dd1a364c77e7e9befd5d6c35e0086a
           persist-credentials: false
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
