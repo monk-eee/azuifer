@@ -3,7 +3,8 @@
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.1...HEAD
+[v0.6.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.1
 [v0.6.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.0
 [v0.5.3]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.3
 [v0.5.2]: https://github.com/monk-eee/azuifer/releases/tag/v0.5.2
@@ -19,11 +20,17 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
+## [v0.6.1]
+
+**Upgrading from v0.6.0:** replace the program or the image and restart it. The data folder keeps its format, so you can go back to v0.6.0.
+
+**Coming from v0.5.3 or older?** First read [What may break](#what-may-break) and [Before you upgrade](#before-you-upgrade) under v0.6.0. That upgrade changes the Blob and Data Lake database, and you can't go back to v0.5.3 without a copy of your data folder.
+
 - **A bug in one request no longer blocks a whole service.** If Azuifer hit an internal error (a panic) during a database call, every later request to that service was refused until a restart. The failed request is now undone and later ones work. If Azuifer can't put its data right, it stops and says why. We know of no request that causes this today.
 - **Azure Files keeps new content if a clean-up fails.** If Azuifer hit such an error just after saving a file, while it removed the old content, it deleted the new content too.
 - **A crash is reported even if nobody reads the log,** and no longer hangs Azuifer when standard error is a full pipe.
 - **Small writes no longer wait behind large uploads.** While large files were being uploaded, a small upload, a queue message or a table row could take half a second or more. Small writes now go first, and one slow job no longer holds up all others. Beside four large uploads, several small clients together write two to four times as much. On Windows a typical small write is about three times faster there. On Linux the longest waits drop from about half a second or more to about 50 ms.
-- **What that costs:** on Linux with a slower disk, a typical small upload beside one or two large ones can take about 20 ms instead of 6 to 9, and a queue message about 10 ms instead of 3 to 4, although the slowest ones are far faster and more of them finish. Beside four large uploads and several other small uploads it can take up to 1.7 times as long there. Large uploads can be up to 10% slower while many small files are written through Azure Files. Clients that only send small files can be up to 7% slower. With 256 busy clients Azuifer uses up to 6 MiB more memory and several times as many threads. macOS keeps the way it writes large uploads.
+- **What that costs:** on Linux with a slower disk, a typical small upload beside one or two large ones can take about 20 ms instead of 6 to 9, and a queue message about 10 ms instead of 3 to 4, although the slowest ones are far faster and more of them finish. Beside four large uploads and several other small uploads it can take up to 1.7 times as long there. Large uploads can be up to 10% slower while many small files are written through Azure Files. Clients that only send small files can be up to 7% slower. With 256 busy clients Azuifer uses up to 6 MiB more memory and several times as many threads, and on Windows the slowest writes take about 0.7 seconds instead of 0.5. macOS keeps the way it writes large uploads.
 
 ## [v0.6.0]
 
