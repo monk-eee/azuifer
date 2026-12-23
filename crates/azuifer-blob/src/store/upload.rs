@@ -98,7 +98,8 @@ impl Upload {
         self.push(Bytes::copy_from_slice(data)).await
     }
 
-    async fn push(&mut self, chunk: Bytes) -> Result<()> {
+    /// Like [`Self::append`], without copying.
+    pub async fn push(&mut self, chunk: Bytes) -> Result<()> {
         self.received += chunk.len() as u64;
         if self.received > self.expected.0 {
             return Err(Error::InvalidLength);
