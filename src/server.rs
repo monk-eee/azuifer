@@ -231,6 +231,11 @@ async fn run_services(
         format!("http://{admin_address}"),
         telemetry,
     )?);
+    admin_router = admin_router.merge(clock::shared_router(
+        &clock,
+        config.test_clock,
+        admin_access.clone(),
+    ));
     if config.test_clock {
         admin_router = admin_router.merge(clock::router(clock.clone()));
     }

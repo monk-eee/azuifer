@@ -155,12 +155,65 @@ fn the_clock_endpoints_live_on_the_admin_listener_and_share_one_clock() {
     );
 }
 
+/// The routes that `azuniverse serve --test-clock` calls on every product.
+#[test]
+fn the_shared_clock_routes_move_the_same_clock() {
+    const YEAR_2031: i64 = 1_924_992_000_000;
+    let server = Emulator::clocked();
+    let call = |method: Method, path: &str, status: u16| -> serde_json::Value {
+        let url = format!("{}{path}", server.urls["admin"]);
+        let reply = server.client.request(method, url).send().unwrap();
+        assert_eq!(reply.status(), status, "{path}");
+        serde_json::from_str(&reply.text().unwrap()).unwrap()
+    };
+    assert_eq!(call(Method::GET, "/clock", 200)["frozen"], false);
+    let frozen = call(Method::POST, "/clock/freeze", 200);
+    assert_eq!(frozen["frozen"], true);
+    let at = frozen["unix_ms"].as_i64().unwrap();
+    call(Method::POST, "/clock/advance?by=PT1H", 200);
+    for listener in ["admin", "blob"] {
+        assert_eq!(server.clock_at(listener), at + 3_600_000);
+    }
+    server.advance(1);
+    let shown = call(Method::GET, "/clock", 200);
+    assert_eq!(shown["unix_ms"], at + 3_601_000);
+
+    call(Method::POST, "/clock/set?at=2031-01-01T00:00:00Z", 200);
+    assert_eq!(server.clock_at("admin"), YEAR_2031);
+    server.send("queue", "PUT", "/shared", &[], "").expect(201);
+    let messages = "/shared/messages?messagettl=60";
+    server
+        .send("queue", "POST", messages, &[], MESSAGE)
+        .expect(201);
+    let peek = || {
+        let peek = "/shared/messages?peekonly=true";
+        let reply = server.send("queue", "GET", peek, &[], "").expect(200);
+        reply.text().contains("<QueueMessage>")
+    };
+    call(Method::POST, "/clock/advance?by=PT59S", 200);
+    assert!(peek());
+    call(Method::POST, "/clock/advance?by=PT1S", 200);
+    assert!(!peek());
+
+    call(Method::POST, "/clock/set?at=soon", 400);
+    call(Method::POST, "/clock/advance?by=-PT1H", 400);
+    call(Method::GET, "/clock/freeze", 405);
+    let shown = call(Method::GET, "/clock", 200);
+    assert_eq!(shown["unix_ms"], YEAR_2031 + 60_000);
+    assert_eq!(call(Method::POST, "/clock/resume", 200)["frozen"], false);
+}
+
 #[test]
 fn the_admin_listener_has_no_clock_endpoints_without_test_clock() {
     let server = Emulator::start(&[]);
     for (method, path) in [
         (Method::GET, "/_azuifer/clock"),
         (Method::POST, "/_azuifer/clock/advance?seconds=1"),
+        (Method::GET, "/clock"),
+        (Method::POST, "/clock/set?at=2031-01-01T00:00:00Z"),
+        (Method::POST, "/clock/advance?by=PT1H"),
+        (Method::POST, "/clock/freeze"),
+        (Method::POST, "/clock/resume"),
     ] {
         let reply = server
             .client

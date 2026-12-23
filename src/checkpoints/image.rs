@@ -108,7 +108,10 @@ pub(crate) struct Held {
 pub(super) struct Manifest {
     pub version: u8,
     pub summary: Summary,
+    /// The offset of the test clock, if it is on.
     pub clock: Option<i64>,
+    /// The time it stands at, in Unix milliseconds, if it is frozen.
+    pub frozen_at: Option<i64>,
     pub faults: Option<SavedRules>,
     pub held: Vec<Held>,
 }
@@ -200,6 +203,7 @@ impl Image {
             meta: Manifest {
                 version: 1,
                 clock: None,
+                frozen_at: None,
                 faults: None,
                 held: Vec::new(),
                 summary: Summary {

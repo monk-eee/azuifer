@@ -736,6 +736,36 @@ fn checkpoints_restore_persistent_extents_and_survive_reopening_the_store() {
     round_trip(Some(location.path()));
 }
 
+#[test]
+fn a_checkpoint_keeps_whether_the_clock_was_frozen() {
+    let location = tempfile::tempdir().unwrap();
+    let mut server = start(Some(location.path()));
+    let clock = |server: &Server, method, path: &str| {
+        let shown = parse_json(expect(admin(server, method, path), 200));
+        (shown["unix_ms"].as_i64().unwrap(), shown["frozen"] == true)
+    };
+    advance(&server, 7200);
+    op(&server, Method::POST, "/running", 201);
+    clock(&server, Method::POST, "/clock/freeze");
+    let at = "/clock/set?at=2031-01-01T00:00:00.123Z";
+    let frozen = clock(&server, Method::POST, at);
+    assert_eq!(frozen, (1_924_992_000_123, true));
+    op(&server, Method::POST, "/frozen", 201);
+    clock(&server, Method::POST, "/clock/resume");
+    advance(&server, 60);
+    for restart in [false, true] {
+        if restart {
+            drop(server);
+            server = start(Some(location.path()));
+        }
+        op(&server, Method::POST, "/frozen/restore", 204);
+        assert_eq!(clock(&server, Method::GET, "/clock"), frozen);
+        op(&server, Method::POST, "/running/restore", 204);
+        assert!(!clock(&server, Method::GET, "/clock").1);
+        assert!((offset(&server) - 7_200_000).abs() < 5_000);
+    }
+}
+
 pub(super) fn put(server: &Server, path: &str, bytes: &[u8]) {
     expect(
         send_signed(

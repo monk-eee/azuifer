@@ -10,7 +10,8 @@ use axum::{
     response::Response,
     routing::any,
 };
-use azuniverse_clock::TestClock;
+use azuniverse_clock::{ClockState, TestClock};
+use azuniverse_runtime::{AdminAccess, TestClockRoutes, TestClockSetting};
 use std::time::{Duration, SystemTime};
 
 /// Time source for TTLs, visibility, leases, and SAS validity (ADR-0012).
@@ -55,9 +56,35 @@ impl Clock {
         self.0.offset_millis()
     }
 
-    pub fn set_offset(&self, millis: i64) {
-        self.0.set_offset_millis(millis);
+    /// The time, the offset and whether the clock is frozen, read together.
+    pub fn state(&self) -> ClockState {
+        self.0.state()
     }
+
+    /// Goes back to a saved state: stopped at `frozen_at`, in Unix milliseconds, or running
+    /// `offset` milliseconds away from the system time.
+    pub fn restore(&self, offset: i64, frozen_at: Option<i64>) -> Result<()> {
+        if let Some(at) = frozen_at {
+            let at = from_millis(at)?;
+            self.0.freeze();
+            self.0.set(at);
+        } else {
+            self.0.resume();
+            self.0.set_offset_millis(offset);
+        }
+        Ok(())
+    }
+}
+
+/// The `/clock` routes that every Azuniverse product answers alike, for the same clock as
+/// [`router`]. They answer 404 unless `--test-clock` is on.
+pub fn shared_router(clock: &Clock, enabled: bool, access: AdminAccess) -> Router {
+    let setting = if enabled {
+        TestClockSetting::Running
+    } else {
+        TestClockSetting::Off
+    };
+    TestClockRoutes::new(setting, Some(clock.0.clone()), access).into_router()
 }
 
 /// `--test-clock`: read the clock with `GET /_azuifer/clock` and move it with
@@ -165,16 +192,18 @@ mod tests {
     fn signed_offsets_are_shared_restorable_and_resettable_across_the_epoch() {
         let clock = Clock::fixed(UNIX_EPOCH + Duration::from_millis(123));
         let clone = clock.clone();
-        clone.set_offset(-500);
+        clone.restore(0, Some(-377)).unwrap();
         assert_eq!(clock.now_millis(), -377);
         clock.advance(Duration::from_millis(377));
-        let saved = clone.offset();
-        assert_eq!(saved, -123);
+        let saved = clone.state();
+        assert_eq!((saved.unix_ms, saved.offset_ms), (0, -123));
         assert_eq!(clone.now(), UNIX_EPOCH);
         clock.reset();
         assert_eq!(clone.now_millis(), 123);
-        clone.set_offset(saved);
+        clone.restore(saved.offset_ms, Some(saved.unix_ms)).unwrap();
         assert_eq!(clock.now(), UNIX_EPOCH);
+        clone.restore(0, None).unwrap();
+        assert!(!clock.state().frozen);
     }
 
     #[test]

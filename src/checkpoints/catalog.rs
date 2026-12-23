@@ -294,7 +294,11 @@ impl Catalog {
                 })
                 .app()?;
             }
-            image.meta.clock = h.config.test_clock.then(|| h.clock.offset());
+            if h.config.test_clock {
+                let clock = h.clock.state();
+                image.meta.clock = Some(clock.offset_ms);
+                image.meta.frozen_at = clock.frozen.then_some(clock.unix_ms);
+            }
             image.meta.faults = h.faults.as_ref().map(|f| f.snapshot());
             image.seal()?;
             if let Some(disk) = &self.disk {
@@ -441,7 +445,9 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         faults.restore(saved).app()?;
     }
     if let Some(offset) = image.meta.clock {
-        h.clock.set_offset(offset);
+        h.clock
+            .restore(offset, image.meta.frozen_at)
+            .map_err(|error| ohno::app_err!("the saved clock is not valid: {error:?}"))?;
     }
     Ok(())
 }

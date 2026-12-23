@@ -8,7 +8,7 @@ Queue visibility and TTL, blob and file leases, SAS validity, request date skew,
 
 ## Decision and scope
 
-Every service reads time through one `Clock` abstraction with a system implementation and a manual implementation. Persisted timestamps are UTC Unix milliseconds. A running emulator uses the system clock unless started with `--test-clock`; that flag exposes loopback-only administration endpoints to read the clock, advance it, and set it, and the flag is refused with non-loopback binding. Expiry is evaluated lazily when a record is read or modified, so no background timer is required for correctness.
+Every service reads time through one `Clock` abstraction with a system implementation and a manual implementation. Persisted timestamps are UTC Unix milliseconds. A running emulator uses the system clock unless started with `--test-clock`; that flag exposes loopback-only administration endpoints to read the clock, advance, set, freeze and resume it, and the flag is refused with non-loopback binding. The `/clock` routes are the ones all Azuniverse products share ([Azuniverse ADR-0020](https://github.com/monk-eee/azuniverse/blob/main/docs/adr.d/0020-share-one-set-of-test-clock-routes.md)); `/_azuifer/clock` stays for existing tests. Expiry is evaluated lazily when a record is read or modified, so no background timer is required for correctness.
 
 This ADR does not decide response formats for dates; each protocol keeps its own.
 
