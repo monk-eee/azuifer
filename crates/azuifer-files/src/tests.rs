@@ -80,7 +80,7 @@ async fn seeding_propagates_parent_and_storage_errors_without_publishing_a_file(
     let metadata = Metadata::new();
     let file = SeedFile {
         path: &path,
-        bytes: b"data",
+        bytes: &Bytes::from_static(b"data"),
         content_type: None,
         metadata: &metadata,
     };
@@ -118,7 +118,7 @@ async fn seeding_propagates_parent_and_storage_errors_without_publishing_a_file(
     let message = format!("{error:#}");
     assert!(message.contains("parent/file.txt"), "{message}");
     assert!(message.contains("seeded"), "{message}");
-    assert!(message.contains("InsufficientStorage"), "{message}");
+    assert!(message.contains("--memory-limit"), "{message}");
     assert!(matches!(
         store
             .read_file(
