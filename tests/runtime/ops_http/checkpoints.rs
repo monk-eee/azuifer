@@ -462,7 +462,7 @@ fn list(server: &Server) -> Vec<Value> {
         .clone()
 }
 
-pub(super) fn get(server: &Server, service: &str, path: &str) -> Response {
+fn get(server: &Server, service: &str, path: &str) -> Response {
     send_signed(server, service, "GET", path, &[], None, vec![])
 }
 
@@ -736,7 +736,7 @@ fn checkpoints_restore_persistent_extents_and_survive_reopening_the_store() {
     round_trip(Some(location.path()));
 }
 
-pub(super) fn put(server: &Server, path: &str, bytes: &[u8]) {
+fn put(server: &Server, path: &str, bytes: &[u8]) {
     expect(
         send_signed(
             server,
