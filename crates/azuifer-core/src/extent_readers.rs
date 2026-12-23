@@ -140,6 +140,10 @@ pub enum ExtentHome<'a> {
     Memory(&'a Contents),
 }
 
+/// Content up to this size is read together with its metadata, so that it leaves in one write with
+/// the headers and needs no second turn on the blocking pool. One loopback packet holds this much.
+pub const READ_AT_ONCE: u64 = 64 * 1024;
+
 pub enum Piece {
     Disk(ExtentSlice),
     /// The next bytes of a file that is already open.

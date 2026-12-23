@@ -17,6 +17,7 @@ use azuifer_core::conditions::{Conditions, Guard};
 use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ContentHeaders, Entity, Error, Metadata, RangeChecksum, Result},
+    extent_readers::READ_AT_ONCE,
     lease::{LeaseAction, LeaseNeed, LeaseOwner},
 };
 use rusqlite::params;
@@ -24,10 +25,6 @@ use std::io::Read as _;
 
 /// The largest range for which Azure computes a checksum on the fly.
 const MAX_RANGE_CHECKSUM: u64 = 4 * 1024 * 1024;
-
-/// Content up to this size is read together with its metadata, so that it leaves in one write with
-/// the headers and needs no second turn on the blocking pool. One loopback packet holds this much.
-const READ_AT_ONCE: u64 = 64 * 1024;
 
 /// Azure lets Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob and Delete Blob change a
 /// destination that is still being copied (B-60); the other writers keep refusing it, because
