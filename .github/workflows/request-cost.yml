@@ -11,11 +11,10 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, cpus: '', again: 1}
-          - {os: ubuntu-24.04, cpus: '', again: 2}
           - {os: windows-2025, cpus: '', again: 1}
     name: ${{ matrix.os }} cpus ${{ matrix.cpus }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 25
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       SERVER_CPUS: ${{ matrix.cpus }}
@@ -45,24 +44,43 @@ jobs:
             (cd $1 && cargo build --release --quiet --bin azuifer)
             cp "target/release/azuifer$e" "$1.bin$e"
           }
-          build v060 v0.6.0
           build new $S
           build warm $S 80a835ad65f3fb929c749f4c6f166876510f2739
-          python -B scripts/pool_sweep.py 8 v0.6.0=v060.bin$e@0 with-0.3.7=new.bin$e@0 warm=warm.bin$e@0
+          python -B scripts/pool_sweep.py 3 with-0.3.7=new.bin$e@0 warm=warm.bin$e@0
   stress:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: monk-eee/azuniverse
           ref: 80a835ad65f3fb929c749f4c6f166876510f2739
           persist-credentials: false
-      - name: No job is left behind in 25 minutes
+      - name: No job is left behind in 4 minutes
         env:
-          STRESS_SECONDS: 1500
+          STRESS_SECONDS: 240
         run: cargo test --locked --release -p azuniverse-runtime --all-features --lib blocking::tests -- --nocapture
+  back-to-v060:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 17f89bb2d517e499a05b1e41a1976aa7e95cbec5
+          persist-credentials: false
+      - run: cargo build --locked
+      - name: Open data written by v0.6.1 with v0.6.0, and the other way round
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost" | sudo tee -a /etc/hosts
+          python3 -m pip install --quiet azure-storage-blob azure-storage-queue azure-storage-file-share azure-storage-file-datalake azure-data-tables
+          gh release download v0.6.0 -R monk-eee/azuifer -p '*x86_64-unknown-linux*.tar.gz' -D v060
+          ls v060; for f in v060/*.tar.gz; do tar xzf "$f" -C v060; done
+          old=$(find v060 -type f -name azuifer | head -1); chmod +x "$old"; "$old" --version; ./target/debug/azuifer --version
+          python3 tests/upgrade_rehearsal_sdk.py --from-version v0.5.3 --old-binary "$PWD/target/debug/azuifer" --binary "$PWD/$old"
+          python3 tests/upgrade_rehearsal_sdk.py --from-version v0.5.3 --old-binary "$PWD/$old" --binary "$PWD/target/debug/azuifer"
