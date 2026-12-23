@@ -110,7 +110,7 @@
         "UserDelegationSAS",
         "Bearer"
       ],
-      "notes": "Commits staged data at a position with close and retainUncommittedData, and sets content headers. D-02 records a contiguous flush, a gap rejected with 400 InvalidFlushPosition and a retained tail; D-18 records close=true on a flushing append; WD-049 records that a flush without x-ms-content-type resets Content-Type to application/octet-stream. A flushed file reads identically through Blob with the same ETag (D-08, D-18). A flush rewrites the committed bytes plus the staged ranges into a new extent, except a file's first single-append flush, which links the staged extent. Refused like an append on a protected file: 409 PathImmutableDueToPolicy under a container-level policy (D-19), and the Blob immutability codes under per-blob protection (ADR-0054, no Azure counterpart)."
+      "notes": "Commits staged data at a position with close and retainUncommittedData, and sets content headers. D-02 records a contiguous flush, a gap rejected with 400 InvalidFlushPosition and a retained tail; a flush that publishes nothing also retains it, following the documentation (not recorded on Azure); D-18 records close=true on a flushing append; WD-049 records that a flush without x-ms-content-type resets Content-Type to application/octet-stream. A flushed file reads identically through Blob with the same ETag (D-08, D-18). A flush rewrites the committed bytes plus the staged ranges into a new extent, except a file's first single-append flush, which links the staged extent. Refused like an append on a protected file: 409 PathImmutableDueToPolicy under a container-level policy (D-19), and the Blob immutability codes under per-blob protection (ADR-0054, no Azure counterpart)."
     },
     {
       "name": "Read File",
@@ -235,7 +235,7 @@
   ],
   "live_azure_evidence": {
     "cassettes": 26,
-    "target_exchanges": 297,
+    "target_exchanges": 306,
     "recorded_exchanges": 296,
     "matched_exchanges": 296,
     "matched_operation_auth": {

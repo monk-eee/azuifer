@@ -402,6 +402,15 @@ pub struct DevKeyNonLoopbackEvent {
     pub account: &'static str,
 }
 
+#[event("azuifer.server.dev_key_any_origin")]
+#[warning(
+    "a CORS rule with AllowedOrigins * is in use together with the public development key: any website you visit can read, change and delete this data; set AZUIFER_ACCOUNT_KEY or name the origins"
+)]
+pub struct DevKeyAnyOriginEvent {
+    #[unredacted]
+    pub service: &'static str,
+}
+
 #[event("azuifer.server.admin_non_loopback")]
 #[warning(
     "admin control enabled on a non-loopback listener; publish the admin port on 127.0.0.1 only"

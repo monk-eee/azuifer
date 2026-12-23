@@ -291,7 +291,7 @@ fn interrupted_restore_is_undone_before_serving_even_when_checkpoints_are_disabl
     op(&recovered, Method::GET, "", 404);
 }
 
-fn start(location: Option<&Path>) -> Server {
+pub(super) fn start(location: Option<&Path>) -> Server {
     let mut args = vec![
         "--admin-checkpoints",
         "--admin-reset",
@@ -432,7 +432,7 @@ fn disk_catalog_refuses_mismatched_services_and_offline_reset_requires_shutdown(
 }
 
 #[track_caller]
-fn expect(response: Response, status: u16) -> Response {
+pub(super) fn expect(response: Response, status: u16) -> Response {
     assert_eq!(
         response.status().as_u16(),
         status,
@@ -442,7 +442,7 @@ fn expect(response: Response, status: u16) -> Response {
     response
 }
 
-fn admin(server: &Server, method: Method, path: &str) -> Response {
+pub(super) fn admin(server: &Server, method: Method, path: &str) -> Response {
     // Checkpoint save/restore copies SQLite databases and extent trees across all five
     // services; give parallel NTFS CI runners headroom above the default 30 s ops client.
     crate::common::server::client(60)
@@ -451,22 +451,22 @@ fn admin(server: &Server, method: Method, path: &str) -> Response {
         .unwrap()
 }
 
-fn op(server: &Server, method: Method, suffix: &str, status: u16) -> Response {
+pub(super) fn op(server: &Server, method: Method, suffix: &str, status: u16) -> Response {
     expect(admin(server, method, &format!("{ROOT}{suffix}")), status)
 }
 
-fn list(server: &Server) -> Vec<Value> {
+pub(super) fn list(server: &Server) -> Vec<Value> {
     parse_json(op(server, Method::GET, "", 200))["checkpoints"]
         .as_array()
         .unwrap()
         .clone()
 }
 
-fn get(server: &Server, service: &str, path: &str) -> Response {
+pub(super) fn get(server: &Server, service: &str, path: &str) -> Response {
     send_signed(server, service, "GET", path, &[], None, vec![])
 }
 
-fn advance(server: &Server, seconds: u64) {
+pub(super) fn advance(server: &Server, seconds: u64) {
     expect(
         admin(
             server,
@@ -477,7 +477,7 @@ fn advance(server: &Server, seconds: u64) {
     );
 }
 
-fn offset(server: &Server) -> i64 {
+pub(super) fn offset(server: &Server) -> i64 {
     let clock = parse_json(expect(admin(server, Method::GET, "/_azuifer/clock"), 200))["unix_ms"]
         .as_i64()
         .unwrap();
@@ -488,7 +488,7 @@ fn offset(server: &Server) -> i64 {
             .as_millis() as i64
 }
 
-fn add_fault(server: &Server, rule: Value) -> Value {
+pub(super) fn add_fault(server: &Server, rule: Value) -> Value {
     parse_json(expect(
         client()
             .post(format!("{}/_admin/faults", server.url("admin")))
@@ -736,7 +736,7 @@ fn checkpoints_restore_persistent_extents_and_survive_reopening_the_store() {
     round_trip(Some(location.path()));
 }
 
-fn put(server: &Server, path: &str, bytes: &[u8]) {
+pub(super) fn put(server: &Server, path: &str, bytes: &[u8]) {
     expect(
         send_signed(
             server,
@@ -806,4 +806,46 @@ fn checkpoints_preserve_in_flight_copy_payloads_in_both_backends() {
             assert_eq!(done.text().unwrap(), "staged-source");
         }
     }
+}
+
+#[test]
+fn a_checkpoint_from_another_version_is_listed_as_unusable_and_says_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = start(Some(dir.path()));
+    let container = "/devstoreaccount1/box1?restype=container";
+    expect(
+        send_signed(&server, "blob", "PUT", container, &[], None, vec![]),
+        201,
+    );
+    put(&server, BLOB, b"saved");
+    op(&server, Method::POST, "/old", 201);
+    put(&server, BLOB, b"current");
+    server._child.shutdown().unwrap();
+    let image = dir
+        .path()
+        .join(".azuifer-checkpoints")
+        .join(format!("image-{}", snapshot_id(dir.path(), "old")))
+        .join("namespace.sqlite3");
+    rusqlite::Connection::open(image)
+        .unwrap()
+        .pragma_update(None, "user_version", 13)
+        .unwrap();
+
+    let server = start(Some(dir.path()));
+    op(&server, Method::POST, "/new", 201);
+    let restorable: Vec<_> = list(&server)
+        .iter()
+        .map(|entry| (entry["name"].clone(), entry["restorable"].clone()))
+        .collect();
+    assert_eq!(
+        restorable,
+        [(json!("new"), json!(true)), (json!("old"), json!(false))]
+    );
+    let refused = op(&server, Method::POST, "/old/restore", 409)
+        .text()
+        .unwrap();
+    assert!(refused.contains("another Azuifer version"), "{refused}");
+    let read = expect(get(&server, "blob", BLOB), 200);
+    assert_eq!(read.text().unwrap(), "current");
+    op(&server, Method::DELETE, "/old", 204);
 }

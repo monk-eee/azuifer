@@ -1,4 +1,4 @@
-﻿//! Tests of request parsing: includes, queries, headers, and refused parameters.
+//! Tests of request parsing: includes, queries, headers, and refused parameters.
 
 use super::{
     headers::{content_headers, includes},
@@ -218,6 +218,26 @@ fn listing_includes_name_what_they_support() {
         Some(Error::Unsupported)
     );
     assert!(includes(None).unwrap().is_empty());
+}
+
+#[test]
+fn block_lists_may_have_space_before_a_closing_bracket_but_no_attributes() {
+    // The first is what the Python SDK sends for an empty list.
+    for (text, blocks) in [
+        ("<?xml version='1.0' encoding='utf-8'?>\n<BlockList />", 0),
+        ("<BlockList/>", 0),
+        ("<BlockList ></BlockList >", 0),
+        ("<BlockList >\n<Latest >QUFBQQ==</Latest >\n</BlockList>", 1),
+    ] {
+        assert_eq!(
+            parse_block_list(text.as_bytes()).unwrap().len(),
+            blocks,
+            "{text}"
+        );
+    }
+    for text in ["<BlockList a='b' />", "<BlockList a='b'></BlockList>"] {
+        assert!(parse_block_list(text.as_bytes()).is_err(), "{text}");
+    }
 }
 
 #[test]

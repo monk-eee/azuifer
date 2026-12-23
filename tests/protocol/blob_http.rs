@@ -590,6 +590,67 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
     assert_eq!(saved.bytes().unwrap().as_ref(), b"abcdef");
 }
 
+/// Most SDKs send the whole body before they look for an answer.
+#[test]
+fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
+    let body = vec![7; 40 << 20];
+    let too_long = Emulator::start(None, &["--max-blob-bytes", "1048576"]);
+    let server = Emulator::start(None, &["--memory-limit", "1048576"]);
+    for (server, status, code) in [
+        (&too_long, "413", "RequestBodyTooLarge"),
+        (&server, "507", "InsufficientStorage"),
+    ] {
+        server.create_container();
+        for attempt in 0..10 {
+            let mut socket = server.start_partial_upload(BLOB, body.len(), b"");
+            let sent = socket.write_all(&body);
+            assert!(sent.is_ok(), "{status}, attempt {attempt}: {sent:?}");
+            let mut reply = String::new();
+            let read = socket.read_to_string(&mut reply);
+            assert!(read.is_ok(), "{status}, attempt {attempt}: {read:?}");
+            assert!(
+                reply.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{attempt}: {reply}"
+            );
+            assert!(reply.contains(code), "{reply}");
+        }
+    }
+    // A client that waits for the answer first gets it without sending the rest, and one that goes
+    // silent is not kept for ever.
+    let mut socket = server.start_partial_upload(BLOB, body.len(), b"first");
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let started = std::time::Instant::now();
+    let mut reply = [0; 12];
+    socket.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, b"HTTP/1.1 507");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    socket.read_to_end(&mut Vec::new()).unwrap();
+}
+
+/// The rest of a refused upload is thrown away behind the answer; that must not keep the server up.
+#[test]
+fn discarding_a_refused_upload_does_not_hold_up_a_shutdown() {
+    let mut server = Emulator::start(None, &["--memory-limit", "1048576"]);
+    server.create_container();
+    let mut socket = server.start_partial_upload(BLOB, 1 << 30, b"first");
+    let mut reply = [0; 12];
+    socket.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, b"HTTP/1.1 507");
+    let sending = std::thread::spawn(move || {
+        while socket.write_all(b"x").is_ok() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let started = std::time::Instant::now();
+    assert!(server.process.shutdown(), "the server stops cleanly");
+    // Open connections get five seconds.
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(9), "{took:?}");
+    sending.join().unwrap();
+}
+
 #[test]
 fn a_slow_upload_cannot_hold_up_a_shutdown() {
     let location = tempfile::tempdir().unwrap();
@@ -2848,6 +2909,42 @@ fn listings_collapse_delimited_prefixes_and_page_through_them() {
     ] {
         assert!(properties.contains(field), "{field} in {properties}");
     }
+}
+
+#[test]
+fn uncommitted_blocks_are_gone_a_week_after_the_last_put_block() {
+    const PENDING: &str = "/testaccount/container/pending";
+    const DAY: u64 = 24 * 60 * 60;
+    let server = Emulator::clocked();
+    server.create_container();
+    let stage = |id: &str| {
+        let path = format!("{PENDING}?comp=block&blockid={id}");
+        server.request(Method::PUT, &path, &[], b"abc").expect(201);
+    };
+    let list = || {
+        let path = format!("{PENDING}?comp=blocklist&blocklisttype=uncommitted");
+        server.request(Method::GET, &path, &[], b"")
+    };
+    stage("QQ==");
+    server.advance(6 * DAY);
+    stage("Qg==");
+    // An hour of margin: the test clock also runs in real time.
+    server.advance(7 * DAY - 3600);
+    let blocks = list().text().unwrap();
+    assert!(
+        blocks.contains("QQ==") && blocks.contains("Qg=="),
+        "{blocks}"
+    );
+    server.advance(3600);
+    list().expect_error(404, "BlobNotFound");
+    server
+        .request(
+            Method::PUT,
+            &format!("{PENDING}?comp=blocklist"),
+            &[],
+            b"<BlockList><Latest>QQ==</Latest></BlockList>",
+        )
+        .expect_error(400, "InvalidBlockList");
 }
 
 #[test]

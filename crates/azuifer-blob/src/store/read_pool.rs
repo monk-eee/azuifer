@@ -222,7 +222,9 @@ impl Drop for Paused<'_> {
 }
 
 fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
-    if super::pending_copy::has_due(&inner.pending_copies, now)? {
+    if super::pending_copy::has_due(&inner.pending_copies, now)?
+        || inner.expired_blocks.is_due(db, now)?
+    {
         return Ok(true);
     }
     db.query_row(
@@ -251,6 +253,7 @@ impl Inner {
         super::readers::retry_leftovers(&db, &self.mode);
         let now = self.clock.now_millis();
         super::expiry::sweep(&mut db, &self.mode, now)?;
+        self.expired_blocks.run(&mut db, &self.mode, now);
         super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;
         let Mode::Memory { metadata, .. } = &self.mode else {
             return action(&mut db, &self.mode, now);

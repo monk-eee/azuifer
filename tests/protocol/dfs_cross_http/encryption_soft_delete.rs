@@ -16,7 +16,7 @@ fn cpk_headers<'a>(key: &'a str, sha: &'a str) -> [(&'a str, &'a str); 3] {
     ]
 }
 
-fn enable_soft_delete(server: &Emulator, days: u32) {
+pub(super) fn enable_soft_delete(server: &Emulator, days: u32) {
     let xml = format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <StorageServiceProperties>

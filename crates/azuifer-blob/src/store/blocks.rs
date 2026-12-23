@@ -2,7 +2,7 @@ use super::{
     RowWrite, Store, Uploaded, blob, blob_params,
     blobs::{check_overwrite, guard_write},
     block_content, container, container_encryption, db_error, internal, namespace, reclaim,
-    remove_staged, row_uint, save_row, snapshots, sqlite_int,
+    remove_staged, row_uint, save_row, snapshots, sqlite_int, uncommitted,
 };
 use crate::{
     blob::encryption::{BlobEncryption, EncryptionRequest, resolve_create},
@@ -74,6 +74,15 @@ impl Store {
                 None if lease.is_some() => return Err(Error::LeaseNotPresentBlob),
                 None => (),
             }
+            if hierarchical {
+                namespace::check_block_target(&tx, &key)?;
+            }
+            // Otherwise the new block would give expired ones another week.
+            let expired = if uncommitted::expired(&tx, &key, now)? {
+                uncommitted::discard(&tx, Some((&key.container, key.path.as_str())), now)?
+            } else {
+                Vec::new()
+            };
             let [account, container, name] = blob_params(&key);
             let (width, count): (Option<u32>, u32) = tx.query_row(
                 "SELECT MIN(width), COUNT(*) FROM staged_blocks WHERE account=?1 AND container=?2 AND name=?3",
@@ -101,6 +110,7 @@ impl Store {
                         sqlite_int(upload.length.0)?,
                         effective.stored_scope(), effective.stored_cpk()],
             ).map_err(db_error)?;
+            uncommitted::extend(&tx, &key, now)?;
             let stored = upload.data.persist(mode, id)?;
             let commit = super::commit_tail::Timer::start(mode);
             tx.commit().map_err(db_error)?;
@@ -109,7 +119,7 @@ impl Store {
             if let Some(pending) = pending {
                 pending.commit();
             }
-            if let Some((old, _)) = existing {
+            for old in existing.map(|(old, _)| old).into_iter().chain(expired) {
                 reclaim(db, mode, old);
             }
             Ok(effective)
@@ -135,11 +145,14 @@ impl Store {
             let old = blob(&tx, &key, now)?;
             check_overwrite(options.create_only, old.as_ref())?;
             guard_write(&options.guard, old.as_ref(), true, now)?;
+            if hierarchical {
+                namespace::check_block_target(&tx, &key)?;
+            }
             let protection = options.protection.resolve(now)?;
             if let Some(old) = &old {
                 require_block(old.info.kind)?;
             }
-            let staged: HashMap<_, _> = staged(&tx, &key)?.into_iter().collect();
+            let staged: HashMap<_, _> = staged(&tx, &key, now)?.into_iter().collect();
             let committed: HashMap<_, _> = if let Some(old) = &old {
                 committed(
                     &tx,
@@ -263,7 +276,7 @@ impl Store {
             let uncommitted = if kind == BlockListKind::Committed {
                 None
             } else {
-                Some(staged(db, &key)?)
+                Some(staged(db, &key, now)?)
             };
             if row.is_none() && uncommitted.as_ref().is_none_or(Vec::is_empty) {
                 return Err(Error::BlobMissing);
@@ -311,7 +324,10 @@ impl Store {
     }
 }
 
-fn staged(db: &Connection, key: &BlobKey) -> Result<Vec<(String, BlockRange)>> {
+fn staged(db: &Connection, key: &BlobKey, now: i64) -> Result<Vec<(String, BlockRange)>> {
+    if uncommitted::expired(db, key, now)? {
+        return Ok(Vec::new());
+    }
     let mut query = db
         .prepare(
             "SELECT block_id, id, length, cpk_sha256 FROM staged_blocks

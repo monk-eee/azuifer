@@ -2902,6 +2902,47 @@ fn append_data_is_limited_by_the_memory_quota_and_the_upload_timeout() {
 }
 
 #[test]
+fn a_flush_that_publishes_nothing_keeps_the_data_it_is_told_to_retain() {
+    let location = tempfile::tempdir().unwrap();
+    for server in [
+        Emulator::start(&[]),
+        Emulator::start_on_disk(location.path(), &[]),
+    ] {
+        server.filesystem();
+        let file = format!("{LAKE}/retained.bin");
+        let flush = |position: u64, retain: bool| {
+            let query = format!("action=flush&position={position}&retainUncommittedData={retain}");
+            server.dfs("PATCH", &format!("{file}?{query}"), &[], b"")
+        };
+        server
+            .dfs("PUT", &format!("{file}?resource=file"), &[], b"")
+            .expect(201);
+        let data = [7; 1000];
+        let append = |position: u64, data: &[u8]| {
+            let query = format!("action=append&position={position}");
+            server
+                .dfs("PATCH", &format!("{file}?{query}"), &[], data)
+                .expect(202);
+        };
+        append(0, &data);
+        flush(0, true).expect(200);
+        assert_eq!(server.dfs("GET", &file, &[], b"").bytes().unwrap().len(), 0);
+        flush(1000, false).expect(200);
+        // The same behind committed bytes.
+        append(1000, b"tail");
+        flush(1000, true).expect(200);
+        flush(1004, false).expect(200);
+        let read = server.dfs("GET", &file, &[], b"").bytes().unwrap();
+        assert!(read[..1000] == data && read[1000..] == *b"tail");
+
+        // Without the parameter the data is deleted.
+        append(1004, b"gone");
+        flush(1004, false).expect(200);
+        dfs_error(flush(1008, false), 400, "InvalidFlushPosition");
+    }
+}
+
+#[test]
 fn create_path_refuses_an_expiry_too_far_ahead_to_report() {
     let server = Emulator::start(&[]);
     server.filesystem();

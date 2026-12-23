@@ -28,10 +28,14 @@ mod checkpoints;
 mod compat;
 #[path = "ops_http/cors.rs"]
 mod cors;
+#[path = "ops_http/expired_blocks.rs"]
+mod expired_blocks;
 #[path = "ops_http/faults.rs"]
 mod faults;
 #[path = "ops_http/fixtures.rs"]
 mod fixtures;
+#[path = "ops_http/hosts.rs"]
+mod hosts;
 #[path = "ops_http/request_log.rs"]
 mod request_log;
 #[path = "ops_http/reset_failures.rs"]

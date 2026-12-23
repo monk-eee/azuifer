@@ -200,6 +200,9 @@ def block_blobs(ctx):
         metadata={"blocks": "2"},
     )
     require(blob.download_blob().readall() == b"first-second", "assembled bytes")
+    empty = ctx.blob("no-blocks.bin")
+    empty.commit_block_list([])
+    require(empty.get_blob_properties().size == 0, "an empty block list makes an empty blob")
     committed, uncommitted = blob.get_block_list("all")
     require([b.size for b in committed] == [6, 6] and not uncommitted, "block list")
     require(blob.get_blob_properties().metadata == {"blocks": "2"}, "commit metadata")

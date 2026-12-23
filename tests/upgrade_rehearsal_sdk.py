@@ -5,7 +5,7 @@
     target/sdkenv/bin/pip install azure-storage-blob azure-storage-queue azure-storage-file-share \
         azure-storage-file-datalake azure-data-tables
     target/sdkenv/bin/python tests/upgrade_rehearsal_sdk.py [--binary target/debug/azuifer]
-                                                         [--from-version v0.1.0|v0.2.0|v0.3.0]
+                                                         [--from-version v0.1.0|v0.2.0|v0.3.0|v0.5.3]
                                                          [--old-binary PATH] [--cache-dir DIR]
 
 Without `--old-binary` the script downloads the selected release (default v0.1.0) from GitHub
@@ -27,7 +27,7 @@ What it does:
    `Undelete Path` of a file and a subtree, the version-level immutability flag reported as
    absent, the held lease, and new writes beside the old ones.
 
-With `--from-version v0.2.0` or `v0.3.0`, it also persists encryption scopes, CPK blobs and a deleted DFS
+With `--from-version v0.2.0` or newer, it also persists encryption scopes, CPK blobs and a deleted DFS
 path over verified TLS; checkpoints and restores mutations in all five services on the upgraded
 directory, then exports and validates a seed bundle. Export exclusions are checked explicitly.
 
@@ -99,11 +99,13 @@ def digest(data):
 
 # ---- the release archive -------------------------------------------------------------------
 
-def release_target():
+def release_target(release):
     machine = platform.machine().lower()
     arm = machine in ("arm64", "aarch64")
     if sys.platform.startswith("linux"):
-        return ("aarch64" if arm else "x86_64") + "-unknown-linux-musl", "tar.gz"
+        # Linux archives were musl builds up to v0.3.0 and are glibc builds in v0.5.3.
+        libc = "gnu" if release == "v0.5.3" else "musl"
+        return ("aarch64" if arm else "x86_64") + f"-unknown-linux-{libc}", "tar.gz"
     if sys.platform == "darwin":
         return ("aarch64" if arm else "x86_64") + "-apple-darwin", "tar.gz"
     if sys.platform == "win32":
@@ -121,7 +123,7 @@ def pinned_checksum(asset, release):
 
 
 def fetch_old_binary(cache, release):
-    target, suffix = release_target()
+    target, suffix = release_target(release)
     asset = f"azuifer-{release[1:]}-{target}.{suffix}"
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / asset
@@ -595,7 +597,7 @@ def check_new_features(server, fingerprint, release):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", default=str(ROOT / "target" / "debug" / ("azuifer.exe" if os.name == "nt" else "azuifer")))
-    parser.add_argument("--from-version", choices=("v0.1.0", "v0.2.0", "v0.3.0"), default="v0.1.0")
+    parser.add_argument("--from-version", choices=("v0.1.0", "v0.2.0", "v0.3.0", "v0.5.3"), default="v0.1.0")
     parser.add_argument("--old-binary", help="a source release binary; downloaded and verified when omitted")
     parser.add_argument("--cache-dir", default=str(ROOT / "target" / "upgrade-rehearsal"))
     options = parser.parse_args()

@@ -7,11 +7,11 @@ The target is the five Azure Storage REST services, using the operations and aut
 | Service | Operations | Advertised operation/auth pairs | Unsupported operations | Journey exchanges | Extra grid exchanges | Target |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Blob | 55 | 285 | 1 | 602 | 36 | 638 |
-| DFS | 20 | 90 | 0 | 297 | 0 | 297 |
+| DFS | 20 | 90 | 0 | 306 | 0 | 306 |
 | FileREST | 46 | 221 | 0 | 444 | 0 | 444 |
 | Queue | 18 | 77 | 0 | 111 | 3 | 114 |
 | Table | 20 | 81 | 1 | 139 | 5 | 144 |
-| **Total** | **159** | **754** | **2** | **1,593** | **44** | **1,637** |
+| **Total** | **159** | **754** | **2** | **1,602** | **44** | **1,646** |
 
 This is a finite coverage target, not a claim that every possible input is covered. It tests each advertised operation/auth pair once and adds separate exchanges for meaningful branches: conditions, checksums and limits, continuations, post-mutation state, failure atomicity, expiry, feature switches, and shared Blob/DFS state. It does not multiply every branch by every credential. Add a row when an API version, profile, or new variant changes contract behavior. Keep newer-version evidence separate until that version is adopted; a client reaching the emulator through version fallback is not evidence for the newer version. SMB and NFS wire exchanges, control-plane APIs, infrastructure performance, and emulator-only fault injection are out of scope.
 
@@ -58,7 +58,7 @@ The current target supports `flat`, same-account Blob `copy` with an authorized 
 
 Corporate storage controls (for example Secure Future Initiative restrictions)
 can disallow Shared Key and public blob access. This affects what an approved
-target can record, not Azuifer's advertised scope or the full **1,637-exchange**
+target can record, not Azuifer's advertised scope or the full **1,646-exchange**
 target. The `Auth` and `Profile` columns describe separate prerequisites:
 
 | Requirement | What can be recorded |
@@ -198,6 +198,7 @@ verifier to read the ACLs on unreachable entries. D-16 tracks
 | D-25 | hns + keys | Mixed | `Get Access Control@SharedKey`; `Set Access Control@SharedKey`; `Set Access Control Recursive@SharedKey`; `Lease Path@SharedKey`; refuse Get Access Control with Shared Key Lite; refuse Set Access Control with Shared Key Lite; refuse Set Access Control Recursive with Shared Key Lite; refuse Lease Path with Shared Key Lite; `Get Access Control@AccountSAS`; refuse Set Access Control with Account SAS; refuse Set Access Control Recursive with Account SAS; `Lease Path@AccountSAS`; `Get Access Control@ServiceSAS`; `Set Access Control@ServiceSAS`; `Set Access Control Recursive@ServiceSAS`; `Lease Path@ServiceSAS`; `Get Access Control@UserDelegationSAS`; `Set Access Control@UserDelegationSAS`; `Set Access Control Recursive@UserDelegationSAS`; `Lease Path@UserDelegationSAS`; `Undelete Path@SharedKey`; `Undelete Path@SharedKeyLite`; `Undelete Path@AccountSAS`; `Undelete Path@ServiceSAS`; `Undelete Path@UserDelegationSAS`; `Undelete Path@Bearer`; refuse Get Access Control anonymously | 27 | [fixture](../../tests/contracts/cassettes/dfs-grid-acl.json) |
 | D-26 | hns + keys | Mixed | Lease Blob on a file deep in a tree through the Blob endpoint; Delete Path of the leased file without the lease ID; Delete Path recursive over the directory above it without the lease ID; Get Path Properties of an earlier sibling; Get Path Properties of the leased file; Get Path Properties of a later sibling | 6 | [fixture](../../tests/contracts/cassettes/dfs-recursive-delete-lease.json) |
 | D-27 | hns | Bearer | Announce an Append Data of 4,000 MiB plus one byte and record the refusal | 1 | pending |
+| D-28 | hns + copy | Bearer | Create a file with Path - Create; Put Block on it through the Blob endpoint and record the refusal; Put Block From URL on it; Put Block List with an empty list on it; replace it with Put Blob; Put Block on the replaced blob; Append Data to it; Flush Data; Put Block on it again | 9 | pending |
 
 D-22 through D-25 record all remaining single-identity auth-grid cells, including
 28 formerly advertised pairs that Azure refuses and four anonymous refusals.

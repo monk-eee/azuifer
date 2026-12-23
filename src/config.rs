@@ -1,5 +1,6 @@
 use crate::error::FromAnyhow as _;
 use crate::error::{Result, bail, ensure};
+use crate::host_guard::Names;
 use crate::telemetry;
 use azuifer_core::domain::{AccountName, ApiVersion};
 use clap::Args;
@@ -115,6 +116,26 @@ pub struct Options {
     /// `...From URL` operations may read from other servers. Off by default.
     #[arg(long, env = "AZUIFER_ALLOW_EXTERNAL_COPY_SOURCES", global = true)]
     allow_external_copy_sources: Option<String>,
+    /// Another name the storage listeners answer to, for a custom domain: `NAME` or `*.DOMAIN`,
+    /// without a port. Repeat it, or separate names with commas.
+    #[arg(
+        long,
+        env = "AZUIFER_ALLOW_HOST",
+        global = true,
+        value_name = "NAME",
+        value_delimiter = ','
+    )]
+    pub(crate) allow_host: Vec<String>,
+    /// Another name the admin listener answers to. It is trusted with the whole admin API. Repeat it,
+    /// or separate names with commas.
+    #[arg(
+        long,
+        env = "AZUIFER_ALLOW_ADMIN_HOST",
+        global = true,
+        value_name = "NAME",
+        value_delimiter = ','
+    )]
+    pub(crate) allow_admin_host: Vec<String>,
     /// Seconds a Copy Blob (without `x-ms-requires-sync: true`) of a block blob stays pending
     /// on the shared clock before it completes (ADR-0068); 0, the default, completes at once.
     #[arg(long, env = "AZUIFER_ASYNC_COPY_DELAY_SECONDS", global = true)]
@@ -171,6 +192,8 @@ struct FileConfig {
     file_port: Option<u16>,
     share_retention_days: Option<u32>,
     allow_external_copy_sources: Option<String>,
+    allow_host: Option<String>,
+    allow_admin_host: Option<String>,
     async_copy_delay_seconds: Option<u64>,
     allow_dev_key_on_bind: Option<bool>,
     otlp_endpoint: Option<String>,
@@ -220,9 +243,13 @@ pub struct Config {
     pub(crate) versioning_accounts: HashSet<AccountName>,
     pub(crate) share_retention_days: u32,
     pub(crate) external_copy_sources: azuifer_blob::Allowlist,
+    /// Extra names the storage and the admin listeners answer to (ADR-0087).
+    pub(crate) data_hosts: Names,
+    pub(crate) admin_hosts: Names,
     /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
     pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
+    pub(crate) public_dev_key: bool,
     pub(crate) dev_key_on_non_loopback: bool,
     pub(crate) tls: Option<azuifer_core::tls::Settings>,
     pub(crate) oauth: std::sync::Arc<azuifer_core::oauth::OAuth>,
@@ -466,6 +493,24 @@ impl Config {
         )
         .app()
         .into_app_err("invalid allow-external-copy-sources")?;
+        let hosts = |flag: &str, given: Vec<String>, file: Option<String>, wildcards| {
+            let entries = if given.is_empty() {
+                file.iter()
+                    .flat_map(|list| list.split(','))
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                given
+            };
+            Names::parse(flag, &entries, wildcards)
+        };
+        let data_hosts = hosts("allow-host", options.allow_host, file.allow_host, true)?;
+        let admin_hosts = hosts(
+            "allow-admin-host",
+            options.allow_admin_host,
+            file.allow_admin_host,
+            false,
+        )?;
         let async_copy_delay_seconds = pick!(async_copy_delay_seconds, 0);
         ensure!(
             async_copy_delay_seconds <= 14 * 24 * 3600,
@@ -545,9 +590,12 @@ impl Config {
             versioning_accounts,
             share_retention_days,
             external_copy_sources,
+            data_hosts,
+            admin_hosts,
             async_copy_delay: (async_copy_delay_seconds > 0)
                 .then(|| Duration::from_secs(async_copy_delay_seconds)),
             disable_product_style_url: options.disable_product_style_url,
+            public_dev_key: uses_public_dev_key,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
             tls: azuifer_core::tls::Settings::resolve(options.tls, file.tls).app()?,
             oauth: std::sync::Arc::new(

@@ -22,6 +22,8 @@ mod doctor_edges;
 mod host_reg;
 #[path = "cli_commands/init.rs"]
 mod init;
+#[path = "cli_commands/log_output.rs"]
+mod log_output;
 #[path = "cli_commands/seeding.rs"]
 mod seeding;
 #[path = "cli_commands/versions.rs"]

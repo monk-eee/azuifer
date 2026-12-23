@@ -2,6 +2,7 @@ use crate::error::FromAnyhow as _;
 use crate::{
     account_guard,
     config::{Config, Service},
+    host_guard::{self, AdminAccess},
 };
 use crate::{
     admin::{self, Admin, ServiceStatus},
@@ -9,7 +10,7 @@ use crate::{
     platform::{Namespace, Platform},
     telemetry::{self, Telemetry},
 };
-use axum::Router;
+use axum::{Router, http::HeaderValue};
 use azuifer_blob::{App, Store, blob, dfs};
 use azuifer_core::{
     clock::{self, Clock},
@@ -51,6 +52,19 @@ pub(crate) async fn serve_until(
         });
     }
     let telemetry = Telemetry::start(&config).app()?;
+    let result = run_services(config, checkpoints, &telemetry, shutdown, announce).await;
+    // Also after a failed start: the last lines may say why.
+    telemetry.shutdown().await;
+    result
+}
+
+async fn run_services(
+    config: Arc<Config>,
+    checkpoints: Option<crate::checkpoints::Setup>,
+    telemetry: &Telemetry,
+    shutdown: impl std::future::Future<Output = std::io::Result<()>>,
+    announce: impl Fn(&str, &str),
+) -> crate::error::Result<()> {
     if config.dev_key_on_non_loopback {
         azuifer_core::observability::record(azuifer_core::observability::DevKeyNonLoopbackEvent {
             account: "devstoreaccount1",
@@ -107,6 +121,7 @@ pub(crate) async fn serve_until(
     let faults = faults.clone();
     let namespace: &Namespace = platform.as_ref();
     let namespace = namespace.0.clone();
+    let admin_access = AdminAccess::new(&config.admin_hosts, admin_address.ip());
     let mut services = Vec::new();
     let mut bound = Vec::new();
     let mut bound_endpoints = Vec::new();
@@ -183,10 +198,13 @@ pub(crate) async fn serve_until(
             None => router,
         };
         let router = account_guard::attach(&config, router, service);
+        let version = HeaderValue::from_str(config.api_version.as_str())
+            .into_app_err("the API version is not a header value")?;
+        let router = host_guard::attach(router, service, version, &config, &admin_access);
         let router = router.layer(axum::middleware::from_fn(
             azuifer_core::wire::drain_unread_body,
         ));
-        let router = telemetry::instrument(router, &telemetry, service);
+        let router = telemetry::instrument(router, telemetry, service);
         azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
             service: service.name(),
             address: address.to_string(),
@@ -214,7 +232,7 @@ pub(crate) async fn serve_until(
         &config,
         bound,
         format!("http://{admin_address}"),
-        &telemetry,
+        telemetry,
     )?);
     if config.test_clock {
         admin_router = admin_router.merge(clock::router(clock.clone()));
@@ -246,7 +264,7 @@ pub(crate) async fn serve_until(
             admin_router = cp.gate.attach(admin_router).merge(cp.router(handles));
         }
     }
-    services.push((admin, admin_router, None));
+    services.push((admin, admin_access.protect(admin_router), None));
     let mut bound_listeners = Vec::with_capacity(services.len());
     for (listener, router, acceptor) in services {
         let listener = match acceptor {
@@ -316,7 +334,6 @@ pub(crate) async fn serve_until(
         // running finishes first, and a success is only ever answered after its commit.
         tracing::warn!("closing the connections that are still open after the shutdown signal");
     }
-    telemetry.shutdown().await;
     shutdown_result.into_app_err("HTTP server exited unexpectedly")?;
     Ok(())
 }

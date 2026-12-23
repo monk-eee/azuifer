@@ -30,6 +30,7 @@ mod schema;
 mod service;
 mod snapshots;
 mod tags;
+mod uncommitted;
 mod upload;
 
 use crate::domain::BlobInfo;
@@ -95,6 +96,7 @@ struct Inner {
     clock: Clock,
     hns_accounts: HashSet<azuifer_core::domain::AccountName>,
     pending_copies: pending_copy::Registry,
+    expired_blocks: uncommitted::CleanUp,
 }
 
 enum Mode {
@@ -206,6 +208,8 @@ impl Store {
             )
         };
         schema::migrate(&mut db).context("could not migrate metadata")?;
+        uncommitted::date_unknown(&db, clock.now_millis())
+            .context("could not date uncommitted blocks")?;
         namespace::restore_parents(&mut db, &hns_accounts, clock.now_millis())?;
         block_content::purge_unreferenced(&db).context("could not recover block manifests")?;
         if let Mode::Disk { extents, .. } = &mode {
@@ -221,6 +225,7 @@ impl Store {
             clock,
             hns_accounts,
             pending_copies: Default::default(),
+            expired_blocks: Default::default(),
         });
         runtime_metrics::register(
             Arc::downgrade(&inner) as std::sync::Weak<dyn runtime_metrics::Probe>
@@ -290,6 +295,7 @@ fn remove_staged(db: &Connection, key: &BlobKey) -> Result<Vec<Uuid>> {
         .map_err(db_error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db_error)?;
+    uncommitted::forget(db, key)?;
     dropped.extend(dfs_data::drop_staged(db, key)?);
     Ok(dropped)
 }
@@ -356,8 +362,8 @@ fn save_blob<'a>(
     Ok((entity, stored))
 }
 
-/// Publishes the blob row and resets its type to a block blob; page and append
-/// callers set their type afterwards. Content persistence is the caller's job.
+/// Publishes the blob row and resets its type to a block blob and its origin to the Blob API; page,
+/// append and Data Lake callers set theirs afterwards. Content persistence is the caller's job.
 fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Result<Entity> {
     let RowWrite {
         id,
@@ -399,7 +405,7 @@ fn save_row(db: &Connection, key: &BlobKey, write: RowWrite<'_>, now: i64) -> Re
            copy_id=excluded.copy_id, copy_source=excluded.copy_source,
            copy_completed=excluded.copy_completed, copy_state=excluded.copy_state,
            encryption_scope=excluded.encryption_scope, cpk_sha256=excluded.cpk_sha256,
-           blob_type=0, sequence_number=0, append_count=0, sealed=0",
+           blob_type=0, sequence_number=0, append_count=0, sealed=0, dfs_created=0",
         params![
             account,
             container,

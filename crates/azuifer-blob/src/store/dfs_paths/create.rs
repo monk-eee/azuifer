@@ -241,6 +241,11 @@ pub(in crate::store) fn create_file<'a>(
         Some(snapshots::Created::unprotected(&options.tags)),
     )?;
     save_attributes(tx, &key.container, name, PathKind::File, &attributes)?;
+    tx.execute(
+        "UPDATE blobs SET dfs_created=1 WHERE account=?1 AND container=?2 AND name=?3",
+        blob_params(&key),
+    )
+    .map_err(db_error)?;
     if deadline.is_some() {
         let lifecycle = Lifecycle {
             expires: deadline,
