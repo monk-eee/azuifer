@@ -41,5 +41,5 @@ jobs:
             cp "target/release/azuifer$e" "$1.bin$e"
           }
           build v060 v0.6.0
-          build new ae835fd564028a5542e786adda3345d7b7dc5b18
-          python -B scripts/pool_sweep.py 11 v0.6.0=v060.bin$e@0 new=new.bin$e@0
+          build new 72ad5dde9d362bec3a130933018093011807d3fc
+          python -B scripts/pool_sweep.py 9 v0.6.0=v060.bin$e@0 new=new.bin$e@0

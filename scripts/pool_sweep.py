@@ -57,12 +57,20 @@ def usage(before, after):
     return result
 
 
+def threads_of(process):
+    if sys.platform == "win32":
+        import subprocess as sp
+        return int(sp.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {process.pid}).Threads.Count"],
+                          capture_output=True, text=True, check=True).stdout)
+    return int(re.search(r"Threads:\s+(\d+)", Path(f"/proc/{process.pid}/status").read_text())[1])
+
+
 def quantile(values, share):
     values = sorted(values)
     return values[min(len(values) - 1, int(len(values) * share))]
 
 
-def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, seconds=4):
+def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, kind='blob', seconds=4):
     result = {}
     with client(ports, key) as small:
         small.setup()
@@ -79,8 +87,18 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, second
 
         def write(i):
             with client(ports, key) as other:
+                if kind == "file":
+                    other.call("file", "PUT", f"/share/w{i}", 201,
+                               headers={"x-ms-type": "file", "x-ms-content-length": "4096"})
                 while not stop.is_set():
-                    other.call("blob", "PUT", f"/small/w{i}", 201, headers=w.BLOB_TYPE, body=w.SMALL_BLOB)
+                    if kind == "table":
+                        body = b'{"PartitionKey":"w%d","RowKey":"%d","Value":"x"}' % (i, written[i])
+                        other.call("table", "POST", "/Benchmark", 204, headers=w.TABLE_JSON, body=body)
+                    elif kind == "file":
+                        other.call("file", "PUT", f"/share/w{i}?comp=range", 201, body=bytes(4096),
+                                   headers={"x-ms-range": "bytes=0-4095", "x-ms-write": "update"})
+                    else:
+                        other.call("blob", "PUT", f"/small/w{i}", 201, headers=w.BLOB_TYPE, body=w.SMALL_BLOB)
                     written[i] += 1
 
 
@@ -117,7 +135,7 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, second
         if readers:
             result["table queries/s"] = sum(int(one.communicate()[0]) for one in apart) / seconds
         if written:
-            result["other small uploads/s"] = sum(written) / seconds
+            result[f"the others' {kind} writes/s"] = sum(written) / seconds
         for op in ("queue.dequeue", "blob.put_small", "blob.get_small"):
             values = [ns / 1e6 for ns in small.samples[op]]
             result[f"{op} p50, ms"] = quantile(values, .5)
@@ -180,18 +198,20 @@ def main(rounds, *pairs):
             os.environ.update({"STEP": "", "ROW": "", "AHEAD": "", "APART": "", "PROBE_OUT": str(probe)})
             os.environ.update(setting.split("=") for setting in settings)
             values = {}
-            for name in ("1 upload", "8 uploads", "8 block uploads", "4 uploads and 7 small writers", "2 uploads", "2 uploads and 6 table readers", 8, 32):
+            for name in ("4 uploads and 7 small writers", "4 uploads and 7 table writers", "4 uploads and 7 file writers", 8, 256):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):
                         if isinstance(name, str):
                             values["memory at the start, MiB"] = memory(process)
-                            result = beside_uploads(ports, key, int(name[0]), "block" in name, 8 if "writers" in name else 1, 6 if "readers" in name else 0)
+                            result = beside_uploads(ports, key, int(name[0]), "block" in name, 8 if "writers" in name else 1, 6 if "readers" in name else 0,
+                                                    name.split()[4] if name.split()[4:5] in (["table"], ["file"]) else "blob")
                         else:
                             with client(ports, key) as one:
                                 one.setup()
                             result = parallel(ports, key, name)
                             result["peak memory, MiB"] = memory(process)
+                            result["threads at the end"] = threads_of(process)
                 for op, value in result.items():
                     values[f"{name} clients: {op}" if isinstance(name, int) else f"beside {name}: {op}"] = value
             for op, value in values.items():
