@@ -108,7 +108,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b
         with:
           tool: cargo-mutants@27.1.0
       - name: Measure one pure-logic module
