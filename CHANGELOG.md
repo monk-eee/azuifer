@@ -19,6 +19,10 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
+- **A bug in one request no longer blocks a whole service.** If Azuifer hit an internal error (a panic) during a database call, every later request to that service was refused until a restart. The failed request is now undone and later ones work. If Azuifer can't put its data right, it stops and says why. We know of no request that causes this today.
+- **Azure Files keeps new content if a clean-up fails.** If Azuifer hit such an error just after saving a file, while it removed the old content, it deleted the new content too.
+- **A crash is reported even if nobody reads the log,** and no longer hangs Azuifer when standard error is a full pipe.
+
 ## [v0.6.0]
 
 ### What may break
