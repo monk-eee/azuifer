@@ -2,7 +2,7 @@ name: Nightly quality
 
 on:
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '10 15 * * *'
   workflow_dispatch:
     inputs:
       fuzz_target:
