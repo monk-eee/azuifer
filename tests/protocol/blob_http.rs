@@ -1,6 +1,6 @@
 use crate::common::{
     blob::expect_error as error,
-    clients::{Expect as _, Node},
+    clients::{Auth, Expect as _, Node},
     http::{self, etag, header_text},
     sas, server,
     signing::{KeyScheme, SharedKey},
@@ -588,6 +588,71 @@ fn cli_overrides_environment_and_toml_for_upload_limits_and_storage_mode() {
     let restarted = Emulator::start(Some(&location), &[]);
     let saved = restarted.request(Method::GET, BLOB, &[], b"").expect(200);
     assert_eq!(saved.bytes().unwrap().as_ref(), b"abcdef");
+}
+
+/// When an answer leaves in several parts, the system may hold the next one back until the client has
+/// confirmed the last, which clients put off for 40 ms or more.
+#[test]
+fn small_answers_do_not_wait_for_the_client_to_confirm_a_part() {
+    let location = tempfile::tempdir().unwrap();
+    let server = Emulator::start(Some(location.path()), &[]);
+    server.create_container();
+    let row = b"1,alpha,10\n";
+    let (small, large) = (
+        "/testaccount/container/small",
+        "/testaccount/container/large",
+    );
+    server.put(small, &[], &row.repeat(100)).expect(201);
+    server.put(large, &[], &row.repeat(200_000)).expect(201);
+    let query = "<QueryRequest><QueryType>SQL</QueryType>\
+        <Expression>SELECT * FROM BlobStorage</Expression></QueryRequest>";
+    let xml = [("content-type", "application/xml")];
+    let part = [("x-ms-range", "bytes=0-99999")];
+    for (what, method, path, headers, body, status) in [
+        ("a small blob", "GET", small.to_owned(), &[][..], "", 200),
+        ("a range", "GET", large.to_owned(), &part[..], "", 206),
+        (
+            "a small query",
+            "POST",
+            format!("{small}?comp=query"),
+            &xml[..],
+            query,
+            200,
+        ),
+        (
+            "a large query",
+            "POST",
+            format!("{large}?comp=query"),
+            &xml[..],
+            query,
+            200,
+        ),
+    ] {
+        let mut took: Vec<Duration> = (0..41)
+            .map(|_| {
+                let started = Instant::now();
+                let answer = server.send(
+                    server.blob_url(),
+                    method,
+                    &path,
+                    headers,
+                    body.as_bytes(),
+                    &Auth::Key,
+                );
+                assert!(!answer.expect(status).bytes().unwrap().is_empty());
+                started.elapsed()
+            })
+            .collect();
+        took.sort();
+        let (fastest, median) = (took[0], took[took.len() / 2]);
+        // A large query is real work, in a debug build too, so compare it with itself.
+        let limit = if what == "a large query" {
+            fastest * 2 + Duration::from_millis(20)
+        } else {
+            Duration::from_millis(20)
+        };
+        assert!(median < limit, "{what}: {median:?}, at best {fastest:?}");
+    }
 }
 
 /// Most SDKs send the whole body before they look for an answer.

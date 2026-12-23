@@ -289,6 +289,7 @@ async fn run_services(
         handles.push(azuifer_core::exec::spawn(async move {
             match listener {
                 BoundListener::Plain(listener) => {
+                    let listener = crate::serve_arty::at_once(listener);
                     crate::serve_arty::serve(listener, router, draining).await;
                 }
                 BoundListener::Tls(listener) => {

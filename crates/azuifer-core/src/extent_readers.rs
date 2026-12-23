@@ -140,12 +140,26 @@ pub enum ExtentHome<'a> {
     Memory(&'a Contents),
 }
 
+/// Content up to this size is read together with its metadata, so that it leaves in one write with
+/// the headers and needs no second turn on the blocking pool. One loopback packet holds this much.
+pub const READ_AT_ONCE: u64 = 64 * 1024;
+
 pub enum Piece {
     Disk(ExtentSlice),
     /// The next bytes of a file that is already open.
     Open(File, u64),
     Memory(Bytes),
     Zeros(u64),
+}
+
+impl Piece {
+    fn length(&self) -> u64 {
+        match self {
+            Self::Disk(slice) => slice.length,
+            Self::Open(_, length) | Self::Zeros(length) => *length,
+            Self::Memory(bytes) => bytes.len() as u64,
+        }
+    }
 }
 
 pub struct ExtentSlice {
@@ -188,7 +202,8 @@ impl ReadBody {
 
     pub fn copy_into(self, mut sink: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
         let _held = self.pins;
-        let mut buffer = vec![0; CHUNK];
+        let longest = self.pieces.iter().map(Piece::length).max().unwrap_or(0);
+        let mut buffer = vec![0; longest.min(CHUNK as u64) as usize];
         for piece in self.pieces {
             match piece {
                 Piece::Disk(slice) => {

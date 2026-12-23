@@ -13,7 +13,7 @@ use futures_util::{Stream, StreamExt as _};
 use std::{
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Once},
     task::{Context, Poll},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -29,6 +29,20 @@ const DISCARD_IDLE: Duration = Duration::from_secs(5);
 /// The largest body of any request in Azure (Put Blob, 5,000 MiB). Nobody who sends more than this
 /// is waiting for the answer.
 const DISCARD_LIMIT: usize = 5000 << 20;
+
+/// Lets an accepted connection send each part of an answer at once. Otherwise the system holds a
+/// short part back until the client confirms the one before, which clients delay by about 40 ms.
+pub fn send_at_once(stream: &tokio::net::TcpStream) {
+    if let Err(error) = stream.set_nodelay(true) {
+        // The connection works without it, only slower.
+        static LOGGED: Once = Once::new();
+        LOGGED.call_once(|| {
+            crate::observability::record(crate::observability::NoDelayFailedEvent {
+                error: error.to_string(),
+            });
+        });
+    }
+}
 
 pub fn empty(status: StatusCode) -> Response {
     let mut response = Response::new(Body::empty());
