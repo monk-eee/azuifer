@@ -177,7 +177,11 @@ impl Store {
             } => ExtentHome::Disk(extents, Some(readers)),
             Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
         };
-        f(&mut db, extents)
+        let value = f(&mut db, extents);
+        if let Mode::Memory { metadata, .. } = &self.0.env.mode {
+            metadata.replaced(&db);
+        }
+        value
     }
 
     /// Opens `<location>/file/`, or an in-memory store when `location` is `None`.

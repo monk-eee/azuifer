@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
+use tracing::{Level, Metadata};
 use tracing_subscriber::fmt::{
     MakeWriter,
     format::Writer,
@@ -19,6 +20,9 @@ use crate::telemetry::LogFormat;
 /// lines are dropped and counted until half of it is written, so that a slow reader gets a few long
 /// gaps rather than a warning after every line.
 const WAITING_BYTES: usize = 1 << 20;
+/// How long lines are gathered after some were written. Waking a thread for every line would cost a busy
+/// server a noticeable part of each request. An error, or a line after a quiet moment, doesn't wait.
+const GATHER: Duration = Duration::from_millis(20);
 /// How long a stopping server waits for the last lines to be written.
 const FLUSH_LIMIT: Duration = Duration::from_secs(1);
 
@@ -41,6 +45,16 @@ impl Entry {
     }
 }
 
+#[derive(Default, Eq, PartialEq)]
+enum Activity {
+    #[default]
+    Writing,
+    /// Waits for more lines, but only for a moment.
+    Gathering,
+    /// Waits for the next line.
+    Idle,
+}
+
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<Entry>,
@@ -48,6 +62,9 @@ struct Queue {
     /// Entries ever queued and ever written, so that a flush knows what it waits for.
     queued: u64,
     written: u64,
+    writer: Activity,
+    /// How many threads wait in `flush`.
+    flushing: usize,
     closed: bool,
 }
 
@@ -63,11 +80,18 @@ struct Shared {
     queue: Mutex<Queue>,
     changed: Condvar,
     limit: usize,
+    gather: Duration,
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wake_writer(&self, mut queue: MutexGuard<'_, Queue>) {
+        queue.writer = Activity::Writing;
+        drop(queue);
+        self.changed.notify_all();
     }
 }
 
@@ -76,75 +100,106 @@ struct Handle(Arc<Shared>);
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.0.lock().closed = true;
-        self.0.changed.notify_all();
+        let mut queue = self.0.lock();
+        queue.closed = true;
+        self.0.wake_writer(queue);
     }
 }
 
 #[derive(Clone)]
-pub(crate) struct LogWriter(Arc<Handle>);
+pub(crate) struct LogWriter {
+    handle: Arc<Handle>,
+    /// Whether these lines must not wait for others.
+    urgent: bool,
+}
 
 impl LogWriter {
     pub(crate) fn start(
         output: impl Write + Send + 'static,
         format: LogFormat,
     ) -> io::Result<Self> {
-        Self::with_limit(output, format, WAITING_BYTES)
+        Self::with(output, format, WAITING_BYTES, GATHER)
     }
 
-    fn with_limit(
+    fn with(
         output: impl Write + Send + 'static,
         format: LogFormat,
         limit: usize,
+        gather: Duration,
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             queue: Mutex::default(),
             changed: Condvar::new(),
             limit,
+            gather,
         });
         let handle = Handle(shared.clone());
         // Not part of the runtime, because it may block for ever.
         std::thread::Builder::new()
             .name("azuifer-log".into())
             .spawn(move || write_entries(output, format, &shared))?;
-        Ok(Self(Arc::new(handle)))
+        Ok(Self {
+            handle: Arc::new(handle),
+            urgent: false,
+        })
     }
 
     /// Waits until everything logged so far is written, but not for long.
     pub(crate) fn flush(&self) {
-        let shared = &self.0.0;
-        let queue = shared.lock();
+        let shared = &self.handle.0;
+        let mut queue = shared.lock();
         let last = queue.queued;
-        let _ = shared
+        if queue.written == last {
+            return;
+        }
+        queue.flushing += 1;
+        shared.wake_writer(queue);
+        let (mut queue, _) = shared
             .changed
-            .wait_timeout_while(queue, FLUSH_LIMIT, |queue| queue.written < last);
+            .wait_timeout_while(shared.lock(), FLUSH_LIMIT, |queue| queue.written < last)
+            .unwrap_or_else(PoisonError::into_inner);
+        queue.flushing -= 1;
     }
 }
 
 fn write_entries(mut output: impl Write, format: LogFormat, shared: &Shared) {
     let mut queue = shared.lock();
     loop {
-        let Some(entry) = queue.waiting.pop_front() else {
+        if queue.waiting.is_empty() {
             if queue.closed {
                 return;
             }
+            queue.writer = Activity::Idle;
             queue = shared
                 .changed
-                .wait(queue)
+                .wait_while(queue, |queue| queue.writer == Activity::Idle)
                 .unwrap_or_else(PoisonError::into_inner);
-            continue;
-        };
-        queue.bytes -= entry.cost();
-        drop(queue);
-        let text = match entry {
-            Entry::Line(line) => line,
-            Entry::Dropped { since, lines } => notice(&since, lines, format).into_bytes(),
-        };
-        // Nothing useful can be done about a failed write: this is where errors are reported.
-        let _ = output.write_all(&text).and_then(|()| output.flush());
-        queue = shared.lock();
-        queue.written += 1;
-        shared.changed.notify_all();
+        }
+        while let Some(entry) = queue.waiting.pop_front() {
+            queue.bytes -= entry.cost();
+            drop(queue);
+            let text = match entry {
+                Entry::Line(line) => line,
+                Entry::Dropped { since, lines } => notice(&since, lines, format).into_bytes(),
+            };
+            // Nothing useful can be done about a failed write: this is where errors are reported.
+            let _ = output.write_all(&text).and_then(|()| output.flush());
+            queue = shared.lock();
+            queue.written += 1;
+            if queue.flushing > 0 {
+                shared.changed.notify_all();
+            }
+        }
+        if !queue.closed {
+            queue.writer = Activity::Gathering;
+            (queue, _) = shared
+                .changed
+                .wait_timeout_while(queue, shared.gather, |queue| {
+                    queue.writer == Activity::Gathering
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            queue.writer = Activity::Writing;
+        }
     }
 }
 
@@ -163,7 +218,7 @@ fn notice(since: &str, lines: u64, format: LogFormat) -> String {
 impl Write for LogWriter {
     /// `tracing-subscriber` hands over one whole line at a time.
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
-        let shared = &self.0.0;
+        let shared = &self.handle.0;
         let entry = Entry::Line(line.to_vec());
         let mut queue = shared.lock();
         let room = queue.waiting.is_empty() || queue.bytes + entry.cost() <= shared.limit;
@@ -177,8 +232,16 @@ impl Write for LogWriter {
                 queue.push(Entry::Dropped { since, lines: 1 });
             }
         }
-        drop(queue);
-        shared.changed.notify_all();
+        let wake = match queue.writer {
+            Activity::Writing => false,
+            _ if self.urgent => true,
+            // Early enough that a burst drops nothing.
+            Activity::Gathering => queue.bytes > shared.limit / 2,
+            Activity::Idle => true,
+        };
+        if wake {
+            shared.wake_writer(queue);
+        }
         Ok(line.len())
     }
 
@@ -192,6 +255,14 @@ impl MakeWriter<'_> for LogWriter {
 
     fn make_writer(&self) -> Self {
         self.clone()
+    }
+
+    /// An error may be the last thing this process says.
+    fn make_writer_for(&self, event: &Metadata<'_>) -> Self {
+        Self {
+            urgent: *event.level() == Level::ERROR,
+            ..self.clone()
+        }
     }
 }
 
@@ -223,12 +294,20 @@ mod tests {
         wait: impl FnMut() + Send + 'static,
         limit: usize,
     ) -> (LogWriter, impl Fn() -> String) {
+        start_gathering(wait, limit, GATHER)
+    }
+
+    fn start_gathering(
+        wait: impl FnMut() + Send + 'static,
+        limit: usize,
+        gather: Duration,
+    ) -> (LogWriter, impl Fn() -> String) {
         let written = Arc::new(Mutex::new(Vec::new()));
         let output = Output {
             wait,
             written: written.clone(),
         };
-        let log = LogWriter::with_limit(output, LogFormat::Text, limit).unwrap();
+        let log = LogWriter::with(output, LogFormat::Text, limit, gather).unwrap();
         (log, move || {
             String::from_utf8(written.lock().unwrap().clone()).unwrap()
         })
@@ -341,5 +420,66 @@ mod tests {
         let kept = text.lines().filter(|line| line.starts_with('x')).count();
         assert!(dropped >= 2, "{text}");
         assert_eq!(kept + dropped, 4, "{text}");
+    }
+
+    fn soon(condition: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !condition() {
+            assert!(started.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn only_the_first_line_a_flush_a_filling_queue_and_the_end_wake_the_writer() {
+        let hour = Duration::from_secs(3600);
+        let (mut log, read) = start_gathering(|| {}, room_for(8), hour);
+        log.write_all(line(0).as_bytes()).unwrap();
+        soon(|| read() == line(0));
+        // Once this returns, the writer gathers.
+        log.flush();
+        log.write_all(line(1).as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(read(), line(0));
+        log.flush();
+        assert_eq!(read(), line(0) + &line(1));
+
+        for number in 2..7 {
+            log.write_all(line(number).as_bytes()).unwrap();
+        }
+        soon(|| read().ends_with(&line(6)));
+        log.flush();
+        log.write_all(line(7).as_bytes()).unwrap();
+        drop(log);
+        soon(|| read() == (0..8).map(line).collect::<String>());
+    }
+
+    #[test]
+    fn an_error_is_written_at_once_with_the_lines_before_it() {
+        let (log, read) = start_gathering(|| {}, WAITING_BYTES, Duration::from_secs(3600));
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("first");
+            soon(|| read().contains("first"));
+            log.flush();
+            tracing::info!("second");
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!read().contains("second"), "{}", read());
+            tracing::error!("third");
+            soon(|| read().ends_with("third\n"));
+        });
+        assert!(read().contains("second"), "{}", read());
+    }
+
+    #[test]
+    fn gathered_lines_are_written_without_another_line_or_a_flush() {
+        let (mut log, read) = start(|| {}, WAITING_BYTES);
+        for number in 0..3 {
+            log.write_all(line(number).as_bytes()).unwrap();
+            soon(|| read().ends_with(&line(number)));
+        }
     }
 }
