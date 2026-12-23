@@ -1,6 +1,6 @@
 # ADR-0086: Discard uncommitted blocks after a week
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

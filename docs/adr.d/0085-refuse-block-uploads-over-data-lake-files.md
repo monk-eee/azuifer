@@ -1,6 +1,6 @@
 # ADR-0085: Refuse block uploads over files Data Lake created
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

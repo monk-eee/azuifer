@@ -1,6 +1,6 @@
 # ADR-0087: Check the Host and Origin headers
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -12,7 +12,7 @@ Azuifer listens on loopback by default, which keeps other machines out. It did n
 
 **Storage listeners.** Clients address storage by account and container names, so the rule is wider. Accepted are IP addresses, names without a dot (a container or Compose service), the private names above and `.home.arpa`, `*.core.windows.net`, and names given with `--allow-host`, which also takes `*.domain`. `Origin` is not checked: browser applications use the storage CORS rules, and Azure also carries out a signed request from any origin. What a page can send and read then depends on the browser: without a matching rule it blocks PUT, DELETE and custom headers and keeps the answer from the page, and a rule can allow all of these.
 
-A missing or repeated `Host` is refused on both. Refusals are 403 and name the flag. On the storage listeners the code is `AuthorizationFailure`, which Azure uses when its firewall refuses a request.
+A missing or repeated `Host` is refused on both. Refusals are 403 and name the flag. On the storage listeners the code is `AuthorizationFailure`, which Azure uses when its firewall refuses a request. That comes from the documentation and has not been recorded.
 
 Both flags can be repeated, and have an environment variable (`AZUIFER_ALLOW_HOST`, `AZUIFER_ALLOW_ADMIN_HOST`) and a TOML key that take a comma-separated list.
 
