@@ -7,7 +7,43 @@
 
 use crate::error::Result;
 use azuniverse_runtime::BootOptions;
-use std::future::Future;
+use std::{
+    future::Future,
+    sync::{Arc, Condvar, Mutex, PoisonError},
+};
+
+/// `arty` starts one blocking thread and adds the next only when more than five jobs come on each.
+/// Eight uploads would share two threads and wait for each other's disk writes, so this many are
+/// started right away. More wait for work without using a core.
+const BLOCKING_THREADS: usize = 32;
+
+/// Counts a job when it starts, or when a runtime that stops early drops it unused.
+struct Arrival(Arc<(Mutex<usize>, Condvar)>);
+
+impl Drop for Arrival {
+    fn drop(&mut self) {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.0.1.notify_all();
+    }
+}
+
+/// Grows the blocking pool, which never shrinks, with jobs that end once enough have arrived.
+fn start_blocking_threads() {
+    let arrived = Arc::new((Mutex::new(0), Condvar::new()));
+    for _ in 0..=5 * (BLOCKING_THREADS - 1) {
+        let arrival = Arrival(arrived.clone());
+        drop(azuifer_core::exec::spawn_blocking(move || {
+            let arrived = arrival.0.clone();
+            drop(arrival);
+            let count = arrived.0.lock().unwrap_or_else(PoisonError::into_inner);
+            drop(
+                arrived
+                    .1
+                    .wait_while(count, |count| *count < BLOCKING_THREADS),
+            );
+        }));
+    }
+}
 
 /// Runs the future that `factory` builds on an `arty` worker until it completes and returns its
 /// output, with one worker per available core and the Seismograph monitor on only when `monitor`
@@ -20,8 +56,12 @@ where
     R: Send + 'static,
 {
     let options = BootOptions::new("azuifer").with_seismograph_monitor(monitor);
-    azuniverse_runtime::boot::block_on_with(&options, |_| factory())
+    azuniverse_runtime::boot::block_on_with(&options, |_| {
+        start_blocking_threads();
+        factory()
+    })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +111,32 @@ mod tests {
         }
         assert!(blocking.starts_with("azuifer-blocking-"), "{blocking}");
         assert!(reactor_in_blocking);
+    }
+
+    #[test]
+    fn requests_that_wait_for_the_disk_do_not_wait_for_each_other() {
+        let waiting = Arc::new((Mutex::new(0), Condvar::new()));
+        block_on(false, move || async move {
+            let jobs: Vec<_> = (0..BLOCKING_THREADS)
+                .map(|_| {
+                    let waiting = waiting.clone();
+                    azuifer_core::exec::spawn_blocking(move || {
+                        let mut count = waiting.0.lock().unwrap();
+                        *count += 1;
+                        waiting.1.notify_all();
+                        let limit = std::time::Duration::from_secs(20);
+                        let all = waiting
+                            .1
+                            .wait_timeout_while(count, limit, |count| *count < BLOCKING_THREADS);
+                        !all.unwrap().1.timed_out()
+                    })
+                })
+                .collect();
+            for job in jobs {
+                assert!(job.await.unwrap(), "every job runs at the same time");
+            }
+        })
+        .unwrap();
     }
 
     #[test]

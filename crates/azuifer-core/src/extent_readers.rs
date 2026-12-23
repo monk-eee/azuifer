@@ -141,8 +141,9 @@ pub enum ExtentHome<'a> {
 }
 
 /// Content up to this size is read together with its metadata, so that it leaves in one write with
-/// the headers and needs no second turn on the blocking pool. One loopback packet holds this much.
-pub const READ_AT_ONCE: u64 = 64 * 1024;
+/// the headers and needs no second turn on the blocking pool. With 64 KiB, the write would be larger
+/// than the receive window of a new connection on Windows, and the rest could wait 15 ms.
+pub const READ_AT_ONCE: u64 = 32 * 1024;
 
 pub enum Piece {
     Disk(ExtentSlice),
