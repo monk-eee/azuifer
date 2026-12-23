@@ -181,7 +181,13 @@ async fn expired_blocks_free_their_memory() {
 
 #[tokio::test]
 async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
-    for newest in ["from/blob", "to/blob"] {
+    // The newest block has an ID of its own, or replaces the other one or is replaced by it.
+    for (newest, id, left) in [
+        ("from/blob", "Yg==", 2),
+        ("to/blob", "Yg==", 2),
+        ("from/blob", "YQ==", 1),
+        ("to/blob", "YQ==", 1),
+    ] {
         let clock = clock();
         let store = open(None, 1024, &clock).await;
         stage(&store, "from/file", "YQ==", b"file").await.unwrap();
@@ -193,7 +199,7 @@ async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
         };
         stage(&store, oldest, "YQ==", b"old").await.unwrap();
         clock.advance(WEEK - TICK);
-        stage(&store, newest, "Yg==", b"new").await.unwrap();
+        stage(&store, newest, id, b"new").await.unwrap();
         store
             .rename_path(Rename {
                 source: key("from"),
@@ -206,9 +212,13 @@ async fn blocks_joined_by_a_rename_keep_the_later_deadline() {
             .await
             .unwrap();
         clock.advance(WEEK - TICK);
-        assert_eq!(uncommitted(&store, "to/blob").await, Some(2), "{newest}");
+        assert_eq!(
+            uncommitted(&store, "to/blob").await,
+            Some(left),
+            "{newest} {id}"
+        );
         clock.advance(TICK);
-        assert_eq!(uncommitted(&store, "to/blob").await, None, "{newest}");
+        assert_eq!(uncommitted(&store, "to/blob").await, None, "{newest} {id}");
     }
 }
 

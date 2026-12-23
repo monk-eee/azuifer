@@ -334,7 +334,7 @@ class BenchmarkSmokeTest(unittest.TestCase):
         )
 
     def test_eight_clients_complete_and_verify_every_size(self):
-        binary = os.environ["AZUIFER_BENCHMARK_BINARY"]
+        binary = str(Path(os.environ["AZUIFER_BENCHMARK_BINARY"]).resolve())
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 [sys.executable, "-B", str(SCRIPT.with_name("benchmark_parallel.py")), "--baseline", binary,

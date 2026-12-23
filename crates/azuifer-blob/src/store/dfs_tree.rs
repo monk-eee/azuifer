@@ -342,7 +342,8 @@ fn has_uncascaded_children(
 
 /// Prepares blocks that already wait under the new name for joining the renamed ones, and returns the
 /// content that is no longer used. Of two blocks with the same ID the renamed one stays, as after a
-/// second Put Block. Expired blocks must not join, because the newest block sets the deadline of all.
+/// second Put Block, and takes over the later time of the two. Expired blocks must not join, because
+/// the newest block sets the deadline of all.
 fn join_staged(
     db: &Connection,
     container: &ContainerKey,
@@ -370,6 +371,18 @@ fn join_staged(
         Some((container, to, &to_end)),
         now,
     )?);
+    db.execute(
+        "UPDATE staged_blocks SET staged_at = waiting.staged_at
+             FROM staged_blocks AS waiting
+             WHERE waiting.account=?1 AND waiting.container=?2
+               AND waiting.name>=?3 AND waiting.name<?6 AND (waiting.name=?3 OR waiting.name>=?5)
+               AND staged_blocks.account=?1 AND staged_blocks.container=?2
+               AND staged_blocks.name = ?4 || substr(waiting.name, length(?3)+1)
+               AND staged_blocks.block_id = waiting.block_id
+               AND staged_blocks.staged_at < waiting.staged_at",
+        params![account, name, to, from, to_low, to_end],
+    )
+    .map_err(db_error)?;
     let replaced: Vec<Uuid> = db
         .prepare(
             "DELETE FROM staged_blocks
