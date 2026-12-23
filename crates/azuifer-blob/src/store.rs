@@ -41,6 +41,7 @@ use azuifer_core::domain::{BlobKey, ContainerKey, ContentLength, Entity, Error, 
 use azuifer_core::extent_readers::Readers;
 use azuifer_core::lease::{LeaseId, StoredLease};
 use azuifer_core::memory::{Budget, Contents, Metadata};
+use azuifer_core::runtime_metrics::Access;
 use azuifer_core::runtime_metrics::{self, Failure};
 use azuifer_core::sqlite::{
     DirectoryLock, lock_directory, require_database, require_directory, require_file_if_present,
@@ -245,8 +246,16 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&mut Connection, &Mode, i64) -> Result<T> + Send + 'static,
     {
+        self.run_to(Access::Write, action).await
+    }
+
+    async fn run_to<T, F>(&self, access: Access, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection, &Mode, i64) -> Result<T> + Send + 'static,
+    {
         let inner = self.0.clone();
-        azuifer_core::exec::spawn_blocking(move || inner.run(action))
+        azuifer_core::exec::spawn_blocking(move || inner.run(access, action))
             .await
             .map_err(|_| internal("metadata operation did not complete"))?
     }

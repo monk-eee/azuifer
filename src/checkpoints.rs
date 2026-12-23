@@ -361,7 +361,11 @@ mod tests {
         let outcome = crate::boot::block_on(false, move || async move {
             let lock = |store: Arc<Mutex<Broken>>, panics: bool| {
                 azuifer_core::exec::spawn_blocking(move || {
-                    let _guard = runtime_metrics::lock(runtime_metrics::Store::Queue, &store);
+                    let _guard = runtime_metrics::lock(
+                        runtime_metrics::Store::Queue,
+                        &store,
+                        runtime_metrics::Access::Read,
+                    );
                     assert!(!panics, "in the middle of an operation");
                 })
             };

@@ -30,7 +30,11 @@ impl Store {
         &self,
         f: impl FnOnce(&Connection, ExtentHome<'_>, &[HeldEntry<'_>]) -> Result<()>,
     ) -> Result<()> {
-        let db = runtime_metrics::lock(runtime_metrics::Store::Namespace, &self.0.db);
+        let db = runtime_metrics::lock(
+            runtime_metrics::Store::Namespace,
+            &self.0.db,
+            runtime_metrics::Access::Read,
+        );
         let extents = match &self.0.mode {
             Mode::Disk { extents, .. } => ExtentHome::Disk(extents, None),
             Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
@@ -70,7 +74,11 @@ impl Store {
         mut copy_held_file: impl FnMut(usize, &mut File) -> Result<u64>,
         restore_db: impl FnOnce(&mut Connection, ExtentHome<'_>) -> Result<()>,
     ) -> Result<()> {
-        let mut db = runtime_metrics::lock(runtime_metrics::Store::Namespace, &self.0.db);
+        let mut db = runtime_metrics::lock(
+            runtime_metrics::Store::Namespace,
+            &self.0.db,
+            runtime_metrics::Access::Write,
+        );
         let _readers =
             match &self.0.mode {
                 Mode::Disk { read_pool, .. } => Some(read_pool.pause().map_err(|error| {

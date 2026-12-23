@@ -9,8 +9,8 @@
 //! A large flush keeps the disk busy, and everything else waits for it. Large uploads therefore
 //! flush every [`STEP`], one at a time, and small flushes go first. That includes one that is about to
 //! come: a commit takes its turn while it holds its store's lock, so the next commit still waits for
-//! that lock ([`Coming`]). Without this, a large flush would go between any two commits. Whoever waits
-//! for a lock may only want to read, so this lasts for [`PAUSE`] after a small flush, not longer.
+//! that lock ([`Coming`]). Without this, a large flush would go between any two commits. This lasts
+//! for [`PAUSE`] after a small flush, not longer.
 //!
 //! macOS keeps large steps without turns. There a flush also empties the drive's own cache, which can
 //! take many milliseconds however little there is to write, so small steps could slow an upload down.
@@ -237,7 +237,7 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// Lasts while an operation waits for its store.
+/// Lasts while an operation waits for its store and will commit then.
 pub(crate) struct Coming<'a>(&'a Turns);
 
 impl Coming<'_> {
@@ -385,9 +385,9 @@ mod tests {
         }
     }
 
-    /// Readers wait for a store's lock too, but never flush.
+    /// Those who wait for a store may not flush after all.
     #[test]
-    fn readers_do_not_hold_up_large_flushes() {
+    fn whoever_waits_without_flushing_does_not_hold_up_large_flushes() {
         for small_takes_turns in [true, false] {
             let turns = Turns::new(small_takes_turns, LONG, LONG);
             let _readers = [turns.coming(), turns.coming(), turns.coming()];

@@ -2,6 +2,7 @@
 
 use super::{Inner, Mode, Store, db_error, extent, internal};
 use crate::store::Cached as _;
+use azuifer_core::runtime_metrics::Access;
 use azuifer_core::{domain::Result, extent_readers::Readers};
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -235,12 +236,14 @@ fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
 impl Inner {
     pub(super) fn run<T>(
         &self,
+        access: Access,
         action: impl FnOnce(&mut Connection, &Mode, i64) -> Result<T>,
     ) -> Result<T> {
         let wait = super::commit_tail::Timer::start(&self.mode);
         let mut db = azuifer_core::runtime_metrics::lock(
             azuifer_core::runtime_metrics::Store::Namespace,
             &self.db,
+            access,
         );
         wait.finish("writer_wait");
         super::readers::retry_leftovers(&db, &self.mode);
@@ -282,7 +285,7 @@ impl Store {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
             let Mode::Disk { read_pool, .. } = &inner.mode else {
-                return inner.run(|db, mode, now| action(db, mode, now));
+                return inner.run(Access::Read, |db, mode, now| action(db, mode, now));
             };
             let mut lease = read_pool.acquire()?;
             let tx = lease.connection()?.transaction().map_err(db_error)?;
@@ -290,7 +293,7 @@ impl Store {
             if maintenance_due(&tx, &inner, now)? {
                 drop(tx);
                 drop(lease);
-                return inner.run(|db, mode, now| action(db, mode, now));
+                return inner.run(Access::Write, |db, mode, now| action(db, mode, now));
             }
             let result = action(&tx, &inner.mode, now);
             tx.rollback().map_err(db_error)?;

@@ -200,7 +200,7 @@ impl Store {
         copy_id: String,
         lease_id: Option<String>,
     ) -> Result<()> {
-        self.run(move |db, env| {
+        self.read(move |db, env| {
             let share = load_writable(db, &target)?;
             let node = find(db, &share, &path, Want::File)?;
             file_lease(

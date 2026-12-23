@@ -307,20 +307,32 @@ impl Probes {
     }
 }
 
+/// What an operation is going to do with its store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    /// Nothing that has to reach the disk, so large flushes needn't wait for it.
+    Read,
+    /// It commits, and [large flushes](crate::durable) let it go first.
+    Write,
+}
+
 /// Locks `mutex`, counting the acquisition and the time spent waiting when another
 /// operation held it. After a panic it is [taken over](crate::recover).
-pub fn lock<T: Guarded>(store: Store, mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T: Guarded>(store: Store, mutex: &Mutex<T>, access: Access) -> MutexGuard<'_, T> {
     RUNTIME.locks[store as usize]
-        .acquire(mutex, || {})
+        .acquire(mutex, || {
+            matches!(access, Access::Write).then(crate::durable::Coming::new)
+        })
         .unwrap_or_else(|poisoned| recover::take_over(store, mutex, poisoned))
 }
 
 impl Lock {
-    /// `blocked` runs once the lock is known to be held elsewhere, just before waiting for it.
-    fn acquire<'a, T>(
+    /// `blocked` runs once the lock is known to be held elsewhere, just before waiting for it. What it
+    /// returns is dropped after the wait.
+    fn acquire<'a, T, W>(
         &self,
         mutex: &'a Mutex<T>,
-        blocked: impl FnOnce(),
+        blocked: impl FnOnce() -> W,
     ) -> Result<MutexGuard<'a, T>, PoisonError<MutexGuard<'a, T>>> {
         self.acquired.fetch_add(1, Relaxed);
         match mutex.try_lock() {
@@ -328,10 +340,9 @@ impl Lock {
             Err(TryLockError::Poisoned(poisoned)) => Err(poisoned),
             Err(TryLockError::WouldBlock) => {
                 let started = Instant::now();
-                blocked();
-                let coming = crate::durable::Coming::new();
+                let waiting = blocked();
                 let guard = mutex.lock();
-                drop(coming);
+                drop(waiting);
                 let waited = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
                 self.contended.fetch_add(1, Relaxed);
                 self.wait_nanos.fetch_add(waited, Relaxed);

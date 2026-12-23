@@ -103,7 +103,7 @@ impl Store {
 
     /// Read Symbolic Link, on a live share or a snapshot.
     pub(crate) async fn read_symlink(&self, target: ShareRef, path: EntryPath) -> Result<NodeInfo> {
-        self.run(move |db, _| {
+        self.read(move |db, _| {
             let share = shares::load_share(db, &target)?;
             if !is_nfs(&share) {
                 return Err(Error::InvalidQueryParameterValue);

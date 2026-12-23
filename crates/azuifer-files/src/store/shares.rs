@@ -198,7 +198,7 @@ impl Store {
         account: AccountName,
         request: ListSharesRequest,
     ) -> Result<(Vec<ShareInfo>, Option<(String, i64)>)> {
-        self.run(move |db, env| {
+        self.read(move |db, env| {
             let now = env.clock.now_millis();
             if request.deleted {
                 super::soft_delete::sweep(db, env, now)?;
@@ -339,7 +339,7 @@ impl Store {
     }
 
     pub(crate) async fn share(&self, target: ShareRef) -> Result<ShareInfo> {
-        self.run(move |db, _| Ok(load_share(db, &target)?.info))
+        self.read(move |db, _| Ok(load_share(db, &target)?.info))
             .await
     }
 
@@ -347,7 +347,7 @@ impl Store {
     /// trailing-dot parsing stays NFS-aware even for a missing snapshot), or `None` when
     /// the share does not exist.
     pub(crate) async fn share_protocol(&self, target: ShareRef) -> Result<Option<Protocol>> {
-        self.run(move |db, _| {
+        self.read(move |db, _| {
             let find = |snapshot: i64| -> Result<Option<String>> {
                 db.query_row(
                     "SELECT protocol FROM shares WHERE account=?1 AND name=?2 AND snapshot=?3",
@@ -373,7 +373,7 @@ impl Store {
 
     /// Allocated bytes in the share, the usage `Get Share Stats` reports.
     pub(crate) async fn share_usage(&self, target: ShareRef) -> Result<u64> {
-        self.run(move |db, _| {
+        self.read(move |db, _| {
             let id = load_share(db, &target)?.id;
             let bytes: i64 = db
                 .query_row(
@@ -466,7 +466,7 @@ impl Store {
         &self,
         target: ShareRef,
     ) -> Result<(ShareInfo, Vec<AccessPolicy>)> {
-        self.run(move |db, _| {
+        self.read(move |db, _| {
             let row = load_writable(db, &target)?;
             Ok((row.info, row.acl))
         })
@@ -692,7 +692,7 @@ impl Store {
     }
 
     pub(crate) async fn permission(&self, target: ShareRef, key: String) -> Result<String> {
-        self.run(move |db, _| {
+        self.read(move |db, _| {
             load_share(db, &target.live())?;
             permission_sddl(db, &target, &key)
         })

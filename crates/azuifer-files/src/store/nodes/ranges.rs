@@ -292,7 +292,7 @@ impl Store {
             let whole = want_md5 || small && matches!(env.mode, Mode::Disk { .. });
             Ok((node, window, body, whole.then_some(want_md5)))
         };
-        self.run_then(find, |(info, range, mut body, whole)| {
+        self.read_then(find, |(info, range, mut body, whole)| {
             let mut md5 = None;
             if let Some(want_md5) = whole {
                 let bytes = body.into_vec()?;
@@ -318,7 +318,7 @@ impl Store {
         window: Option<Range<u64>>,
         previous: Option<i64>,
     ) -> Result<RangeListing> {
-        self.run(move |db, env| {
+        self.read(move |db, env| {
             // A symbolic link lists as a file with no allocated ranges (live, F-17).
             let share = shares::load_share(db, &target)?;
             let node = find(db, &share, &path, Want::File)?;

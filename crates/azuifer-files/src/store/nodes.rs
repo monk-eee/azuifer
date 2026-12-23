@@ -358,7 +358,7 @@ impl Store {
         lease_id: Option<String>,
         conditions: crate::model::Conditions,
     ) -> Result<NodeInfo> {
-        self.run(move |db, env| {
+        self.read(move |db, env| {
             let share = shares::load_share(db, &target)?;
             let node = find(db, &share, &path, want)?;
             if !node.directory {
@@ -454,7 +454,7 @@ impl Store {
         after: Option<String>,
         limit: u32,
     ) -> Result<Listing> {
-        self.run(move |db, _| {
+        self.read(move |db, _| {
             let share = shares::load_share(db, &target)?;
             let directory = find(db, &share, &path, Want::Directory)?;
             let (after, prefix) = (after.unwrap_or_default(), fold(&prefix));
