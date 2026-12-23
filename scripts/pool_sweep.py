@@ -62,7 +62,7 @@ def quantile(values, share):
     return values[min(len(values) - 1, int(len(values) * share))]
 
 
-def beside_uploads(ports, key, count, blocks=False, writers=1, seconds=4):
+def beside_uploads(ports, key, count, blocks=False, writers=1, readers=0, seconds=4):
     result = {}
     with client(ports, key) as small:
         small.setup()
@@ -70,6 +70,18 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, seconds=4):
         uploaded = [0] * count
         block = bytes(4 * w.MIB)
         written = [0] * (writers - 1)
+
+        queries = [0] * readers
+        if readers:
+            for row in range(300):
+                small.call("table", "POST", "/Benchmark", 204, headers=w.TABLE_JSON,
+                           body=b'{"PartitionKey":"q","RowKey":"%d","Value":"%s"}' % (row, b"x" * 200))
+
+        def read(i):
+            with client(ports, key) as other:
+                while not stop.is_set():
+                    other.call("table", "GET", "/Benchmark()?%24filter=PartitionKey%20eq%20'q'", 200, headers=w.TABLE_JSON)
+                    queries[i] += 1
 
         def write(i):
             with client(ports, key) as other:
@@ -91,6 +103,7 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, seconds=4):
 
         threads = [threading.Thread(target=upload, args=(i,)) for i in range(count)]
         threads += [threading.Thread(target=write, args=(i,)) for i in range(writers - 1)]
+        threads += [threading.Thread(target=read, args=(i,)) for i in range(readers)]
         for thread in threads:
             thread.start()
         time.sleep(0.3)
@@ -105,6 +118,8 @@ def beside_uploads(ports, key, count, blocks=False, writers=1, seconds=4):
             thread.join()
         result["the uploads, MiB/s"] = sum(uploaded) / (time.monotonic() - started + 0.3)
         result["rounds of small requests/s"] = len(small.samples["blob.put_small"]) / seconds
+        if readers:
+            result["table queries/s"] = sum(queries) / seconds
         if written:
             result["other small uploads/s"] = sum(written) / seconds
         for op in ("queue.dequeue", "blob.put_small", "blob.get_small"):
@@ -169,13 +184,13 @@ def main(rounds, *pairs):
             os.environ.update({"STEP": "", "ROW": "", "AHEAD": "", "APART": "", "PROBE_OUT": str(probe)})
             os.environ.update(setting.split("=") for setting in settings)
             values = {}
-            for name in ("1 upload", "8 uploads", "8 block uploads", "4 uploads and 7 small writers", 8, 32):
+            for name in ("1 upload", "8 uploads", "8 block uploads", "4 uploads and 7 small writers", "2 uploads and 6 table readers", 8, 32):
                 with TemporaryDirectory(dir=Path.cwd()) as folder:
                     key = os.urandom(32)
                     with bench.server(binary, "persistent", Path(folder), key, 1024) as (process, ports):
                         if isinstance(name, str):
                             values["memory at the start, MiB"] = memory(process)
-                            result = beside_uploads(ports, key, int(name[0]), "block" in name, 8 if "writers" in name else 1)
+                            result = beside_uploads(ports, key, int(name[0]), "block" in name, 8 if "writers" in name else 1, 6 if "readers" in name else 0)
                         else:
                             with client(ports, key) as one:
                                 one.setup()
