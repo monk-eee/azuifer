@@ -113,6 +113,14 @@ jobs:
               --mount "type=bind,source=$PWD/$RELEASE_BINARY,target=/azuifer,readonly" \
               --entrypoint /azuifer "$distro" --version
           done
+      - name: Refuse a Linux binary that needs glibc newer than 2.35
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          needed=$(readelf --version-info "$RELEASE_BINARY" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | cut -d_ -f2 | sort -V | tail -1)
+          echo "This binary needs glibc $needed"
+          test -n "$needed"
+          dpkg --compare-versions "$needed" le 2.35
       - name: Check the executable and package it with its license texts
         env:
           RELEASE_TARGET: ${{ matrix.target }}
