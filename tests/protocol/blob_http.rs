@@ -655,6 +655,49 @@ fn small_answers_do_not_wait_for_the_client_to_confirm_a_part() {
     }
 }
 
+/// Headers and content of 64 KiB together are more than the first receive window of a connection on
+/// Windows. In one write, more than one download in ten then waited about 15 ms for the rest, but only
+/// with several clients.
+#[test]
+fn eight_clients_download_64_kib_without_stalls() {
+    let location = tempfile::tempdir().unwrap();
+    let server = Emulator::start(Some(location.path()), &[]);
+    server.create_container();
+    let path = |client: usize| format!("/testaccount/container/client-{client}");
+    for client in 0..8 {
+        server.put(&path(client), &[], &[7; 64 * 1024]).expect(201);
+    }
+    let slow_share = || {
+        let took: Vec<Duration> = thread::scope(|scope| {
+            let clients: Vec<_> = (0..8)
+                .map(|client| {
+                    let (server, path) = (&server, path(client));
+                    scope.spawn(move || {
+                        let client = server.blob_client();
+                        (0..100)
+                            .map(|_| {
+                                let started = Instant::now();
+                                let answer = client.request(Method::GET, &path, &[], b"");
+                                assert_eq!(answer.expect(200).bytes().unwrap().len(), 64 * 1024);
+                                started.elapsed()
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            clients
+                .into_iter()
+                .flat_map(|client| client.join().unwrap())
+                .collect()
+        });
+        let slow = took.iter().filter(|took| took.as_millis() >= 12).count();
+        slow as f64 / took.len() as f64
+    };
+    // A busy machine can delay one round; the stalls came in every round.
+    let shares: Vec<f64> = (0..5).map(|_| slow_share()).collect();
+    assert!(shares.iter().any(|share| *share < 0.05), "{shares:?}");
+}
+
 /// Most SDKs send the whole body before they look for an answer.
 #[test]
 fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
