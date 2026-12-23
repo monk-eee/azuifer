@@ -2,6 +2,7 @@
 //! a pipe that nobody reads.
 
 use std::{
+    backtrace::{Backtrace, BacktraceStatus},
     collections::VecDeque,
     io::{self, Write},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -142,6 +143,38 @@ impl LogWriter {
             handle: Arc::new(handle),
             urgent: false,
         })
+    }
+
+    /// Reports panics here. Rust writes them straight to standard error, where a full pipe that
+    /// nobody reads would hold up the panicking thread for ever, with every lock it has. Now it waits
+    /// until the message is written, but not for long: the process may be about to end.
+    pub(crate) fn catch_panics(&self) {
+        let log = Self {
+            urgent: true,
+            ..self.clone()
+        };
+        std::panic::set_hook(Box::new(move |panic| {
+            let thread = std::thread::current();
+            let name = thread.name().unwrap_or("<unnamed>");
+            let trace = Backtrace::capture();
+            let text = match trace.status() {
+                BacktraceStatus::Captured => format!("\nthread '{name}' {panic}\n{trace}\n"),
+                _ => format!("\nthread '{name}' {panic}\n"),
+            };
+            let _ = log.clone().write_all(text.as_bytes());
+            log.flush();
+            // After these, Rust writes another line straight to standard error and then aborts.
+            // There is no stable way to ask for them.
+            if panic.payload().downcast_ref::<&str>().is_some_and(|text| {
+                matches!(
+                    *text,
+                    "panic in a destructor during cleanup"
+                        | "panic in a function that cannot unwind"
+                )
+            }) {
+                std::process::abort();
+            }
+        }));
     }
 
     /// Waits until everything logged so far is written, but not for long.
@@ -481,5 +514,49 @@ mod tests {
             log.write_all(line(number).as_bytes()).unwrap();
             soon(|| read().ends_with(&line(number)));
         }
+    }
+
+    #[test]
+    fn a_panic_waits_for_nobody_who_does_not_read_and_is_reported_otherwise() {
+        const CHILD: &str = "AZUIFER_PANIC_CHILD";
+        const NAME: &str = "log_writer::tests::a_panic_waits_for_nobody_who_does_not_read_and_is_reported_otherwise";
+        if std::env::var_os(CHILD).is_some() {
+            let mut log = LogWriter::start(io::stderr(), LogFormat::Text).unwrap();
+            log.catch_panics();
+            // More than the pipe holds.
+            for number in 0..20_000 {
+                log.write_all(line(number).as_bytes()).unwrap();
+            }
+            let worker = std::thread::spawn(|| panic!("the last words"));
+            assert!(worker.join().is_err());
+            std::process::exit(7);
+        }
+        let start = || {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(CHILD, "1")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let mut unread = start();
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = unread.try_wait().unwrap() {
+                break status;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                unread.kill().unwrap();
+                panic!("the panic waited for a pipe that nobody reads");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.code(), Some(7));
+
+        let read = start().wait_with_output().unwrap();
+        assert_eq!(read.status.code(), Some(7));
+        let text = String::from_utf8_lossy(&read.stderr);
+        assert_eq!(text.matches("the last words").count(), 1, "{text}");
     }
 }

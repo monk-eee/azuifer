@@ -404,8 +404,15 @@ impl Reclaim {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PANIC_IN_DISCARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Retires unreferenced extents after commit; in-flight downloads keep their pins.
 pub(super) fn discard(env: &Env, ids: &[String]) {
+    #[cfg(test)]
+    PANIC_IN_DISCARD.with(|panic| assert!(!panic.take(), "in the clean-up after a commit"));
     for id in ids {
         remove(&env.mode, id);
     }

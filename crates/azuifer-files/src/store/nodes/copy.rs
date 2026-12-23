@@ -187,7 +187,7 @@ impl Store {
                 &RangeMap::new(from.length),
                 &from_map,
             )?;
-            finish(tx, env, reclaim)?;
+            finish(tx, env, reclaim, None)?;
             Ok((node, copy_id))
         })
         .await

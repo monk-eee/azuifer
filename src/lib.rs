@@ -201,6 +201,11 @@ async fn run_azurite(
 /// Runs the `azuifer` command-line interface from the process arguments on Azuifer's runtime
 /// (ADR-0082): `arty` workers on every core over a one-thread Tokio I/O reactor.
 pub fn run() -> std::process::ExitCode {
+    // Whoever started Azuifer may not read this pipe, so nothing here may wait for ever.
+    let stderr = log_writer::LogWriter::start(std::io::stderr(), telemetry::LogFormat::Text);
+    if let Ok(stderr) = &stderr {
+        stderr.catch_panics();
+    }
     let monitor = seismograph_monitor(Cli::try_parse().ok().as_ref());
     let outcome = boot::block_on(monitor, run_cli)
         .and_then(|outcome| outcome)
@@ -208,9 +213,7 @@ pub fn run() -> std::process::ExitCode {
     let Err(error) = outcome else {
         return std::process::ExitCode::SUCCESS;
     };
-    // The log may have filled a pipe that nobody reads, so this must not wait for ever either.
-    let output = log_writer::LogWriter::start(std::io::stderr(), telemetry::LogFormat::Text);
-    if let Ok(mut output) = output {
+    if let Ok(mut output) = stderr {
         let _ = std::io::Write::write_all(&mut output, format!("Error: {error:?}\n").as_bytes());
         output.flush();
     }

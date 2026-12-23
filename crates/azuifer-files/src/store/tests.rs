@@ -46,7 +46,7 @@ pub(super) fn blank_file(length: u64, smb: SmbProperties) -> NewFile {
     }
 }
 
-async fn new_file(store: &Store, share: &str, name: &str, length: u64) {
+pub(super) async fn new_file(store: &Store, share: &str, name: &str, length: u64) {
     store
         .create_file(
             share_ref(share),
@@ -58,7 +58,13 @@ async fn new_file(store: &Store, share: &str, name: &str, length: u64) {
         .unwrap();
 }
 
-async fn write(store: &Store, share: &str, name: &str, offset: u64, bytes: &[u8]) -> Result<()> {
+pub(super) async fn write(
+    store: &Store,
+    share: &str,
+    name: &str,
+    offset: u64,
+    bytes: &[u8],
+) -> Result<()> {
     let staged = try_stage(store, bytes).await?;
     store
         .put_range(
@@ -83,7 +89,7 @@ fn read_options(want_md5: bool) -> ReadOptions {
     }
 }
 
-async fn read(store: &Store, share: &str, name: &str) -> Vec<u8> {
+pub(super) async fn read(store: &Store, share: &str, name: &str) -> Vec<u8> {
     use futures_util::TryStreamExt as _;
     let read = store
         .read_file(share_ref(share), path(name), read_options(false))
@@ -102,7 +108,7 @@ pub(super) fn extent_files(location: &Path) -> Vec<String> {
     names
 }
 
-async fn create_share(store: &Store, name: &str) {
+pub(super) async fn create_share(store: &Store, name: &str) {
     create_share_with(store, name, None, ShareOptions::default()).await;
 }
 

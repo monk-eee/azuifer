@@ -141,20 +141,18 @@ pub(super) fn complete_due(
     registry: &Registry,
     now: i64,
 ) -> Result<()> {
-    let due: Vec<Staged> = {
-        let mut held = registry.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.is_empty() {
-            return Ok(());
-        }
-        let ready: Vec<[String; 3]> = held
-            .iter()
-            .filter(|(_, staged)| staged.due <= now)
-            .map(|(slot, _)| slot.clone())
-            .collect();
-        ready.iter().filter_map(|slot| held.remove(slot)).collect()
-    };
-    due.into_iter()
-        .try_for_each(|staged| deliver(db, mode, staged, now))
+    // One at a time, so that a failure leaves the others for the next action.
+    while let Some(staged) = take_due(registry, now) {
+        deliver(db, mode, staged, now)?;
+    }
+    Ok(())
+}
+
+fn take_due(registry: &Registry, now: i64) -> Option<Staged> {
+    let mut held = registry.lock().unwrap_or_else(PoisonError::into_inner);
+    let (slot, _) = held.iter().find(|(_, staged)| staged.due <= now)?;
+    let slot = slot.clone();
+    held.remove(&slot)
 }
 
 /// Replaces the empty destination with the copied bytes, leaving its tags, protection,

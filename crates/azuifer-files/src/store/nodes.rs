@@ -307,10 +307,19 @@ fn check_not_read_only(node: &NodeInfo) -> Result<()> {
     Ok(())
 }
 
-/// Commits a transaction, then removes the extents that lost their last reference.
-fn finish(tx: rusqlite::Transaction<'_>, env: &Env, reclaim: content::Reclaim) -> Result<()> {
+/// Commits a transaction that may refer to `stored`, then removes the extents that lost their last
+/// reference.
+fn finish(
+    tx: rusqlite::Transaction<'_>,
+    env: &Env,
+    reclaim: content::Reclaim,
+    stored: Option<content::Extent>,
+) -> Result<()> {
     let free = reclaim.finish(&tx)?;
     azuifer_core::durable::commit(tx).map_err(db_error)?;
+    if let Some(stored) = stored {
+        stored.keep();
+    }
     content::discard(env, &free);
     Ok(())
 }
@@ -561,7 +570,7 @@ impl Store {
                     params![share.id, entry, parent.file_id, node.name, fold(&node.name)],
                 )?;
             }
-            finish(tx, env, reclaim)?;
+            finish(tx, env, reclaim, None)?;
             Ok(node)
         })
         .await
@@ -648,7 +657,7 @@ impl Store {
             {
                 return ranges::publish_range(tx, env, &share, node, 0, extent);
             }
-            finish(tx, env, reclaim)?;
+            finish(tx, env, reclaim, None)?;
             Ok(node)
         })
         .await
@@ -699,7 +708,7 @@ impl Store {
                 lease::after_write(Kind::File, &mut node.lease, now);
             }
             save_node(&tx, share.id, &node)?;
-            finish(tx, env, reclaim)?;
+            finish(tx, env, reclaim, None)?;
             Ok(node)
         })
         .await
@@ -721,7 +730,7 @@ impl Store {
             check_not_read_only(&node)?;
             let mut reclaim = content::Reclaim::default();
             delete_node(&tx, share.id, &node, &mut reclaim)?;
-            finish(tx, env, reclaim)?;
+            finish(tx, env, reclaim, None)?;
             Ok(node.nfs.is_some().then(|| node.links - 1))
         })
         .await

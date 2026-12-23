@@ -14,6 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 /// Ends the process with `reason`, because it can't put its state right while it runs.
 ///
 /// The runtime stops after a panic in any task (ADR-0082), so this needs no way back to the server.
+/// If Azuifer ever survives panics in single requests (Azuniverse's ADR-0019), this has to stay
+/// outside of them, as a task of its own.
 pub fn stop(reason: String) {
     tracing::error!(reason, "stopping");
     drop(exec::spawn(
@@ -23,38 +25,45 @@ pub fn stop(reason: String) {
 
 /// What a store keeps behind its lock.
 pub trait Guarded {
-    fn connection(&self) -> &Connection;
+    /// Undoes what a panicked operation had not committed. Unwinding has already dropped its
+    /// `Transaction`, so there is rarely anything left to do.
+    fn roll_back(&self) -> rusqlite::Result<()>;
 }
 
 impl Guarded for Connection {
-    fn connection(&self) -> &Connection {
-        self
+    fn roll_back(&self) -> rusqlite::Result<()> {
+        if self.is_autocommit() {
+            return Ok(());
+        }
+        self.execute_batch("ROLLBACK")
     }
 }
 
 /// Takes over from an operation that panicked while it held `mutex`. What it had not committed is
-/// gone, as after a crash: unwinding has already dropped its transaction.
+/// gone, as after a crash.
+///
+/// # Panics
+///
+/// If that fails: a write in the transaction that is still open would be reported as saved and then
+/// disappear. The process is stopping by then.
 pub(crate) fn take_over<'a, T: Guarded>(
     store: Store,
     mutex: &'a Mutex<T>,
     poisoned: PoisonError<MutexGuard<'a, T>>,
 ) -> MutexGuard<'a, T> {
     let guard = poisoned.into_inner();
-    mutex.clear_poison();
     runtime_metrics::failure(store, Failure::Panic);
     let store = store.name();
-    let db = guard.connection();
-    if !db.is_autocommit()
-        && let Err(error) = db.execute_batch("ROLLBACK")
-    {
+    if let Err(error) = guard.roll_back() {
         stop(format!(
             "an operation on the {store} store panicked and could not be rolled back: {error}"
         ));
-    } else {
-        tracing::error!(
-            store,
-            "an operation panicked and was rolled back; the store carries on"
-        );
+        panic!("the {store} store can't be used any more");
     }
+    mutex.clear_poison();
+    tracing::error!(
+        store,
+        "an operation panicked and was rolled back; the store carries on"
+    );
     guard
 }

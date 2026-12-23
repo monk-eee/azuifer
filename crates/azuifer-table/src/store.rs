@@ -71,8 +71,8 @@ struct Db {
 }
 
 impl Guarded for Db {
-    fn connection(&self) -> &Connection {
-        &self.conn
+    fn roll_back(&self) -> rusqlite::Result<()> {
+        self.conn.roll_back()
     }
 }
 

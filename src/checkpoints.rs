@@ -24,6 +24,7 @@ pub(crate) fn schema_versions() -> crate::store_guard::SchemaVersions {
     }
 }
 use serde::{Deserialize, Serialize};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::RwLock;
 
@@ -169,35 +170,30 @@ impl Admin {
         self,
         op: impl FnOnce(&mut Catalog, &ResetHandles, &mut bool) -> Result<T, ApiError> + Send + 'static,
     ) -> Result<T, ApiError> {
-        let (gate, catalog) = (self.gate.clone(), self.catalog.clone());
         let mut guard = self.gate.0.write_owned().await;
         if !*guard {
             return Err(ApiError::Offline);
         }
-        let done = azuifer_core::exec::spawn_blocking(move || {
+        // All of it here, because nobody waits for the result once the client has gone.
+        azuifer_core::exec::spawn_blocking(move || {
             let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
-            let result = op(&mut catalog, &self.handles, &mut guard);
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                op(&mut catalog, &self.handles, &mut guard)
+            }));
             *guard &= catalog.synced();
-            result
-        })
-        .await;
-        match done {
-            Ok(result) => result,
-            Err(e) => {
-                let synced = catalog
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .synced();
-                if !(synced && *gate.0.read().await) {
+            result.unwrap_or_else(|_| {
+                if !*guard {
                     // Every request would be refused from here on.
                     azuifer_core::recover::stop(
-                        "a checkpoint operation panicked halfway. Data on disk is put right at the next start"
+                        "a checkpoint operation panicked halfway, so the stored data can't be trusted"
                             .to_owned(),
                     );
                 }
-                Err(ApiError::Internal(e.into()))
-            }
-        }
+                Err(ohno::app_err!("the checkpoint operation panicked").into())
+            })
+        })
+        .await
+        .map_err(|e| ApiError::Internal(e.into()))?
     }
 }
 
@@ -323,6 +319,58 @@ mod tests {
             std::future::pending::<()>().await;
         });
         // `run` prints this error and exits with a failure.
+        let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
+        assert!(error.contains("the runtime stopped"), "{error}");
+    }
+
+    #[test]
+    fn that_also_happens_when_the_client_has_gone() {
+        let outcome = crate::boot::block_on(false, || async {
+            let (started, running) = tokio::sync::oneshot::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let restore = admin().run::<()>(move |_, _, healthy| {
+                *healthy = false;
+                let _ = started.send(());
+                let _ = released.recv();
+                panic!("halfway")
+            });
+            tokio::select! {
+                _ = restore => panic!("the restore ended early"),
+                started = running => started.unwrap(),
+            }
+            // The request is dropped now, as when its connection closes.
+            release.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
+        assert!(error.contains("the runtime stopped"), "{error}");
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_rolled_back_stops_the_process() {
+        use azuifer_core::{recover::Guarded, runtime_metrics};
+
+        struct Broken;
+        impl Guarded for Broken {
+            fn roll_back(&self) -> rusqlite::Result<()> {
+                Err(rusqlite::Error::InvalidQuery)
+            }
+        }
+        let store = Arc::new(Mutex::new(Broken));
+        let used = store.clone();
+        let outcome = crate::boot::block_on(false, move || async move {
+            let lock = |store: Arc<Mutex<Broken>>, panics: bool| {
+                azuifer_core::exec::spawn_blocking(move || {
+                    let _guard = runtime_metrics::lock(runtime_metrics::Store::Queue, &store);
+                    assert!(!panics, "in the middle of an operation");
+                })
+            };
+            assert!(lock(store.clone(), true).await.is_err());
+            // Nobody may use the connection again.
+            assert!(lock(store, false).await.is_err());
+            std::future::pending::<()>().await;
+        });
+        assert!(used.is_poisoned());
         let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
         assert!(error.contains("the runtime stopped"), "{error}");
     }
