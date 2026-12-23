@@ -265,11 +265,14 @@ impl ReadBody {
 }
 
 /// Appends exactly `length` bytes of a file.
-pub fn append_file(file: File, length: u64, bytes: &mut Vec<u8>) -> io::Result<()> {
-    if file.take(length).read_to_end(bytes)? as u64 != length {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    Ok(())
+pub fn append_file(mut file: File, length: u64, bytes: &mut Vec<u8>) -> io::Result<()> {
+    let start = bytes.len();
+    // `read_to_end` would avoid the zeros, but starts with small reads.
+    bytes.resize(
+        start + usize::try_from(length).map_err(io::Error::other)?,
+        0,
+    );
+    file.read_exact(&mut bytes[start..])
 }
 
 fn copy_file(

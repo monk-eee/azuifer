@@ -470,8 +470,8 @@ impl FileBody {
                 } => match &env.mode {
                     Mode::Disk { extents, .. } => {
                         let path = extent_path(extents, &extent);
-                        azuifer_core::sqlite::require_file_if_present(&path).map_err(io_error)?;
-                        let size = std::fs::metadata(&path).map_err(io_error)?.len();
+                        let size =
+                            azuifer_core::sqlite::regular_file_length(&path).map_err(io_error)?;
                         if size < extent_offset + length {
                             return Err(internal("extent is shorter than its range"));
                         }
