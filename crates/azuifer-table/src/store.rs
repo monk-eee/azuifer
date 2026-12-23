@@ -125,7 +125,11 @@ impl Store {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
-        f(&mut db.conn)
+        let value = f(&mut db.conn);
+        if let Some(memory) = &self.0.memory {
+            memory.replaced(&db.conn);
+        }
+        value
     }
 
     /// Opens the Table store in `<location>/table`, or in memory when `location` is `None`.

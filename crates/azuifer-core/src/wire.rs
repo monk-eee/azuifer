@@ -6,7 +6,6 @@ use axum::{
     body::{Body, BodyDataStream, Bytes, HttpBody as _},
     extract::Request,
     http::{HeaderMap, HeaderValue, StatusCode, Version, header},
-    middleware::Next,
     response::Response,
 };
 use futures_util::{Stream, StreamExt as _};
@@ -314,13 +313,17 @@ impl Drop for WatchStream {
 
 /// Makes sure that HTTP/1.1 clients see an answer given before their whole body was read, such as an
 /// error. A short rest is read first and the connection stays usable; otherwise the answer goes out
-/// with `Connection: close` and the rest is discarded behind it.
-pub async fn drain_unread_body(request: Request, next: Next) -> Response {
+/// with `Connection: close` and the rest is discarded behind it. `run` gives the answer.
+pub async fn drain_unread_body<F, Fut>(request: Request, run: F) -> Response
+where
+    F: FnOnce(Request) -> Fut,
+    Fut: Future<Output = Response>,
+{
     drain_unread_body_with(
         EARLY_ERROR_DRAIN_LIMIT,
         EARLY_ERROR_DRAIN_TIMEOUT,
         request,
-        |request| next.run(request),
+        run,
     )
     .await
 }

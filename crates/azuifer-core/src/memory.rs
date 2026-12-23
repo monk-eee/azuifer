@@ -181,27 +181,78 @@ impl Contents {
 }
 
 /// Charges the size of an in-memory database, and stops SQLite from growing it past the budget.
-pub struct Metadata(Mutex<Reservation>);
+///
+/// This runs around every action, and SQLite compiles a pragma anew each time, so it asks only
+/// after rows have changed.
+pub struct Metadata(Mutex<Charge>);
+
+struct Charge {
+    held: Reservation,
+    /// Bytes per page, which never changes once the database has a table.
+    page_size: Option<u64>,
+    /// The page limit SQLite has now.
+    max_pages: Option<u64>,
+    /// The number of pages, and SQLite's count of changed rows when it was read. That count never
+    /// goes down, not even when a transaction is rolled back.
+    counted: Option<(u64, u64)>,
+    /// The count of changed rows up to which everything is charged.
+    settled: Option<u64>,
+}
+
+impl Charge {
+    /// The pages in the database, and the bytes in each.
+    fn pages(&mut self, db: &Connection) -> rusqlite::Result<(u64, u64)> {
+        let size = match self.page_size {
+            Some(size) => size,
+            None => *self.page_size.insert(pragma(db, "page_size")?.max(512)),
+        };
+        let changes = db.total_changes();
+        let pages = match self.counted {
+            Some((at, pages)) if at == changes => pages,
+            _ => self.count(db)?,
+        };
+        Ok((pages, size))
+    }
+
+    fn count(&mut self, db: &Connection) -> rusqlite::Result<u64> {
+        let pages = pragma(db, "page_count")?;
+        self.counted = Some((db.total_changes(), pages));
+        Ok(pages)
+    }
+}
 
 impl Metadata {
     pub fn new(budget: &Budget) -> Self {
-        Self(Mutex::new(budget.empty()))
+        Self(Mutex::new(Charge {
+            held: budget.empty(),
+            page_size: None,
+            max_pages: None,
+            counted: None,
+            settled: None,
+        }))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Charge> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Before an action: what the database may grow to. An action that needs more fails with
     /// `SQLITE_FULL` and changes nothing.
     pub fn bound(&self, db: &Connection) -> rusqlite::Result<()> {
-        let (pages, size) = pages(db)?;
-        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut charge = self.lock();
+        let (pages, size) = charge.pages(db)?;
         let unpaid = FREE_METADATA.saturating_sub(pages * size);
-        let grow = held.budget.free().saturating_add(unpaid);
-        db.pragma_update(
-            None,
-            "max_page_count",
-            i64::try_from(pages + grow / size)
-                .unwrap_or(i64::MAX)
-                .min(i64::from(u32::MAX) - 1),
-        )
+        let grow = charge.held.budget.free().saturating_add(unpaid);
+        let max_pages = (pages + grow / size).min(u64::from(u32::MAX) - 1);
+        if charge.max_pages != Some(max_pages) {
+            db.pragma_update(
+                None,
+                "max_page_count",
+                i64::try_from(max_pages).unwrap_or(i64::MAX),
+            )?;
+            charge.max_pages = Some(max_pages);
+        }
+        Ok(())
     }
 
     /// After an action, whose changes are already committed: a failure here may not fail it. The
@@ -212,22 +263,38 @@ impl Metadata {
         }
     }
 
+    /// After the whole database was replaced, which SQLite doesn't count as changed rows.
+    pub fn replaced(&self, db: &Connection) {
+        let mut charge = self.lock();
+        charge.counted = None;
+        charge.settled = None;
+        drop(charge);
+        self.settle(db);
+    }
+
     fn try_settle(&self, db: &Connection) -> rusqlite::Result<()> {
+        let mut charge = self.lock();
+        let changes = db.total_changes();
+        if charge.settled == Some(changes) {
+            return Ok(());
+        }
+        let (mut pages, size) = charge.pages(db)?;
         // SQLite keeps the pages of deleted rows. Once they are most of a large database, give the
         // memory back; doing it sooner would move pages around for little.
-        let (mut pages, size) = pages(db)?;
-        let unused = pragma(db, "freelist_count")?;
-        if unused * size > FREE_METADATA && unused > pages / 2 {
-            // Each step frees one page.
-            let mut vacuum = db.prepare("PRAGMA incremental_vacuum")?;
-            let mut freed = vacuum.query([])?;
-            while freed.next()?.is_some() {}
-            pages = pragma(db, "page_count")?;
+        if pages * size > FREE_METADATA {
+            let unused = pragma(db, "freelist_count")?;
+            if unused * size > FREE_METADATA && unused > pages / 2 {
+                // Each step frees one page.
+                let mut vacuum = db.prepare("PRAGMA incremental_vacuum")?;
+                let mut freed = vacuum.query([])?;
+                while freed.next()?.is_some() {}
+                pages = charge.count(db)?;
+            }
         }
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        charge
+            .held
             .resize((pages * size).saturating_sub(FREE_METADATA));
+        charge.settled = Some(changes);
         Ok(())
     }
 }
@@ -235,10 +302,6 @@ impl Metadata {
 fn pragma(db: &Connection, name: &str) -> rusqlite::Result<u64> {
     db.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
         .map(|value| u64::try_from(value).unwrap_or(0))
-}
-
-fn pages(db: &Connection) -> rusqlite::Result<(u64, u64)> {
-    Ok((pragma(db, "page_count")?, pragma(db, "page_size")?.max(512)))
 }
 
 #[cfg(test)]
@@ -298,5 +361,70 @@ mod tests {
         assert!(budget.reserve(8 << 20).is_some(), "deleted rows give back");
         drop(metadata);
         assert!(budget.reserve(8 << 20).is_some());
+    }
+
+    /// What is remembered between actions must never differ from what SQLite would answer.
+    #[test]
+    fn the_page_limit_is_exact_whatever_happened_since_the_last_action() {
+        let budget = Budget::from(4 << 20);
+        let metadata = Metadata::new(&budget);
+        let mut db = crate::sqlite::open_memory().unwrap();
+        db.execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY, value BLOB)")
+            .unwrap();
+        let mut saved = crate::sqlite::open_memory().unwrap();
+        let copy = |from: &Connection, to: &mut Connection| {
+            rusqlite::backup::Backup::new(from, to)
+                .and_then(|copy| copy.step(-1))
+                .unwrap()
+        };
+        copy(&db, &mut saved);
+        let mut content = Vec::new();
+        let mut refused = false;
+        let ask = |db: &Connection, name: &str| -> u64 {
+            db.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        for step in 0..400_u32 {
+            metadata.bound(&db).unwrap();
+            let (pages, size) = (ask(&db, "page_count"), ask(&db, "page_size"));
+            let grow = budget.free() + FREE_METADATA.saturating_sub(pages * size);
+            let limit = ask(&db, "max_page_count");
+            assert_eq!(limit, pages + grow / size, "step {step}");
+            let value = [(step * 7919) % 300_000];
+            let tx = db.transaction().unwrap();
+            let added = tx.execute("INSERT INTO items (value) VALUES (zeroblob(?1))", value);
+            refused |= added.is_err();
+            match step % 45 {
+                2 | 5 => _ = tx.rollback(),
+                3 | 30 => drop(tx),
+                44 => {
+                    tx.execute("DELETE FROM items WHERE id % 3 <> 0", [])
+                        .unwrap();
+                    let _ = tx.commit();
+                }
+                // Running out of room may already have ended the transaction.
+                _ => _ = tx.commit(),
+            }
+            metadata.settle(&db);
+            let used = ask(&db, "page_count") * size;
+            assert_eq!(
+                metadata.lock().held.length,
+                used.saturating_sub(FREE_METADATA)
+            );
+            // Between two actions: content comes and goes, and a checkpoint is taken or restored.
+            match step % 40 {
+                10 => content.extend(budget.reserve(1 << 20)),
+                20 => content.clear(),
+                30 if step % 80 == 30 => _ = copy(&db, &mut saved),
+                30 => {
+                    copy(&saved, &mut db);
+                    metadata.replaced(&db);
+                }
+                _ => {}
+            }
+        }
+        assert!(refused, "the limit was never reached");
     }
 }
