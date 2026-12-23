@@ -33,13 +33,19 @@ jobs:
           set -e
           e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
           cargo fetch --locked
+          S=20b8fedeecaa9e02f140aadfa037c53d29c913ed
           build() {
             git worktree add --quiet --detach $1 $2
-            [ -z "$3" ] || sed -i "s/^const LIMIT: Duration = Duration::from_millis(50);/const LIMIT: Duration = Duration::from_millis($3);/" $1/crates/azuifer-core/src/durable.rs
-            [ -z "$4" ] || (cd $1 && git show $4 -- Cargo.toml Cargo.lock | git apply)
-            (cd $1 && cargo build --locked --release --quiet --bin azuifer)
+            if [ -n "$3" ]; then
+              for c in clock http identity runtime; do
+                [ $c = clock ] && printf '\n[patch.crates-io]\n' >> $1/Cargo.toml
+                printf 'azuniverse-%s = { git = "https://github.com/monk-eee/azuniverse", rev = "%s" }\n' $c $3 >> $1/Cargo.toml
+              done
+            fi
+            (cd $1 && cargo build --release --quiet --bin azuifer)
             cp "target/release/azuifer$e" "$1.bin$e"
           }
           build v060 v0.6.0
-          build new 72ad5dde9d362bec3a130933018093011807d3fc
-          python -B scripts/pool_sweep.py 9 v0.6.0=v060.bin$e@0 new=new.bin$e@0
+          build new $S
+          build warm $S 3e202bfe549d36915a7f797f473f42d749aa5f37
+          python -B scripts/pool_sweep.py 8 v0.6.0=v060.bin$e@0 with-0.3.7=new.bin$e@0 warm=warm.bin$e@0
