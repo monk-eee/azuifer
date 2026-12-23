@@ -10,7 +10,17 @@
 //! shutdown that stops accepting, lets in-flight requests finish and waits for every connection
 //! to close.
 
+use axum::serve::{Listener, ListenerExt as _};
+use std::net::SocketAddr;
+use tokio::net::{TcpListener, TcpStream};
+
 pub(crate) use azuniverse_runtime::serve_arty as serve;
+
+/// Every plain HTTP listener is served through this; [`azuifer_core::tls::TlsListener`] does the
+/// same before its handshake.
+pub(crate) fn at_once(listener: TcpListener) -> impl Listener<Io = TcpStream, Addr = SocketAddr> {
+    listener.tap_io(|stream| azuifer_core::wire::send_at_once(stream))
+}
 
 #[cfg(test)]
 mod tests {
@@ -19,7 +29,6 @@ mod tests {
     use axum::{Router, extract::ConnectInfo, routing::get};
     use azuifer_core::sas::Peer;
     use azuniverse_runtime::Shutdown;
-    use std::net::SocketAddr;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     async fn get_once(address: SocketAddr) -> String {
@@ -35,6 +44,16 @@ mod tests {
             .nth(1)
             .unwrap_or_default()
             .to_owned()
+    }
+
+    #[tokio::test]
+    async fn accepted_connections_send_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = at_once(listener);
+        let _client = TcpStream::connect(address).await.unwrap();
+        let (accepted, _) = listener.accept().await;
+        assert!(accepted.nodelay().unwrap());
     }
 
     #[test]

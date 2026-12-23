@@ -17,6 +17,7 @@ use azuifer_core::conditions::{Conditions, Guard};
 use azuifer_core::{
     checksum::Hasher,
     domain::{AccessTier, BlobKey, ContentHeaders, Entity, Error, Metadata, RangeChecksum, Result},
+    extent_readers::READ_AT_ONCE,
     lease::{LeaseAction, LeaseNeed, LeaseOwner},
 };
 use rusqlite::params;
@@ -137,7 +138,7 @@ impl Payload {
             Self::Ranges(body) => body.copy_into(sink),
             Self::Disk(file) => {
                 let mut file = file.take(size);
-                let mut buffer = vec![0; 256 * 1024];
+                let mut buffer = vec![0; size.min(256 * 1024) as usize];
                 let mut copied = 0;
                 loop {
                     let read = file.read(&mut buffer).map_err(io_error)?;
@@ -153,6 +154,15 @@ impl Payload {
                 Ok(())
             }
         }
+    }
+
+    fn into_vec(self, size: u64) -> Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(size as usize);
+        self.copy_into(size, |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })?;
+        Ok(bytes)
     }
 }
 
@@ -235,11 +245,7 @@ pub(super) fn read_row(
         if size > MAX_RANGE_CHECKSUM {
             return Err(Error::InvalidHeader);
         }
-        let mut bytes = Vec::new();
-        body.copy_into(size, |chunk| {
-            bytes.extend_from_slice(chunk);
-            Ok(())
-        })?;
+        let bytes = body.into_vec(size)?;
         let mut hasher = Hasher::new();
         hasher.update(&bytes);
         let checksums = hasher.finish(None)?;
@@ -248,6 +254,17 @@ pub(super) fn read_row(
             RangeChecksum::Crc64 => checksums.response(None),
         });
         payload = Some(Payload::Memory(bytes.into()));
+    }
+    let size = range
+        .as_ref()
+        .map_or(info.length.0, |range| range.end - range.start);
+    if size <= READ_AT_ONCE && matches!(mode, Mode::Disk { .. }) {
+        payload = match payload {
+            Some(body @ (Payload::Disk(_) | Payload::Ranges(_))) => {
+                Some(Payload::Memory(body.into_vec(size)?.into()))
+            }
+            other => other,
+        };
     }
     Ok(Download {
         info,

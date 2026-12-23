@@ -12,9 +12,10 @@ use crate::{
     lease::{Kind, Use, after_write},
     model::{NodeInfo, TimeSpec},
     name::EntryPath,
+    store::Mode,
     time::TICKS_PER_MILLI,
 };
-use azuifer_core::ranges::RangeMap;
+use azuifer_core::{extent_readers::READ_AT_ONCE, ranges::RangeMap};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use md5::{Digest as _, Md5};
 use std::ops::Range;
@@ -292,9 +293,10 @@ impl Store {
             let map = content::load_window(db, share.id, node.file_id, node.length, span.clone())?;
             let mut body = content::FileBody::open(env, &map, span.start, span.end - span.start)?;
             let mut md5 = None;
-            if want_md5 {
+            let small = span.end - span.start <= READ_AT_ONCE;
+            if want_md5 || small && matches!(env.mode, Mode::Disk { .. }) {
                 let bytes = body.into_vec()?;
-                md5 = Some(STANDARD.encode(Md5::digest(&bytes)));
+                md5 = want_md5.then(|| STANDARD.encode(Md5::digest(&bytes)));
                 body = content::FileBody::from_vec(bytes);
             }
             Ok(FileRead {

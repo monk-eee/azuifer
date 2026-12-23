@@ -128,6 +128,7 @@ async fn read_snapshot(store: &Store, name: &str, time: Ticks) -> Vec<u8> {
         .unwrap();
     match selected.download.payload {
         Some(crate::store::Payload::Ranges(body)) => body.into_vec().unwrap(),
+        Some(crate::store::Payload::Memory(bytes)) => bytes.to_vec(),
         _ => panic!("a page blob snapshot reads through its range map"),
     }
 }
