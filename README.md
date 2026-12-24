@@ -240,7 +240,7 @@ Stop the container with `docker stop azuifer-quickstart` when you're done.
 
 ## Interoperability with Azuniverse
 
-Azuifer is built on the shared **[Azuniverse](https://github.com/monk-eee/azuniverse)** platform crates (`=0.3.0`) and composes with the rest of the `az*` family over standard Azure wire protocols — no shared database, no private Rust calls, and no mandatory orchestrator:
+Azuifer is built on the shared **[Azuniverse](https://github.com/monk-eee/azuniverse)** platform crates (`0.3.x`) and composes with the rest of the `az*` family over standard Azure wire protocols — no shared database, no private Rust calls, and no mandatory orchestrator:
 
 - **Entra ID RS256 OAuth + RBAC with [Azguard](https://github.com/monk-eee/azguard):** Point Azuifer at Azguard's live JWKS endpoint so unmodified Azure Storage SDKs using `DefaultAzureCredential` authenticate with real RS256 bearer tokens and auto-refresh across key rotations:
 

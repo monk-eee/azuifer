@@ -51,6 +51,8 @@ fn same<T: std::fmt::Debug + PartialEq>(real: Outcome<T>, expected: Outcome<T>, 
 
 struct Run {
     store: Store,
+    /// Whether expired data stays because removing it fails.
+    broken: bool,
     clock: Clock,
     root: Option<tempfile::TempDir>,
     world: World,
@@ -119,6 +121,7 @@ impl Run {
         }
         let mut run = Self {
             store,
+            broken: false,
             clock,
             root,
             world: World {
@@ -242,6 +245,9 @@ impl Run {
         let placeholder = Store::open(None, 1 << 20, self.clock.clone(), Default::default());
         drop(std::mem::replace(&mut self.store, placeholder.unwrap()));
         self.store = open(root.as_deref(), &self.clock);
+        if self.broken {
+            self.store.break_clean_up();
+        }
         self.world.purge();
     }
 
@@ -531,6 +537,9 @@ impl Run {
             usize::from(self.world.live.is_some()),
             "{at}: live container"
         );
+        if self.broken {
+            return;
+        }
         let held = crate::store::cleanup_tests::held(&self.store);
         assert_eq!(held, self.world.retained().len(), "{at}: stored contents");
     }
@@ -540,9 +549,19 @@ fn open(root: Option<&Path>, clock: &Clock) -> Store {
     Store::open(root, 1 << 30, clock.clone(), Default::default()).unwrap()
 }
 
-async fn walk(seeds: std::ops::RangeInclusive<u64>, config: Config, disk: bool, steps: u32) {
+async fn walk(
+    seeds: std::ops::RangeInclusive<u64>,
+    config: Config,
+    disk: bool,
+    broken: bool,
+    steps: u32,
+) {
     for seed in seeds {
         let mut run = Run::start(seed, config, disk).await;
+        if broken {
+            run.broken = true;
+            run.store.break_clean_up();
+        }
         for step in 0..steps {
             run.step(step, seed).await;
         }
@@ -557,7 +576,7 @@ async fn random_operations_agree_with_the_oracle_in_memory() {
         Config::SoftPermanent,
         Config::Versioned,
     ] {
-        walk(1..=8, config, false, 50).await;
+        walk(1..=8, config, false, false, 50).await;
     }
 }
 
@@ -569,6 +588,14 @@ async fn random_operations_agree_with_the_oracle_on_disk_including_extents_and_r
         Config::SoftPermanent,
         Config::Versioned,
     ] {
-        walk(1..=2, config, true, 40).await;
+        walk(1..=2, config, true, false, 40).await;
+    }
+}
+
+#[tokio::test]
+async fn expired_data_that_cannot_be_removed_stays_hidden() {
+    for config in [Config::Soft, Config::SoftPermanent] {
+        walk(11..=18, config, false, true, 60).await;
+        walk(11..=12, config, true, true, 40).await;
     }
 }

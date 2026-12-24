@@ -101,6 +101,8 @@ pub(super) struct Run {
     pub(super) world: World,
     rng: Rng,
     seq: u32,
+    /// Whether expired files stay because removing them fails.
+    pub(super) broken: bool,
 }
 
 impl Run {
@@ -126,6 +128,7 @@ impl Run {
             world: World::new(),
             rng: Rng::seeded(seed),
             seq: 0,
+            broken: false,
         }
     }
 
@@ -622,6 +625,21 @@ impl Run {
         let old = std::mem::replace(&mut self.store, placeholder);
         drop(old);
         self.store = open_hns(Some(&path), &self.clock);
+        if self.broken {
+            self.store.break_clean_up();
+        }
+    }
+}
+
+#[tokio::test]
+async fn expired_files_that_cannot_be_removed_stay_hidden() {
+    for (seed, disk) in (201..=206).zip([false, true].into_iter().cycle()) {
+        let mut run = Run::start(seed, disk).await;
+        run.broken = true;
+        run.store.break_clean_up();
+        for step in 0..100 {
+            run.step(step, seed).await;
+        }
     }
 }
 

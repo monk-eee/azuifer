@@ -42,7 +42,7 @@ So containers, Compose services and scrapers need no flag. These do: a custom st
 | Key and CORS rules | What any website you visit can do |
 | --- | --- |
 | Public key, no CORS rule (the default) | Add queue messages, hide existing ones for up to 7 days, create tables and add rows. The browser stops it from reading answers, overwriting and deleting. |
-| Public key, a rule with `AllowedOrigins` `*` | What the rule's methods and headers allow, up to reading, overwriting and deleting everything. Azuifer logs a warning when such a rule is used. |
+| Public key, a rule for every website: `AllowedOrigins` `*`, `http://*` or `https://*` | What the rule's methods and headers allow, up to reading, overwriting and deleting everything. Azuifer logs a warning when such a rule is used. |
 | Your own key | Nothing without the key or a SAS |
 
 Set `AZUIFER_ACCOUNT_KEY` if the data matters to you, and never combine the public key with a `*` rule; name your application's origin instead.

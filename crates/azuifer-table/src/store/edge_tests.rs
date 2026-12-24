@@ -1,4 +1,4 @@
-//! Store failures a healthy run never reaches: a poisoned lock, a corrupt row, a missing table.
+//! Store failures a healthy run never reaches: a panic halfway, a corrupt row, a missing table.
 
 use super::*;
 
@@ -66,22 +66,18 @@ async fn a_stored_entity_that_cannot_be_decoded_is_an_internal_error_not_an_empt
 }
 
 #[tokio::test]
-async fn a_panicking_operation_poisons_the_lock_and_every_later_call_fails_closed() {
+async fn a_panicking_operation_is_rolled_back_and_later_ones_work() {
     let store = store_with_table().await;
-    let interrupted = store
-        .run::<(), _>(|_| panic!("simulated crash while holding the table lock"))
+    let interrupted: Result<()> = store
+        .run(|db| {
+            let tx = db.conn.transaction().map_err(db_error)?;
+            tx.execute("DELETE FROM tables", []).map_err(db_error)?;
+            panic!("halfway through a transaction")
+        })
         .await;
     assert_eq!(interrupted.unwrap_err().kind(), Kind::Internal);
 
-    let later = store.table(account(), name()).await.unwrap_err();
-    assert_eq!(later.kind(), Kind::Internal);
-    let write = store
-        .apply(
-            account(),
-            name(),
-            Vec::new(),
-            Ticks::from_system(std::time::UNIX_EPOCH),
-        )
-        .await;
-    assert!(matches!(write, Err(Failure { index: 0, .. })));
+    store.table(account(), name()).await.unwrap();
+    let other = TableName::parse("Others").unwrap();
+    store.create_table(account(), other).await.unwrap();
 }

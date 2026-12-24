@@ -146,7 +146,13 @@ pub(super) struct Located {
     pub(super) attributes: Attributes,
 }
 
-pub(super) fn located(db: &Connection, key: &ContainerKey, name: &str) -> Result<Option<Located>> {
+/// Finds a path, unless it is a file past its expiry.
+pub(super) fn located(
+    db: &Connection,
+    key: &ContainerKey,
+    name: &str,
+    now: i64,
+) -> Result<Option<Located>> {
     let [account, container] = [key.account.as_str(), key.name.as_str()];
     let found = |kind: PathKind, sql: String, values: &[&str]| {
         db.query_row(&sql, rusqlite::params_from_iter(values), |row| {
@@ -180,11 +186,12 @@ pub(super) fn located(db: &Connection, key: &ContainerKey, name: &str) -> Result
     if directory.is_some() {
         return Ok(directory);
     }
+    let lasts = super::expiry::blob_lasts("blobs", &now.to_string());
     found(
         PathKind::File,
         format!(
             "SELECT id, modified, COALESCE(etag, id), {ATTRIBUTE_COLUMNS} FROM blobs
-             WHERE account=?1 AND container=?2 AND name=?3"
+             WHERE account=?1 AND container=?2 AND name=?3 AND {lasts}"
         ),
         &[account, container, name],
     )
@@ -357,8 +364,9 @@ impl Store {
         if matches!(caller, Caller::Superuser) {
             return Ok(());
         }
-        self.read(move |db, _, _| {
-            check_access(db, &caller, &key, path.as_ref().map(BlobPath::as_str), need)
+        self.read(move |db, _, now| {
+            let path = path.as_ref().map(BlobPath::as_str);
+            check_access(db, &caller, &key, path, need, now)
         })
         .await
     }
@@ -368,6 +376,7 @@ impl Store {
     pub(crate) async fn create_path(&self, request: CreatePath) -> PathResult<Created> {
         self.run_path(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &request.key, now)?;
             let created = match request.kind {
                 PathKind::Directory => create_directory(&tx, request, now)?,
                 PathKind::File => {
@@ -397,7 +406,7 @@ impl Store {
     ) -> PathResult<PathView> {
         self.read_path_action(move |db, mode, now| {
             let name = key.path.as_str();
-            let found = located(db, &key.container, name)?;
+            let found = located(db, &key.container, name, now)?;
             if let Some(directory) = found.as_ref().filter(|l| l.kind == PathKind::Directory) {
                 let encryption = namespace::directory_encryption(db, &key.container, name)?;
                 if enforce_cpk || options.customer_key.is_some() {
@@ -550,11 +559,11 @@ impl Store {
         guard: Guard,
         caller: Caller,
     ) -> PathResult<Entity> {
-        self.run_path(move |db, _, _now| {
+        self.run_path(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
             container(&tx, &key)?;
             let name = path.as_ref().map_or("", BlobPath::as_str);
-            let found = located(&tx, &key, name)?.ok_or(Error::BlobMissing)?;
+            let found = located(&tx, &key, name, now)?.ok_or(Error::BlobMissing)?;
             guard.conditions.check(Some(found.entity), false)?;
             if let Caller::Principal(oid) = &caller
                 && (!found.attributes.owned_by(oid.as_deref())
@@ -587,9 +596,9 @@ impl Store {
 
     /// The root directory's ETag and attributes, for ACL reads of the filesystem root.
     pub(crate) async fn access_of(&self, key: ContainerKey) -> PathResult<(Entity, Attributes)> {
-        self.run_path(move |db, _, _| {
+        self.run_path(move |db, _, now| {
             container(db, &key)?;
-            let root = located(db, &key, "")?.ok_or(Error::ContainerMissing)?;
+            let root = located(db, &key, "", now)?.ok_or(Error::ContainerMissing)?;
             Ok((root.entity, root.attributes))
         })
         .await

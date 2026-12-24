@@ -160,7 +160,8 @@ impl UploadedData {
         }
     }
 
-    /// Puts the content where readers look for it, inside the transaction that refers to it.
+    /// Puts the content where readers look for it, inside the transaction that refers to it. The caller
+    /// holds the store's lock, so this must not wait for large flushes.
     pub(super) fn persist(self, mode: &Mode, id: Uuid) -> Result<Stored<'_>> {
         if matches!(&self, Self::Prepared { id: prepared, .. } if *prepared == id) {
             // `PendingExtent` looks after it.
@@ -176,7 +177,7 @@ impl UploadedData {
                 let committed = temp
                     .persist_noclobber(extent(extents, id))
                     .map_err(|error| io_error(error.error))?;
-                azuifer_core::durable::sync_file(&committed).map_err(io_error)?;
+                azuifer_core::durable::sync_file_first(&committed).map_err(io_error)?;
                 sync_directory(extents).map_err(io_error)?;
             }
             (Self::Memory(bytes), Mode::Memory { contents, .. }) => {
@@ -193,7 +194,7 @@ impl UploadedData {
 pub(super) fn write_extent(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = File::create_new(path)?;
     file.write_all(bytes)?;
-    azuifer_core::durable::sync_file(&file)
+    azuifer_core::durable::sync_file_first(&file)
 }
 
 /// Makes new names in a directory durable. Windows does that with the file.

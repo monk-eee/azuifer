@@ -150,8 +150,7 @@ pub(super) fn publish_range(
     let mut reclaim = content::Reclaim::default();
     reclaim.add_map(&old);
     save_node(&tx, share.id, &node)?;
-    finish(tx, env, reclaim)?;
-    extent.keep();
+    finish(tx, env, reclaim, Some(extent))?;
     Ok(node)
 }
 
@@ -293,7 +292,7 @@ impl Store {
             let whole = want_md5 || small && matches!(env.mode, Mode::Disk { .. });
             Ok((node, window, body, whole.then_some(want_md5)))
         };
-        self.run_then(find, |(info, range, mut body, whole)| {
+        self.read_then(find, |(info, range, mut body, whole)| {
             let mut md5 = None;
             if let Some(want_md5) = whole {
                 let bytes = body.into_vec()?;
@@ -319,7 +318,7 @@ impl Store {
         window: Option<Range<u64>>,
         previous: Option<i64>,
     ) -> Result<RangeListing> {
-        self.run(move |db, env| {
+        self.read(move |db, env| {
             // A symbolic link lists as a file with no allocated ranges (live, F-17).
             let share = shares::load_share(db, &target)?;
             let node = find(db, &share, &path, Want::File)?;
@@ -456,5 +455,31 @@ mod tests {
         check(512, 488, 1000, Some(512..1000), &[]);
         check(600, 400, 1000, None, &[600..1000]);
         check(100, 900, 1000, Some(512..1000), &[100..512]);
+    }
+
+    #[tokio::test]
+    async fn a_panic_in_the_clean_up_after_a_commit_keeps_the_new_content() {
+        use super::*;
+        use crate::store::tests::{create_share, new_file, path, read, share_ref, stage, write};
+
+        let directory = tempfile::tempdir().unwrap();
+        for location in [None, Some(directory.path())] {
+            let clock = azuifer_core::clock::Clock::new();
+            let store = Store::open(location, 1 << 20, clock).unwrap();
+            create_share(&store, "share").await;
+            new_file(&store, "share", "file", 4).await;
+            write(&store, "share", "file", 0, b"old!").await.unwrap();
+            let staged = stage(&store, b"new!").await;
+            let interrupted = store
+                .run_with(Some(staged), |db, env, extent| {
+                    let (tx, share) = begin(db, &share_ref("share"))?;
+                    let node = find(&tx, &share, &path("file"), Want::Regular)?;
+                    content::PANIC_IN_DISCARD.set(true);
+                    publish_range(tx, env, &share, node, 0, extent.unwrap())
+                })
+                .await;
+            assert_eq!(interrupted.err(), Some(Error::Internal));
+            assert_eq!(read(&store, "share", "file").await, b"new!");
+        }
     }
 }

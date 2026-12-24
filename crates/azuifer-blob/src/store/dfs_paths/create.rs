@@ -35,14 +35,14 @@ pub(super) fn ensure_parents(
     now: i64,
 ) -> PathResult<Attributes> {
     let path = key.path.as_str();
-    let root = located(db, &key.container, "")?.ok_or(Error::ContainerMissing)?;
+    let root = located(db, &key.container, "", now)?.ok_or(Error::ContainerMissing)?;
     let mut parent = root.attributes;
     for (separator, _) in path.match_indices('/') {
         let name = &path[..separator];
-        if namespace::file_exists(db, &key.container, name)? {
+        if namespace::file_exists(db, &key.container, name, now)? {
             return Err(Error::PathConflict.into());
         }
-        match located(db, &key.container, name)? {
+        match located(db, &key.container, name, now)? {
             Some(directory) => parent = directory.attributes,
             None => {
                 let creation = new_path_rights(&Creation::default(), owner, &parent);
@@ -82,7 +82,7 @@ pub(super) fn create_directory(
     if lease.is_some() {
         return Err(PathError::ResourceTypeMismatch);
     }
-    let existing = located(tx, &key.container, name)?;
+    let existing = located(tx, &key.container, name, now)?;
     if existing.is_some() && guard.lease.is_some() {
         return Err(Error::LeaseNotPresentBlob.into());
     }
@@ -208,7 +208,7 @@ pub(in crate::store) fn create_file<'a>(
         discard.extend(pages::retire(tx, &key, old.info.kind)?);
         discard.push(old.info.entity.id);
     }
-    let attributes = match located(tx, &key.container, name)? {
+    let attributes = match located(tx, &key.container, name, now)? {
         Some(found) => explicit(found.attributes, &creation, PathKind::File),
         None => Attributes::inherit(
             &parent,

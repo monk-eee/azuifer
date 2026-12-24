@@ -1,6 +1,6 @@
 {
   "base": "main",
-  "hotspot_lines": 800,
+  "hotspot_lines": 1000,
   "extra_checks": [
     {
       "name": "wire-discrepancies-ledger",

@@ -359,6 +359,7 @@ impl Store {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &key, now)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let encryption = resolve_create(&container_enc, &options.encryption)?;
             let old = blob(&tx, &key, now)?;
@@ -504,6 +505,7 @@ impl Store {
         let hierarchical = self.hierarchical(&dest.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &dest, now)?;
             let (src, content) = snapshots::resolve_source(&tx, &source, selector, now).map_err(
                 |error| match error {
                     Error::BlobMissing | Error::ContainerMissing => Error::CopySourceMissing,

@@ -45,7 +45,7 @@ use azuifer_core::sqlite::{
 use azuifer_core::{
     extent_readers::{ExtentHome, Readers},
     memory::{Budget, Contents, Metadata},
-    runtime_metrics,
+    runtime_metrics::{self, Access},
 };
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
@@ -142,9 +142,12 @@ pub(super) enum Mode {
 }
 
 impl Inner {
-    fn locked<T>(&self, action: impl FnOnce(&mut Connection, &Env) -> Result<T>) -> Result<T> {
-        let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.db)
-            .map_err(|_| internal("poisoned metadata lock"))?;
+    fn locked<T>(
+        &self,
+        access: Access,
+        action: impl FnOnce(&mut Connection, &Env) -> Result<T>,
+    ) -> Result<T> {
+        let mut db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.db, access);
         let Mode::Memory { metadata, .. } = &self.env.mode else {
             return action(&mut db, &self.env);
         };
@@ -162,11 +165,7 @@ impl Store {
         &self,
         f: impl FnOnce(&Connection, ExtentHome<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
+        let db = runtime_metrics::lock(runtime_metrics::Store::Files, &self.0.db, Access::Read);
         let extents = match &self.0.env.mode {
             Mode::Disk { extents, .. } => ExtentHome::Disk(extents, None),
             Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
@@ -180,11 +179,8 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Connection, ExtentHome<'_>) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
-        let mut db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("FileREST lock poisoned"))?;
+        let mut db =
+            runtime_metrics::lock(runtime_metrics::Store::Files, &self.0.db, Access::Write);
         let extents = match &self.0.env.mode {
             Mode::Disk {
                 extents, readers, ..
@@ -281,15 +277,24 @@ impl Store {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
             let extent = data.map(|data| data.publish(&inner)).transpose()?;
-            inner.locked(|db, env| action(db, env, extent))
+            inner.locked(Access::Write, |db, env| action(db, env, extent))
         })
         .await
         .map_err(|_| internal("metadata operation did not complete"))?
     }
 
-    /// Runs `action` under the metadata lock and then `after`, still off the async workers, when
-    /// other requests can go on again.
-    async fn run_then<T, U>(
+    /// Runs an `action` that changes nothing on disk.
+    pub(super) async fn read<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
+    {
+        self.read_then(action, Ok).await
+    }
+
+    /// Runs an `action` that changes nothing on disk under the metadata lock and then `after`, still
+    /// off the async workers, when other requests can go on again.
+    async fn read_then<T, U>(
         &self,
         action: impl FnOnce(&mut Connection, &Env) -> Result<T> + Send + 'static,
         after: impl FnOnce(T) -> Result<U> + Send + 'static,
@@ -298,9 +303,11 @@ impl Store {
         U: Send + 'static,
     {
         let inner = self.0.clone();
-        azuifer_core::exec::spawn_blocking(move || inner.locked(action).and_then(after))
-            .await
-            .map_err(|_| internal("metadata operation did not complete"))?
+        azuifer_core::exec::spawn_blocking(move || {
+            inner.locked(Access::Read, action).and_then(after)
+        })
+        .await
+        .map_err(|_| internal("metadata operation did not complete"))?
     }
 
     /// Clears all shares, directories, files, links, ranges, snapshots, soft-deleted shares,

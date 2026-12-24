@@ -20,7 +20,11 @@ use azuifer_core::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, params};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 mod checkpoint;
 pub use checkpoint::HeldCopy;
 
@@ -38,9 +42,7 @@ pub(super) struct Staged {
 pub(super) type Registry = Mutex<HashMap<[String; 3], Staged>>;
 
 pub(super) fn has_due(registry: &Registry, now: i64) -> Result<bool> {
-    let held = registry
-        .lock()
-        .map_err(|_| internal("poisoned pending copies"))?;
+    let held = registry.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(held.values().any(|staged| staged.due <= now))
 }
 
@@ -83,7 +85,7 @@ impl Store {
         self.0
             .pending_copies
             .lock()
-            .map_err(|_| internal("poisoned pending copies"))?
+            .unwrap_or_else(PoisonError::into_inner)
             .insert(
                 slot(&key),
                 Staged {
@@ -126,7 +128,7 @@ impl Store {
         self.0
             .pending_copies
             .lock()
-            .map_err(|_| internal("poisoned pending copies"))?
+            .unwrap_or_else(PoisonError::into_inner)
             .remove(&slot(&aborted));
         Ok(())
     }
@@ -139,22 +141,18 @@ pub(super) fn complete_due(
     registry: &Registry,
     now: i64,
 ) -> Result<()> {
-    let due: Vec<Staged> = {
-        let mut held = registry
-            .lock()
-            .map_err(|_| internal("poisoned pending copies"))?;
-        if held.is_empty() {
-            return Ok(());
-        }
-        let ready: Vec<[String; 3]> = held
-            .iter()
-            .filter(|(_, staged)| staged.due <= now)
-            .map(|(slot, _)| slot.clone())
-            .collect();
-        ready.iter().filter_map(|slot| held.remove(slot)).collect()
-    };
-    due.into_iter()
-        .try_for_each(|staged| deliver(db, mode, staged, now))
+    // One at a time, so that a failure leaves the others for the next action.
+    while let Some(staged) = take_due(registry, now) {
+        deliver(db, mode, staged, now)?;
+    }
+    Ok(())
+}
+
+fn take_due(registry: &Registry, now: i64) -> Option<Staged> {
+    let mut held = registry.lock().unwrap_or_else(PoisonError::into_inner);
+    let (slot, _) = held.iter().find(|(_, staged)| staged.due <= now)?;
+    let slot = slot.clone();
+    held.remove(&slot)
 }
 
 /// Replaces the empty destination with the copied bytes, leaving its tags, protection,

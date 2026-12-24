@@ -59,10 +59,11 @@ impl Store {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &key, now)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let effective = resolve_create(&container_enc, &encryption)?;
             if hierarchical {
-                namespace::validate_staged_path(&tx, &key)?;
+                namespace::validate_staged_path(&tx, &key, now)?;
             }
             match blob(&tx, &key, now)? {
                 Some(row) => {
@@ -162,6 +163,7 @@ impl Store {
         self.run(move |db, mode, now| {
             let metadata = super::commit_tail::Timer::start(mode);
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &key, now)?;
             let container_enc = container_encryption(&tx, &key.container)?;
             let encryption = resolve_create(&container_enc, &options.encryption)?;
             if hierarchical {
@@ -296,11 +298,14 @@ impl Store {
         self.read(move |db, _, now| {
             container(db, &key.container)?;
             if hierarchical {
-                namespace::validate_staged_path(db, &key)?;
+                namespace::validate_staged_path(db, &key, now)?;
             }
             let row = blob(db, &key, now)?;
             let uncommitted = if kind == BlockListKind::Committed {
                 None
+            } else if super::expiry::is_overdue(db, &key, now)? {
+                // They go with the blob.
+                Some(Vec::new())
             } else {
                 Some(staged(db, &key, now)?)
             };

@@ -234,6 +234,7 @@ impl Store {
         let hierarchical = self.hierarchical(&dest.container);
         self.run(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
+            super::expiry::make_way(&tx, mode, &dest, now)?;
             let (src, content) =
                 snapshots::resolve_source(&tx, &source, Some(Selector::Snapshot(snapshot)), now)
                     .map_err(|error| match error {

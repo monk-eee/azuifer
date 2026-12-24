@@ -4,11 +4,7 @@
 //! authentication, version and compatibility checks, as Azure answers it anonymously.
 
 use super::{App, error::Error, response::correlated_error_with};
-use axum::{
-    body::Body,
-    http::{StatusCode, request::Parts},
-    response::Response,
-};
+use axum::{http::request::Parts, response::Response};
 use azuifer_core::cors::{self, Refusal};
 
 /// The account's stored rules; none when the account has no properties or they cannot
@@ -26,11 +22,8 @@ async fn rules(app: &App, parts: &Parts) -> Vec<azuifer_core::service_props::Cor
 /// Answers a browser preflight from the account's stored CORS rules.
 pub(super) async fn preflight(app: &App, parts: &Parts, request_id: &str) -> Response {
     let rules = rules(app, parts).await;
-    match cors::answer(&parts.headers, &rules) {
-        Ok(headers) => {
-            let mut response = Response::new(Body::empty());
-            *response.status_mut() = StatusCode::OK;
-            response.headers_mut().extend(headers);
+    match cors::respond(&parts.headers, &rules) {
+        Ok(mut response) => {
             // Azure Files sends no Vary on a preflight, only on an actual request (live, F-32).
             response.headers_mut().remove("vary");
             response
@@ -60,10 +53,5 @@ pub(super) async fn decorate(app: &App, parts: &Parts, response: &mut Response) 
         return;
     }
     let rules = rules(app, parts).await;
-    cors::decorate(
-        &rules,
-        &parts.headers,
-        parts.method.as_str(),
-        response.headers_mut(),
-    );
+    cors::decorate(&rules, &parts.headers, parts.method.as_str(), response);
 }

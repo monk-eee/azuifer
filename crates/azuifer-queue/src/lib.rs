@@ -174,7 +174,7 @@ async fn dispatch(State(app): State<Arc<App>>, request: HttpRequest) -> Response
             &properties.cors,
             &parts.headers,
             parts.method.as_str(),
-            response.headers_mut(),
+            &mut response,
         );
     }
     if parts.method == Method::HEAD {

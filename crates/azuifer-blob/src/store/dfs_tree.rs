@@ -85,10 +85,14 @@ fn check_protected(
 fn has_active_lease(db: &Connection, key: &ContainerKey, path: &str, now: i64) -> Result<bool> {
     let (low, high) = subtree(path);
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM blobs WHERE account=?1 AND container=?2
-            AND (name=?3 OR (name>=?4 AND name<?5))
-            AND ((lease_state=1 AND (lease_duration<0 OR ?6<lease_expiry))
-              OR (lease_state=2 AND ?6<lease_expiry)))",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM blobs WHERE account=?1 AND container=?2
+                AND (name=?3 OR (name>=?4 AND name<?5))
+                AND ((lease_state=1 AND (lease_duration<0 OR ?6<lease_expiry))
+                  OR (lease_state=2 AND ?6<lease_expiry))
+                AND {})",
+            super::expiry::blob_lasts("blobs", "?6")
+        ),
         params![
             key.account.as_str(),
             key.name.as_str(),
@@ -158,10 +162,11 @@ fn rename(
         encryption,
     } = request;
     let tx = db.transaction().map_err(db_error)?;
+    super::expiry::make_way(&tx, mode, &destination, now)?;
     container(&tx, &source.container)?;
     let (from, to) = (source.path.as_str(), destination.path.as_str());
     let container_key = &source.container;
-    let found = located(&tx, container_key, from)?.ok_or(PathError::SourceNotFound)?;
+    let found = located(&tx, container_key, from, now)?.ok_or(PathError::SourceNotFound)?;
     source_guard
         .conditions
         .check(Some(found.entity), false)
@@ -207,13 +212,13 @@ fn rename(
     let (src_low, src_high) = subtree(from);
     immutability::check_tree_container_policy(&tx, container_key, from, &src_low, &src_high, now)?;
     if let Some((parent, _)) = to.rsplit_once('/') {
-        match located(&tx, container_key, parent)? {
+        match located(&tx, container_key, parent, now)? {
             Some(directory) if directory.kind == PathKind::Directory => (),
             Some(_) => return Err(Error::PathConflict.into()),
             None => return Err(PathError::DestinationParentNotFound),
         }
     }
-    let existing = located(&tx, container_key, to)?;
+    let existing = located(&tx, container_key, to, now)?;
     if existing.is_some() && destination_guard.conditions.requires_absence() {
         return Err(Error::BlobAlreadyExists.into());
     }
@@ -421,7 +426,7 @@ fn delete_tree(
     container(&tx, &key.container)?;
     let retention = snapshots::retention(&tx, &key.container.account)?;
     let path = key.path.as_str();
-    let found = located(&tx, &key.container, path)?.ok_or(Error::BlobMissing)?;
+    let found = located(&tx, &key.container, path, now)?.ok_or(Error::BlobMissing)?;
     let mut released: Vec<Uuid> = Vec::new();
     let mut remaining = false;
     let deletion_id;
@@ -466,6 +471,7 @@ fn delete_tree(
             return Err(Error::LeaseNotPresentBlob.into());
         }
         guard.conditions.check(Some(found.entity), false)?;
+        super::expiry::make_way(&tx, mode, key, now)?;
         if recursive {
             // Before the first batch, so a protected file deep in the tree stops the whole
             // delete rather than a later batch of it.

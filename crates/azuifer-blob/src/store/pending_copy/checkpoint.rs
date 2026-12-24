@@ -5,12 +5,14 @@ use axum::body::Bytes;
 use azuifer_core::{
     domain::{AccountName, BlobKey, BlobPath, ContainerKey, ContainerName, ContentLength},
     extent_readers::ExtentHome,
+    runtime_metrics,
 };
 use rusqlite::Connection;
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
     path::Path,
+    sync::PoisonError,
 };
 
 pub struct HeldCopy {
@@ -28,11 +30,11 @@ impl Store {
         &self,
         f: impl FnOnce(&Connection, ExtentHome<'_>, &[HeldEntry<'_>]) -> Result<()>,
     ) -> Result<()> {
-        let db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("namespace lock poisoned"))?;
+        let db = runtime_metrics::lock(
+            runtime_metrics::Store::Namespace,
+            &self.0.db,
+            runtime_metrics::Access::Read,
+        );
         let extents = match &self.0.mode {
             Mode::Disk { extents, .. } => ExtentHome::Disk(extents, None),
             Mode::Memory { contents, .. } => ExtentHome::Memory(contents),
@@ -41,7 +43,7 @@ impl Store {
             .0
             .pending_copies
             .lock()
-            .map_err(|_| anyhow::anyhow!("pending copy lock poisoned"))?;
+            .unwrap_or_else(PoisonError::into_inner);
         let held: Vec<HeldEntry<'_>> = copies
             .iter()
             .map(|(key, staged)| {
@@ -72,11 +74,11 @@ impl Store {
         mut copy_held_file: impl FnMut(usize, &mut File) -> Result<u64>,
         restore_db: impl FnOnce(&mut Connection, ExtentHome<'_>) -> Result<()>,
     ) -> Result<()> {
-        let mut db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("namespace lock poisoned"))?;
+        let mut db = runtime_metrics::lock(
+            runtime_metrics::Store::Namespace,
+            &self.0.db,
+            runtime_metrics::Access::Write,
+        );
         let _readers =
             match &self.0.mode {
                 Mode::Disk { read_pool, .. } => Some(read_pool.pause().map_err(|error| {
@@ -88,7 +90,7 @@ impl Store {
             .0
             .pending_copies
             .lock()
-            .map_err(|_| anyhow::anyhow!("pending copy lock poisoned"))?;
+            .unwrap_or_else(PoisonError::into_inner);
         let mut replacement = HashMap::new();
         for (i, item) in held_items.into_iter().enumerate() {
             let [account, container, path] = &item.key;

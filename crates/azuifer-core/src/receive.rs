@@ -1,7 +1,7 @@
 //! Receiving request bodies: the idle timeout, and writing and hashing a body of any size with
 //! the same small amount of memory (ADR-0084).
 
-use crate::{checksum::Hasher, exec};
+use crate::{checksum::Hasher, durable::STEP, exec};
 use axum::body::{Body, BodyDataStream, Bytes};
 use futures_util::StreamExt as _;
 use md5::{Digest as _, Md5};
@@ -12,10 +12,6 @@ use std::{fs::File, io, sync::Arc, time::Duration};
 const BATCH: usize = 1 << 20;
 /// A client may send tiny chunks; each still costs a slot, so a batch is also cut by count.
 const BATCH_CHUNKS: usize = 1024;
-/// How far a body may run ahead of the disk. Without it the operating system keeps a whole upload in
-/// its cache and the final sync writes it all, which takes twice as long and delays the answer. On
-/// Windows, where flushes take turns, smaller steps let other requests in between.
-const UNSYNCED: usize = if cfg!(windows) { 8 << 20 } else { 64 << 20 };
 /// Below this, handing MD5 to a second thread costs more than it saves.
 const SPLIT: usize = 64 * 1024;
 
@@ -114,7 +110,9 @@ pub struct Receiver<W: Send + 'static> {
     writeback: Option<Writeback>,
 }
 
-/// Sends written bytes on to the disk while later ones arrive.
+/// Sends written bytes on to the disk while later ones arrive. Without it the operating system keeps a
+/// whole upload in its cache and the final sync writes it all, which takes twice as long and delays
+/// the answer.
 struct Writeback {
     file: Arc<File>,
     unsynced: usize,
@@ -124,12 +122,12 @@ struct Writeback {
 impl Writeback {
     async fn wrote(&mut self, length: usize) -> io::Result<()> {
         self.unsynced += length;
-        if self.unsynced >= UNSYNCED {
+        if self.unsynced >= STEP {
             self.settle().await?;
             self.unsynced = 0;
             let file = self.file.clone();
             self.running = Some(exec::spawn_blocking(move || {
-                crate::durable::sync_data(&file)
+                crate::durable::sync_step(&file)
             }));
         }
         Ok(())

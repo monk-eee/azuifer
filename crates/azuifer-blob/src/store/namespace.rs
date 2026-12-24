@@ -80,7 +80,7 @@ impl Store {
         recursive: bool,
         mut page: PageRequest,
     ) -> Result<(Entity, Page<(PathEntry, Attributes)>)> {
-        self.read(move |db, _, _| {
+        self.read(move |db, _, now| {
             let root = container(db, &key)?;
             let entity = if let Some(parent) = parent {
                 let entity = directory(db, &key, parent.as_str())?.ok_or(Error::BlobMissing)?;
@@ -89,7 +89,7 @@ impl Store {
             } else {
                 root
             };
-            Ok((entity, list(db, &key, page, recursive)?))
+            Ok((entity, list(db, &key, page, recursive, now)?))
         })
         .await
     }
@@ -100,9 +100,10 @@ fn list(
     key: &ContainerKey,
     page: PageRequest,
     recursive: bool,
+    now: i64,
 ) -> Result<Page<(PathEntry, Attributes)>> {
     let mut query = db
-        .prepare(
+        .prepare(&format!(
             "SELECT e.id, e.modified, e.etag, e.length, e.name, e.directory,
                     e.posix_owner, e.posix_group, e.posix_acl, e.posix_sticky,
                     COALESCE(NULLIF(b.created, 0), e.modified),
@@ -118,8 +119,10 @@ fn list(
            ON e.directory = 0 AND l.account = e.account AND l.container = e.container AND l.name = e.name
          WHERE e.account=?1 AND e.container=?2 AND e.name>?3 AND e.name>=?4 AND instr(e.name, ?4)=1
            AND (?5 OR instr(substr(e.name, length(?4)+1), '/')=0)
+           AND {}
          ORDER BY e.name LIMIT ?6",
-        )
+            super::expiry::lasts("l", "?7")
+        ))
         .map_err(db_error)?;
     let rows = query
         .query_map(
@@ -130,6 +133,7 @@ fn list(
                 page.prefix,
                 recursive,
                 page.limit + 1,
+                now,
             ],
             |row| {
                 let entity = entity_row(row)?;
@@ -247,31 +251,29 @@ pub(super) fn directory(db: &Connection, key: &ContainerKey, name: &str) -> Resu
 }
 
 pub(super) fn prepare_file(db: &Connection, key: &BlobKey, now: i64) -> Result<()> {
-    file_target(db, key, Some(now))
+    file_target(db, key, now, true)
 }
 
-pub(super) fn validate_staged_path(db: &Connection, key: &BlobKey) -> Result<()> {
-    file_target(db, key, None)
+pub(super) fn validate_staged_path(db: &Connection, key: &BlobKey, now: i64) -> Result<()> {
+    file_target(db, key, now, false)
 }
 
-fn file_target(db: &Connection, key: &BlobKey, create_at: Option<i64>) -> Result<()> {
+fn file_target(db: &Connection, key: &BlobKey, now: i64, create: bool) -> Result<()> {
     if directory(db, &key.container, key.path.as_str())?.is_some() {
         return Err(Error::DirectoryWriteConflict);
     }
-    parents(db, key, create_at)
+    parents(db, key, now, create)
 }
 
-/// Creates the missing parent directories of `key`, rejecting a file in the way.
-fn parents(db: &Connection, key: &BlobKey, create_at: Option<i64>) -> Result<()> {
+/// Creates the missing parent directories of `key` if asked to, rejecting a file in the way.
+fn parents(db: &Connection, key: &BlobKey, now: i64, create: bool) -> Result<()> {
     let path = key.path.as_str();
     for (separator, _) in path.match_indices('/') {
         let name = &path[..separator];
-        if file_exists(db, &key.container, name)? {
+        if file_exists(db, &key.container, name, now)? {
             return Err(Error::PathConflict);
         }
-        if let Some(now) = create_at
-            && directory(db, &key.container, name)?.is_none()
-        {
+        if create && directory(db, &key.container, name)?.is_none() {
             write_directory(db, &key.container, name, now)?;
         }
     }
@@ -310,14 +312,21 @@ pub(super) fn write_directory(
     .map_err(db_error)
 }
 
-pub(super) fn file_exists(db: &Connection, key: &ContainerKey, name: &str) -> Result<bool> {
-    db.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM blobs WHERE account=?1 AND container=?2 AND name=?3)",
-    )
+pub(super) fn file_exists(
+    db: &Connection,
+    key: &ContainerKey,
+    name: &str,
+    now: i64,
+) -> Result<bool> {
+    db.prepare_cached(&format!(
+        "SELECT EXISTS(SELECT 1 FROM blobs WHERE account=?1 AND container=?2 AND name=?3 AND {})",
+        super::expiry::blob_lasts("blobs", "?4")
+    ))
     .map_err(db_error)?
-    .query_row([key.account.as_str(), key.name.as_str(), name], |row| {
-        row.get(0)
-    })
+    .query_row(
+        params![key.account.as_str(), key.name.as_str(), name, now],
+        |row| row.get(0),
+    )
     .map_err(db_error)
 }
 

@@ -365,10 +365,9 @@ impl Store {
         limit: u32,
         caller: Caller,
     ) -> Result<DeletedPathsPage> {
-        self.run(move |db, mode, now| {
+        self.run_after_purge(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            check_access(&tx, &caller, &key, None, Need::LIST)?;
-            let purged = snapshots::purge_expired(&tx, now)?;
+            check_access(&tx, &caller, &key, None, Need::LIST, now)?;
             container(&tx, &key)?;
             let (after_name, after_id) = after.unwrap_or_default();
             let mut query = tx
@@ -410,8 +409,6 @@ impl Store {
                 }
                 items.push(item);
             }
-            azuifer_core::durable::commit(tx).map_err(db_error)?;
-            snapshots::release(db, mode, &purged);
             let next = if more {
                 items.last().map_or_else(String::new, |item| {
                     encode_deleted_cursor(&item.name, &item.deletion_id)
@@ -431,7 +428,7 @@ impl Store {
         deletion_id: String,
         caller: Caller,
     ) -> Result<Undeleted> {
-        self.run(move |db, mode, now| {
+        self.run_after_purge(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
             check_access(
                 &tx,
@@ -439,8 +436,10 @@ impl Store {
                 &key.container,
                 Some(key.path.as_str()),
                 Need::REPLACE,
+                now,
             )?;
-            let mut released = snapshots::purge_expired(&tx, now)?;
+            crate::store::expiry::make_way(&tx, mode, &key, now)?;
+            let mut released = Vec::new();
             container(&tx, &key.container)?;
             let [account, container_name, name] = blob_params(&key);
             let target = tx
@@ -465,14 +464,10 @@ impl Store {
                 .optional()
                 .map_err(db_error)?;
             let Some((is_dir, content_id, etag, modified, encryption, group)) = target else {
-                if !released.is_empty() {
-                    azuifer_core::durable::commit(tx).map_err(db_error)?;
-                    snapshots::release(db, mode, &released);
-                }
                 return Err(Error::Ext(LifecycleError::SoftDeletedBlobNotFound));
             };
             if let Some((parent, _)) = name.rsplit_once('/') {
-                match located(&tx, &key.container, parent)? {
+                match located(&tx, &key.container, parent, now)? {
                     None => return Err(Error::Ext(LifecycleError::DeletedPathParentNotFound)),
                     Some(found) if found.kind != PathKind::Directory => {
                         return Err(Error::Ext(LifecycleError::RestorePathConflict));
@@ -480,7 +475,7 @@ impl Store {
                     Some(_) => (),
                 }
             }
-            if located(&tx, &key.container, name)?.is_some() {
+            if located(&tx, &key.container, name, now)?.is_some() {
                 return Err(Error::Ext(LifecycleError::RestorePathAlreadyExists));
             }
             let kind = if is_dir {
@@ -504,7 +499,7 @@ impl Store {
                     .map_err(db_error)?;
                 drop(child_query);
                 for (child_name, _, _, _) in &children {
-                    if located(&tx, &key.container, child_name)?.is_some() {
+                    if located(&tx, &key.container, child_name, now)?.is_some() {
                         return Err(Error::Ext(LifecycleError::RestorePathAlreadyExists));
                     }
                 }
@@ -740,5 +735,69 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with("extent-"))
             .count();
         assert_eq!(remaining_extents, 0, "reset() leaked soft-deleted extents");
+    }
+
+    /// It holds no content, so nothing but its row shows that there is something to remove.
+    #[tokio::test]
+    async fn an_expired_empty_directory_is_removed() {
+        let clock = Clock::new();
+        let store = Store::open(None, 1 << 20, clock.clone(), HashSet::from([account()])).unwrap();
+        let retention = ServiceProperties {
+            delete_retention: Some(Retention {
+                enabled: true,
+                days: Some(7),
+                allow_permanent_delete: None,
+            }),
+            ..ServiceProperties::default()
+        };
+        store
+            .set_service_properties(account(), retention)
+            .await
+            .unwrap();
+        let container = ContainerCreate {
+            metadata: Metadata::new(),
+            public_access: PublicAccess::Private,
+            encryption: Default::default(),
+        };
+        store
+            .create_container(container_key(), container)
+            .await
+            .unwrap();
+        store
+            .create_path(CreatePath {
+                key: blob_key("empty"),
+                kind: PathKind::Directory,
+                guard: Guard::default(),
+                headers: ContentHeaders::default(),
+                properties: Metadata::new(),
+                creation: Creation::default(),
+                default_owner: None,
+                lease: None,
+                expiry: None,
+                encryption: Default::default(),
+            })
+            .await
+            .unwrap();
+        store
+            .delete_tree(blob_key("empty"), Guard::default(), 10, true, None)
+            .await
+            .unwrap();
+        for (days, left) in [(6, 1), (1, 0)] {
+            clock.advance(std::time::Duration::from_secs(days * 24 * 3600));
+            store
+                .list_deleted_paths(container_key(), String::new(), None, 100, Caller::Superuser)
+                .await
+                .unwrap();
+            let rows: i64 = store
+                .run(|db, _, _| {
+                    db.query_row("SELECT COUNT(*) FROM dfs_deleted_paths", [], |row| {
+                        row.get(0)
+                    })
+                    .map_err(db_error)
+                })
+                .await
+                .unwrap();
+            assert_eq!(rows, left);
+        }
     }
 }

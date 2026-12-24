@@ -65,7 +65,7 @@ Hold publication on `v0.4.0` and execute crates.io publication and shared Homebr
 
 | Track | Scope | PR | Explicit prerequisites | Implementation / merge status |
 | --- | --- | --- | --- | --- |
-| A | Publish and adopt exact `azuniverse-*` registry pins | External (`monk-eee/azuniverse`) + [ADR-0083](0083-adopt-azuniverse-foundation-crates.md) | None | Implemented. [Cargo.toml](../../Cargo.toml) pins nine production crates and the dev-only `azuniverse-testkit` to `=0.3.0` or `=0.3.1`. |
+| A | Publish and adopt exact `azuniverse-*` registry pins | External (`monk-eee/azuniverse`) + [ADR-0083](0083-adopt-azuniverse-foundation-crates.md) | None | Implemented. [Cargo.toml](../../Cargo.toml) pins nine production crates and the dev-only `azuniverse-testkit` to exact `0.3.x` versions. |
 | B | Package and publish all six crates | [#253](https://github.com/monk-eee/azuifer/pull/253) | Track A for adopted dependencies | Packaging and [OIDC workflow](../../.github/workflows/publish-crates.yml) implemented. [Azuifer 0.5.3](https://crates.io/crates/azuifer/0.5.3) is published, but the live runs used the bootstrap path. |
 | C | Shared tap, post-publish sync and tap CI | [Tap](https://github.com/monk-eee/homebrew-tap) + [#255](https://github.com/monk-eee/azuifer/pull/255) | None; uses GitHub Release assets only | [Formula validation](../../packaging/homebrew_tap.py) and [sync workflow](../../.github/workflows/sync-homebrew-tap.yml) implemented. The formula is live; automatic sync and full tap CI coverage remain open. |
 

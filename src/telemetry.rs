@@ -227,7 +227,17 @@ pub(crate) struct Telemetry {
     observer: Arc<Observer>,
     prometheus: bool,
     providers: Option<Providers>,
-    log_writer: LogWriter,
+    log_writer: FlushedLog,
+}
+
+/// Writes the last lines when the server ends, also when the runtime stops after a panic and
+/// [`Telemetry::shutdown`] never runs.
+struct FlushedLog(LogWriter);
+
+impl Drop for FlushedLog {
+    fn drop(&mut self) {
+        self.0.flush();
+    }
 }
 
 impl Telemetry {
@@ -280,7 +290,7 @@ impl Telemetry {
             }),
             prometheus: settings.prometheus,
             providers,
-            log_writer,
+            log_writer: FlushedLog(log_writer),
         })
     }
 
@@ -312,7 +322,7 @@ impl Telemetry {
                 );
             }
         }
-        let _ = azuifer_core::exec::spawn_blocking(move || self.log_writer.flush()).await;
+        let _ = azuifer_core::exec::spawn_blocking(move || drop(self.log_writer)).await;
     }
 }
 

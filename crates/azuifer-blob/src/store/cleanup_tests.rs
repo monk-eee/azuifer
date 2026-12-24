@@ -185,6 +185,35 @@ async fn a_flushing_append_survives_a_failed_clean_up_of_the_old_file() {
     }
 }
 
+/// Joining small pieces writes a large file while the store is locked. The others wait for that lock,
+/// so the flush must not wait for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_small_pieces_does_not_wait_for_those_who_wait_for_the_store() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = open(directory.path()).await;
+    let piece = [7; 32 << 10];
+    for index in 0..100 {
+        append(&store, index * piece.len() as u64, &piece, false)
+            .await
+            .unwrap();
+    }
+    let others: Vec<_> = (0..4)
+        .map(|_| {
+            let store = store.clone();
+            tokio::spawn(async move { while store.run(|_, _, _| Ok(())).await.is_ok() {} })
+        })
+        .collect();
+    let end = 100 * piece.len() as u64;
+    let joined = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        append(&store, end, b"end", true),
+    )
+    .await;
+    others.iter().for_each(tokio::task::JoinHandle::abort);
+    joined.expect("the flush is stuck").unwrap();
+    assert_eq!(read(&store).await.len() as u64, end + 3);
+}
+
 #[tokio::test]
 async fn a_failure_before_the_commit_changes_nothing_and_leaves_no_file() {
     let directory = tempfile::tempdir().unwrap();

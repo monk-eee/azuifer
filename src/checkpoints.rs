@@ -24,7 +24,8 @@ pub(crate) fn schema_versions() -> crate::store_guard::SchemaVersions {
     }
 }
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::RwLock;
 
 /// Read admission for normal requests; an exclusive owner performs one checkpoint operation.
@@ -173,14 +174,23 @@ impl Admin {
         if !*guard {
             return Err(ApiError::Offline);
         }
+        // All of it here, because nobody waits for the result once the client has gone.
         azuifer_core::exec::spawn_blocking(move || {
-            let mut catalog = self
-                .catalog
-                .lock()
-                .map_err(|_| ohno::app_err!("checkpoint catalog poisoned"))?;
-            let result = op(&mut catalog, &self.handles, &mut guard);
+            let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                op(&mut catalog, &self.handles, &mut guard)
+            }));
             *guard &= catalog.synced();
-            result
+            result.unwrap_or_else(|_| {
+                if !*guard {
+                    // Every request would be refused from here on.
+                    azuifer_core::recover::stop(
+                        "a checkpoint operation panicked halfway, so the stored data can't be trusted"
+                            .to_owned(),
+                    );
+                }
+                Err(ohno::app_err!("the checkpoint operation panicked").into())
+            })
         })
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
@@ -259,4 +269,113 @@ async fn delete(State(admin): State<Admin>, Path(n): Path<String>) -> Result<Sta
             Ok(StatusCode::NO_CONTENT)
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Options;
+
+    fn admin() -> Admin {
+        let config = Config::load_without_env_accounts(Options::default()).unwrap();
+        Admin {
+            gate: Gate(Arc::new(RwLock::new(true))),
+            catalog: Arc::new(Mutex::new(Catalog::open(None, true, 4).unwrap())),
+            handles: ResetHandles {
+                config: Arc::new(config),
+                running: Default::default(),
+                namespace: None,
+                queue: None,
+                table: None,
+                files: None,
+                faults: None,
+                clock: azuifer_core::clock::Clock::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_panic_that_changed_nothing_leaves_checkpoints_working() {
+        let listed = crate::boot::block_on(false, || async {
+            let admin = admin();
+            let failed = admin.clone().run::<()>(|_, _, _| panic!("harmless")).await;
+            assert!(matches!(failed, Err(ApiError::Internal(_))));
+            let listed = admin.run(|catalog, _, _| Ok(catalog.list().count())).await;
+            listed.ok()
+        });
+        assert_eq!(listed.unwrap(), Some(0));
+    }
+
+    #[test]
+    fn a_panic_halfway_through_a_restore_stops_the_process() {
+        let outcome = crate::boot::block_on(false, || async {
+            let failed = admin()
+                .run::<()>(|_, _, healthy| {
+                    *healthy = false;
+                    panic!("halfway")
+                })
+                .await;
+            assert!(matches!(failed, Err(ApiError::Internal(_))));
+            std::future::pending::<()>().await;
+        });
+        // `run` prints this error and exits with a failure.
+        let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
+        assert!(error.contains("the runtime stopped"), "{error}");
+    }
+
+    #[test]
+    fn that_also_happens_when_the_client_has_gone() {
+        let outcome = crate::boot::block_on(false, || async {
+            let (started, running) = tokio::sync::oneshot::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let restore = admin().run::<()>(move |_, _, healthy| {
+                *healthy = false;
+                let _ = started.send(());
+                let _ = released.recv();
+                panic!("halfway")
+            });
+            tokio::select! {
+                _ = restore => panic!("the restore ended early"),
+                started = running => started.unwrap(),
+            }
+            // The request is dropped now, as when its connection closes.
+            release.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
+        assert!(error.contains("the runtime stopped"), "{error}");
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_rolled_back_stops_the_process() {
+        use azuifer_core::{recover::Guarded, runtime_metrics};
+
+        struct Broken;
+        impl Guarded for Broken {
+            fn roll_back(&self) -> rusqlite::Result<()> {
+                Err(rusqlite::Error::InvalidQuery)
+            }
+        }
+        let store = Arc::new(Mutex::new(Broken));
+        let used = store.clone();
+        let outcome = crate::boot::block_on(false, move || async move {
+            let lock = |store: Arc<Mutex<Broken>>, panics: bool| {
+                azuifer_core::exec::spawn_blocking(move || {
+                    let _guard = runtime_metrics::lock(
+                        runtime_metrics::Store::Queue,
+                        &store,
+                        runtime_metrics::Access::Read,
+                    );
+                    assert!(!panics, "in the middle of an operation");
+                })
+            };
+            assert!(lock(store.clone(), true).await.is_err());
+            // Nobody may use the connection again.
+            assert!(lock(store, false).await.is_err());
+            std::future::pending::<()>().await;
+        });
+        assert!(used.is_poisoned());
+        let error = format!("{:#}", crate::error::to_anyhow(outcome.unwrap_err()));
+        assert!(error.contains("the runtime stopped"), "{error}");
+    }
 }

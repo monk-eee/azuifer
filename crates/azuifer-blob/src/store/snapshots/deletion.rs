@@ -22,7 +22,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use uuid::Uuid;
 
 /// Deletes expired soft-deleted rows, returning the extents they referenced.
-pub(in crate::store) fn purge_expired(db: &Connection, now: i64) -> Result<Vec<Uuid>> {
+fn purge_expired(db: &Connection, now: i64) -> Result<Vec<Uuid>> {
     type Purged = (String, String, String, i64, i64, Uuid);
     let ranges = page_history::extents_where(
         db,
@@ -76,6 +76,27 @@ pub(in crate::store) fn purge_expired(db: &Connection, now: i64) -> Result<Vec<U
         .map_err(db_error)?;
     ids.extend(dfs_purged.into_iter().flatten());
     Ok(ids)
+}
+
+/// Removes the soft-deleted entries that expired, and frees what they held.
+pub(in crate::store) fn purge(db: &mut Connection, mode: &Mode, now: i64) -> Result<()> {
+    let due: bool = db
+        .cached_row(
+            "SELECT EXISTS(SELECT 1 FROM blob_history
+                           WHERE deleted_at IS NOT NULL AND expires_at<=?1)
+                 OR EXISTS(SELECT 1 FROM dfs_deleted_paths WHERE expires_at<=?1)",
+            [now],
+            |row| row.get(0),
+        )
+        .map_err(db_error)?;
+    if !due {
+        return Ok(());
+    }
+    let tx = db.transaction().map_err(db_error)?;
+    let released = purge_expired(&tx, now)?;
+    azuifer_core::durable::commit(tx).map_err(db_error)?;
+    release(db, mode, &released);
+    Ok(())
 }
 
 /// Reclaims the storage of soft-deleted entries that expired while the server was stopped.
@@ -471,9 +492,9 @@ impl Store {
         guard: Guard,
         removal: Removal,
     ) -> Result<Deletion> {
-        self.run(move |db, mode, now| {
+        self.run_after_purge(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let mut released = purge_expired(&tx, now)?;
+            let mut released = Vec::new();
             let outcome = match removal.selector {
                 None => delete_current(&tx, &key, &guard, removal.snapshots, now, &mut released)?,
                 Some(Selector::Snapshot(time)) => delete_retained(
@@ -521,9 +542,9 @@ impl Store {
         guard: Guard,
         selector: Option<Selector>,
     ) -> Result<Deletion> {
-        self.run(move |db, mode, now| {
+        self.run_after_purge(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let mut released = purge_expired(&tx, now)?;
+            let mut released = Vec::new();
             if !allows_permanent_delete(&tx, &key.container.account)? {
                 return Err(Error::Ext(
                     crate::blob::lifecycle::LifecycleError::PermanentDeleteIsOff,
@@ -575,20 +596,21 @@ impl Store {
     /// snapshots and versions.
     pub(crate) async fn undelete_blob(&self, key: BlobKey) -> Result<()> {
         let hierarchical = self.hierarchical(&key.container);
-        self.run(move |db, mode, now| {
+        self.run_after_purge(move |db, mode, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let released = purge_expired(&tx, now)?;
+            crate::store::expiry::make_way(&tx, mode, &key, now)?;
             container(&tx, &key.container)?;
             let current = blob(&tx, &key, now)?;
             let [account, container, name] = blob_params(&key);
             let mut query = tx
                 .prepare(
                     "SELECT kind, state_id FROM blob_history
-                     WHERE account=?1 AND container=?2 AND name=?3 AND deleted_at IS NOT NULL",
+                     WHERE account=?1 AND container=?2 AND name=?3 AND deleted_at IS NOT NULL
+                       AND expires_at>?4",
                 )
                 .map_err(db_error)?;
             let deleted: Vec<(i64, i64)> = query
-                .query_map(params![account, container, name], |row| {
+                .query_map(params![account, container, name, now], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })
                 .map_err(db_error)?
@@ -614,7 +636,7 @@ impl Store {
                 }
             }
             azuifer_core::durable::commit(tx).map_err(db_error)?;
-            release(db, mode, &[released, restored].concat());
+            release(db, mode, &restored);
             Ok(())
         })
         .await

@@ -1,6 +1,6 @@
 [package]
 name = "azuifer"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -51,7 +51,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -61,16 +61,16 @@ repository = "https://github.com/monk-eee/azuifer"
 anyspawn = { version = "0.13", default-features = false, features = ["arty", "observed", "tokio"] }
 anyhow = "1"
 axum = "0.8"
-azuifer-blob = { version = "0.6.0", path = "crates/azuifer-blob" }
-azuifer-core = { version = "0.6.0", path = "crates/azuifer-core" }
-azuifer-files = { version = "0.6.0", path = "crates/azuifer-files" }
-azuifer-queue = { version = "0.6.0", path = "crates/azuifer-queue" }
-azuifer-table = { version = "0.6.0", path = "crates/azuifer-table" }
-azuniverse-clock = "=0.3.0"
+azuifer-blob = { version = "0.6.1", path = "crates/azuifer-blob" }
+azuifer-core = { version = "0.6.1", path = "crates/azuifer-core" }
+azuifer-files = { version = "0.6.1", path = "crates/azuifer-files" }
+azuifer-queue = { version = "0.6.1", path = "crates/azuifer-queue" }
+azuifer-table = { version = "0.6.1", path = "crates/azuifer-table" }
+azuniverse-clock = "=0.3.7"
 azuniverse-faults = "=0.3.1"
-azuniverse-http = "=0.3.0"
-azuniverse-identity = "=0.3.0"
-azuniverse-runtime = "=0.3.0"
+azuniverse-http = "=0.3.7"
+azuniverse-identity = "=0.3.7"
+azuniverse-runtime = "=0.3.7"
 azuniverse-seed = "=0.3.1"
 azuniverse-tls = "=0.3.1"
 azuniverse-store = "=0.3.1"

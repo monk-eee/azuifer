@@ -29,6 +29,7 @@ pub mod privacy;
 pub mod prng;
 pub mod ranges;
 pub mod receive;
+pub mod recover;
 pub mod redact;
 pub mod runtime;
 pub mod runtime_metrics;

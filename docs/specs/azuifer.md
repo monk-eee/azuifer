@@ -174,7 +174,7 @@ OTLP exports request, latency, status, byte, and active-request metrics. `--prom
 | `azuifer_active_leases` | `kind` (`blob`, `container`, `share`, `file`) | Leases held or still breaking, evaluated on the store clock. A DFS path is a blob. A kind appears once its store is running. |
 | `azuifer_store_lock_acquisitions_total`, `_contended_total`, `_wait_seconds_total` | `store` (`namespace`, `queue`, `table`, `files`) | Acquisitions of the metadata lock that serializes each store's SQLite connection, those that had to wait, and the time spent waiting. SQLite is never contended inside a process, so this lock is where operations queue. |
 | `azuifer_gc_extents_total`, `azuifer_gc_bytes_total` | `reason` (`reclaimed`, `recovered`) | Disk content files removed: `reclaimed` once nothing references or still reads them, `recovered` when startup found them unreferenced after a crash. In-memory content has no files. |
-| `azuifer_backend_failures_total` | `store` (`namespace`, `queue`, `table`, `files`, `content`), `kind` (`database`, `busy`, `io`, `internal`) | Storage failures answered with an internal error. `namespace` serves Blob and DFS; `content` is a streamed read that failed after its response began. |
+| `azuifer_backend_failures_total` | `store` (`namespace`, `queue`, `table`, `files`, `content`), `kind` (`database`, `busy`, `io`, `internal`, `panic`) | Storage failures answered with an internal error. `panic` counts operations that panicked and were rolled back. `namespace` serves Blob and DFS; `content` is a streamed read that failed after its response began. |
 
 The counters restart with the process. Labels hold only these fixed values and account and queue names, so no credential reaches a metric; the log and exporter tests assert that.
 

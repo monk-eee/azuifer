@@ -38,6 +38,12 @@ pub(crate) struct Lifecycle {
 }
 
 impl Lifecycle {
+    /// Whether the blob is past its expiry. One under a legal hold or a running policy stays.
+    pub(crate) fn is_overdue(&self, now: i64) -> bool {
+        self.expires.is_some_and(|expires| expires <= now)
+            && self.protection.check_delete(now).is_ok()
+    }
+
     /// Writes that replace or change a protected blob are refused, except in a
     /// versioned account where the protected state stays behind as a version.
     pub(crate) fn check_write(&self, now: i64) -> Result<()> {

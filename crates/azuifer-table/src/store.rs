@@ -14,6 +14,7 @@ use super::{
 use azuifer_core::{
     domain::AccountName,
     memory::{Budget, Metadata},
+    recover::Guarded,
     runtime_metrics,
     sqlite::{self, require_database},
 };
@@ -69,6 +70,12 @@ struct Db {
     last: Ticks,
 }
 
+impl Guarded for Db {
+    fn roll_back(&self) -> rusqlite::Result<()> {
+        self.conn.roll_back()
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum WriteKind {
     Insert,
@@ -120,11 +127,11 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut db = self
-            .0
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("table lock poisoned"))?;
+        let mut db = runtime_metrics::lock(
+            runtime_metrics::Store::Table,
+            &self.0.db,
+            runtime_metrics::Access::Write,
+        );
         let value = f(&mut db.conn);
         if let Some(memory) = &self.0.memory {
             memory.replaced(&db.conn);
@@ -175,10 +182,26 @@ impl Store {
         T: Send + 'static,
         F: FnOnce(&mut Db) -> Result<T> + Send + 'static,
     {
+        self.run_to(runtime_metrics::Access::Write, action).await
+    }
+
+    /// Runs an `action` that changes nothing on disk.
+    async fn read<T, F>(&self, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T> + Send + 'static,
+    {
+        self.run_to(runtime_metrics::Access::Read, action).await
+    }
+
+    async fn run_to<T, F>(&self, access: runtime_metrics::Access, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Db) -> Result<T> + Send + 'static,
+    {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
-            let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &inner.db)
-                .map_err(|_| internal("poisoned Table metadata lock"))?;
+            let mut db = runtime_metrics::lock(runtime_metrics::Store::Table, &inner.db, access);
             if let Some(memory) = &inner.memory {
                 memory.bound(&db.conn).map_err(db_error)?;
             }
@@ -229,7 +252,7 @@ impl Store {
 
     /// The table with its stored (original-case) name.
     pub(super) async fn table(&self, account: AccountName, name: TableName) -> Result<TableName> {
-        self.run(move |db| stored_name(&db.conn, account.as_str(), &name.key()))
+        self.read(move |db| stored_name(&db.conn, account.as_str(), &name.key()))
             .await
     }
 
@@ -240,7 +263,7 @@ impl Store {
         top: usize,
         after: Option<String>,
     ) -> Result<TablePage> {
-        self.run(move |db| {
+        self.read(move |db| {
             let mut statement = db
                 .conn
                 .prepare("SELECT name FROM tables WHERE account=?1 AND key>=?2 ORDER BY key")
@@ -280,7 +303,7 @@ impl Store {
         account: AccountName,
         name: TableName,
     ) -> Result<Vec<AccessPolicy>> {
-        self.run(move |db| {
+        self.read(move |db| {
             let acl: Option<String> = db
                 .conn
                 .query_row(
@@ -324,7 +347,7 @@ impl Store {
         &self,
         account: AccountName,
     ) -> Result<BTreeMap<String, String>> {
-        self.run(move |db| read_service_properties(&db.conn, account.as_str()))
+        self.read(move |db| read_service_properties(&db.conn, account.as_str()))
             .await
     }
 
@@ -382,7 +405,7 @@ impl Store {
         table: TableName,
         key: EntityKey,
     ) -> Result<Entity> {
-        self.run(move |db| {
+        self.read(move |db| {
             let tbl = table.key();
             table_exists(&db.conn, account.as_str(), &tbl)?;
             read_entity(&db.conn, account.as_str(), &tbl, &key)?
@@ -397,7 +420,7 @@ impl Store {
         table: TableName,
         scan: EntityScan,
     ) -> Result<EntityPage> {
-        self.run(move |db| {
+        self.read(move |db| {
             let tbl = table.key();
             table_exists(&db.conn, account.as_str(), &tbl)?;
             scan_entities(&db.conn, account.as_str(), &tbl, &scan)

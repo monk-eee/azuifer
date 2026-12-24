@@ -80,7 +80,7 @@ pub(super) fn removal(selector: Option<Selector>, snapshots: DeleteSnapshots) ->
     }
 }
 
-pub(super) fn options() -> BlobWrite {
+pub(in crate::store) fn options() -> BlobWrite {
     BlobWrite {
         headers: ContentHeaders::default(),
         metadata: Metadata::new(),

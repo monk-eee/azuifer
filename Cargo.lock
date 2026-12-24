@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-blob"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "anyspawn",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-files"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-queue"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "azuifer-table"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -616,9 +616,9 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-clock"
-version = "0.3.0"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06e7de0f4a8fff6823c643f75248ef974c259e874738e81caec96cccf4d7d376"
+checksum = "7c2f8b1cc6d9ff2928a67c02cc2e84531fd272a837fb69c78b4c785488ea9fc1"
 dependencies = [
  "tick",
 ]
@@ -634,9 +634,9 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-http"
-version = "0.3.0"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e0aaec4b5541ae0dc62ab1464c722e340be5a51b94616134cc33ce72361b337"
+checksum = "120e9418b5175af291d8530e173dd12de484c2644af2d4d2ed11d25fde82c43f"
 dependencies = [
  "anyspawn",
  "bytesbuf",
@@ -663,9 +663,9 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-identity"
-version = "0.3.0"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b32bf6e66e7b00ce9fa881dfa1af40c5b49164d5ac725762e056ecdcca6963cd"
+checksum = "768195c0e63d1e5ce8d093eb17228e665dfd6a7afc203e0b901087c0ea9f412d"
 dependencies = [
  "axum",
  "azuniverse-clock",
@@ -679,9 +679,9 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-runtime"
-version = "0.3.0"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddc8234fc03b979c5039329894ec3b5b9878e08ba9454453d12e839eedc98e6a"
+checksum = "facc36b6d6819bc7c72f9c03a0665c93f48f7c4c36088027a1b34838a7c915c4"
 dependencies = [
  "anyspawn",
  "arty",
@@ -692,12 +692,14 @@ dependencies = [
  "fundle",
  "hyper",
  "hyper-util",
+ "many_cpus",
  "ohno",
  "rallocator 0.5.0",
  "seismograph 0.7.1",
  "serde_json",
  "tokio",
  "tower",
+ "tracing-core",
  "tracing-subscriber",
 ]
 
@@ -823,9 +825,9 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "block-buffer"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
 ]
@@ -992,9 +994,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -1038,9 +1040,9 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+checksum = "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5"
 dependencies = [
  "block-buffer",
  "crypto-common",
@@ -1508,9 +1510,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fetch"
-version = "0.23.0"
+version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11e1ba1cd27d06cf539552d344a89833db82b83ce1bdccc23f557bc423d05da0"
+checksum = "ace5d51869cdefcaf0c169492c9c2965ef2e79b1765d38b8a87199f4162346ac"
 dependencies = [
  "bytesbuf",
  "fetch_options",
@@ -1561,9 +1563,9 @@ dependencies = [
 
 [[package]]
 name = "fetch_options"
-version = "0.2.7"
+version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6160df601b68a9e82a63c47a8caa7e50b64a674e8c0ed5dea2adf5baf00fee5"
+checksum = "517cad8415776075e4e74d0b5ab52094ee0f8a95490d5cdf5cc4c6e888c4b4bb"
 dependencies = [
  "http",
 ]
@@ -1765,9 +1767,9 @@ dependencies = [
 
 [[package]]
 name = "generator"
-version = "0.8.16"
+version = "0.8.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a21f54afe86e67834c2a19ac93fd4f35d46033b89020bd4ba2daaf5770b041b"
+checksum = "9fea034181078c31c063a33da129bf8e36b8f9fbcf1441f5136e9c627a4c99a4"
 dependencies = [
  "libc",
  "log",
@@ -1938,9 +1940,9 @@ dependencies = [
 
 [[package]]
 name = "http_extensions"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc2210ebc6d90de0a593c04584b5d9d900c3037a0a529c2ac1b7af50b85de65b"
+checksum = "be9b187363b34a473e150e2595b334283ffc5539ead4bf263b4c2b4b3d8dfffa"
 dependencies = [
  "bytes",
  "bytesbuf",
@@ -1961,9 +1963,9 @@ dependencies = [
 
 [[package]]
 name = "http_headers"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4990876e459b0c9d526cc25e66f4dd461a322591e249e0ec3b97a9c5f248284"
+checksum = "49cd60992c96ff828491e8d3447ed5ded2a8ccc50f146e52ef876248d2fa246c"
 dependencies = [
  "bytes",
  "http",
@@ -1975,9 +1977,9 @@ dependencies = [
 
 [[package]]
 name = "http_headers_simd"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cc2ced7ab8cfadb8b3db092fed870dcf764e6f7b0ac347a1495549962478803"
+checksum = "0dc9227c7ec8b779d92cd84c698e3ab2060877a2c349ea1045a7b8e06dfea7db"
 
 [[package]]
 name = "http_path_template"
@@ -1987,9 +1989,9 @@ checksum = "b4a58a43a3400681b4de99591976ccd8928830687d05c78102f3db437a3cff4f"
 
 [[package]]
 name = "http_telemetry"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c9d3c2f1f48a4f1931a721e8ac477aa6a5067c27886ea662d3a34d4baf9c5a0"
+checksum = "cb947af283774fd40b6ad9305c7fe6012826d7c8c20a7ce7f39f30e73caf6c21"
 dependencies = [
  "bytesbuf",
  "data_privacy",
@@ -2336,9 +2338,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libsqlite3-sys"
@@ -2638,9 +2640,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_core"
-version = "0.29.4"
+version = "0.29.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42edfb1c7c45bde60e87bf56b4c4e8a7051ae2019c241f7a05981ba40115ecd2"
+checksum = "66f1153578fcd41f59225898c9b8fa40d42beaf03edb2e9f060383bfeb6fe22f"
 dependencies = [
  "jiff",
  "log",
@@ -2651,9 +2653,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_memory"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6251439f161c1bbd3da674342073999c01ac4d23dab0e33c13225d16db3dc2e"
+checksum = "0e862be1b1fafe14cef2d6773e935b86612cbf80dd8cfb2f215f43c069dd0f7d"
 dependencies = [
  "bon",
  "derive_more",
@@ -2665,9 +2667,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_stdout"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d7bbdec2b67d390ae7cf8f85214e75e4a5bc5019efc2455cd9ce3a3cb104660"
+checksum = "1775b653b2ca22bcb8a3a7cde5bcef5562aff3cd6dc42513440eba2d8c30f48c"
 dependencies = [
  "bon",
  "derive_more",
@@ -2700,9 +2702,9 @@ dependencies = [
 
 [[package]]
 name = "observed_utils"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1039e3540d3d0c76f4eb5343e95bedbc9f9a50da1fc6656285cf36a4c4da706"
+checksum = "f6d9ede30bb637d9b97518d02b55c2922607c08c0906cc8f4678a91cc13e8d6f"
 dependencies = [
  "arrayvec",
  "const-hex",
@@ -3598,15 +3600,15 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags",
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3710,9 +3712,9 @@ dependencies = [
 
 [[package]]
 name = "seatbelt"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65f4509e6bc5dc0c4ccecf29ae8b89ead4054d292170d23005b17b8e64b9ad84"
+checksum = "3f9603b42adf4ebf979cf79a2510d285c474967149a0eb6f27971ffb70020e21"
 dependencies = [
  "fastrand",
  "futures-util",
@@ -3725,9 +3727,9 @@ dependencies = [
 
 [[package]]
 name = "seatbelt_http"
-version = "0.15.0"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8fd0f02bc118ab33408bb4beb18c19ad0bcf903a7168c8c35c39c19f16181cd"
+checksum = "26cc407c7d0d8eb68f1a6436ce593d4b83c13f57abeaf7b18862ca593ba42ef7"
 dependencies = [
  "http",
  "http_extensions",
@@ -3820,9 +3822,9 @@ dependencies = [
 
 [[package]]
 name = "seismograph_runtime"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a11cb013c528a462b7c44ab9914f37b0d272ead1a5d897ca72bea4b1d33efa79"
+checksum = "88a26bf2faec35ada47f2b84d741b1d52edc0487b0a7d847a68875271f07413b"
 dependencies = [
  "postcard",
  "seismograph 0.7.1",
@@ -3971,9 +3973,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "socket2"
@@ -4105,9 +4107,9 @@ dependencies = [
 
 [[package]]
 name = "templated_uri"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf38645f39eab0f418b4722067e4ab30205c7829b424412b88ed361b0ecc5150"
+checksum = "a66e840e93abeaa686f7ae71c21a66721abec6985a0b1b85133ee0d84d9ae96d"
 dependencies = [
  "data_privacy",
  "http",
@@ -4118,18 +4120,18 @@ dependencies = [
 
 [[package]]
 name = "templated_uri_macros"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6acdac6431f198c971c0e069634390382b20fc6376d224dca86b45dbd5ce9f2"
+checksum = "92be988dca721aba2d7f55105cc0c115713310078d3d247e0c228b2a99f9dc7b"
 dependencies = [
  "templated_uri_macros_impl",
 ]
 
 [[package]]
 name = "templated_uri_macros_impl"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b3a75d02deb4ba1e84d886809c18199d0e27bc54eea6502f50afd56e87763f8"
+checksum = "cb16eb77e824f7780fadf287a6a2e0ab2f2f3cae6bd2e3618c99cc1d28e4fa2e"
 dependencies = [
  "chumsky",
  "darling",
@@ -4141,18 +4143,18 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4267,9 +4269,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -4278,7 +4280,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -4620,9 +4622,9 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "uniflight"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "703207a2f08df48979aa30945c45496bfdd63d9c23cb43569aa4609fe273503b"
+checksum = "96c7783b929b26db4629a267aa46e7dab784bee0afcdc831c54492e1e2519c1a"
 dependencies = [
  "ahash",
  "async-once-cell",
@@ -4683,13 +4685,23 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
+ "uuid-rng-internal",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "uuid-rng-internal"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d90d96a7f8195eef73b28dbfe2934da0b4c8b605407bf8c6abd58d7e00ed68cb"
+dependencies = [
+ "getrandom 0.4.4",
 ]
 
 [[package]]

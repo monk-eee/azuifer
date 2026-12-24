@@ -188,6 +188,20 @@ impl Store {
                 {
                     continue;
                 }
+                let mode: String = row.get(at + 7).map_err(db_error)?;
+                let protection = Protection {
+                    until: row.get(at + 6).map_err(db_error)?,
+                    mode: PolicyMode::from_stored(&mode),
+                    legal_hold: row.get::<_, i64>(at + 8).map_err(db_error)? != 0,
+                };
+                let own = lifecycle.get(&name);
+                // An expired blob takes its unprotected snapshots with it.
+                if matches!(kind, 0 | 1)
+                    && own.is_some_and(|own| own.is_overdue(now))
+                    && protection.check_delete(now).is_ok()
+                {
+                    continue;
+                }
                 let state: i64 = row.get(at + 3).map_err(db_error)?;
                 let tombstone: Option<i64> = row.get(at + 4).map_err(db_error)?;
                 let expires: Option<i64> = row.get(at + 5).map_err(db_error)?;
@@ -223,16 +237,11 @@ impl Store {
                     info.entity.version = Some(Ticks(state));
                 }
                 if kind == 0 {
-                    if let Some(found) = lifecycle.get(&name) {
-                        info.lifecycle = *found;
+                    if let Some(own) = own {
+                        info.lifecycle = *own;
                     }
                 } else if matches!(kind, 1 | 2) {
-                    let mode: String = row.get(at + 7).map_err(db_error)?;
-                    info.lifecycle.protection = Protection {
-                        until: row.get(at + 6).map_err(db_error)?,
-                        mode: PolicyMode::from_stored(&mode),
-                        legal_hold: row.get::<_, i64>(at + 8).map_err(db_error)? != 0,
-                    };
+                    info.lifecycle.protection = protection;
                 }
                 let current = kind == 0;
                 let version = if current {

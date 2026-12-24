@@ -56,7 +56,7 @@ It exits with 1 if a size is more than 15% slower. The [Large transfers workflow
 
 One client showed neither of these:
 
-- **Flushes that overlap are slow on Windows.** A script without Azuifer flushed about 3,000 files of 64 KiB a second from one thread, 600 from two and 350 from eight. Taking turns kept the 3,000. Azuifer therefore flushes one file or commit at a time there. On Linux overlapping flushes are faster, so it doesn't wait.
+- **Flushes that overlap are slow on Windows.** A script without Azuifer flushed about 3,000 files of 64 KiB a second from one thread, 600 from two and 350 from eight. Taking turns kept the 3,000. Azuifer therefore flushes one file or commit at a time there. On Linux small flushes that overlap are faster, so they don't wait. Large uploads flush every 2 MiB on both, one at a time, and let small writes go first.
 - **Headers and 64 KiB of content in one write slow Python threads down on Windows.** Eight threads got 560 downloads a second instead of 1,530, and many took about 15 ms. Separate processes were not affected. Azuifer sends at most 32 KiB from disk that way.
 
 ## Large transfers

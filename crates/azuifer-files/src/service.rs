@@ -144,7 +144,7 @@ impl Store {
         &self,
         account: AccountName,
     ) -> Result<FileServiceProperties> {
-        self.run(move |db, _| load(db, &account)).await
+        self.read(move |db, _| load(db, &account)).await
     }
 
     pub(super) async fn set_service_properties(

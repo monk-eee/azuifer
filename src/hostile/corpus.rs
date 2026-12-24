@@ -59,7 +59,7 @@ pub(super) fn cors_preflight(input: &[u8]) -> bool {
         return false;
     };
     let rules = properties.cors.unwrap_or_default();
-    let mut actual = HeaderMap::new();
+    let mut actual = axum::response::Response::default();
     cors::decorate(&rules, &headers, "GET", &mut actual);
     cors::respond(&headers, &rules).is_ok()
 }

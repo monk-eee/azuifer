@@ -44,7 +44,7 @@ overlaps, and safety findings.
 ## 4. Complexity Creep & Boundary Discipline
 - Enforce [AGENTS.md](../AGENTS.md): one implementation per shared concept (Shared Key canonicalization, ETag/range parsing, XML error writing, continuation tokens, SAS validation, leases). Flag per-service re-implementations.
 - Keep Blob and DFS on one shared object identity; keep FileREST in its own namespace.
-- Flag files crossing 800 lines in active diffs for decomposition review rather than letting them grow unchecked across agent sessions.
+- Flag files crossing 1,000 lines in active diffs (2,000 or more fails CI) for decomposition review rather than letting them grow unchecked across agent sessions.
 - Require explicit justification for any new dependency in `Cargo.toml`.
 
 ## 5. Merge Order

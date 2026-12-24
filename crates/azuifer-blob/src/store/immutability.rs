@@ -260,19 +260,23 @@ pub(super) fn check_tree_container_policy(
     let cutoff_ms = now_ms.saturating_sub(retention_ms);
     let protected: bool = db
         .cached_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM blobs
-                WHERE account=?1 AND container=?2
-                  AND (name=?3 OR (name>=?4 AND name<?5))
-                  AND created * 1000 > ?6
-            )",
+            &format!(
+                "SELECT EXISTS(
+                    SELECT 1 FROM blobs
+                    WHERE account=?1 AND container=?2
+                      AND (name=?3 OR (name>=?4 AND name<?5))
+                      AND created * 1000 > ?6 AND {}
+                )",
+                super::expiry::blob_lasts("blobs", "?7")
+            ),
             params![
                 key.account.as_str(),
                 key.name.as_str(),
                 path,
                 low,
                 high,
-                cutoff_ms
+                cutoff_ms,
+                now_ms
             ],
             |row| row.get(0),
         )

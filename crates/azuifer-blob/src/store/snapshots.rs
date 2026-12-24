@@ -36,10 +36,10 @@ mod listing;
 mod model;
 pub(super) mod roots;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(crate) use deletion::Deletion;
-pub(super) use deletion::{delete_current, expire, purge_at_open, purge_expired};
+pub(super) use deletion::{delete_current, expire, purge, purge_at_open};
 pub(crate) use listing::{ExtendedListing, Listed};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -412,19 +412,29 @@ fn find(
     now: i64,
 ) -> Result<Option<Retained>> {
     let [account, container, name] = blob_params(key);
-    db.query_row(
-        &format!(
-            "SELECT {HISTORY_BLOB}, kind, state_id, deleted_at, expires_at,
+    let found = db
+        .query_row(
+            &format!(
+                "SELECT {HISTORY_BLOB}, kind, state_id, deleted_at, expires_at,
                     immutable_until, immutability_mode, legal_hold
              FROM blob_history
              WHERE account=?1 AND container=?2 AND name=?3 AND kind=?4 AND state_id=?5
                AND (deleted_at IS NULL OR expires_at > ?6)"
-        ),
-        params![account, container, name, kind.code(), state.0, now],
-        |row| retained(row, now),
-    )
-    .optional()
-    .map_err(db_error)
+            ),
+            params![account, container, name, kind.code(), state.0, now],
+            |row| retained(row, now),
+        )
+        .optional()
+        .map_err(db_error)?;
+    // An expired blob takes its snapshots with it.
+    if let Some(kept) = &found
+        && kind == Kind::Snapshot
+        && kept.row.info.lifecycle.protection.check_delete(now).is_ok()
+        && super::expiry::is_overdue(db, key, now)?
+    {
+        return Ok(None);
+    }
+    Ok(found)
 }
 
 /// A live (not soft-deleted) retained version.
@@ -550,9 +560,8 @@ impl Store {
         guard: Guard,
         encryption: crate::blob::encryption::EncryptionRequest,
     ) -> Result<Snapshot> {
-        self.run(move |db, mode, now| {
+        self.run_after_purge(move |db, _, now| {
             let tx = db.transaction().map_err(db_error)?;
-            let released = purge_expired(&tx, now)?;
             let container_enc = super::container_encryption(&tx, &key.container)?;
             let row = require_blob(&tx, &key, now)?;
             let effective = crate::blob::encryption::check_existing_write(
@@ -587,7 +596,6 @@ impl Store {
                 .map_err(db_error)?;
             }
             azuifer_core::durable::commit(tx).map_err(db_error)?;
-            release(db, mode, &released);
             Ok(Snapshot {
                 entity: row.info.entity,
                 time,

@@ -72,12 +72,9 @@ pub(super) async fn preflight(
 
 /// Adds `Access-Control-*` headers when a rule allows the request's origin and method.
 pub(super) async fn decorate(app: &App, parts: &Parts, response: &mut Response) {
-    let Some(origin) = parts.headers.get_str_value("origin") else {
-        return;
-    };
-    let rules = rules(app, parts).await;
-    if let Some(rule) = shared::find(&rules, origin, parts.method.as_str(), None) {
-        shared::apply(rule, origin, response.headers_mut());
+    if parts.headers.contains_key("origin") {
+        let rules = rules(app, parts).await;
+        shared::decorate(&rules, &parts.headers, parts.method.as_str(), response);
     }
 }
 

@@ -90,6 +90,7 @@ pub(in crate::store) fn check_access(
     key: &ContainerKey,
     path: Option<&str>,
     need: Need,
+    now: i64,
 ) -> Result<()> {
     let Caller::Principal(oid) = caller else {
         return Ok(());
@@ -107,12 +108,12 @@ pub(in crate::store) fn check_access(
         }
     };
     let Some(path) = path else {
-        let root = located(db, key, "")?.ok_or(Error::ContainerMissing)?;
+        let root = located(db, key, "", now)?.ok_or(Error::ContainerMissing)?;
         return allow(&root.attributes, need.leaf);
     };
     let mut deepest: Option<Attributes> = None;
     for name in ancestors(path) {
-        match located(db, key, name)? {
+        match located(db, key, name, now)? {
             Some(directory) if directory.kind == PathKind::Directory => {
                 allow(&directory.attributes, Perms::EXECUTE)?;
                 deepest = Some(directory.attributes);
@@ -123,7 +124,7 @@ pub(in crate::store) fn check_access(
     if let Some(parent) = &deepest {
         allow(parent, need.parent)?;
     }
-    if let Some(leaf) = located(db, key, path)?
+    if let Some(leaf) = located(db, key, path, now)?
         && need.leaf != Perms::NONE
     {
         allow(&leaf.attributes, need.leaf)?;

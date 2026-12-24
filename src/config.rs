@@ -1,6 +1,6 @@
 use crate::error::FromAnyhow as _;
 use crate::error::{Result, bail, ensure};
-use crate::host_guard::Names;
+use crate::host_guard::{self, Names};
 use crate::telemetry;
 use azuifer_core::domain::{AccountName, ApiVersion};
 use clap::Args;
@@ -245,7 +245,7 @@ pub struct Config {
     pub(crate) external_copy_sources: azuifer_blob::Allowlist,
     /// Extra names the storage and the admin listeners answer to (ADR-0087).
     pub(crate) data_hosts: Names,
-    pub(crate) admin_hosts: Names,
+    pub(crate) admin_access: azuniverse_runtime::AdminAccess,
     /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
     pub(crate) async_copy_delay: Option<Duration>,
     pub(crate) disable_product_style_url: bool,
@@ -493,24 +493,19 @@ impl Config {
         )
         .app()
         .into_app_err("invalid allow-external-copy-sources")?;
-        let hosts = |flag: &str, given: Vec<String>, file: Option<String>, wildcards| {
-            let entries = if given.is_empty() {
+        let names = |given: Vec<String>, file: Option<String>| -> Vec<String> {
+            if given.is_empty() {
                 file.iter()
                     .flat_map(|list| list.split(','))
                     .map(str::to_owned)
                     .collect()
             } else {
                 given
-            };
-            Names::parse(flag, &entries, wildcards)
+            }
         };
-        let data_hosts = hosts("allow-host", options.allow_host, file.allow_host, true)?;
-        let admin_hosts = hosts(
-            "allow-admin-host",
-            options.allow_admin_host,
-            file.allow_admin_host,
-            false,
-        )?;
+        let data_hosts = Names::parse(&names(options.allow_host, file.allow_host))?;
+        let admin_access =
+            host_guard::admin_access(&names(options.allow_admin_host, file.allow_admin_host))?;
         let async_copy_delay_seconds = pick!(async_copy_delay_seconds, 0);
         ensure!(
             async_copy_delay_seconds <= 14 * 24 * 3600,
@@ -591,7 +586,7 @@ impl Config {
             share_retention_days,
             external_copy_sources,
             data_hosts,
-            admin_hosts,
+            admin_access,
             async_copy_delay: (async_copy_delay_seconds > 0)
                 .then(|| Duration::from_secs(async_copy_delay_seconds)),
             disable_product_style_url: options.disable_product_style_url,

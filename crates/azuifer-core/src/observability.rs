@@ -411,7 +411,7 @@ pub struct DevKeyNonLoopbackEvent {
 
 #[event("azuifer.server.dev_key_any_origin")]
 #[warning(
-    "a CORS rule with AllowedOrigins * is in use together with the public development key: any website you visit can read, change and delete this data; set AZUIFER_ACCOUNT_KEY or name the origins"
+    "a CORS rule that allows every website (AllowedOrigins * or a pattern such as https://*) is in use together with the public development key: any website you visit can read, change and delete this data; set AZUIFER_ACCOUNT_KEY or name the origins"
 )]
 pub struct DevKeyAnyOriginEvent {
     #[unredacted]

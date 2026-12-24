@@ -16,8 +16,8 @@ Checks, all offline and deterministic:
 * no workspace crate has a normal (non-dev) dependency on ``reqwest`` (ADR-0078 Phase 3);
 * root ``Cargo.toml`` sets ``[workspace.lints.rust] unsafe_code = "forbid"`` and
   every workspace crate manifest sets ``[lints] workspace = true``;
-* every ``.rs`` file under ``src/`` and ``crates/*/src/`` has fewer than 800 lines
-  (files in the 700..799 shaving-zone band are surfaced as an informational watch).
+* every ``.rs`` file under ``src/`` and ``crates/*/src/`` has fewer than 2,000 lines
+  (files of 1,000 to 1,999 lines are listed for information).
 """
 
 from __future__ import annotations
@@ -48,8 +48,8 @@ SERVICE_CRATES = frozenset(
         "azuifer-table",
     }
 )
-MAX_SOURCE_LINES = 800
-SHAVING_ZONE_MIN_LINES = 700
+MAX_SOURCE_LINES = 2000
+WATCH_SOURCE_LINES = 1000
 
 
 def load_metadata(root: Path, metadata_path: Path | None = None) -> dict:
@@ -213,12 +213,12 @@ def check_source_line_caps(root: Path) -> list[str]:
     ]
 
 
-def find_shaving_zone_files(root: Path) -> list[tuple[str, int]]:
+def find_watched_files(root: Path) -> list[tuple[str, int]]:
     return sorted(
         (
             (label, lines)
             for label, lines in _source_files(root)
-            if SHAVING_ZONE_MIN_LINES <= lines < MAX_SOURCE_LINES
+            if WATCH_SOURCE_LINES <= lines < MAX_SOURCE_LINES
         ),
         key=lambda item: (-item[1], item[0]),
     )
@@ -265,12 +265,12 @@ def main(argv: list[str] | None = None) -> int:
         f"workspace ok: {len(EXPECTED_CRATES)} crates verified, strict DAG, "
         f"workspace lints inherited, all sources < {MAX_SOURCE_LINES} lines"
     )
-    shaving_zone = find_shaving_zone_files(root)
-    if shaving_zone:
-        preview = ", ".join(f"{label} ({lines})" for label, lines in shaving_zone)
+    watched = find_watched_files(root)
+    if watched:
+        preview = ", ".join(f"{label} ({lines})" for label, lines in watched)
         print(
-            f"shaving-zone watch ({SHAVING_ZONE_MIN_LINES}..{MAX_SOURCE_LINES - 1} lines, "
-            f"{len(shaving_zone)} file(s)): {preview}"
+            f"source-size watch ({WATCH_SOURCE_LINES}..{MAX_SOURCE_LINES - 1} lines, "
+            f"{len(watched)} file(s)): {preview}"
         )
     return 0
 

@@ -110,6 +110,8 @@ impl Store {
             let mut cursor = request.page.after.clone();
             // Each entry carries the marker that resumes the scan just after it.
             let mut entries: Vec<(ListEntry, String)> = Vec::new();
+            let lifecycle =
+                super::expiry::load_container(db, key.account.as_str(), key.name.as_str())?;
             'scan: loop {
                 let arguments = [
                     key.account.as_str(),
@@ -125,6 +127,13 @@ impl Store {
                         | ListEntry::Directory(name, _)
                         | ListEntry::Prefix(name) => name,
                     };
+                    if lifecycle
+                        .get(name)
+                        .is_some_and(|found| found.is_overdue(now))
+                    {
+                        cursor.clone_from(name);
+                        continue;
+                    }
                     let collapsed = request.delimiter.as_deref().and_then(|delimiter| {
                         let rest = name.get(prefix.len()..)?;
                         let end = prefix.len() + rest.find(delimiter)? + delimiter.len();
@@ -156,8 +165,6 @@ impl Store {
             } else {
                 String::new()
             };
-            let lifecycle =
-                super::expiry::load_container(db, key.account.as_str(), key.name.as_str())?;
             let mut entries: Vec<ListEntry> = entries.into_iter().map(|(entry, _)| entry).collect();
             for entry in &mut entries {
                 if let ListEntry::Blob(name, info) = entry

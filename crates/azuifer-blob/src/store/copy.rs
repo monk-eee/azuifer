@@ -86,7 +86,7 @@ impl Store {
             };
             Ok((info, length, content))
         };
-        let (info, length, content) = self.run(plan).await?;
+        let (info, length, content) = self.run_to(super::Access::Read, plan).await?;
         // The open file or the pinned extents outlive the source, so the copy itself runs without
         // the metadata lock and other requests go on while a large blob is copied.
         let inner = self.0.clone();

@@ -29,7 +29,7 @@ Start with the [specification](docs/specs/azuifer.md) and [ADR index](docs/adr.d
 ## Rust safety and dependencies
 
 - No `unwrap()`, `expect()`, `panic!()`, or `todo!()` on normal request paths (tests may use them). Bound streaming and keep blocking database and filesystem work off async executor threads.
-- Keep source files under 800 lines (CI enforces this for `src/` and `crates/*/src/`); split by responsibility into a submodule instead of growing one file.
+- Source files of 1,000 to 1,999 lines are listed for review; 2,000 or more fails CI, for `src/` and `crates/*/src/`. Split by responsibility into a submodule, not to stay just under a limit.
 - Explain and narrowly scope any `#[allow(...)]`. `Cargo.toml` sets `unsafe_code = "forbid"`; no `unsafe` Rust without an ADR explaining why safe Rust cannot reasonably satisfy the requirement and documenting the safety invariants.
 - Use the standard library or an existing workspace dependency when it meets the need. Microsoft Oxidizer crates are adopted across Azuifer's runtime (`arty`, `anyspawn`), allocator/observability (`rallocator`, `seismograph`, `observed`), outbound HTTP (`fetch`, `seatbelt_http`, `templated_uri`), HTTP edge/errors/DI (`routerama`, `http_extensions`, `ohno`, `fundle`), privacy (`data_privacy`), clock (`tick`), coalescing/resilience (`uniflight`, `seatbelt`, `recoverable`, `layered`), and test assertions (`future_assert`) per [ADR-0078](docs/adr.d/0078-full-oxidizer-platform-migration.md) (superseding [ADR-0075](docs/adr.d/0075-adopt-microsoft-oxidizer-crates.md)). Azuifer runs thread-per-core on `arty` ([ADR-0082](docs/adr.d/0082-thread-per-core-arty-execution.md)): spawn, balance and offload through `azuifer_core::exec`, never `tokio::spawn` or `axum::serve`, because Tokio is only the one-thread socket and timer reactor. Do not widen that use without a record. Keep builds reproducible with portable tooling and public inputs. Don't add private dependencies or publish credentials, internal links, or real datasets.
 
@@ -68,7 +68,7 @@ Repository audit checks are defined in [.github/governor.json](.github/governor.
 - `python scripts/audit-docs.py`: public docs resolve and agree with the conformance evidence.
 - `python scripts/audit-azure-recording-plan.py`: the recording plan, manifest auth grid, and reviewed fixtures reconcile.
 - `python scripts/audit-wire-discrepancies.py`: the [wire-discrepancy ledger](docs/compatibility/wire-discrepancies.json) is valid.
-- `python scripts/audit-workspace-dag.py`: the ADR-0076 crate DAG, lint inheritance, and 800-line source cap hold (needs `cargo` on `PATH`).
+- `python scripts/audit-workspace-dag.py`: the ADR-0076 crate DAG, lint inheritance, and 2,000-line source limit hold (needs `cargo` on `PATH`).
 - `python scripts/audit-pr-hygiene.py <event-json-file>`: the PR body has no unticked `- [ ]` boxes, as [pr-hygiene.yml](.github/workflows/pr-hygiene.yml) checks. Replace an inapplicable item with an `N/A` reason rather than leaving it unticked.
 
 Their unit tests run with `python -m unittest discover -s scripts -p "test_*.py"`. When several agents work in parallel worktrees, orchestration (overlap, branch and worktree hygiene, CI health) is handled outside this repository by the read-only `multi-agent-governor` skill and agent. Stay inside your assigned files, and rebase on `origin/main` before pushing because other workers merge often.

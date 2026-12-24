@@ -2,6 +2,7 @@
 
 use super::{Inner, Mode, Store, db_error, extent, internal};
 use crate::store::Cached as _;
+use azuifer_core::runtime_metrics::Access;
 use azuifer_core::{domain::Result, extent_readers::Readers};
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -61,10 +62,7 @@ impl ReadPool {
     }
 
     fn acquire(&self) -> Result<Lease<'_>> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| internal("poisoned read pool"))?;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if !state.paused && !state.idle.is_empty() {
                 let generation = state
@@ -84,7 +82,7 @@ impl ReadPool {
             state = self
                 .changed
                 .wait(state)
-                .map_err(|_| internal("poisoned read pool"))?;
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -131,22 +129,19 @@ impl ReadPool {
 
     /// The caller holds the writer connection before draining read transactions.
     pub(super) fn pause(&self) -> Result<Paused<'_>> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| internal("poisoned read pool"))?;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         while state.paused {
             state = self
                 .changed
                 .wait(state)
-                .map_err(|_| internal("poisoned read pool"))?;
+                .unwrap_or_else(PoisonError::into_inner);
         }
         state.paused = true;
         while !state.active.is_empty() {
             state = self
                 .changed
                 .wait(state)
-                .map_err(|_| internal("poisoned read pool"))?;
+                .unwrap_or_else(PoisonError::into_inner);
         }
         self.drain_unlinks();
         Ok(Paused(self))
@@ -222,16 +217,21 @@ impl Drop for Paused<'_> {
     }
 }
 
-fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
+pub(super) fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
     if super::pending_copy::has_due(&inner.pending_copies, now)? || inner.expired_blocks.is_due(now)
     {
         return Ok(true);
     }
+    if inner.overdue.waits(now) {
+        return Ok(false);
+    }
     db.cached_row(
-        "SELECT EXISTS(SELECT 1 FROM blob_lifecycle
-                       WHERE expires_at IS NOT NULL AND expires_at<=?1 AND instr(container, '~')=0)
-             OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
-             OR EXISTS(SELECT 1 FROM deleted_version_roots WHERE expires_at<=?1)",
+        &format!(
+            "SELECT EXISTS(SELECT 1 {})
+                 OR EXISTS(SELECT 1 FROM deleted_containers WHERE expires_at<=?1)
+                 OR EXISTS(SELECT 1 FROM deleted_version_roots WHERE expires_at<=?1)",
+            *super::expiry::DUE
+        ),
         [now],
         |row| row.get(0),
     )
@@ -241,18 +241,20 @@ fn maintenance_due(db: &Connection, inner: &Inner, now: i64) -> Result<bool> {
 impl Inner {
     pub(super) fn run<T>(
         &self,
+        access: Access,
         action: impl FnOnce(&mut Connection, &Mode, i64) -> Result<T>,
     ) -> Result<T> {
         let wait = super::commit_tail::Timer::start(&self.mode);
         let mut db = azuifer_core::runtime_metrics::lock(
             azuifer_core::runtime_metrics::Store::Namespace,
             &self.db,
-        )
-        .map_err(|_| internal("poisoned metadata lock"))?;
+            access,
+        );
         wait.finish("writer_wait");
         super::readers::retry_leftovers(&db, &self.mode);
         let now = self.clock.now_millis();
-        super::expiry::sweep(&mut db, &self.mode, now)?;
+        self.overdue
+            .run(now, || super::expiry::sweep(&mut db, &self.mode, now));
         self.expired_blocks.run(&mut db, &self.mode, now);
         super::pending_copy::complete_due(&mut db, &self.mode, &self.pending_copies, now)?;
         let Mode::Memory { metadata, .. } = &self.mode else {
@@ -289,7 +291,7 @@ impl Store {
         let inner = self.0.clone();
         azuifer_core::exec::spawn_blocking(move || {
             let Mode::Disk { read_pool, .. } = &inner.mode else {
-                return inner.run(|db, mode, now| action(db, mode, now));
+                return inner.run(Access::Read, |db, mode, now| action(db, mode, now));
             };
             let mut lease = read_pool.acquire()?;
             let tx = lease.connection()?.transaction().map_err(db_error)?;
@@ -297,7 +299,7 @@ impl Store {
             if maintenance_due(&tx, &inner, now)? {
                 drop(tx);
                 drop(lease);
-                return inner.run(|db, mode, now| action(db, mode, now));
+                return inner.run(Access::Write, |db, mode, now| action(db, mode, now));
             }
             let result = action(&tx, &inner.mode, now);
             tx.rollback().map_err(db_error)?;
@@ -385,5 +387,56 @@ mod tests {
             "later snapshots must not starve reclamation"
         );
         drop(newer);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_operation_is_rolled_back_and_later_ones_work() {
+        use crate::domain::ContainerCreate;
+        use azuifer_core::{
+            clock::Clock,
+            domain::{AccountName, ContainerKey, ContainerName, PublicAccess},
+        };
+
+        let key = |name: &str| ContainerKey {
+            account: AccountName::parse("testaccount").unwrap(),
+            name: ContainerName::parse(name).unwrap(),
+        };
+        let create = || ContainerCreate {
+            metadata: Default::default(),
+            public_access: PublicAccess::Private,
+            encryption: Default::default(),
+        };
+        let count = |db: &Connection| {
+            db.query_row("SELECT count(*) FROM containers", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(db_error)
+        };
+        let directory = tempfile::tempdir().unwrap();
+        for location in [None, Some(directory.path())] {
+            let store = Store::open(location, 1 << 20, Clock::new(), Default::default()).unwrap();
+            store.create_container(key("one"), create()).await.unwrap();
+            // More than there are read connections, so that none is lost.
+            for _ in 0..=capacity() {
+                let read: Result<()> = store
+                    .read(move |db, _, _| {
+                        count(db)?;
+                        panic!("in the middle of a read")
+                    })
+                    .await;
+                assert!(read.is_err());
+            }
+            let written: Result<()> = store
+                .run(|db, _, _| {
+                    let tx = db.transaction().map_err(db_error)?;
+                    tx.execute("DELETE FROM containers", []).map_err(db_error)?;
+                    panic!("halfway through a transaction")
+                })
+                .await;
+            assert!(written.is_err());
+            assert_eq!(store.read(move |db, _, _| count(db)).await.unwrap(), 1);
+            store.create_container(key("two"), create()).await.unwrap();
+            assert_eq!(store.read(move |db, _, _| count(db)).await.unwrap(), 2);
+        }
     }
 }

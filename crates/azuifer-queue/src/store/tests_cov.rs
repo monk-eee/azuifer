@@ -1,4 +1,4 @@
-//! Failure paths of the Queue metadata store: a poisoned lock, stored state that no longer
+//! Failure paths of the Queue metadata store: a panic halfway, stored state that no longer
 //! decodes, and listing pages that begin before or run past the requested prefix.
 
 use super::*;
@@ -29,24 +29,21 @@ fn execute(store: &Store, sql: &str) {
 }
 
 #[tokio::test]
-async fn a_poisoned_lock_is_an_internal_error_for_every_operation() {
+async fn a_panicking_operation_is_rolled_back_and_later_ones_work() {
     let store = store_with(&["q"]).await;
-    let held = store.clone();
-    let result = std::thread::spawn(move || {
-        let _guard = held.0.db.lock().unwrap();
-        panic!("poison the queue metadata lock");
-    })
-    .join();
-    assert!(result.is_err());
-    assert_eq!(
-        store.queue_metadata(account(), "q".into()).await,
-        Err(QueueError::Internal)
-    );
+    let interrupted: Result<()> = store
+        .run(|tx, _| {
+            tx.execute("DELETE FROM queues", [])?;
+            panic!("halfway through a transaction")
+        })
+        .await;
+    assert_eq!(interrupted, Err(QueueError::Internal));
+    assert!(store.queue_metadata(account(), "q".into()).await.is_ok());
     assert_eq!(
         store
             .create_queue(account(), "other".into(), Metadata::new())
             .await,
-        Err(QueueError::Internal)
+        Ok(Created::New)
     );
 }
 

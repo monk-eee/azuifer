@@ -192,11 +192,6 @@ async fn add_cors(app: &App, parts: &Parts, response: &mut Response) {
         return;
     }
     if let Some(rules) = cors_rules(app, parts).await {
-        cors::decorate(
-            &rules,
-            &parts.headers,
-            parts.method.as_str(),
-            response.headers_mut(),
-        );
+        cors::decorate(&rules, &parts.headers, parts.method.as_str(), response);
     }
 }

@@ -165,13 +165,13 @@ class WorkspaceDagAuditTests(unittest.TestCase):
                 )
                 pkg["dependencies"].pop()
 
-    def test_shaving_zone_files_are_reported_informational_without_failing(self) -> None:
-        write(self.root / "src" / "watch_a.rs", "// line\n" * 700)
-        write(self.root / "crates" / "azuifer-blob" / "src" / "watch_b.rs", "// line\n" * 799)
-        write(self.root / "src" / "small.rs", "// line\n" * 699)
+    def test_files_of_1000_to_1999_lines_are_listed_without_failing(self) -> None:
+        write(self.root / "src" / "watch_a.rs", "// line\n" * 1000)
+        write(self.root / "crates" / "azuifer-blob" / "src" / "watch_b.rs", "// line\n" * 1999)
+        write(self.root / "src" / "small.rs", "// line\n" * 999)
         self.assertEqual(
-            AUDIT.find_shaving_zone_files(self.root),
-            [("crates/azuifer-blob/src/watch_b.rs", 799), ("src/watch_a.rs", 700)],
+            AUDIT.find_watched_files(self.root),
+            [("crates/azuifer-blob/src/watch_b.rs", 1999), ("src/watch_a.rs", 1000)],
         )
         metadata_file = self.root / "meta.json"
         metadata_file.write_text(json.dumps(self.metadata), encoding="utf-8")
@@ -180,9 +180,9 @@ class WorkspaceDagAuditTests(unittest.TestCase):
             rc = AUDIT.main(["--root", str(self.root), "--metadata", str(metadata_file)])
         self.assertEqual(rc, 0)
         text = out.getvalue()
-        self.assertIn("shaving-zone watch (700..799 lines, 2 file(s))", text)
-        self.assertIn("crates/azuifer-blob/src/watch_b.rs (799)", text)
-        self.assertIn("src/watch_a.rs (700)", text)
+        self.assertIn("source-size watch (1000..1999 lines, 2 file(s))", text)
+        self.assertIn("crates/azuifer-blob/src/watch_b.rs (1999)", text)
+        self.assertIn("src/watch_a.rs (1000)", text)
         self.assertNotIn("src/small.rs", text)
 
     def test_missing_workspace_lint_inheritance_fails(self) -> None:
@@ -203,16 +203,16 @@ class WorkspaceDagAuditTests(unittest.TestCase):
         errors = AUDIT.audit(self.root, self.metadata)
         self.assertTrue(any('unsafe_code = "forbid"' in e for e in errors), errors)
 
-    def test_source_file_at_or_above_800_lines_fails(self) -> None:
-        write(self.root / "src" / "large.rs", "// line\n" * 800)
+    def test_source_file_of_2000_lines_or_more_fails(self) -> None:
+        write(self.root / "src" / "large.rs", "// line\n" * 2000)
         write(
             self.root / "crates" / "azuifer-queue" / "src" / "edge.rs",
-            "// line\n" * 799,
+            "// line\n" * 1999,
         )
         errors = AUDIT.audit(self.root, self.metadata)
         self.assertEqual(
             errors,
-            ["src/large.rs: 800 lines (must be < 800)"],
+            ["src/large.rs: 2000 lines (must be < 2000)"],
         )
 
 
