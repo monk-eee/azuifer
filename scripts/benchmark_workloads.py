@@ -7,6 +7,7 @@ import hmac
 import http.client
 import itertools
 import json
+import os
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -330,6 +331,9 @@ class Workloads:
         image = json.loads(body)
         if persistent:
             inventory = (len(live), sum(path.stat().st_size for path in live))
+        elif os.environ.get("BENCH_SQLITE_MEMORY") == "1":
+            # Before ADR-0084 both in-memory payloads lived in SQLite, not extents.
+            inventory = (0, 0)
         else:
             # The reset left only what was just written: the blob and the file's one range.
             inventory = (2, len(SMALL_BLOB) + len(BLOCK))

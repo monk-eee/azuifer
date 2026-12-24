@@ -1,0 +1,42 @@
+name: Old and new thread pool
+on:
+  push:
+    branches: [bench/v062-pool]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Build
+        run: |
+          e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
+          export CARGO_TARGET_DIR="$PWD/target"
+          git worktree add -q --detach ../v061 v0.6.1
+          (cd ../v061 && cargo build --locked --release --quiet --bin azuifer); cp target/release/azuifer$e v061$e
+          git clone -q https://github.com/monk-eee/azuniverse ../az
+          for kind in new old eager open; do
+            python scripts/swap_pool.py $kind ../az .
+            cargo build --release --quiet --bin azuifer; cp target/release/azuifer$e $kind$e
+          done
+          ls -l v061$e new$e old$e eager$e open$e; ./v061$e --version; ./new$e --version
+      - name: Take turns
+        run: |
+          e=''; [ "$RUNNER_OS" = Windows ] && e=.exe
+          python -B scripts/pool_sweep.py 10 v061=v061$e@0 v062=new$e@0 v062-old-pool=old$e@0 v062-no-patience=eager$e@0 v062-not-private=open$e@0
