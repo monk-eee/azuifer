@@ -125,6 +125,8 @@ pub(crate) struct Presented<'a> {
     pub(crate) headers: &'a HeaderMap,
     pub(crate) target: &'a Target,
     pub(crate) now: SystemTime,
+    /// What the date of a request signed with an account key is compared with.
+    pub(crate) signing_time: SystemTime,
 }
 
 /// Verifies whichever credential the request carries.
@@ -181,7 +183,7 @@ pub(crate) async fn credentials_for_endpoint(
                         request.signing_path,
                         request.query,
                         request.headers,
-                        request.now,
+                        request.signing_time,
                     )?;
                 } else {
                     auth::verify(
@@ -191,7 +193,7 @@ pub(crate) async fn credentials_for_endpoint(
                         request.signing_path,
                         request.query,
                         request.headers,
-                        request.now,
+                        request.signing_time,
                     )?;
                 }
                 Ok(Credentials::Key)
@@ -275,7 +277,8 @@ fn verify_lite(request: &Presented<'_>, authorization: &str, secondary: bool) ->
     let (_, credentials) = authorization
         .split_once(' ')
         .ok_or(Error::AuthenticationFailed)?;
-    let (_, signature) = auth::key_credentials(account, credentials, request.headers, request.now)?;
+    let (_, signature) =
+        auth::key_credentials(account, credentials, request.headers, request.signing_time)?;
     let build = |path| {
         auth::canonical_lite(
             account,
@@ -400,6 +403,7 @@ mod tests {
             headers: &headers,
             target: &target,
             now: SystemTime::now(),
+            signing_time: SystemTime::now(),
         })
         .await
     }

@@ -299,6 +299,7 @@ async fn handle(app: &Arc<App>, parts: &Parts, body: Body, request_id: &str) -> 
             query: &query,
             headers: &parts.headers,
             now: app.clock.now(),
+            signing_time: azuifer_core::auth::signing_time(&app.clock, &parts.headers),
             https: app.config.https,
             principal: None,
             share: raw.share.as_ref().map(name::ShareName::as_str),

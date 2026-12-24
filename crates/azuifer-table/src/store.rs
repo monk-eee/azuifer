@@ -148,7 +148,7 @@ impl Store {
     pub fn open_within(location: Option<&Path>, memory: &Budget) -> anyhow::Result<Self> {
         let (conn, lock) = if let Some(root) = location {
             let dir = root.join("table");
-            let lock = sqlite::lock_directory(
+            let lock = sqlite::lock_private_directory(
                 &dir,
                 "table.lock",
                 "could not create the Table storage directory",

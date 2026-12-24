@@ -46,6 +46,7 @@ fn request<'a>(
         query,
         headers,
         now: azuifer_core::sas::parse_time("2015-06-26T23:40:00Z").unwrap(),
+        signing_time: azuifer_core::sas::parse_time("2015-06-26T23:40:00Z").unwrap(),
         https: false,
         principal: None,
         share: Some("music"),
@@ -133,7 +134,7 @@ fn shared_key_lite_signs_only_comp_from_the_query() {
     let keys = vec![KEY.to_vec()];
     let method = Method::PUT;
     let request = Signed {
-        now: azuifer_core::sas::parse_time("2009-09-20T20:40:00Z").unwrap(),
+        signing_time: azuifer_core::sas::parse_time("2009-09-20T20:40:00Z").unwrap(),
         ..request(
             &account,
             &keys,

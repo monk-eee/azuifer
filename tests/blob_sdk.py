@@ -257,7 +257,6 @@ def leases(ctx):
     infinite = BlobLeaseClient(blob)
     infinite.acquire(lease_duration=-1)
     require(blob.get_blob_properties().lease.duration == "infinite", "infinite")
-    # Signed requests carry the real date, so keep the total clock shift under the 15 minute skew.
     ctx.advance(600)
     require(blob.get_blob_properties().lease.state == "leased", "infinite never expires")
     infinite.release()

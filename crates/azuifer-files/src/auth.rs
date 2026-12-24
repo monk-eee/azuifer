@@ -112,6 +112,8 @@ pub(super) struct Signed<'a> {
     pub(super) query: &'a Query,
     pub(super) headers: &'a HeaderMap,
     pub(super) now: SystemTime,
+    /// What the date of a request signed with an account key is compared with.
+    pub(super) signing_time: SystemTime,
     /// Whether the listener terminates TLS, so `spr=https` can be enforced.
     pub(super) https: bool,
     /// Authenticated caller for a user-bound delegation SAS (`sduoid`).
@@ -141,7 +143,7 @@ pub(super) fn verify_header(credentials: &Credentials, request: &Signed<'_>) -> 
         })
         .map_err(|_| Error::AuthenticationFailed)?
         .ok_or(Error::AuthenticationFailed)?;
-    auth::check_skew(date, request.now).map_err(|_| Error::AuthenticationFailed)?;
+    auth::check_skew(date, request.signing_time).map_err(|_| Error::AuthenticationFailed)?;
     let message = if lite {
         lite_string(request)?
     } else {

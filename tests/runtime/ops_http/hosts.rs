@@ -93,6 +93,8 @@ fn the_admin_api_refuses_other_sites_and_names_and_changes_nothing() {
             "",
         ),
         ("blob", Method::GET, "/_azuifer/clock", ""),
+        ("admin", Method::POST, "/clock/advance?by=PT1H", ""),
+        ("admin", Method::POST, "/clock/freeze", ""),
     ];
     for (listener, method, path, body) in calls {
         for headers in [

@@ -4,7 +4,9 @@
 //! file, so no stored name can escape the bundle or collide on a case-insensitive filesystem.
 
 use super::read::{Account, Pairs};
+use crate::commands::PUBLIC_DEV_KEY;
 use crate::error::{Result, bail, ensure};
+use azuniverse_runtime::write_new_private_file;
 use ohno::IntoAppError as _;
 use serde::Serialize;
 use std::{
@@ -230,6 +232,10 @@ pub(super) fn write(
     accounts: Vec<(Settings, Account)>,
 ) -> Result<Written> {
     prepare(out, force)?;
+    let own_keys = accounts
+        .iter()
+        .flat_map(|(settings, _)| &settings.keys)
+        .any(|key| key != PUBLIC_DEV_KEY);
     let mut payloads = Payloads {
         directory: out,
         written: Written {
@@ -315,14 +321,13 @@ pub(super) fn write(
     }
     let body = toml::to_string_pretty(&document).into_app_err("could not render azuifer.toml")?;
     let target = out.join("azuifer.toml");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .into_app_err_with(|| format!("could not create {}", target.display()))?;
-    file.write_all(HEADER.as_bytes())
-        .and_then(|()| file.write_all(body.as_bytes()))
-        .into_app_err_with(|| format!("could not write {}", target.display()))?;
+    let text = format!("{HEADER}{body}");
+    if own_keys {
+        write_new_private_file(&target, text.as_bytes())
+    } else {
+        fs::File::create_new(&target).and_then(|mut file| file.write_all(text.as_bytes()))
+    }
+    .into_app_err_with(|| format!("could not write {}", target.display()))?;
     Ok(payloads.written)
 }
 

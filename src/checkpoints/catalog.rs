@@ -7,6 +7,7 @@ use crate::error::FromAnyhow as _;
 use crate::error::{Result, ensure, within};
 use crate::{admin_reset::ResetHandles, config::Service, store_guard as guard};
 use azuifer_core::extent_readers::ExtentHome;
+use azuniverse_runtime::keep_private_or_warn;
 use ohno::IntoAppError as _;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,7 @@ impl Disk {
             }
             Err(e) => return Err(e.into()),
         }
+        keep_private_or_warn(&root);
         if !enabled && read_index(&root)?.is_none() {
             return Ok(None);
         }
@@ -294,7 +296,11 @@ impl Catalog {
                 })
                 .app()?;
             }
-            image.meta.clock = h.config.test_clock.then(|| h.clock.offset());
+            if h.config.test_clock {
+                let clock = h.clock.state();
+                image.meta.clock = Some(clock.offset_ms);
+                image.meta.frozen_at = clock.frozen.then_some(clock.unix_ms);
+            }
             image.meta.faults = h.faults.as_ref().map(|f| f.snapshot());
             image.seal()?;
             if let Some(disk) = &self.disk {
@@ -441,7 +447,9 @@ fn apply(h: &ResetHandles, image: &Image) -> Result<()> {
         faults.restore(saved).app()?;
     }
     if let Some(offset) = image.meta.clock {
-        h.clock.set_offset(offset);
+        h.clock
+            .restore(offset, image.meta.frozen_at)
+            .map_err(|error| ohno::app_err!("the saved clock is not valid: {error:?}"))?;
     }
     Ok(())
 }

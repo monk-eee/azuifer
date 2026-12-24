@@ -326,9 +326,10 @@ pub(crate) async fn parse(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
+    signing_time: SystemTime,
     request_id: &str,
 ) -> Result<ParsedRequest> {
-    parse_with(parts, config, now, request_id, None).await
+    parse_with(parts, config, now, signing_time, request_id, None).await
 }
 
 /// Parses a Submit Batch sub-request. It carries no `x-ms-version` of its own
@@ -337,16 +338,18 @@ pub(crate) async fn parse_batched(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
+    signing_time: SystemTime,
     request_id: &str,
     version: &str,
 ) -> Result<ParsedRequest> {
-    parse_with(parts, config, now, request_id, Some(version)).await
+    parse_with(parts, config, now, signing_time, request_id, Some(version)).await
 }
 
 async fn parse_with(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
+    signing_time: SystemTime,
     request_id: &str,
     inherited: Option<&str>,
 ) -> Result<ParsedRequest> {
@@ -397,6 +400,7 @@ async fn parse_with(
             headers,
             target: &target,
             now,
+            signing_time,
         },
         resolved.secondary,
     )

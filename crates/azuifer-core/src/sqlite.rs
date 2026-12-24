@@ -7,10 +7,14 @@
 //! opening stays here because the crate keeps it private.
 
 use anyhow::{Context as _, Result};
+use azuniverse_runtime::{keep_database_private, keep_private_or_warn, prepare_data_dir};
 use azuniverse_store::StoreError;
 pub use azuniverse_store::{DirectoryLock, Migration, Schema, is_link};
 use rusqlite::Connection;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 /// What every service answers when there is no room for more.
 pub const STORAGE_FULL: &str = "Storage is full. With --in-memory, raise --memory-limit or store data on disk with --location. With --location, free some disk space.";
@@ -81,11 +85,45 @@ pub fn lock_directory(
     created: &'static str,
     in_use: &'static str,
 ) -> Result<DirectoryLock> {
-    fs::create_dir_all(directory).context(created)?;
+    prepare_data_dir(directory).context(created)?;
     DirectoryLock::acquire(directory, lock_file).map_err(|error| match error {
         StoreError::Locked { .. } => anyhow::Error::new(error).context(in_use),
         other => io_error(other).into(),
     })
+}
+
+/// Like [`lock_directory`] for a folder that holds only this store's data: nobody else on this
+/// computer may open it. A folder from an earlier version is tightened too.
+pub fn lock_private_directory(
+    directory: &Path,
+    lock_file: &str,
+    created: &'static str,
+    in_use: &'static str,
+) -> Result<DirectoryLock> {
+    // Before `lock_directory`, which would warn that others can change a folder from an earlier
+    // version.
+    own_folder(directory).context(created)?;
+    lock_directory(directory, lock_file, created, in_use)
+}
+
+/// Creates a folder that only the current user may open, or takes access to it away from others.
+fn own_folder(directory: &Path) -> io::Result<()> {
+    if !directory.exists() {
+        prepare_data_dir(directory)?;
+    }
+    keep_private_or_warn(directory);
+    Ok(())
+}
+
+/// Creates the `content` folder in `root` and takes access to it away from other users. Its
+/// files aren't visited one by one: on Unix the folder is enough, and on Windows they get its
+/// permissions.
+pub fn private_content(root: &Path) -> io::Result<PathBuf> {
+    let content = root.join("content");
+    own_folder(&content)?;
+    require_directory(&content)?;
+    sync_directory(root)?;
+    Ok(content)
 }
 
 /// Switches `path` to WAL and returns the journal mode SQLite reports, which is not "wal"
@@ -98,11 +136,20 @@ fn enable_wal(db: &Connection) -> rusqlite::Result<String> {
     db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
 }
 
-/// Opens a durable database: WAL, full synchronous writes and foreign keys. `opening` and
-/// `refusal` are the store's own error messages.
+/// Opens a durable database: WAL, full synchronous writes and foreign keys. Only the current
+/// user may open its files. `opening` and `refusal` are the store's own error messages.
 pub fn open_disk(path: &Path, opening: &'static str, refusal: &'static str) -> Result<Connection> {
-    let db = Connection::open(path).context(opening)?;
-    anyhow::ensure!(enable_wal(&db)?.eq_ignore_ascii_case("wal"), refusal);
+    let open = || -> Result<Connection> {
+        let db = Connection::open(path).context(opening)?;
+        anyhow::ensure!(enable_wal(&db)?.eq_ignore_ascii_case("wal"), refusal);
+        Ok(db)
+    };
+    if keep_database_private(path).context(opening)? {
+        // It is new, and SQLite replaces the side files when it switches an empty one to WAL.
+        drop(open()?);
+        keep_database_private(path).context(opening)?;
+    }
+    let db = open()?;
     db.pragma_update(None, "synchronous", "FULL")?;
     db.pragma_update(None, "foreign_keys", true)?;
     Ok(db)

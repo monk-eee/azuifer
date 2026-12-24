@@ -10,6 +10,8 @@ mod concurrency_durability_http;
 mod ipv6_http;
 #[path = "runtime/ops_http.rs"]
 mod ops_http;
+#[path = "runtime/private_files_http.rs"]
+mod private_files_http;
 #[path = "runtime/real_world_clients_http.rs"]
 mod real_world_clients_http;
 #[path = "runtime/seed_export_http.rs"]

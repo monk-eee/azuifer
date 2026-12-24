@@ -90,7 +90,7 @@ impl Store {
     ) -> anyhow::Result<Self> {
         let (db, lock) = if let Some(root) = location {
             let dir = root.join("queue");
-            let lock = sqlite::lock_directory(
+            let lock = sqlite::lock_private_directory(
                 &dir,
                 "queue.lock",
                 "could not create the queue storage directory",

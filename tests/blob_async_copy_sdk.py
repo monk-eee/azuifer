@@ -13,8 +13,7 @@ the data plane, so the SDK can only read it):
     python tests/blob_async_copy_sdk.py --blob-url http://127.0.0.1:10000 \
         --immutable-container vault
 
-The hold must stay under the 15 minute Shared Key skew window, because the SDK signs with
-the real time while the test clock moves the server's. The default account and key are the
+The default account and key are the
 public development-storage fixture.
 """
 

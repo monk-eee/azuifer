@@ -44,6 +44,7 @@ pub(super) fn request<'a>(
         table,
         batch: false,
         now: azuifer_core::sas::parse_time("2025-06-01").unwrap(),
+        signing_time: azuifer_core::sas::parse_time("2025-06-01").unwrap(),
         https: false,
         client_ip: None,
     }

@@ -43,8 +43,7 @@ use azuifer_core::lease::{LeaseId, StoredLease};
 use azuifer_core::memory::{Budget, Contents, Metadata};
 use azuifer_core::runtime_metrics::{self, Access, Failure};
 use azuifer_core::sqlite::{
-    DirectoryLock, lock_directory, require_database, require_directory, require_file_if_present,
-    sync_directory,
+    DirectoryLock, lock_directory, private_content, require_database, require_file_if_present,
 };
 use azuifer_core::stamp::Ticks;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -53,7 +52,7 @@ use rows::{blob_row, lease_row};
 use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use std::{
     collections::HashSet,
-    fs::{self, File},
+    fs::File,
     io::{Seek as _, SeekFrom},
     ops::Range,
     path::{Path, PathBuf},
@@ -174,10 +173,7 @@ impl Store {
                 "could not create the storage directory",
                 "the storage directory is already in use",
             )?;
-            let extents = root.join("content");
-            fs::create_dir_all(&extents)?;
-            require_directory(&extents)?;
-            sync_directory(root)?;
+            let extents = private_content(root)?;
             require_database(root, "metadata.sqlite3")?;
             let db = azuifer_core::sqlite::open_disk(
                 &root.join("metadata.sqlite3"),

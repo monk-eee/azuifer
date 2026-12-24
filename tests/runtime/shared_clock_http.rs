@@ -67,6 +67,12 @@ impl Emulator {
         assert_eq!(reply.status(), 200);
     }
 
+    fn set_clock(&self, at: SystemTime) {
+        let at = azuifer_core::sas::format_time(at);
+        let url = format!("{}/clock/set?at={at}", self.urls["admin"]);
+        assert_eq!(self.client.post(url).send().unwrap().status(), 200);
+    }
+
     fn advance(&self, seconds: u64) {
         self.advance_at("admin", &format!("seconds={seconds}"));
     }
@@ -79,10 +85,23 @@ impl Emulator {
         extra: &[(&str, &str)],
         body: &str,
     ) -> Reply {
-        let method = Method::from_bytes(method.as_bytes()).unwrap();
-        let url = Url::parse(&format!("{}/{ACCOUNT}{target}", self.urls[service])).unwrap();
         // Signed dates follow the server's clock so advancing it never trips the skew check.
         let now = UNIX_EPOCH + Duration::from_millis(self.clock_at("admin").unsigned_abs());
+        self.send_at(now, service, method, target, extra, body)
+    }
+
+    /// A request signed at `now`.
+    fn send_at(
+        &self,
+        now: SystemTime,
+        service: &str,
+        method: &str,
+        target: &str,
+        extra: &[(&str, &str)],
+        body: &str,
+    ) -> Reply {
+        let method = Method::from_bytes(method.as_bytes()).unwrap();
+        let url = Url::parse(&format!("{}/{ACCOUNT}{target}", self.urls[service])).unwrap();
         let mut headers = crate::common::signing::request_headers(
             now,
             Some(VERSION),
@@ -155,12 +174,106 @@ fn the_clock_endpoints_live_on_the_admin_listener_and_share_one_clock() {
     );
 }
 
+/// The routes that `azuniverse serve --test-clock` calls on every product.
+#[test]
+fn the_shared_clock_routes_move_the_same_clock() {
+    const YEAR_2031: i64 = 1_924_992_000_000;
+    let server = Emulator::clocked();
+    let call = |method: Method, path: &str, status: u16| -> serde_json::Value {
+        let url = format!("{}{path}", server.urls["admin"]);
+        let reply = server.client.request(method, url).send().unwrap();
+        assert_eq!(reply.status(), status, "{path}");
+        serde_json::from_str(&reply.text().unwrap()).unwrap()
+    };
+    assert_eq!(call(Method::GET, "/clock", 200)["frozen"], false);
+    let frozen = call(Method::POST, "/clock/freeze", 200);
+    assert_eq!(frozen["frozen"], true);
+    let at = frozen["unix_ms"].as_i64().unwrap();
+    call(Method::POST, "/clock/advance?by=PT1H", 200);
+    for listener in ["admin", "blob"] {
+        assert_eq!(server.clock_at(listener), at + 3_600_000);
+    }
+    server.advance(1);
+    let shown = call(Method::GET, "/clock", 200);
+    assert_eq!(shown["unix_ms"], at + 3_601_000);
+
+    call(Method::POST, "/clock/set?at=2031-01-01T00:00:00Z", 200);
+    assert_eq!(server.clock_at("admin"), YEAR_2031);
+    server.send("queue", "PUT", "/shared", &[], "").expect(201);
+    let messages = "/shared/messages?messagettl=60";
+    server
+        .send("queue", "POST", messages, &[], MESSAGE)
+        .expect(201);
+    let peek = || {
+        let peek = "/shared/messages?peekonly=true";
+        let reply = server.send("queue", "GET", peek, &[], "").expect(200);
+        reply.text().contains("<QueueMessage>")
+    };
+    call(Method::POST, "/clock/advance?by=PT59S", 200);
+    assert!(peek());
+    call(Method::POST, "/clock/advance?by=PT1S", 200);
+    assert!(!peek());
+
+    call(Method::POST, "/clock/set?at=soon", 400);
+    call(Method::POST, "/clock/advance?by=-PT1H", 400);
+    call(Method::GET, "/clock/freeze", 405);
+    let shown = call(Method::GET, "/clock", 200);
+    assert_eq!(shown["unix_ms"], YEAR_2031 + 60_000);
+    assert_eq!(call(Method::POST, "/clock/resume", 200)["frozen"], false);
+}
+
+#[test]
+fn signed_requests_need_the_real_time_or_the_test_clocks() {
+    const DAY: Duration = Duration::from_secs(86_400);
+    const LISTS: [(&str, &str); 4] = [
+        ("blob", "/?comp=list"),
+        ("queue", "/?comp=list"),
+        ("file", "/?comp=list"),
+        ("dfs", "/none?resource=filesystem&recursive=false"),
+    ];
+    const ACCEPTED: [u16; 4] = [200, 200, 200, 404];
+    let statuses = |server: &Emulator, date: SystemTime| {
+        LISTS.map(|(service, target)| server.send_at(date, service, "GET", target, &[], "").status)
+    };
+    let server = Emulator::start(&["--test-clock", "--hns-accounts", ACCOUNT]);
+    for days in [365, -365_i64] {
+        let real = SystemTime::now();
+        let shift = |days: i64| {
+            let by = DAY * u32::try_from(days.unsigned_abs()).unwrap();
+            if days < 0 { real - by } else { real + by }
+        };
+        let at = shift(days);
+        server.set_clock(at);
+        assert_eq!(statuses(&server, real), ACCEPTED, "real date, {days} days");
+        assert_eq!(statuses(&server, at), ACCEPTED, "clock's date, {days} days");
+        for wrong in [shift(days / 2), shift(-days), shift(2 * days)] {
+            assert_eq!(
+                statuses(&server, wrong),
+                [403; 4],
+                "wrong date, {days} days"
+            );
+        }
+    }
+
+    let server = Emulator::start(&["--hns-accounts", ACCOUNT]);
+    let real = SystemTime::now();
+    assert_eq!(statuses(&server, real), ACCEPTED);
+    for wrong in [real + DAY, real - DAY] {
+        assert_eq!(statuses(&server, wrong), [403; 4]);
+    }
+}
+
 #[test]
 fn the_admin_listener_has_no_clock_endpoints_without_test_clock() {
     let server = Emulator::start(&[]);
     for (method, path) in [
         (Method::GET, "/_azuifer/clock"),
         (Method::POST, "/_azuifer/clock/advance?seconds=1"),
+        (Method::GET, "/clock"),
+        (Method::POST, "/clock/set?at=2031-01-01T00:00:00Z"),
+        (Method::POST, "/clock/advance?by=PT1H"),
+        (Method::POST, "/clock/freeze"),
+        (Method::POST, "/clock/resume"),
     ] {
         let reply = server
             .client

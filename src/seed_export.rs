@@ -14,6 +14,7 @@ use crate::{
     commands::PUBLIC_DEV_KEY,
     config::{Config, Options},
 };
+use azuniverse_runtime::write_private_file;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ohno::IntoAppError as _;
 use std::{
@@ -262,7 +263,8 @@ pub(crate) async fn export(options: Options, args: Args) -> Result<()> {
         .collect();
     let scratch = tempfile::tempdir().into_app_err("could not create a scratch directory")?;
     let config_path = scratch.path().join("reader.toml");
-    std::fs::write(&config_path, private_config(&selected))
+    // It holds the account keys, and everybody can look into the temporary folder on Unix.
+    write_private_file(&config_path, private_config(&selected).as_bytes())
         .into_app_err("could not write the reader configuration")?;
 
     let (reader_location, reader_config) = (location.clone(), config_path.clone());

@@ -28,6 +28,7 @@ pub(super) async fn authenticate(
     parts: &Parts,
     config: &Config,
     now: SystemTime,
+    signing_time: SystemTime,
 ) -> std::result::Result<Authenticated, DfsError> {
     let headers = &parts.headers;
     if headers.len() > 100
@@ -85,6 +86,7 @@ pub(super) async fn authenticate(
         headers,
         target: signed_target.as_ref().unwrap_or(&target),
         now,
+        signing_time,
     })
     .await?;
     if let Credentials::Sas(ref token) = credentials {
