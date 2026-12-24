@@ -69,6 +69,11 @@ def use_every_service(server, where, tag, at):
     blobs = server.client(BlobServiceClient, "blob").create_container(f"box-{tag}")
     blob = blobs.upload_blob("blob", data)
     require(blob.download_blob().readall() == data, f"{where}: Blob")
+    for name in ("batched-1", "batched-2"):
+        blobs.upload_blob(name, data)
+    deleted = [part.status_code for part in blobs.delete_blobs("batched-1", "batched-2")]
+    require(deleted == [202, 202] and [b.name for b in blobs.list_blobs()] == ["blob"],
+            f"{where}: Submit Batch, whose parts are signed too")
 
     lake = DataLakeServiceClient(f"{server.urls['dfs']}/{ACCOUNT}", credential=KEY)
     file = lake.create_file_system(f"lake-{tag}").create_file("file")
