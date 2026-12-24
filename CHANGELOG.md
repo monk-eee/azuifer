@@ -48,7 +48,7 @@ If you can't update yet, stop Azuifer and protect the data folder yourself:
 
 **Known problems**
 
-These affect containers, and we'll fix them in a coming version.
+Both affect containers, and we'll fix them in a coming version.
 
 - **Azuifer doesn't start with `--tls-generate` if only the certificate is mounted as a single file,** for example with `-v ./azuifer-dev.crt:/data/tls/azuifer-dev.crt`. You see "Device or resource busy". It still starts if the file already holds the current certificate. Mount the whole data folder instead, and read `tls/azuifer-dev.crt` from there.
 - **Two containers with different user IDs can't take turns on one data folder,** even if you opened all its files to everybody. The second one stops with "unable to open database file", and after that the first one can't start either. Use the same user ID for both. If it has already happened, stop both and give the folder back to that user, for example with `sudo chown -R 65532:65532 <data folder>`. Your data is kept.
