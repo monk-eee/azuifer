@@ -1,45 +1,27 @@
-name: Go back from v0.6.1 to v0.6.0
+name: Lockfile for v0.6.2
 on:
   push:
     branches: [bench/v060-request-check]
 permissions:
   contents: read
 jobs:
-  back:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
+  lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: main
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          sed -i -E 's/(azuniverse-[a-z]+ = "=)0\\.3\\.[0-9]+"/\\10.3.9"/; s/"0\\.6\\.1"/"0.6.2"/' Cargo.toml
+          git diff -- Cargo.toml
+          cargo update 2>&1 | tee update.txt
+          cargo metadata --locked --format-version 1 > /dev/null
+          cd tests/go_sdk && go get -u ./... && go mod tidy && git diff --stat -- .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          ref: 3f235be242c66c2a14b512f36321227004162c42
-          path: new
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - run: cargo build --locked
-        working-directory: new
-      - name: Fill a folder with v0.6.0, use it with v0.6.1 and read it with v0.6.0
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          if [ "$RUNNER_OS" = Windows ]; then e=.exe; p='*x86_64-pc-windows*'; else e=; p='*x86_64-unknown-linux*'
-            echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost" | sudo tee -a /etc/hosts; fi
-          if [ "$RUNNER_OS" = Windows ]; then printf "\r\n127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost\r\n" >> /c/Windows/System32/drivers/etc/hosts; fi
-          python -m pip install --quiet azure-storage-blob azure-storage-queue azure-storage-file-share azure-storage-file-datalake azure-data-tables
-          gh release download v0.6.0 -R monk-eee/azuifer -p "$p" -D old
-          python -c "import glob,shutil; shutil.unpack_archive(glob.glob('old/azuifer*')[0],'old')"
-          old=$(find old -type f -name "azuifer$e" | head -1); chmod +x "$old"
-          "$old" --version; "new/target/debug/azuifer$e" --version
-          python scripts/going_back.py "$old" "new/target/debug/azuifer$e" new
+          name: updated
+          path: |
+            Cargo.lock
+            update.txt
