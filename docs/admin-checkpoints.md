@@ -28,7 +28,7 @@ Names are 1 to 64 lowercase ASCII letters, digits, hyphens or underscores; the f
 
 ## What rewinds
 
-Capture waits for admitted requests. New requests wait while Azuifer copies or restores state; downloads already streaming keep their original bytes. A checkpoint includes the shared Blob/DFS namespace, Files, Queue and Table databases for the running services, referenced content and pending Blob copies. It includes the test clock: a running clock keeps its `--test-clock` offset, so elapsed wall time still counts towards expiry, and a frozen one returns to the time it stood at. It also retains fault rules in order with their remaining hits. Restore with the same services and the same clock and fault-injection settings (`409` otherwise). Account configuration, authentication keys, request history and telemetry do not rewind.
+Capture waits for admitted requests. New requests wait while Azuifer copies or restores state; downloads already streaming keep their original bytes. A checkpoint includes the shared Blob/DFS namespace, Files, Queue and Table databases for the running services, referenced content and pending Blob copies. It includes the test clock: a running clock keeps its `--test-clock` offset, so elapsed wall time still counts towards expiry, and a frozen one returns to the time it stood at. v0.6.1 and older ignore that: if you go back to one of them, a checkpoint of a frozen clock restores as running. It also retains fault rules in order with their remaining hits. Restore with the same services and the same clock and fault-injection settings (`409` otherwise). Account configuration, authentication keys, request history and telemetry do not rewind.
 
 ## Persistence and failure
 
