@@ -1,4 +1,7 @@
-use crate::domain::{AccountName, Error, Result};
+use crate::{
+    clock::Clock,
+    domain::{AccountName, Error, Result},
+};
 use axum::http::{HeaderMap, Method};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -63,11 +66,25 @@ pub fn key_credentials<'a>(
     if name != account.as_str() {
         return Err(Error::AuthenticationFailed);
     }
-    let date = header(headers, "x-ms-date")?
-        .or(header(headers, "date")?)
-        .ok_or(Error::AuthenticationFailed)?;
+    let date = signed_date(headers)?;
     check_skew(date, now)?;
     Ok((date, signature))
+}
+
+fn signed_date(headers: &HeaderMap) -> Result<&str> {
+    header(headers, "x-ms-date")?
+        .or(header(headers, "date")?)
+        .ok_or(Error::AuthenticationFailed)
+}
+
+/// The time that the date of a request signed with an account key is compared with. It is the
+/// clock's, or with `--test-clock` the real one if the client signed with that: SDKs know no other
+/// time, wherever a test moves the clock (ADR-0088).
+pub fn signing_time(clock: &Clock, headers: &HeaderMap) -> SystemTime {
+    clock
+        .real_time()
+        .filter(|real| signed_date(headers).is_ok_and(|date| check_skew(date, *real).is_ok()))
+        .unwrap_or_else(|| clock.now())
 }
 
 pub fn oauth_request<'a>(
@@ -504,6 +521,29 @@ mod tests {
             check_skew("not a date", date),
             Err(Error::AuthenticationFailed)
         );
+    }
+
+    #[test]
+    fn only_a_test_clock_lets_clients_sign_with_the_real_time_too() {
+        const YEAR: Duration = Duration::from_secs(365 * 86_400);
+        let accepts = |clock: &Clock, date: SystemTime| {
+            let date = httpdate::fmt_http_date(date);
+            let headers = HeaderMap::from_iter([(
+                axum::http::HeaderName::from_static("x-ms-date"),
+                date.parse().unwrap(),
+            )]);
+            check_skew(&date, signing_time(clock, &headers)).is_ok()
+        };
+        let real = SystemTime::now();
+        for adjustable in [true, false] {
+            let clock = Clock::adjustable(adjustable);
+            clock.advance(YEAR);
+            assert!(accepts(&clock, real + YEAR));
+            assert_eq!(accepts(&clock, real), adjustable);
+            assert_eq!(accepts(&clock, real - Duration::from_secs(890)), adjustable);
+            assert!(!accepts(&clock, real - Duration::from_secs(960)));
+            assert!(!accepts(&clock, real + YEAR / 2));
+        }
     }
 
     #[test]

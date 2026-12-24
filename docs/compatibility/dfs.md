@@ -66,7 +66,7 @@ A path-style endpoint has no `blob` host to move to, so AzCopy sends its Blob ca
 
 ## Authentication
 
-DFS accepts the credentials Blob accepts, checked with the shared Blob code and the shared clock, so `--test-clock` moves DFS signature windows, SAS validity and lease expiry together.
+DFS accepts the credentials Blob accepts, checked with the shared Blob code and the shared clock, so `--test-clock` moves SAS validity and lease expiry together. While it is on, a signed request may carry the clock's time or the real one.
 
 | Credential | Behavior |
 | --- | --- |

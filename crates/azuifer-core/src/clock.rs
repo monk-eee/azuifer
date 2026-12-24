@@ -19,46 +19,66 @@ use std::time::{Duration, SystemTime};
 /// The system clock is used unless `--test-clock` enables a manual offset. Backed by
 /// `azuniverse-clock`'s [`TestClock`] (ADR-0083); clones share one timeline.
 #[derive(Clone, Default)]
-pub struct Clock(TestClock);
+pub struct Clock {
+    clock: TestClock,
+    /// Whether `--test-clock` is on.
+    adjustable: bool,
+}
 
 impl Clock {
     pub fn new() -> Self {
-        Self(TestClock::new_system())
+        Self::adjustable(false)
+    }
+
+    /// The clock of a server started with or without `--test-clock`.
+    pub fn adjustable(adjustable: bool) -> Self {
+        Self {
+            clock: TestClock::new_system(),
+            adjustable,
+        }
+    }
+
+    /// The time outside, if `--test-clock` lets this clock show another one.
+    pub fn real_time(&self) -> Option<SystemTime> {
+        self.adjustable.then(SystemTime::now)
     }
 
     /// A frozen test clock starting at `at` that moves only when [`Self::advance`] is called
     /// (ADR-0069).
     #[cfg(any(test, feature = "test-util"))]
     pub fn fixed(at: SystemTime) -> Self {
-        Self(TestClock::frozen(at))
+        Self {
+            clock: TestClock::frozen(at),
+            adjustable: false,
+        }
     }
 
     pub fn now(&self) -> SystemTime {
-        self.0.now()
+        self.clock.now()
     }
 
     /// Unix milliseconds, the form persisted in every store.
     pub fn now_millis(&self) -> i64 {
-        self.0.now_millis()
+        self.clock.now_millis()
     }
 
     pub fn advance(&self, by: Duration) {
-        self.0.advance(by);
+        self.clock.advance(by);
     }
 
     /// Resets any manual `--test-clock` offset back to zero (real system time, or the initial
     /// instant for a fixed test clock).
     pub fn reset(&self) {
-        self.0.reset();
+        self.clock.reset();
     }
 
     pub fn offset(&self) -> i64 {
-        self.0.offset_millis()
+        self.clock.offset_millis()
     }
 
     /// The time, the offset and whether the clock is frozen, read together.
     pub fn state(&self) -> ClockState {
-        self.0.state()
+        self.clock.state()
     }
 
     /// Goes back to a saved state: stopped at `frozen_at`, in Unix milliseconds, or running
@@ -66,11 +86,11 @@ impl Clock {
     pub fn restore(&self, offset: i64, frozen_at: Option<i64>) -> Result<()> {
         if let Some(at) = frozen_at {
             let at = from_millis(at)?;
-            self.0.freeze();
-            self.0.set(at);
+            self.clock.freeze();
+            self.clock.set(at);
         } else {
-            self.0.resume();
-            self.0.set_offset_millis(offset);
+            self.clock.resume();
+            self.clock.set_offset_millis(offset);
         }
         Ok(())
     }
@@ -84,7 +104,7 @@ pub fn shared_router(clock: &Clock, enabled: bool, access: AdminAccess) -> Route
     } else {
         TestClockSetting::Off
     };
-    TestClockRoutes::new(setting, Some(clock.0.clone()), access).into_router()
+    TestClockRoutes::new(setting, Some(clock.clock.clone()), access).into_router()
 }
 
 /// `--test-clock`: read the clock with `GET /_azuifer/clock` and move it with

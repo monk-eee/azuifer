@@ -217,6 +217,7 @@ async fn run_one(
         &parts,
         &app.config,
         app.clock.now(),
+        azuifer_core::auth::signing_time(&app.clock, &parts.headers),
         ctx.request_id,
         version,
     )

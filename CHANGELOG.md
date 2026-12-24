@@ -20,7 +20,7 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
-- **Move the test clock to any time, or stop it.** With `--test-clock`, the admin API now has `GET /clock` and `POST /clock/set?at=...`, `/clock/advance?by=PT1H`, `/clock/freeze` and `/clock/resume`, the same as the other Azuniverse products. `azuniverse serve --test-clock` can now move Azuifer's time together with theirs. `/_azuifer/clock` works as before, and a checkpoint remembers if the clock was stopped. Requests signed with an account key, also with `UseDevelopmentStorage=true`, are refused when the clock is more than 15 minutes from the client's own time.
+- **Move the test clock to any time, or stop it.** With `--test-clock`, the admin API now has `GET /clock` and `POST /clock/set?at=...`, `/clock/advance?by=PT1H`, `/clock/freeze` and `/clock/resume`, the same as the other Azuniverse products. `azuniverse serve --test-clock` can now move Azuifer's time together with theirs. `/_azuifer/clock` works as before, and a checkpoint remembers if the clock was stopped. The Azure SDKs keep working with an account key or `UseDevelopmentStorage=true`, however far you move the clock.
 
 ## [v0.6.1]
 

@@ -126,7 +126,8 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
         https: app.config.https,
     };
     let parsed = async {
-        let parsed = protocol::parse(parts, &app.config, now, request_id).await?;
+        let signing_time = azuifer_core::auth::signing_time(&app.clock, &parts.headers);
+        let parsed = protocol::parse(parts, &app.config, now, signing_time, request_id).await?;
         blob::auth::authorize(
             &app.store,
             Authorization {

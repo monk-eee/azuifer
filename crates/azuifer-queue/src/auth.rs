@@ -31,6 +31,7 @@ pub(super) async fn authorize(
         .ok_or(QueueError::AuthenticationFailed)?;
     let authorization = header(&parts.headers, "authorization")?;
     let now = app.clock.now();
+    let signing_time = auth::signing_time(&app.clock, &parts.headers);
     if matches!(request.operation, Operation::GetUserDelegationKey) {
         if request.query.contains_key("sig") {
             return Err(QueueError::AuthenticationFailed);
@@ -79,7 +80,7 @@ pub(super) async fn authorize(
                         parts.uri.path(),
                         &request.query,
                         &parts.headers,
-                        now,
+                        signing_time,
                     )?;
                 } else {
                     auth::verify(
@@ -89,13 +90,13 @@ pub(super) async fn authorize(
                         parts.uri.path(),
                         &request.query,
                         &parts.headers,
-                        now,
+                        signing_time,
                     )?;
                 }
                 Ok(None)
             }
             "SharedKeyLite" => {
-                verify_lite(request, keys, parts, now)?;
+                verify_lite(request, keys, parts, signing_time)?;
                 Ok(None)
             }
             scheme if scheme.eq_ignore_ascii_case("bearer") => {

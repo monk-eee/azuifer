@@ -2385,9 +2385,15 @@ fn dfs_follows_the_shared_clock() {
         403,
         "AuthenticationFailed",
     );
-    let real_date = httpdate::fmt_http_date(SystemTime::now());
+    // A client may sign with the clock's time or the real one, but with no other (ADR-0088).
+    let real = SystemTime::now();
+    let date = httpdate::fmt_http_date(real);
+    server
+        .dfs("HEAD", &file, &[("x-ms-date", &date)], b"")
+        .expect(200);
+    let date = httpdate::fmt_http_date(real - Duration::from_secs(1200));
     dfs_error(
-        server.dfs("HEAD", &file, &[("x-ms-date", &real_date)], b""),
+        server.dfs("HEAD", &file, &[("x-ms-date", &date)], b""),
         403,
         "AuthenticationFailed",
     );

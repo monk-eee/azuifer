@@ -67,6 +67,12 @@ impl Emulator {
         assert_eq!(reply.status(), 200);
     }
 
+    fn set_clock(&self, at: SystemTime) {
+        let at = azuifer_core::sas::format_time(at);
+        let url = format!("{}/clock/set?at={at}", self.urls["admin"]);
+        assert_eq!(self.client.post(url).send().unwrap().status(), 200);
+    }
+
     fn advance(&self, seconds: u64) {
         self.advance_at("admin", &format!("seconds={seconds}"));
     }
@@ -79,10 +85,23 @@ impl Emulator {
         extra: &[(&str, &str)],
         body: &str,
     ) -> Reply {
-        let method = Method::from_bytes(method.as_bytes()).unwrap();
-        let url = Url::parse(&format!("{}/{ACCOUNT}{target}", self.urls[service])).unwrap();
         // Signed dates follow the server's clock so advancing it never trips the skew check.
         let now = UNIX_EPOCH + Duration::from_millis(self.clock_at("admin").unsigned_abs());
+        self.send_at(now, service, method, target, extra, body)
+    }
+
+    /// A request signed at `now`.
+    fn send_at(
+        &self,
+        now: SystemTime,
+        service: &str,
+        method: &str,
+        target: &str,
+        extra: &[(&str, &str)],
+        body: &str,
+    ) -> Reply {
+        let method = Method::from_bytes(method.as_bytes()).unwrap();
+        let url = Url::parse(&format!("{}/{ACCOUNT}{target}", self.urls[service])).unwrap();
         let mut headers = crate::common::signing::request_headers(
             now,
             Some(VERSION),
@@ -201,6 +220,47 @@ fn the_shared_clock_routes_move_the_same_clock() {
     let shown = call(Method::GET, "/clock", 200);
     assert_eq!(shown["unix_ms"], YEAR_2031 + 60_000);
     assert_eq!(call(Method::POST, "/clock/resume", 200)["frozen"], false);
+}
+
+#[test]
+fn signed_requests_need_the_real_time_or_the_test_clocks() {
+    const DAY: Duration = Duration::from_secs(86_400);
+    const LISTS: [(&str, &str); 4] = [
+        ("blob", "/?comp=list"),
+        ("queue", "/?comp=list"),
+        ("file", "/?comp=list"),
+        ("dfs", "/none?resource=filesystem&recursive=false"),
+    ];
+    const ACCEPTED: [u16; 4] = [200, 200, 200, 404];
+    let statuses = |server: &Emulator, date: SystemTime| {
+        LISTS.map(|(service, target)| server.send_at(date, service, "GET", target, &[], "").status)
+    };
+    let server = Emulator::start(&["--test-clock", "--hns-accounts", ACCOUNT]);
+    for days in [365, -365_i64] {
+        let real = SystemTime::now();
+        let shift = |days: i64| {
+            let by = DAY * u32::try_from(days.unsigned_abs()).unwrap();
+            if days < 0 { real - by } else { real + by }
+        };
+        let at = shift(days);
+        server.set_clock(at);
+        assert_eq!(statuses(&server, real), ACCEPTED, "real date, {days} days");
+        assert_eq!(statuses(&server, at), ACCEPTED, "clock's date, {days} days");
+        for wrong in [shift(days / 2), shift(-days), shift(2 * days)] {
+            assert_eq!(
+                statuses(&server, wrong),
+                [403; 4],
+                "wrong date, {days} days"
+            );
+        }
+    }
+
+    let server = Emulator::start(&["--hns-accounts", ACCOUNT]);
+    let real = SystemTime::now();
+    assert_eq!(statuses(&server, real), ACCEPTED);
+    for wrong in [real + DAY, real - DAY] {
+        assert_eq!(statuses(&server, wrong), [403; 4]);
+    }
 }
 
 #[test]

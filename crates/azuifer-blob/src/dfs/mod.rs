@@ -230,7 +230,8 @@ async fn handle(
 ) -> std::result::Result<Response, DfsError> {
     let now = app.clock.now();
     let (operation, caller) = async {
-        let authenticated = auth::authenticate(parts, &app.config, now).await?;
+        let signing_time = azuifer_core::auth::signing_time(&app.clock, &parts.headers);
+        let authenticated = auth::authenticate(parts, &app.config, now, signing_time).await?;
         if matches!(authenticated.credentials, Credentials::Anonymous) {
             return Err(DfsError::NoAuthenticationInformation);
         }

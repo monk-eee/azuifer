@@ -39,7 +39,7 @@ impl Platform {
     pub(crate) async fn start(config: Arc<Config>) -> Result<Self> {
         Ok(Self::builder()
             .config(|_| config.clone())
-            .clock(|_| Clock::new())
+            .clock(|x| Clock::adjustable(x.config().test_clock))
             .stop(|_| CancellationToken::new())
             .faults_try(|x| faults(x.config(), x.clock(), x.stop()).map_err(startup))?
             .namespace_try_async(async move |x| {

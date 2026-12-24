@@ -259,6 +259,7 @@ async fn handle(
         table: target.table(),
         batch: matches!(target, protocol::Target::Batch),
         now,
+        signing_time: azuifer_core::auth::signing_time(&app.clock, headers),
         https: app.config.https,
         client_ip: azuifer_core::sas::peer_ip(parts),
     };

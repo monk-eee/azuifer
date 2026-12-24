@@ -187,6 +187,8 @@ pub(super) struct Presented<'a> {
     pub(super) table: Option<&'a TableName>,
     pub(super) batch: bool,
     pub(super) now: SystemTime,
+    /// What the date of a request signed with an account key is compared with.
+    pub(super) signing_time: SystemTime,
     /// Whether the listener terminates TLS, so an HTTPS-only SAS can match.
     pub(super) https: bool,
     pub(super) client_ip: Option<IpAddr>,
@@ -247,8 +249,12 @@ pub(super) async fn authenticate(store: &Store, request: &Presented<'_>) -> Resu
 
 fn shared_key(request: &Presented<'_>, lite: bool, credentials: &str) -> Result<Credential> {
     let failed = || TableError::new(Kind::AuthenticationFailed);
-    let (date, signature) =
-        auth::key_credentials(request.account, credentials, request.headers, request.now)?;
+    let (date, signature) = auth::key_credentials(
+        request.account,
+        credentials,
+        request.headers,
+        request.signing_time,
+    )?;
     let comp = request.query.get("comp").map(String::as_str);
     let md5 = header(request.headers, "content-md5")?.unwrap_or_default();
     let content_type = header(request.headers, "content-type")?.unwrap_or_default();

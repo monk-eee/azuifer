@@ -10,8 +10,7 @@ Start Azuifer, with versioning for the development account to run the versions c
 
 Versions are skipped when the account does not keep them, and soft delete is skipped
 when it does (a versioned delete keeps a version instead), so run it once against
-each setup. Soft-delete expiry needs the test clock, which Shared Key requests
-cannot follow past the 15 minute skew window, so the HTTP suite covers it. The default account and key are
+each setup. The HTTP suite covers soft-delete expiry. The default account and key are
 the public development-storage fixture.
 """
 
