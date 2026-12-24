@@ -48,10 +48,19 @@ If you can't update yet, stop Azuifer and protect the data folder yourself:
 
 **Known problems**
 
-Both affect containers, and we'll fix them in a coming version.
+These affect containers, and we'll fix them in a coming version.
 
 - **Azuifer doesn't start with `--tls-generate` if only the certificate is mounted as a single file,** for example with `-v ./azuifer-dev.crt:/data/tls/azuifer-dev.crt`. You see "Device or resource busy". It still starts if the file already holds the current certificate. Mount the whole data folder instead, and read `tls/azuifer-dev.crt` from there.
 - **Two containers with different user IDs can't take turns on one data folder,** even if you opened all its files to everybody. The second one stops with "unable to open database file", and after that the first one can't start either. Use the same user ID for both. If it has already happened, stop both and give the folder back to that user, for example with `sudo chown -R 65532:65532 <data folder>`. Your data is kept.
+
+**Don't run `chmod go-w` alone if another user owns the data folder.** On Linux and macOS, the warning "other users of this computer can add and rename files in ..." suggests that command. It can leave Azuifer unable to write to the folder. On restart you may see "attempt to write a readonly database".
+
+Stop Azuifer. If you trust the contents, give the folder itself to the user running Azuifer first. If you already ran `chmod go-w`, the same steps restore access. Use the path on the host, not `/data` inside the container. For example, with a dedicated folder `./data`:
+
+- With Docker on Linux without user ID remapping, run `sudo chown 65532 ./data && sudo chmod go-w ./data`. That's the image's default user ID. If you use `--user` or run without a container, substitute the user running Azuifer.
+- Rootless Podman maps user IDs differently. As the user who runs the container, use `podman unshare sh -c 'chown 65532 ./data && chmod go-w ./data'`. If you already used `sudo chown 65532 ./data`, run `sudo chown "$(id -u)" ./data` first. [Tested with Azguard's default user](https://github.com/monk-eee/azuniverse/actions/runs/51527099234).
+
+Restart the product. We haven't tested Docker with user ID remapping.
 
 ## [v0.6.1]
 
