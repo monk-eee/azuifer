@@ -25,6 +25,8 @@ what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
 Released on 24 December 2026.
 
+**Upgrading from v0.6.1:** replace the program or the image and restart it. The data folder keeps its format, so you can go back to v0.6.1. **Coming from v0.5.3 or older?** First read "What may break" and "Before you upgrade" in the [v0.6.0 notes](https://github.com/monk-eee/azuifer/releases/tag/v0.6.0).
+
 **Security: stored data and keys are now private to you.** This matters if other people have an account on the same computer. On Linux and macOS they could read your databases, blobs and files. On Windows they could read and change everything in a data folder outside your user folder, for example on `D:`.
 
 - **The next start protects what is already there.** On Windows that takes about 0.3 milliseconds per stored blob, once. If a folder, a database or the key can't be protected, a warning names it at every start. Azuifer doesn't check stored blobs one by one.
