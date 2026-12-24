@@ -18,7 +18,7 @@
 # AZUIFER_HNS_ACCOUNTS=devstoreaccount1 for Data Lake filesystems (docs/migrating-from-azurite.md).
 services:
   azuifer:
-    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.6.1}
+    image: ${AZUIFER_IMAGE:-ghcr.io/monk-eee/azuifer:0.6.2}
     command:
       - azurite
       - --blobHost
