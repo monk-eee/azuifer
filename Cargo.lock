@@ -149,7 +149,20 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b74596ba4f8c583a6c173607260fbebcd3f1bfa69ee4bea8879a229abc82b257"
 dependencies = [
- "arty",
+ "arty 0.8.0",
+ "observed",
+ "ohno",
+ "thread_aware",
+ "tokio",
+]
+
+[[package]]
+name = "anyspawn"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6858e71fc21362bfcad7cddd7e1d3da8e1b52e48e99a2cbd1a2e645a27589b2e"
+dependencies = [
+ "arty 0.9.0",
  "observed",
  "ohno",
  "thread_aware",
@@ -178,10 +191,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2605187f9d656fa1cf95f1f8226852cb2549cf9d4f26d59ee92e9e672a9f813"
 dependencies = [
  "arc-swap",
- "arty_executor",
- "arty_io_core",
- "arty_io_host",
+ "arty_executor 0.8.0",
+ "arty_io_core 0.5.1",
+ "arty_io_host 0.8.0",
  "arty_macros",
+ "derive_more",
+ "events_once",
+ "foldhash",
+ "futures",
+ "many_cpus",
+ "nonempty",
+ "observed",
+ "ohno",
+ "performables",
+ "pin-project",
+ "plurality",
+ "scopeguard",
+ "seismograph 0.7.1",
+ "seismograph_runtime",
+ "smallvec",
+ "thread_aware",
+ "thread_aware_core",
+ "tick",
+]
+
+[[package]]
+name = "arty"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f03c9ff74dea10b4e2639ffcbe435053524c141740b28d8d6abd2dd3adfa78f"
+dependencies = [
+ "arc-swap",
+ "arty_executor 0.9.0",
+ "arty_io_core 0.6.0",
+ "arty_io_host 0.9.0",
  "derive_more",
  "events_once",
  "foldhash",
@@ -221,10 +264,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "arty_executor"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "286e5e877e2ab37b149cc6baccc6138801feef74bba6fe9dc856ba1a6094cbc4"
+dependencies = [
+ "derive_more",
+ "nm",
+ "ohno",
+ "performables",
+ "pin-project",
+ "plurality",
+ "seismograph 0.7.1",
+ "seismograph_runtime",
+ "thread_aware_core",
+ "tick",
+]
+
+[[package]]
 name = "arty_io_core"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8790981c61456d3ef436555f05a7604eba10277f51d4c240f8770aa472acfed6"
+dependencies = [
+ "thread_aware_core",
+]
+
+[[package]]
+name = "arty_io_core"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9ed2c78bf7f2ba155d3f316ff2bfc4fc7f7c82cabaaeb38510b8b7bd8edeb0a"
 dependencies = [
  "thread_aware_core",
 ]
@@ -235,7 +305,20 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b78a8c14843a3b7d23e1b7bade53aa1f07dc88af4f9547464f72359bfb6ce5d"
 dependencies = [
- "arty_io_core",
+ "arty_io_core 0.5.1",
+ "data_privacy",
+ "foldhash",
+ "observed",
+ "thread_aware_core",
+]
+
+[[package]]
+name = "arty_io_host"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07e83de3a09fd7b20f2bdfe19c83631cc8b6f2bbcc9c69db927fe5d6321e4eed"
+dependencies = [
+ "arty_io_core 0.6.0",
  "data_privacy",
  "foldhash",
  "observed",
@@ -270,7 +353,7 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85101a7a271c7da01bf64a98f14d7cac2ce1019af1f17532730d026c57c8232d"
 dependencies = [
- "arty",
+ "arty 0.8.0",
  "derive_more",
  "performables",
  "thread_aware",
@@ -482,8 +565,8 @@ name = "azuifer-core"
 version = "0.6.2"
 dependencies = [
  "anyhow",
- "anyspawn",
- "arty",
+ "anyspawn 0.14.0",
+ "arty 0.8.0",
  "axum",
  "azuniverse-clock",
  "azuniverse-faults",
@@ -638,7 +721,7 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bca82a28b2f9722aa88b49b4445c2f699b5d01cf9385d8d827df09687127bf1"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
  "bytesbuf",
  "fetch",
  "fetch_hyper",
@@ -684,8 +767,8 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a50dc9405fd3307f8760a83f1308ae2b73e5a9dc9a61841a1d9722000e043c4"
 dependencies = [
- "anyspawn",
- "arty",
+ "anyspawn 0.13.0",
+ "arty 0.8.0",
  "arty_tokio",
  "axum",
  "azuniverse-clock",
@@ -723,7 +806,7 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "550f5a9c402b6226e445645892eb463b47b9b0a414a0fd579de83b7ac1cbc2a6"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
  "azuniverse-runtime",
  "rusqlite",
  "uuid",
@@ -1544,7 +1627,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ad8a20a4671dad8508210837a145f5e6f77624dc3c75e52777da90486960b88"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
  "bytesbuf",
  "fetch_options",
  "fetch_tls",
