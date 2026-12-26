@@ -58,7 +58,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/monk-eee/azuifer"
 
 [workspace.dependencies]
-anyspawn = { version = "0.13", default-features = false, features = ["arty", "observed", "tokio"] }
+anyspawn = { version = "0.14", default-features = false, features = ["arty", "observed", "tokio"] }
 anyhow = "1"
 axum = "0.8"
 azuifer-blob = { version = "0.6.2", path = "crates/azuifer-blob" }
