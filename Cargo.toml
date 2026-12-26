@@ -82,7 +82,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 crc = "3"
 data_privacy = { version = "0.13", default-features = false }
 fetch = { version = "0.23", default-features = false }
-fetch_hyper = { version = "0.14", default-features = false, features = ["rustls"] }
+fetch_hyper = { version = "0.15", default-features = false, features = ["rustls"] }
 fetch_tls = { version = "0.5", default-features = false, features = ["rustls"] }
 future_assert = "0.1"
 fundle = "0.4"

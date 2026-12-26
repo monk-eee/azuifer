@@ -157,6 +157,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anyspawn"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6858e71fc21362bfcad7cddd7e1d3da8e1b52e48e99a2cbd1a2e645a27589b2e"
+dependencies = [
+ "ohno",
+ "thread_aware",
+]
+
+[[package]]
 name = "arc-swap"
 version = "1.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -482,7 +492,7 @@ name = "azuifer-core"
 version = "0.6.2"
 dependencies = [
  "anyhow",
- "anyspawn",
+ "anyspawn 0.13.0",
  "arty",
  "axum",
  "azuniverse-clock",
@@ -499,7 +509,7 @@ dependencies = [
  "crc",
  "data_privacy",
  "fetch",
- "fetch_hyper",
+ "fetch_hyper 0.15.0",
  "fetch_tls",
  "future_assert",
  "futures-util",
@@ -638,10 +648,10 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bca82a28b2f9722aa88b49b4445c2f699b5d01cf9385d8d827df09687127bf1"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
  "bytesbuf",
  "fetch",
- "fetch_hyper",
+ "fetch_hyper 0.14.0",
  "fetch_tls",
  "futures-util",
  "http",
@@ -684,7 +694,7 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a50dc9405fd3307f8760a83f1308ae2b73e5a9dc9a61841a1d9722000e043c4"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
  "arty",
  "arty_tokio",
  "axum",
@@ -723,7 +733,7 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "550f5a9c402b6226e445645892eb463b47b9b0a414a0fd579de83b7ac1cbc2a6"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
  "azuniverse-runtime",
  "rusqlite",
  "uuid",
@@ -1544,7 +1554,35 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ad8a20a4671dad8508210837a145f5e6f77624dc3c75e52777da90486960b88"
 dependencies = [
- "anyspawn",
+ "anyspawn 0.13.0",
+ "bytesbuf",
+ "fetch_options",
+ "fetch_tls",
+ "futures",
+ "http",
+ "http-body-util",
+ "http_extensions",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "layered",
+ "observed",
+ "ohno",
+ "pin-project",
+ "rustls",
+ "seatbelt",
+ "templated_uri",
+ "tick",
+ "tower",
+]
+
+[[package]]
+name = "fetch_hyper"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f0135cb85a07e0b4015bba188e11e5f40b2640836481031ebd2093e8dc953d4"
+dependencies = [
+ "anyspawn 0.14.0",
  "bytesbuf",
  "fetch_options",
  "fetch_tls",
