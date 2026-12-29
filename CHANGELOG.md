@@ -21,6 +21,8 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
+- Fixed a flaky Blob protocol test on busy hosts. It now checks that oversized uploads are rejected before sending a body, rather than treating a short socket timeout as a response.
+
 ## [v0.6.2]
 
 Released on 24 December 2026.

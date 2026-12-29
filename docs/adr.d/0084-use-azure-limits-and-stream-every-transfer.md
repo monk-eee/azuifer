@@ -62,7 +62,7 @@ Azuifer still accepts some copies Azure refuses: Copy Blob From URL above 256 Mi
 
 ## Verification criteria
 
-- `tests/protocol/blob_http.rs` and `tests/protocol/dfs_http.rs`: a request of exactly the default limit is accepted and one byte more is `413`; a 640 MiB blob commits and reads back; an upload that trickles past the timeout succeeds and a silent one fails; 64 stalled uploads do not delay other requests; the in-memory refusal names the setting, and a slow upload cannot hold up a shutdown.
+- `tests/protocol/blob_http.rs` and `tests/protocol/dfs_http.rs`: a request of exactly the default limit is accepted and one byte more is `413`; a 640 MiB blob commits and reads back; an upload that trickles past the timeout succeeds and a silent one fails; 64 stalled uploads do not delay other requests; the in-memory refusal names the setting, and a slow upload cannot hold up a shutdown. For Put Blob and Put Block, the test waits for `100 Continue` at the limit and a final `413 RequestBodyTooLarge` above it, without sending a payload in either case.
 - `crates/azuifer-blob/src/store/cleanup_tests.rs`: with clean-up made to fail, committed content survives, the request succeeds and the leftovers go later; a request that fails leaves no content behind.
 - [`tests/full_disk_sdk.py`](../../tests/full_disk_sdk.py) and [`tests/memory_limit_sdk.py`](../../tests/memory_limit_sdk.py), in CI: on a full disk and in full containers of 256 MiB to 2 GiB, nothing stored is lost and Azuifer is not killed.
 - `crates/azuifer-core/src/receive.rs`: digests and bytes match for every body shape, and a blocked disk stops the reader after two batches.
