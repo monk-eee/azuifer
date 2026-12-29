@@ -22,7 +22,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FUZZ_ROOT = ROOT / "src" / "hostile" / "__fuzz__"
 # Fuzzing needs nightly for the sanitizer. A floating nightly broke the build overnight
-# (asn1-rs 0.7.2 on 2026-12-28), so the campaign uses the last nightly that built and ran it.
+# (asn1-rs 0.7.2 with rustc 543beefeb, 2026-12-28), so the campaign uses a dated nightly
+# (rustc 087137af9, 2026-12-26) that built and ran every target in Nightly quality run 52625873332.
 # Move this date on purpose, after a dispatched Nightly quality run passes with the new one.
 NIGHTLY_TOOLCHAIN = "nightly-2026-12-27"
 TARGET = re.compile(r"hostile::bolero::[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
