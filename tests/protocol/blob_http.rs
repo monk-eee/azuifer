@@ -663,6 +663,45 @@ fn small_answers_do_not_wait_for_the_client_to_confirm_a_part() {
     }
 }
 
+/// How far a body got. A refused upload is discarded only while its bytes keep arriving, so a reset
+/// after a long gap means the sender stood still, not that Azuifer stopped reading early.
+struct Sent {
+    result: std::io::Result<()>,
+    written: usize,
+    longest_gap: Duration,
+}
+
+impl std::fmt::Display for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:?} with {} bytes written, the longest wait between writes {:?}",
+            self.result, self.written, self.longest_gap
+        )
+    }
+}
+
+fn send_in_pieces(socket: &mut TcpStream, body: &[u8]) -> Sent {
+    let (mut written, mut longest_gap, mut last) = (0, Duration::ZERO, Instant::now());
+    for piece in body.chunks(256 << 10) {
+        if let Err(error) = socket.write_all(piece) {
+            return Sent {
+                result: Err(error),
+                written,
+                longest_gap: longest_gap.max(last.elapsed()),
+            };
+        }
+        written += piece.len();
+        longest_gap = longest_gap.max(last.elapsed());
+        last = Instant::now();
+    }
+    Sent {
+        result: Ok(()),
+        written,
+        longest_gap,
+    }
+}
+
 /// Most SDKs send the whole body before they look for an answer.
 #[test]
 fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
@@ -675,17 +714,26 @@ fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
     ] {
         server.create_container();
         for attempt in 0..10 {
+            let started = Instant::now();
             let mut socket = server.start_partial_upload(BLOB, body.len(), b"");
-            let sent = socket.write_all(&body);
-            assert!(sent.is_ok(), "{status}, attempt {attempt}: {sent:?}");
+            let sent = send_in_pieces(&mut socket, &body);
+            let context = format!(
+                "{status}, attempt {attempt}, after {:?}: {sent}",
+                started.elapsed()
+            );
+            assert!(sent.result.is_ok(), "{context}");
             let mut reply = String::new();
             let read = socket.read_to_string(&mut reply);
-            assert!(read.is_ok(), "{status}, attempt {attempt}: {read:?}");
+            assert!(
+                read.is_ok(),
+                "{context}; reading the answer after {:?}: {read:?}",
+                started.elapsed()
+            );
             assert!(
                 reply.starts_with(&format!("HTTP/1.1 {status} ")),
-                "{attempt}: {reply}"
+                "{context}: {reply}"
             );
-            assert!(reply.contains(code), "{reply}");
+            assert!(reply.contains(code), "{context}: {reply}");
         }
     }
     // A client that waits for the answer first gets it without sending the rest, and one that goes
@@ -741,16 +789,19 @@ fn a_slow_upload_cannot_hold_up_a_shutdown() {
             std::thread::sleep(Duration::from_millis(100));
         }
     });
+    let begun = Instant::now();
     let answer = std::thread::spawn(move || {
         // Well after the shutdown signal below, and well within its grace period.
         std::thread::sleep(Duration::from_millis(1500));
-        ending.write_all(b"st").unwrap();
+        let wrote = ending.write_all(b"st");
+        let wrote_at = begun.elapsed();
         let mut reply = String::new();
-        ending.read_to_string(&mut reply).unwrap();
-        reply
+        let read = ending.read_to_string(&mut reply).map(|_| reply);
+        (wrote, wrote_at, read, begun.elapsed())
     });
     std::thread::sleep(Duration::from_millis(300));
-    let started = std::time::Instant::now();
+    let signalled = begun.elapsed();
+    let started = Instant::now();
     assert!(server.process.shutdown(), "the server stops cleanly");
     let took = started.elapsed();
     assert!(
@@ -758,8 +809,15 @@ fn a_slow_upload_cannot_hold_up_a_shutdown() {
         "open requests get time: {took:?}"
     );
     trickling.join().unwrap();
-    let answer = answer.join().unwrap();
-    assert!(answer.starts_with("HTTP/1.1 201 "), "{answer}");
+    let (wrote, wrote_at, read, read_at) = answer.join().unwrap();
+    // The grace period runs from the signal. A write that falls after it means this test stood still.
+    let context = format!(
+        "shutdown signalled at {signalled:?} and took {took:?}; the rest written at {wrote_at:?}: \
+         {wrote:?}; answer read at {read_at:?}"
+    );
+    assert!(wrote.is_ok(), "{context}");
+    let answer = read.unwrap_or_else(|error| panic!("{context}: {error:?}"));
+    assert!(answer.starts_with("HTTP/1.1 201 "), "{context}: {answer}");
 
     let restarted = Emulator::start(Some(location.path()), &[]);
     for (path, bytes) in [(BLOB, b"committed".as_slice()), (brief, b"first")] {
