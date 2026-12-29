@@ -58,8 +58,12 @@ jobs:
           path: src/hostile/__fuzz__/*/corpus/
           key: bolero-corpus-${{ runner.os }}-${{ github.run_id }}
           restore-keys: bolero-corpus-${{ runner.os }}-
-      - run: rustup toolchain install nightly --profile minimal
-      - run: cargo +nightly install cargo-bolero --version 0.13.5 --locked
+      # The script owns the dated nightly, so local runs and this workflow build with the same one.
+      - name: Install the pinned nightly and cargo-bolero
+        run: |
+          toolchain="$(python3 scripts/nightly_quality.py toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo "+$toolchain" install cargo-bolero --version 0.13.5 --locked
       # Explicitly named work directories in hostile::bolero keep these seed corpora
       # alongside cached mutations. All targets are still discovered by cargo-bolero.
       - name: Seed the Wave 2 parser corpora
