@@ -101,7 +101,7 @@ ohno = { version = "0.5", default-features = false, features = ["app-err"] }
 p12-keystore = "0.4.1"
 percent-encoding = "2"
 routerama = { version = "0.3.2", features = ["query"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 rallocator = "0.6"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 recoverable = "0.3"
@@ -182,7 +182,7 @@ hmac.workspace = true
 hyper = { version = "1", features = ["http2", "server"] }
 hyper-util = { workspace = true, features = ["http2", "service"] }
 p12-keystore.workspace = true
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml = { workspace = true, features = ["serialize"] }
 rcgen.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 rustls.workspace = true
