@@ -14,7 +14,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     fs,
-    io::{Read as _, Write as _},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -124,6 +124,12 @@ impl Emulator {
     }
 
     fn start_partial_upload(&self, path: &str, length: usize, bytes: &[u8]) -> TcpStream {
+        let mut socket = self.announce_upload(path, length, false);
+        socket.write_all(bytes).unwrap();
+        socket
+    }
+
+    fn announce_upload(&self, path: &str, length: usize, expect_continue: bool) -> TcpStream {
         let url = Url::parse(&format!("{}{path}", self.blob_url())).unwrap();
         let address = url.socket_addrs(|| None).unwrap()[0];
         let mut socket = TcpStream::connect(address).unwrap();
@@ -148,8 +154,10 @@ impl Emulator {
         for (name, value) in headers {
             write!(socket, "{name}: {value}\r\n").unwrap();
         }
+        if expect_continue {
+            socket.write_all(b"Expect: 100-continue\r\n").unwrap();
+        }
         socket.write_all(b"\r\n").unwrap();
-        socket.write_all(bytes).unwrap();
         socket
     }
 }
@@ -655,6 +663,45 @@ fn small_answers_do_not_wait_for_the_client_to_confirm_a_part() {
     }
 }
 
+/// How far a body got. A refused upload is discarded only while its bytes keep arriving, so a reset
+/// after a long gap means the sender stood still, not that Azuifer stopped reading early.
+struct Sent {
+    result: std::io::Result<()>,
+    written: usize,
+    longest_gap: Duration,
+}
+
+impl std::fmt::Display for Sent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:?} with {} bytes written, the longest wait between writes {:?}",
+            self.result, self.written, self.longest_gap
+        )
+    }
+}
+
+fn send_in_pieces(socket: &mut TcpStream, body: &[u8]) -> Sent {
+    let (mut written, mut longest_gap, mut last) = (0, Duration::ZERO, Instant::now());
+    for piece in body.chunks(256 << 10) {
+        if let Err(error) = socket.write_all(piece) {
+            return Sent {
+                result: Err(error),
+                written,
+                longest_gap: longest_gap.max(last.elapsed()),
+            };
+        }
+        written += piece.len();
+        longest_gap = longest_gap.max(last.elapsed());
+        last = Instant::now();
+    }
+    Sent {
+        result: Ok(()),
+        written,
+        longest_gap,
+    }
+}
+
 /// Most SDKs send the whole body before they look for an answer.
 #[test]
 fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
@@ -667,17 +714,26 @@ fn a_refused_large_upload_gets_its_answer_after_the_whole_body() {
     ] {
         server.create_container();
         for attempt in 0..10 {
+            let started = Instant::now();
             let mut socket = server.start_partial_upload(BLOB, body.len(), b"");
-            let sent = socket.write_all(&body);
-            assert!(sent.is_ok(), "{status}, attempt {attempt}: {sent:?}");
+            let sent = send_in_pieces(&mut socket, &body);
+            let context = format!(
+                "{status}, attempt {attempt}, after {:?}: {sent}",
+                started.elapsed()
+            );
+            assert!(sent.result.is_ok(), "{context}");
             let mut reply = String::new();
             let read = socket.read_to_string(&mut reply);
-            assert!(read.is_ok(), "{status}, attempt {attempt}: {read:?}");
+            assert!(
+                read.is_ok(),
+                "{context}; reading the answer after {:?}: {read:?}",
+                started.elapsed()
+            );
             assert!(
                 reply.starts_with(&format!("HTTP/1.1 {status} ")),
-                "{attempt}: {reply}"
+                "{context}: {reply}"
             );
-            assert!(reply.contains(code), "{reply}");
+            assert!(reply.contains(code), "{context}: {reply}");
         }
     }
     // A client that waits for the answer first gets it without sending the rest, and one that goes
@@ -733,16 +789,19 @@ fn a_slow_upload_cannot_hold_up_a_shutdown() {
             std::thread::sleep(Duration::from_millis(100));
         }
     });
+    let begun = Instant::now();
     let answer = std::thread::spawn(move || {
         // Well after the shutdown signal below, and well within its grace period.
         std::thread::sleep(Duration::from_millis(1500));
-        ending.write_all(b"st").unwrap();
+        let wrote = ending.write_all(b"st");
+        let wrote_at = begun.elapsed();
         let mut reply = String::new();
-        ending.read_to_string(&mut reply).unwrap();
-        reply
+        let read = ending.read_to_string(&mut reply).map(|_| reply);
+        (wrote, wrote_at, read, begun.elapsed())
     });
     std::thread::sleep(Duration::from_millis(300));
-    let started = std::time::Instant::now();
+    let signalled = begun.elapsed();
+    let started = Instant::now();
     assert!(server.process.shutdown(), "the server stops cleanly");
     let took = started.elapsed();
     assert!(
@@ -750,8 +809,15 @@ fn a_slow_upload_cannot_hold_up_a_shutdown() {
         "open requests get time: {took:?}"
     );
     trickling.join().unwrap();
-    let answer = answer.join().unwrap();
-    assert!(answer.starts_with("HTTP/1.1 201 "), "{answer}");
+    let (wrote, wrote_at, read, read_at) = answer.join().unwrap();
+    // The grace period runs from the signal. A write that falls after it means this test stood still.
+    let context = format!(
+        "shutdown signalled at {signalled:?} and took {took:?}; the rest written at {wrote_at:?}: \
+         {wrote:?}; answer read at {read_at:?}"
+    );
+    assert!(wrote.is_ok(), "{context}");
+    let answer = read.unwrap_or_else(|error| panic!("{context}: {error:?}"));
+    assert!(answer.starts_with("HTTP/1.1 201 "), "{context}: {answer}");
 
     let restarted = Emulator::start(Some(location.path()), &[]);
     for (path, bytes) in [(BLOB, b"committed".as_slice()), (brief, b"first")] {
@@ -1041,26 +1107,6 @@ fn an_upload_that_keeps_moving_outlives_the_upload_timeout() {
     assert_eq!(current.bytes().unwrap().as_ref(), b"01234567");
 }
 
-/// Announces a body of `length` bytes and returns the reply to its first few. A request within
-/// the limits is still waiting for the rest, so only a refusal answers: `None` means accepted.
-fn announce(server: &Emulator, path: &str, length: usize) -> Option<String> {
-    let mut socket = server.start_partial_upload(path, length, b"first");
-    socket
-        .set_read_timeout(Some(Duration::from_millis(700)))
-        .unwrap();
-    let mut reply = Vec::new();
-    let mut chunk = [0; 4096];
-    loop {
-        match socket.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) => reply.extend_from_slice(&chunk[..read]),
-            Err(_) if reply.is_empty() => return None,
-            Err(_) => break,
-        }
-    }
-    Some(String::from_utf8(reply).unwrap())
-}
-
 #[test]
 fn by_default_a_request_may_be_as_large_as_azure_allows_and_no_larger() {
     const MIB: usize = 1024 * 1024;
@@ -1069,12 +1115,67 @@ fn by_default_a_request_may_be_as_large_as_azure_allows_and_no_larger() {
     server.create_container();
     let block = format!("{BLOB}?comp=block&blockid=QQ==");
     for (path, limit) in [(BLOB, 5000 * MIB), (block.as_str(), 4000 * MIB)] {
-        assert_eq!(announce(&server, path, limit), None, "{path}");
-        let refused = announce(&server, path, limit + 1).expect("an answer");
-        assert!(refused.starts_with("HTTP/1.1 413 "), "{path}: {refused}");
+        // A 100 response proves that the server reached the body, without sending gigabytes.
+        check_upload_announcement(&server, path, limit, true, "100");
+        // With or without Expect, the final refusal must arrive before any payload is sent.
+        check_upload_announcement(&server, path, limit + 1, true, "413");
+        check_upload_announcement(&server, path, limit + 1, false, "413");
+    }
+}
+
+fn check_upload_announcement(
+    server: &Emulator,
+    path: &str,
+    length: usize,
+    expect_continue: bool,
+    expected: &str,
+) {
+    let context = format!("{path}, Content-Length: {length}, Expect: {expect_continue}");
+    let socket = server.announce_upload(path, length, expect_continue);
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut lines = reader.by_ref().lines();
+    let mut next_line = || {
+        lines
+            .next()
+            .unwrap_or_else(|| panic!("{context}: connection closed before the response headers"))
+            .unwrap_or_else(|error| panic!("{context}: reading response headers: {error:?}"))
+    };
+    let status = next_line();
+    assert!(
+        status.starts_with(&format!("HTTP/1.1 {expected} ")),
+        "{context}: {status}"
+    );
+    let mut content_length = None;
+    let mut error_code = None;
+    loop {
+        let line = next_line();
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').expect("well-formed response header");
+        if name.eq_ignore_ascii_case("content-length") {
+            content_length = Some(value.trim().parse::<usize>().unwrap());
+        } else if name.eq_ignore_ascii_case("x-ms-error-code") {
+            error_code = Some(value.trim().to_owned());
+        }
+    }
+    if expected == "413" {
+        assert_eq!(
+            error_code.as_deref(),
+            Some("RequestBodyTooLarge"),
+            "{context}"
+        );
+        let mut body = vec![0; content_length.expect("Content-Length on the error response")];
+        reader
+            .read_exact(&mut body)
+            .unwrap_or_else(|error| panic!("{context}: reading response body: {error:?}"));
+        let body = String::from_utf8(body).unwrap();
         assert!(
-            refused.contains("<Code>RequestBodyTooLarge</Code>"),
-            "{path}: {refused}"
+            body.contains("<Code>RequestBodyTooLarge</Code>"),
+            "{context}: {body}"
         );
     }
 }
