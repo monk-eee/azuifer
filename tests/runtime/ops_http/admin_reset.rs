@@ -4,7 +4,6 @@
 //! configuration preservation (versioning), and persistence across restarts.
 
 use super::*;
-use crate::common::server::AdminRequest as _;
 use crate::common::signing::{KeyScheme, SharedKey};
 use serde_json::Value;
 use std::collections::BTreeMap;

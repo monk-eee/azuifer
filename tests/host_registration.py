@@ -66,7 +66,9 @@ def verify(azuifer, azuniverse, root):
             assert not registered(), "host accepted registration with the wrong credential"
 
         with running_server(args, root, dict(child_env, AZUNIVERSE_ADMIN_TOKEN=host_token)) as urls:
-            product, = registered()
+            products = registered()
+            assert len(products) == 1, "token-authenticated registration is missing"
+            product = products[0]
             assert product["admin_url"] == urls["admin_url"]
             assert product["endpoints"][0]["url"] == urls["blob_url"]
             snapshot = json.dumps(discovery())

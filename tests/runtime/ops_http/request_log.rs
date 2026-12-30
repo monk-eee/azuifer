@@ -4,7 +4,6 @@
 use super::admin_reset::{ACCOUNT, DEV_KEY, VERSION, parse_json, send_signed};
 use super::*;
 use crate::common::sas;
-use crate::common::server::AdminRequest as _;
 use serde_json::{Value, json};
 use std::process::Command;
 

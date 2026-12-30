@@ -4,7 +4,6 @@
 
 use super::accounts::{key, write_config};
 use super::*;
-use crate::common::server::AdminRequest as _;
 use reqwest::{
     Method,
     header::{HeaderName, HeaderValue},

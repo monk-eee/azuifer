@@ -4,7 +4,6 @@
 //! keep-alive retries, and rule CRUD.
 
 use super::*;
-use crate::common::server::AdminRequest as _;
 use crate::common::signing::{KeyScheme, SharedKey};
 use serde_json::Value;
 

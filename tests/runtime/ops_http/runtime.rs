@@ -3,7 +3,6 @@
 //! failures. Each test drives the built binary and asserts the counts that result.
 
 use super::*;
-use crate::common::server::AdminRequest as _;
 use crate::common::{
     http::{self, Reply},
     signing::{KeyScheme, SharedKey},

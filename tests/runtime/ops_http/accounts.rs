@@ -3,7 +3,6 @@
 //! key rotation across restarts of a persistent instance.
 
 use super::*;
-use crate::common::server::AdminRequest as _;
 use crate::common::{
     sas,
     signing::{KeyScheme, SharedKey},

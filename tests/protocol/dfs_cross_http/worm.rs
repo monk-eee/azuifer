@@ -3,7 +3,6 @@
 //! disappear through DFS while Blob refuses the same.
 
 use super::*;
-use crate::common::server::AdminRequest as _;
 
 const POLICY: &str = "BlobImmutableDueToPolicy";
 const HOLD: &str = "BlobImmutableDueToLegalHold";

@@ -5,7 +5,6 @@
 
 use super::admin_reset::{ACCOUNT, DEV_KEY, extent_count, parse_json, send_signed};
 use super::*;
-use crate::common::server::AdminRequest as _;
 use std::{path::Path, sync::Barrier, thread};
 
 const TRAFFIC: usize = 8;

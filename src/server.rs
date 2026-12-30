@@ -226,6 +226,8 @@ async fn run_services(
             None => router,
         };
         let router = account_guard::attach(&config, router, service);
+        // The data-plane challenge must not replace the admin clock's bearer challenge.
+        let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
         let version = HeaderValue::from_str(config.api_version.as_str())
             .into_app_err("the API version is not a header value")?;
         let router = host_guard::attach(
@@ -251,7 +253,6 @@ async fn run_services(
         });
         bound_endpoints.push((service, address));
         let acceptor = tls.as_ref().map(|tls| tls.acceptor.clone());
-        let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
         let router = if let Some(cp) = &checkpoints {
             cp.gate.attach(router)
         } else {
