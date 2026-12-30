@@ -9,6 +9,7 @@ mod file_rbac;
 mod queue_table;
 
 use super::{ACCOUNT, ISSUER_V1, STORAGE, Server, client, now, unsigned};
+use crate::common::server::AdminRequest as _;
 use crate::common::signing::sign as hmac_sign;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -212,6 +213,7 @@ fn advance_clock(http: &Client, server: &Server, seconds: u64) {
             "{}/_azuifer/clock/advance?seconds={seconds}",
             server.url("admin")
         ))
+        .with_admin_token()
         .send()
         .expect("advance clock");
     assert_eq!(resp.status(), 200);

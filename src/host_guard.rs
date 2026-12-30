@@ -23,7 +23,7 @@ use azuifer_core::{
     cors::AnySite,
     faults::{FaultSpec, error_response},
 };
-use azuniverse_runtime::{AdminAccess, AdminRefusal, AllowedHost};
+use azuniverse_runtime::{AdminAccess, AdminAuth, AdminRefusal, AllowedHost};
 use std::{
     net::{Ipv4Addr, Ipv6Addr},
     sync::{Arc, Once},
@@ -147,19 +147,39 @@ pub(crate) fn admin_access(entries: &[String]) -> Result<AdminAccess> {
 }
 
 /// Checks every admin request, including those for unknown paths, before it is routed.
-pub(crate) fn protect_admin(router: Router, access: AdminAccess) -> Router {
+pub(crate) fn protect_admin(router: Router, access: AdminAccess, auth: AdminAuth) -> Router {
     router.layer(middleware::from_fn_with_state(
-        Arc::new(access),
-        |State(access): State<Arc<AdminAccess>>, request: Request, next: Next| {
+        Arc::new(AdminGuard { access, auth }),
+        |State(guard): State<Arc<AdminGuard>>, request: Request, next: Next| {
             // A refused client may still be sending its body.
             azuifer_core::wire::drain_unread_body(request, move |request| async move {
-                match access.check(request.uri(), request.headers()) {
-                    Ok(()) => next.run(request).await,
-                    Err(refusal) => admin_refusal(refusal),
+                match guard.refusal(&request, true) {
+                    Some(refusal) => refusal,
+                    None => next.run(request).await,
                 }
             })
         },
     ))
+}
+
+struct AdminGuard {
+    access: AdminAccess,
+    auth: AdminAuth,
+}
+
+impl AdminGuard {
+    fn refusal(&self, request: &Request, authenticate: bool) -> Option<Response> {
+        if let Err(refusal) = self.access.check(request.uri(), request.headers()) {
+            return Some(admin_refusal(refusal));
+        }
+        if !authenticate {
+            return None;
+        }
+        self.auth
+            .check(request.uri().path(), request.headers())
+            .err()
+            .map(|refusal| refusal.into_response().map(axum::body::Body::from))
+    }
 }
 
 fn admin_refusal(refusal: AdminRefusal) -> Response {
@@ -178,10 +198,11 @@ fn is_data_host(name: &str, names: &Names) -> bool {
 
 struct DataGuard {
     names: Names,
-    admin: AdminAccess,
+    admin: Arc<AdminGuard>,
     service: Service,
     version: HeaderValue,
     public_key: bool,
+    test_clock: bool,
 }
 
 /// Guards one storage listener, and deals with bodies that were not read when the answer is known
@@ -193,13 +214,18 @@ pub(crate) fn attach(
     version: HeaderValue,
     config: &Config,
     admin: &AdminAccess,
+    auth: &AdminAuth,
 ) -> Router {
     let guard = Arc::new(DataGuard {
         names: config.data_hosts.clone(),
-        admin: admin.clone(),
+        admin: Arc::new(AdminGuard {
+            access: admin.clone(),
+            auth: auth.clone(),
+        }),
         service,
         version,
         public_key: config.public_dev_key,
+        test_clock: config.test_clock,
     });
     // One layer for both, because axum copies every inner layer for each layer of each request.
     router.layer(middleware::from_fn_with_state(
@@ -215,8 +241,8 @@ pub(crate) fn attach(
 async fn check(guard: Arc<DataGuard>, request: Request, next: Next) -> Response {
     let (uri, headers) = (request.uri(), request.headers());
     if uri.path().starts_with("/_azuifer/") {
-        if let Err(refusal) = guard.admin.check(uri, headers) {
-            return admin_refusal(refusal);
+        if let Some(refusal) = guard.admin.refusal(&request, guard.test_clock) {
+            return refusal;
         }
     } else if !target(uri, headers).is_some_and(|(name, _)| is_data_host(name, &guard.names)) {
         // What Azure answers when the storage firewall refuses a request.

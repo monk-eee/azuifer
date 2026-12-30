@@ -21,6 +21,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FUZZ_ROOT = ROOT / "src" / "hostile" / "__fuzz__"
+# Fuzzing needs nightly for the sanitizer. A floating nightly broke the build overnight
+# (asn1-rs 0.7.2 with rustc 543beefeb, 2026-12-28), so the campaign uses a dated nightly
+# (rustc 087137af9, 2026-12-26) that built and ran every target in Nightly quality run 52625873332.
+# Move this date on purpose, after a dispatched Nightly quality run passes with the new one.
+NIGHTLY_TOOLCHAIN = "nightly-2026-12-27"
 TARGET = re.compile(r"hostile::bolero::[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
 CRASH_LABEL = "fuzz-crash"
 SEED_CORPORA = {
@@ -193,7 +198,7 @@ def bolero(folder: Path) -> int:
         raise ValueError("FUZZ_SANITIZER must be address or NONE")
     listing = folder / "discovery.log"
     if run(
-        ["cargo", "+nightly", "bolero", "list", "--all-features", "--profile", "dev"],
+        ["cargo", f"+{NIGHTLY_TOOLCHAIN}", "bolero", "list", "--all-features", "--profile", "dev"],
         listing,
     ):
         raise RuntimeError(f"Bolero target discovery failed; see {listing}")
@@ -208,7 +213,7 @@ def bolero(folder: Path) -> int:
             log = folder / f"{target.rsplit('::', 1)[-1]}.log"
             code = run(
                 [
-                    "cargo", "+nightly", "bolero", "test", target,
+                    "cargo", f"+{NIGHTLY_TOOLCHAIN}", "bolero", "test", target,
                     "--all-features", "--sanitizer", sanitizer,
                     "-T", f"{seconds}s", "--timeout", "10s",
                     "--max-input-length", "4096",
@@ -442,8 +447,11 @@ def main() -> int:
         # Cargo invokes this as `CARGO_TARGET_<host>_RUNNER <test binary> <args>`.
         run_capped(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("campaign", choices=("bolero", "mutants", "seed-fuzz-corpus", "prepare-fuzz-cache", "report-fuzz-issue"))
+    parser.add_argument("campaign", choices=("bolero", "mutants", "seed-fuzz-corpus", "prepare-fuzz-cache", "report-fuzz-issue", "toolchain"))
     args = parser.parse_args()
+    if args.campaign == "toolchain":
+        print(NIGHTLY_TOOLCHAIN)
+        return 0
     if args.campaign == "seed-fuzz-corpus":
         seed_fuzz_corpus()
         return 0

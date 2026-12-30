@@ -1,3 +1,4 @@
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     clients::{
         ACCOUNT, Expect as _, KEY, Node, VERSION,
@@ -43,6 +44,7 @@ impl Emulator {
         let text = self
             .client
             .get(format!("{}/_azuifer/clock", self.admin))
+            .with_admin_token()
             .send()
             .unwrap()
             .text()

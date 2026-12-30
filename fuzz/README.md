@@ -45,8 +45,8 @@ This directory holds fixed-case replay fixtures. Coverage-guided fuzzing and str
 # Fast bounded pass + corpus replay on stable Rust (also part of ordinary `cargo test`)
 cargo test --locked --workspace --all-features hostile::bolero
 
-# Coverage-guided libFuzzer run (Linux with nightly Rust and `cargo-bolero` installed)
-cargo +nightly bolero test hostile::bolero::fuzz_files_security_descriptor_binary_and_sddl -T 60s
+# Coverage-guided libFuzzer run (Linux with the pinned nightly and `cargo-bolero` installed)
+cargo "+$(uv run scripts/nightly_quality.py toolchain)" bolero test hostile::bolero::fuzz_files_security_descriptor_binary_and_sddl -T 60s
 ```
 
 Any minimized crash or defect found by `bolero` or `cargo-mutants` should be promoted into `fuzz/corpus/` or a named deterministic unit test rather than committing raw `__fuzz__/` working directories under `src/hostile/`.
@@ -101,9 +101,14 @@ without ASan and calls it a pass.
 
 The stdlib-only [`nightly_quality.py`](../scripts/nightly_quality.py) runner also
 works locally with an active virtualenv (or `uv run`), external `cargo-bolero`
-0.13.5 / `cargo-mutants` 27.1.0, and a nightly Rust toolchain for fuzzing:
+0.13.5 / `cargo-mutants` 27.1.0, and, for fuzzing, the dated nightly that
+`uv run scripts/nightly_quality.py toolchain` prints. The workflow installs the
+same one. The nightly is pinned because a new one can stop a locked dependency
+from compiling overnight; move `NIGHTLY_TOOLCHAIN` only after a dispatched
+Nightly quality run passes with the new date.
 
 ```sh
+rustup toolchain install "$(uv run scripts/nightly_quality.py toolchain)" --profile minimal
 uv run scripts/nightly_quality.py bolero
 uv run scripts/nightly_quality.py mutants
 ```

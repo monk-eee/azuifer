@@ -143,6 +143,9 @@ class QualityTests(unittest.TestCase):
         with patch.object(quality, "run", side_effect=fake_run):
             self.assertEqual(quality.bolero(self.folder), 1)
         self.assertEqual(len(calls), 5)
+        # A floating `+nightly` can break the build overnight; every call uses the dated pin.
+        self.assertRegex(quality.NIGHTLY_TOOLCHAIN, r"^nightly-\d{4}-\d{2}-\d{2}$")
+        self.assertTrue(all(command[1] == f"+{quality.NIGHTLY_TOOLCHAIN}" for command in calls))
         self.assertTrue(all("address" in command and "NONE" not in command for command in calls[1:]))
         self.assertTrue(all("5s" in command for command in calls[1:]))
         report = json.loads((self.folder / "summary.json").read_text())

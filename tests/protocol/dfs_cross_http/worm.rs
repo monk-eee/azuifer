@@ -299,6 +299,7 @@ fn put_container_policy(
     let mut req = server
         .client
         .put(url)
+        .with_admin_token()
         .header("content-type", "application/json")
         .body(format!(r#"{{"retention_days":{days},"locked":{locked}}}"#));
     if let Some(tag) = if_match {
@@ -316,7 +317,16 @@ fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
     );
 
     // No policy initially.
-    assert_eq!(server.client.get(&policy_url).send().unwrap().status(), 404);
+    assert_eq!(
+        server
+            .client
+            .get(&policy_url)
+            .with_admin_token()
+            .send()
+            .unwrap()
+            .status(),
+        404
+    );
     // Retention days outside 1..=146000 are rejected.
     assert_eq!(
         put_container_policy(&server, &policy_url, None, 0, false).status(),
@@ -331,7 +341,12 @@ fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
     let created = put_container_policy(&server, &policy_url, None, 1, false);
     assert_eq!(created.status(), 200);
     let policy_etag = etag(&created);
-    let fetched = server.client.get(&policy_url).send().unwrap();
+    let fetched = server
+        .client
+        .get(&policy_url)
+        .with_admin_token()
+        .send()
+        .unwrap();
     assert_eq!(fetched.status(), 200);
     let body: Value = serde_json::from_slice(&fetched.bytes().unwrap()).unwrap();
     assert_eq!(body["retention_days"], 1);
@@ -342,6 +357,7 @@ fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
         server
             .client
             .delete(&policy_url)
+            .with_admin_token()
             .header("if-match", "\"wrong\"")
             .send()
             .unwrap()
@@ -410,6 +426,7 @@ fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
         server
             .client
             .delete(&policy_url)
+            .with_admin_token()
             .header("if-match", &locked_etag)
             .send()
             .unwrap()
@@ -462,6 +479,7 @@ fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
         server
             .client
             .delete(&unlocked_url)
+            .with_admin_token()
             .header("if-match", &u_etag)
             .send()
             .unwrap()

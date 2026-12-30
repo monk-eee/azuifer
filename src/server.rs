@@ -21,7 +21,7 @@ use azuifer_core::{
 use azuifer_files as files;
 use azuifer_queue as queue;
 use azuifer_table as table;
-use azuniverse_runtime::{Shutdown, prepare_data_dir};
+use azuniverse_runtime::{AdminTokenSource, Shutdown, prepare_data_dir};
 use ohno::IntoAppError as _;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
@@ -136,6 +136,21 @@ async fn run_services(
         .await
         .into_app_err("could not bind the admin listener")?;
     let admin_address = admin.local_addr()?;
+    config.admin_runtime.log_admin_address(admin_address);
+    let admin_auth = azuifer_core::exec::spawn_blocking({
+        let config = config.clone();
+        move || config.admin_runtime.load_admin_token()
+    })
+    .await?
+    .into_app_err_with(|| {
+        if config.admin_runtime.location.is_none()
+            && matches!(config.admin_runtime.admin_token, AdminTokenSource::Generated)
+        {
+            "could not generate a temporary admin token; mount a token file and set AZUIFER_ADMIN_TOKEN_FILE, or provide a writable temporary directory"
+        } else {
+            "could not load the admin token"
+        }
+    })?;
     if config.external_copy_sources.is_enabled() {
         azuifer_core::observability::record(azuifer_core::observability::ExternalCopyEnabledEvent);
     }
@@ -159,13 +174,7 @@ async fn run_services(
         if !config.services.contains(&service) {
             continue;
         }
-        let requested = match service {
-            Service::Blob => config.blob,
-            Service::Queue => config.queue,
-            Service::Table => config.table,
-            Service::Dfs => config.dfs,
-            Service::File => config.file,
-        };
+        let requested = config.address(service);
         let listener = TcpListener::bind(requested)
             .await
             .into_app_err_with(|| format!("could not bind the {} listener", service.name()))?;
@@ -225,9 +234,18 @@ async fn run_services(
             None => router,
         };
         let router = account_guard::attach(&config, router, service);
+        // The data-plane challenge must not replace the admin clock's bearer challenge.
+        let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
         let version = HeaderValue::from_str(config.api_version.as_str())
             .into_app_err("the API version is not a header value")?;
-        let router = host_guard::attach(router, service, version, &config, &admin_access);
+        let router = host_guard::attach(
+            router,
+            service,
+            version,
+            &config,
+            &admin_access,
+            &admin_auth,
+        );
         let router = telemetry::instrument(router, telemetry, service);
         azuifer_core::observability::record(azuifer_core::observability::ListeningEvent {
             service: service.name(),
@@ -243,7 +261,6 @@ async fn run_services(
         });
         bound_endpoints.push((service, address));
         let acceptor = tls.as_ref().map(|tls| tls.acceptor.clone());
-        let router = router.layer(axum::middleware::map_response(oauth::add_challenge));
         let router = if let Some(cp) = &checkpoints {
             cp.gate.attach(router)
         } else {
@@ -262,6 +279,7 @@ async fn run_services(
         &clock,
         config.test_clock,
         admin_access.clone(),
+        admin_auth.clone(),
     ));
     if config.test_clock {
         admin_router = admin_router.merge(clock::router(clock.clone()));
@@ -295,7 +313,7 @@ async fn run_services(
     }
     services.push((
         admin,
-        host_guard::protect_admin(admin_router, admin_access),
+        host_guard::protect_admin(admin_router, admin_access, admin_auth.clone()),
         None,
     ));
     let mut bound_listeners = Vec::with_capacity(services.len());
@@ -331,14 +349,14 @@ async fn run_services(
             }
         }));
     }
-    let host_reg = match config.host_admin_url.as_deref() {
-        Some(url) => {
+    let host_reg = match &config.host_admin {
+        Some(host) => {
             crate::host_reg::HostRegistration::register(
-                url,
+                host,
                 admin_address,
                 &bound_endpoints,
-                config.scheme(),
                 &config,
+                admin_auth.token(),
             )
             .await
         }

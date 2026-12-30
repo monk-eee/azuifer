@@ -193,6 +193,8 @@ The readiness endpoint returns `ready`. Blob listens on port `10000`; health, re
 
 Observability is opt-in and sends nothing unless you configure a destination: `--prometheus` serves `/metrics` on the admin port, `--otlp-endpoint http://collector:4317` (with `--otlp-protocol grpc|http`) exports traces and metrics, and `--log-format json|text` and `--log-file <path>` select the log output. `azuifer doctor` checks configuration, ports, and the data directory, and `azuifer reset --yes` deletes persisted state while the emulator is stopped. See the [Compose example](packaging/compose.yaml), the [Testcontainers guide](docs/testcontainers.md) and the [integration recipes](docs/integrations.md) for CI and local development. To replace Azurite, run the image with Azurite's command line (`azurite --blobHost 0.0.0.0 ...`), which Azuifer accepts, or use [packaging/compose.azurite.yaml](packaging/compose.azurite.yaml); the recipes show what .NET Aspire and Testcontainers need.
 
+On the current development build, metrics and other admin calls use the [admin token](docs/admin-checkpoints.md#admin-access). Health and readiness probes do not need a token; storage clients keep their existing credentials.
+
 ### 2. Upload and download a blob
 
 ```sh

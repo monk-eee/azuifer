@@ -97,7 +97,7 @@ def run(binary):
         root = Path(directory)
         location = root / "data"
         write_fixtures(root, key)
-        urls = stack.enter_context(server(binary, root, "--location", location, "--admin-checkpoints",
+        urls, auth = stack.enter_context(server(binary, root, "--location", location, "--admin-checkpoints",
                                           "--request-log-size", "200"))
         options = {"connection_verify": urls["tls_cert"], "retry_total": 0, "use_env_settings": False}
         endpoints = {s: f"{urls[s + '_url']}/{ACCOUNT}" for s in ("blob", "queue", "table", "file")}
@@ -113,7 +113,8 @@ def run(binary):
         opener = build_opener(ProxyHandler({}))
 
         def admin(path, method="GET", status=200):
-            with opener.open(Request(urls["admin_url"] + path, method=method), timeout=15) as response:
+            request = Request(urls["admin_url"] + path, method=method, headers=auth)
+            with opener.open(request, timeout=15) as response:
                 body = response.read()
                 assert response.status == status
                 return json.loads(body) if body else None

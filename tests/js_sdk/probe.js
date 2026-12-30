@@ -162,15 +162,17 @@ async function toBuf(stream) { const c = []; for await (const x of stream) c.pus
   });
   await step("blob: SDK retry policy recovers from one injected 503 (ADR-0042)", async () => {
     const adminUrl = "http://127.0.0.1:10005/_admin/faults";
+    check(process.env.AZUIFER_ADMIN_TOKEN, "set AZUIFER_ADMIN_TOKEN for the admin probe");
+    const headers = { Authorization: `Bearer ${process.env.AZUIFER_ADMIN_TOKEN}` };
     const b = cont.getBlockBlobClient("fault-retry.txt");
     try {
-      const rule = await fetch(adminUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service: "blob", method: "PUT", path_prefix: `/${account}/${cont.containerName}/fault-retry.txt`, remaining: 1, status: 503, error_code: "ServerBusy", retry_after_secs: 0 }) });
+      const rule = await fetch(adminUrl, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ service: "blob", method: "PUT", path_prefix: `/${account}/${cont.containerName}/fault-retry.txt`, remaining: 1, status: 503, error_code: "ServerBusy", retry_after_secs: 0 }) });
       check(rule.status === 201, "fault rule accepted " + rule.status);
       await b.upload("after retry", 11);
       check((await b.downloadToBuffer()).toString() === "after retry", "uploaded after the retry");
-      const left = await (await fetch(adminUrl)).json();
+      const left = await (await fetch(adminUrl, { headers })).json();
       check(left.rules.length === 0, "the single-use rule expired: " + JSON.stringify(left));
-    } finally { await fetch(adminUrl, { method: "DELETE" }); }
+    } finally { await fetch(adminUrl, { method: "DELETE", headers }); }
   });
   await step("blob: delete container", async () => { await cont.delete(); });
 

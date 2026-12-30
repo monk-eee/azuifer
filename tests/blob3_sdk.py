@@ -25,6 +25,7 @@ import traceback
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
+from sdk_v030.run import admin_headers
 
 import requests
 from azure.core.exceptions import HttpResponseError
@@ -116,7 +117,7 @@ class Context:
 
     def advance(self, seconds):
         request = urllib.request.Request(
-            f"{self.blob_url}/_azuifer/clock/advance?seconds={seconds}", method="POST"
+            f"{self.blob_url}/_azuifer/clock/advance?seconds={seconds}", method="POST", headers=admin_headers()
         )
         urllib.request.urlopen(request).read()
 

@@ -96,6 +96,7 @@ impl Node {
         let env = [
             ("AZUIFER_ACCOUNT_NAME", ACCOUNT),
             ("AZUIFER_ACCOUNT_KEY", key.as_str()),
+            ("AZUIFER_ADMIN_TOKEN", server::admin_token().expose()),
         ];
         let server = TestServer::start(&args, &env).expect("start the in-process server");
         let urls = (server.announced().iter())
@@ -152,7 +153,10 @@ impl Node {
     /// Moves a `--test-clock` server forward and keeps signed dates in step.
     pub fn advance(&self, seconds: u64) {
         let url = format!("{}/_azuifer/clock/advance?seconds={seconds}", self.admin);
-        self.client.post(url).send().unwrap().expect(200);
+        server::admin(self.client.post(url))
+            .send()
+            .unwrap()
+            .expect(200);
         self.offset.fetch_add(seconds, Ordering::Relaxed);
     }
 

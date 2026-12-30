@@ -36,6 +36,7 @@ from azure.storage.blob import BlobServiceClient, ContentSettings
 from azure.storage.fileshare import ContentSettings as FileContentSettings
 from azure.storage.fileshare import ShareServiceClient
 from azure.storage.queue import QueueServiceClient
+from sdk_v030.run import fixture_admin_headers
 
 ACCOUNT = "devstoreaccount1"
 # The public development key; never a production credential.
@@ -56,8 +57,10 @@ class Server:
     def __init__(self, binary, *args):
         command = [binary, "serve", "--port", "0", "--admin-port", "0"]
         command += [*args, "--shutdown-on-stdin-eof"]
+        env = environment()
+        self.admin_headers = fixture_admin_headers(env)
         self.process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment(), text=True
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True
         )
         self.urls = {}
         for line in self.process.stdout:
@@ -74,7 +77,7 @@ class Server:
         return f"{self.urls[service]}/{ACCOUNT}"
 
     def admin(self, method, path):
-        return requests.request(method, f"{self.urls['admin']}{path}", timeout=60)
+        return requests.request(method, f"{self.urls['admin']}{path}", headers=self.admin_headers, timeout=60)
 
     def stop(self):
         self.process.stdin.close()

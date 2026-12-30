@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -76,15 +77,28 @@ func runADRProbes(ctx context.Context, host, sfx, key string, bc *azblob.Client)
 
 	step("blob: SDK retry policy recovers from one injected 503 (ADR-0042)", func() error {
 		faults := fmt.Sprintf("http://%s:10005/_admin/faults", host)
+		token := os.Getenv("AZUIFER_ADMIN_TOKEN")
+		if token == "" {
+			return errors.New("set AZUIFER_ADMIN_TOKEN for the admin probe")
+		}
+		admin := func(method string, body io.Reader) (*http.Response, error) {
+			req, err := http.NewRequestWithContext(ctx, method, faults, body)
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			return http.DefaultClient.Do(req)
+		}
 		defer func() {
-			if req, err := http.NewRequest(http.MethodDelete, faults, nil); err == nil {
-				if resp, err := http.DefaultClient.Do(req); err == nil {
-					resp.Body.Close()
-				}
+			if resp, err := admin(http.MethodDelete, nil); err == nil {
+				resp.Body.Close()
 			}
 		}()
 		rule := fmt.Sprintf(`{"service":"blob","method":"PUT","path_prefix":"/%s/%s/fault-retry.txt","remaining":1,"status":503,"error_code":"ServerBusy","retry_after_secs":0}`, account, container)
-		created, err := http.Post(faults, "application/json", strings.NewReader(rule))
+		created, err := admin(http.MethodPost, strings.NewReader(rule))
 		if err != nil {
 			return err
 		}
@@ -104,7 +118,7 @@ func runADRProbes(ctx context.Context, host, sfx, key string, bc *azblob.Client)
 		if err := check(string(body) == "after retry", "uploaded after the retry"); err != nil {
 			return err
 		}
-		left, err := http.Get(faults)
+		left, err := admin(http.MethodGet, nil)
 		if err != nil {
 			return err
 		}

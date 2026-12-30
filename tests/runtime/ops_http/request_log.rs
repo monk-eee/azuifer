@@ -29,7 +29,7 @@ fn start(size: &str) -> Server {
 
 fn requests(server: &Server, query: &str) -> (u16, Value) {
     let url = format!("{}/_admin/requests{query}", server.url("admin"));
-    let response = client().get(url).send().unwrap();
+    let response = client().get(url).with_admin_token().send().unwrap();
     (response.status().as_u16(), parse_json(response))
 }
 
@@ -60,6 +60,7 @@ fn the_inspector_is_off_by_default_and_the_status_says_so() {
     assert_eq!(status_json(&client(), &server)["request_log_size"], 0);
     let response = client()
         .get(format!("{}/_admin/requests", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(response.status(), 404);
@@ -264,7 +265,11 @@ fn bad_parameters_and_other_methods_are_refused() {
         reqwest::Method::PUT,
         reqwest::Method::DELETE,
     ] {
-        let response = client().request(method.clone(), &url).send().unwrap();
+        let response = client()
+            .request(method.clone(), &url)
+            .with_admin_token()
+            .send()
+            .unwrap();
         assert_eq!(response.status(), 405, "{method}");
     }
 }
@@ -285,6 +290,7 @@ fn the_buffer_keeps_only_the_newest_entries_and_admin_requests_are_not_recorded(
         requests(&server, "");
         client()
             .get(format!("{}/status", server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap();
     }

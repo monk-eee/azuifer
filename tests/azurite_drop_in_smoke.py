@@ -15,6 +15,7 @@ Runs four real journeys against the built Azure Linux distroless image (`azuifer
   4. Security boundary regression check: bare `serve --bind 0.0.0.0 --in-memory` without
      `--allow-dev-key-on-bind` or a custom key exits non-zero refusing `PUBLIC_DEV_KEY`.
 
+Journeys 2 and 3 mount only an admin secret file, read-only, with storage still in memory.
 Every container created is labeled and removed in `finally`, and leftovers fail the run.
 """
 
@@ -28,8 +29,10 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 DEV_ACCOUNT = "devstoreaccount1"
 PUBLIC_DEV_KEY = (
@@ -149,6 +152,28 @@ def verify_hardening(container):
         raise SmokeError(f"expected non-root read-only container, found user={user!r} ro={readonly}")
 
 
+def admin_token_mount(directory, name):
+    source = directory / name
+    source.write_text(secrets.token_hex(32), encoding="ascii")
+    if os.name != "nt":
+        # The host directory is private. The container's separate UID sees only this file.
+        source.chmod(0o444)
+    target = "/data/admin-token"
+    return (
+        "--mount", f"type=bind,source={source},target={target},readonly",
+        "--env", f"AZUIFER_ADMIN_TOKEN_FILE={target}",
+    )
+
+
+def verify_in_memory_status(container):
+    verify_hardening(container)
+    wait_ready(container)
+    status = json.loads(run("docker", "exec", container, "/azuifer", "status", "--json"))
+    if status["storage"] != "in-memory":
+        raise SmokeError("the mounted admin secret must not change the storage backend")
+    return status
+
+
 def journey_aspire_full(image, label, track):
     name = f"azuifer-dropin-full-{secrets.token_hex(4)}"
     track.append(name)
@@ -229,7 +254,7 @@ def journey_aspire_full(image, label, track):
     print("PASS journey 1: Aspire/Testcontainers azurite full (Blob, Queue, Table + WARN)", flush=True)
 
 
-def journey_azurite_accounts(image, label, track):
+def journey_azurite_accounts(image, label, track, secrets_dir):
     name = f"azuifer-dropin-accts-{secrets.token_hex(4)}"
     track.append(name)
     k1 = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
@@ -238,6 +263,7 @@ def journey_azurite_accounts(image, label, track):
     run(
         "docker", "run", "--detach", "--name", name, "--label", label,
         "--read-only",
+        *admin_token_mount(secrets_dir, name),
         "-e", "AZURITE_ACCOUNTS",
         "-p", "127.0.0.1:0:10000",
         image,
@@ -246,7 +272,7 @@ def journey_azurite_accounts(image, label, track):
         "--inMemoryPersistence",
         env=env,
     )
-    wait_ready(name)
+    verify_in_memory_status(name)
     blob_p = host_port(name, 10000)
 
     c1 = Client("customacct", k1)
@@ -271,20 +297,20 @@ def journey_azurite_accounts(image, label, track):
     print("PASS journey 2: AZURITE_ACCOUNTS (primary+secondary keys, devstoreaccount1 disabled)", flush=True)
 
 
-def journey_single_service_blob(image, label, track):
+def journey_single_service_blob(image, label, track, secrets_dir):
     name = f"azuifer-dropin-blob-{secrets.token_hex(4)}"
     track.append(name)
     run(
         "docker", "run", "--detach", "--name", name, "--label", label,
         "--read-only",
+        *admin_token_mount(secrets_dir, name),
         "-p", "127.0.0.1:0:10000",
         image,
         "azurite-blob",
         "--blobHost", "0.0.0.0",
         "--inMemoryPersistence",
     )
-    wait_ready(name)
-    status_json = json.loads(run("docker", "exec", name, "/azuifer", "status", "--json"))
+    status_json = verify_in_memory_status(name)
     svc_names = [s["name"] for s in status_json["services"]]
     if svc_names != ["blob"]:
         raise SmokeError(f"expected only ['blob'] in azurite-blob, found {svc_names}")
@@ -330,20 +356,22 @@ def main():
     label = f"azuifer-dropin-smoke={run_id}"
     containers = []
     failure = None
-    try:
-        journey_aspire_full(args.image, label, containers)
-        journey_azurite_accounts(args.image, label, containers)
-        journey_single_service_blob(args.image, label, containers)
-        journey_serve_security_boundary(args.image, label, containers)
-    except (SmokeError, *CLI_ERRORS, *HTTP_ERRORS) as exc:
-        failure = exc
-    finally:
-        for name in containers:
-            run_raw("docker", "rm", "-f", name, timeout=30)
-        leftovers = run_raw("docker", "ps", "-aq", "--filter", f"label={label}", timeout=30)
-        leftover_ids = leftovers.stdout.split() if leftovers.returncode == 0 else []
-        if leftover_ids and failure is None:
-            failure = SmokeError(f"leftover containers after cleanup: {leftover_ids}")
+    with tempfile.TemporaryDirectory(prefix="azuifer-dropin-admin-") as directory:
+        secrets_dir = Path(directory)
+        try:
+            journey_aspire_full(args.image, label, containers)
+            journey_azurite_accounts(args.image, label, containers, secrets_dir)
+            journey_single_service_blob(args.image, label, containers, secrets_dir)
+            journey_serve_security_boundary(args.image, label, containers)
+        except (SmokeError, *CLI_ERRORS, *HTTP_ERRORS) as exc:
+            failure = exc
+        finally:
+            for name in containers:
+                run_raw("docker", "rm", "-f", name, timeout=30)
+            leftovers = run_raw("docker", "ps", "-aq", "--filter", f"label={label}", timeout=30)
+            leftover_ids = leftovers.stdout.split() if leftovers.returncode == 0 else []
+            if leftover_ids and failure is None:
+                failure = SmokeError(f"leftover containers after cleanup: {leftover_ids}")
 
     if failure is not None:
         print(f"FAIL: {failure}", file=sys.stderr)

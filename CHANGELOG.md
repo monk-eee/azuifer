@@ -22,6 +22,7 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
 - Fixed a flaky Blob protocol test on busy hosts. It now checks that oversized uploads are rejected before sending a body, rather than treating a short socket timeout as a response.
+- Upgraded the Azuniverse platform to 0.4.0. The admin API now requires a bearer token except for `/healthz` and `/readyz`. A non-loopback data bind leaves admin on loopback unless you opt in to sharing the bind; Azure Storage clients and stored data are unchanged.
 
 ## [v0.6.2]
 

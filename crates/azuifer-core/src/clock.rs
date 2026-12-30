@@ -11,7 +11,7 @@ use axum::{
     routing::any,
 };
 use azuniverse_clock::{ClockState, TestClock};
-use azuniverse_runtime::{AdminAccess, TestClockRoutes, TestClockSetting};
+use azuniverse_runtime::{AdminAccess, AdminAuth, TestClockRoutes, TestClockSetting};
 use std::time::{Duration, SystemTime};
 
 /// Time source for TTLs, visibility, leases, and SAS validity (ADR-0012).
@@ -98,13 +98,13 @@ impl Clock {
 
 /// The `/clock` routes that every Azuniverse product answers alike, for the same clock as
 /// [`router`]. They answer 404 unless `--test-clock` is on.
-pub fn shared_router(clock: &Clock, enabled: bool, access: AdminAccess) -> Router {
+pub fn shared_router(clock: &Clock, enabled: bool, access: AdminAccess, auth: AdminAuth) -> Router {
     let setting = if enabled {
         TestClockSetting::Running
     } else {
         TestClockSetting::Off
     };
-    TestClockRoutes::new(setting, Some(clock.clock.clone()), access).into_router()
+    TestClockRoutes::new(setting, Some(clock.clock.clone()), access, auth).into_router()
 }
 
 /// `--test-clock`: read the clock with `GET /_azuifer/clock` and move it with

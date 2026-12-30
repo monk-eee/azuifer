@@ -58,7 +58,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/monk-eee/azuifer"
 
 [workspace.dependencies]
-anyspawn = { version = "0.13", default-features = false, features = ["arty", "observed", "tokio"] }
+anyspawn = { version = "0.14", default-features = false, features = ["arty", "observed", "tokio"] }
 anyhow = "1"
 axum = "0.8"
 azuifer-blob = { version = "0.6.2", path = "crates/azuifer-blob" }
@@ -66,23 +66,23 @@ azuifer-core = { version = "0.6.2", path = "crates/azuifer-core" }
 azuifer-files = { version = "0.6.2", path = "crates/azuifer-files" }
 azuifer-queue = { version = "0.6.2", path = "crates/azuifer-queue" }
 azuifer-table = { version = "0.6.2", path = "crates/azuifer-table" }
-azuniverse-clock = "=0.3.9"
-azuniverse-faults = "=0.3.9"
-azuniverse-http = "=0.3.9"
-azuniverse-identity = "=0.3.9"
-azuniverse-runtime = "=0.3.9"
-azuniverse-seed = "=0.3.9"
-azuniverse-tls = "=0.3.9"
-azuniverse-store = "=0.3.9"
-azuniverse-testkit = "=0.3.9"
-azuniverse-trace = "=0.3.9"
+azuniverse-clock = "=0.4.0"
+azuniverse-faults = "=0.4.0"
+azuniverse-http = "=0.4.0"
+azuniverse-identity = "=0.4.0"
+azuniverse-runtime = "=0.4.0"
+azuniverse-seed = "=0.4.0"
+azuniverse-tls = "=0.4.0"
+azuniverse-store = "=0.4.0"
+azuniverse-testkit = "=0.4.0"
+azuniverse-trace = "=0.4.0"
 base64 = "0.23"
 bytesbuf = { version = "0.16", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 crc = "3"
 data_privacy = { version = "0.13", default-features = false }
 fetch = { version = "0.23", default-features = false }
-fetch_hyper = { version = "0.14", default-features = false, features = ["rustls"] }
+fetch_hyper = { version = "0.15", default-features = false, features = ["rustls"] }
 fetch_tls = { version = "0.5", default-features = false, features = ["rustls"] }
 future_assert = "0.1"
 fundle = "0.4"
@@ -101,14 +101,14 @@ ohno = { version = "0.5", default-features = false, features = ["app-err"] }
 p12-keystore = "0.4.1"
 percent-encoding = "2"
 routerama = { version = "0.3.2", features = ["query"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 rallocator = "0.6"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 recoverable = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 ring = "0.17"
 rlimit = "0.12"
-rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "uuid"] }
+rusqlite = { version = "0.44", features = ["backup", "blob", "bundled", "uuid"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 seismograph = { version = "0.7", default-features = false }
@@ -117,7 +117,7 @@ serde_json = "1"
 sha2 = "0.11"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3"
-arty = { version = "0.8", default-features = false, features = ["rt", "macros"] }
+arty = { version = "0.9", default-features = false, features = ["rt", "macros"] }
 templated_uri = { version = "0.8", default-features = false }
 tick = { version = "0.11", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -182,7 +182,7 @@ hmac.workspace = true
 hyper = { version = "1", features = ["http2", "server"] }
 hyper-util = { workspace = true, features = ["http2", "service"] }
 p12-keystore.workspace = true
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml = { workspace = true, features = ["serialize"] }
 rcgen.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 rustls.workspace = true

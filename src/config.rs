@@ -3,12 +3,13 @@ use crate::error::{Result, bail, ensure};
 use crate::host_guard::{self, Names};
 use crate::telemetry;
 use azuifer_core::domain::{AccountName, ApiVersion};
+use azuniverse_runtime::{AdminBind, ProductEnv, RuntimeArgs, RuntimeConfig, RuntimeDefaults};
 use clap::Args;
 use ohno::IntoAppError as _;
 use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -50,6 +51,12 @@ pub struct Options {
     pub(crate) port: Option<u16>,
     #[arg(long, env = "AZUIFER_ADMIN_PORT", global = true)]
     pub(crate) admin_port: Option<u16>,
+    /// Admin listener address with a non-loopback --bind (default: loopback).
+    #[arg(long, global = true, value_enum)]
+    admin_bind: Option<AdminBind>,
+    /// File holding the admin API token.
+    #[arg(long, global = true, value_name = "PATH")]
+    admin_token_file: Option<PathBuf>,
     #[arg(long, env = "AZUIFER_LOCATION", global = true)]
     pub(crate) location: Option<PathBuf>,
     #[arg(long, env = "AZUIFER_IN_MEMORY", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -167,6 +174,7 @@ struct FileConfig {
     bind: Option<IpAddr>,
     port: Option<u16>,
     admin_port: Option<u16>,
+    admin_bind: Option<String>,
     location: Option<PathBuf>,
     in_memory: Option<bool>,
     memory_limit: Option<u64>,
@@ -214,6 +222,7 @@ pub struct Config {
     pub(crate) dfs: SocketAddr,
     pub(crate) file: SocketAddr,
     pub(crate) admin: SocketAddr,
+    pub(crate) admin_runtime: RuntimeConfig,
     pub(crate) location: Option<PathBuf>,
     /// What the process may keep in memory for the user, across every service: `--in-memory` content,
     /// and fixtures in either mode.
@@ -257,11 +266,20 @@ pub struct Config {
     /// The Blob baseline, for the services and helpers that report it.
     pub(crate) api_version: ApiVersion,
     pub(crate) telemetry: telemetry::Settings,
-    /// Optional supervising `azuniverse` host admin URL (`AZUNIVERSE_ADMIN_URL`).
-    pub(crate) host_admin_url: Option<String>,
+    pub(crate) host_admin: Option<crate::host_reg::HostSettings>,
 }
 
 impl Config {
+    pub(crate) fn address(&self, service: Service) -> SocketAddr {
+        match service {
+            Service::Blob => self.blob,
+            Service::Queue => self.queue,
+            Service::Table => self.table,
+            Service::Dfs => self.dfs,
+            Service::File => self.file,
+        }
+    }
+
     /// Whether `service` answers requests for `account`. An account is limited only by an
     /// explicit `services` list, so every configured account is served by every running
     /// service otherwise.
@@ -296,6 +314,55 @@ impl Options {
         )
         .app()
     }
+
+    pub(crate) fn admin_runtime(&self) -> Result<RuntimeConfig> {
+        self.resolve_admin(&read_file(self.config.as_deref())?, &mut env_value)
+    }
+
+    fn resolve_admin(
+        &self,
+        file: &FileConfig,
+        get_env: &mut impl FnMut(&str) -> Result<Option<String>>,
+    ) -> Result<RuntimeConfig> {
+        let defaults = RuntimeDefaults {
+            product: "azuifer",
+            admin_port: 10005,
+            location: "data".into(),
+        };
+        let args = RuntimeArgs {
+            bind: self.bind.or(file.bind),
+            admin_port: self.admin_port.or(file.admin_port),
+            admin_bind: self
+                .service_hosts
+                .admin
+                .map(|_| AdminBind::Loopback)
+                .or(self.admin_bind),
+            admin_token_file: self.admin_token_file.clone(),
+            location: self.location.clone().or_else(|| file.location.clone()),
+            in_memory: self.in_memory.or(file.in_memory),
+            ..RuntimeArgs::default()
+        };
+        let env = product_env("AZUIFER", get_env)?;
+        let mut args = args
+            .with_env(defaults.product, &env)
+            .into_app_err("invalid admin configuration")?;
+        if args.admin_bind.is_none()
+            && let Some(value) = &file.admin_bind
+        {
+            args.admin_bind = Some(match value.as_str() {
+                "loopback" => AdminBind::Loopback,
+                "same" => AdminBind::Same,
+                _ => bail!("admin_bind in the configuration file must be loopback or same"),
+            });
+        }
+        let mut runtime = args
+            .resolve_in(&defaults, &env)
+            .into_app_err("invalid admin configuration")?;
+        if let Some(ip) = self.service_hosts.admin {
+            runtime.admin_addr.set_ip(ip);
+        }
+        Ok(runtime)
+    }
 }
 
 impl Config {
@@ -314,18 +381,15 @@ impl Config {
         F: FnMut(&str) -> Result<Option<String>>,
     {
         let file = read_file(options.config.as_deref())?;
+        let admin_runtime = options.resolve_admin(&file, &mut get_env)?;
         // A command-line value wins over the file's, which wins over the default.
         macro_rules! pick {
             ($name:ident, $default:expr) => {
                 options.$name.or(file.$name).unwrap_or($default)
             };
         }
-        let binding = options
-            .bind
-            .or(file.bind)
-            .unwrap_or(Ipv4Addr::LOCALHOST.into());
+        let binding = admin_runtime.bind;
         let port = pick!(port, 10000);
-        let admin_port = pick!(admin_port, 10005);
         let services = Service::parse_list(
             &options
                 .services
@@ -345,8 +409,7 @@ impl Config {
             Service::Dfs => options.service_hosts.dfs.unwrap_or(binding),
             Service::File => options.service_hosts.file.unwrap_or(binding),
         };
-        let admin_addr =
-            SocketAddr::new(options.service_hosts.admin.unwrap_or(binding), admin_port);
+        let admin_addr = admin_runtime.admin_addr;
         let addrs = [
             (
                 Service::Blob,
@@ -411,17 +474,7 @@ impl Config {
                 .find_map(|(candidate, addr)| (*candidate == service).then_some(*addr))
                 .unwrap_or_else(|| SocketAddr::new(binding, 0))
         };
-        let in_memory = pick!(in_memory, false);
-        let location = if in_memory {
-            None
-        } else {
-            Some(
-                options
-                    .location
-                    .or(file.location)
-                    .unwrap_or_else(|| "data".into()),
-            )
-        };
+        let location = admin_runtime.location.clone();
         let memory_limit = match options.memory_limit.or(file.memory_limit) {
             Some(bytes) => limits::at_least_one("memory-limit", bytes)?,
             None => limits::memory()?,
@@ -536,11 +589,10 @@ impl Config {
             "--request-log-size is at most {}",
             crate::request_log::MAX_ENTRIES
         );
-        let host_admin_url = match get_env(crate::host_reg::ADMIN_URL_ENV) {
-            Ok(Some(value)) if !value.trim().is_empty() => Some(value),
-            Ok(_) => None,
+        let host_admin = match crate::host_reg::HostSettings::from_env(&mut get_env) {
+            Ok(host) => host,
             Err(error) => {
-                tracing::warn!(error = %error, "ignoring non-UTF-8 AZUNIVERSE_ADMIN_URL");
+                tracing::warn!(%error, "ignoring invalid azuniverse host configuration; continuing standalone");
                 None
             }
         };
@@ -556,6 +608,7 @@ impl Config {
             file: address(Service::File),
             services,
             admin: admin_addr,
+            admin_runtime,
             location,
             memory,
             _fixtures: fixtures.into_held(),
@@ -610,9 +663,23 @@ impl Config {
                 },
             )
             .app()?,
-            host_admin_url,
+            host_admin,
         })
     }
+}
+
+pub(crate) fn product_env(
+    prefix: &str,
+    get_env: &mut impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<ProductEnv> {
+    let mut pairs = Vec::new();
+    for suffix in ProductEnv::SUFFIXES {
+        let name = format!("{prefix}_{suffix}");
+        if let Some(value) = get_env(&name)? {
+            pairs.push((name, value));
+        }
+    }
+    Ok(ProductEnv::from_pairs(pairs))
 }
 
 fn within<T: PartialOrd + std::fmt::Display + Copy>(

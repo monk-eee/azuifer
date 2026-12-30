@@ -223,6 +223,7 @@ fn run(location: Option<&Path>) {
     let reset = |server: &Server| {
         client()
             .post(format!("{}/_admin/reset?reseed=true", server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap()
     };
@@ -255,6 +256,7 @@ fn run(location: Option<&Path>) {
                                         "{}/_admin/reset?reseed=true",
                                         server.url("admin")
                                     ))
+                                    .with_admin_token()
                                     .send()
                                     .unwrap();
                                 (response.status().as_u16(), parse_json(response))

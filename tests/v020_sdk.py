@@ -344,7 +344,7 @@ def live_reset_with_reseed_wipes_user_data_and_keeps_seeded_resources(ctx):
         server = Server(ctx.binary, "--config", config, "--admin-reset")
         try:
             admin = server.urls["admin"]
-            assert requests.get(f"{admin}/status", timeout=10).json()["admin_reset"] is True
+            assert requests.get(f"{admin}/status", headers=server.admin_headers, timeout=10).json()["admin_reset"] is True
             clients = reset_clients(server)
             baseline = seeded_names(clients)
             assert baseline == {
@@ -365,7 +365,7 @@ def live_reset_with_reseed_wipes_user_data_and_keeps_seeded_resources(ctx):
             clients["file"].create_share("usershare")
             clients["file"].get_share_client("seeded-share").get_file_client("f.txt").upload_file(b"user")
 
-            response = requests.post(f"{admin}/_admin/reset", params={"reseed": "true"}, timeout=30)
+            response = requests.post(f"{admin}/_admin/reset", headers=server.admin_headers, params={"reseed": "true"}, timeout=30)
             assert response.status_code == 200, response.text
             assert response.json()["reseeded"] is True, response.text
 
@@ -390,7 +390,7 @@ def live_reset_with_reseed_wipes_user_data_and_keeps_seeded_resources(ctx):
                 {"PartitionKey": "p", "RowKey": "r"}
             )
 
-            bare = requests.post(f"{admin}/_admin/reset", timeout=30).json()
+            bare = requests.post(f"{admin}/_admin/reset", headers=server.admin_headers, timeout=30).json()
             assert bare["reseeded"] is False, bare
             assert seeded_names(clients) == {"blob": set(), "queue": set(), "table": set(), "file": set()}
         finally:

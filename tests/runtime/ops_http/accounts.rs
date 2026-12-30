@@ -131,6 +131,7 @@ fn each_account_is_limited_to_the_services_it_lists_and_status_never_shows_keys(
     let http = client();
     let body = http
         .get(format!("{}/status", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()

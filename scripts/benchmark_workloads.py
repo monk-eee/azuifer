@@ -118,7 +118,7 @@ def account_sas(key):
 
 
 class Workloads:
-    def __init__(self, ports, key, stream_bytes):
+    def __init__(self, ports, key, stream_bytes, *, admin_token=None):
         self.ports = ports
         self.connections = {
             service: http.client.HTTPConnection("127.0.0.1", ports[service], timeout=30)
@@ -133,6 +133,7 @@ class Workloads:
         self.stream_digest = digest.digest()
         self.samples = {f"{service}.{op}": [] for service, ops in OPERATIONS.items() for op in ops}
         self.admin = http.client.HTTPConnection("127.0.0.1", ports["admin"], timeout=30)
+        self.admin_token = admin_token
         self.measuring = False
 
     def close(self):
@@ -278,8 +279,9 @@ class Workloads:
             self.call("table", "DELETE", f"/Benchmark(PartitionKey='p',RowKey='{row}')", 204,
                       headers={"If-Match": "*"})
     def admin_call(self, method, path, expected):
+        require(self.admin_token is not None, "admin benchmarks require an admin token")
         started = time.perf_counter_ns()
-        self.admin.request(method, path)
+        self.admin.request(method, path, headers={"Authorization": f"Bearer {self.admin_token}"})
         with self.admin.getresponse() as response:
             body = response.read(MIB + 1)
             status = response.status

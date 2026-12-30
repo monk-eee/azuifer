@@ -2,6 +2,7 @@
 //! and Submit Batch (ADR-0018, ADR-0019). The server is the built binary; the
 //! helpers mirror `blob_http.rs` so the two files merge independently.
 
+use crate::common::server::AdminRequest as _;
 use crate::common::{sas::encode, server, signing::SharedKey};
 
 #[path = "blob_versions_http/copy_edges.rs"]
@@ -92,6 +93,7 @@ impl Emulator {
                 "{}/_azuifer/clock/advance?seconds={seconds}",
                 self.blob
             ))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(response.status(), 200);

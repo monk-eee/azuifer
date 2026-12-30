@@ -50,6 +50,7 @@ from azure.storage.blob import (
 )
 from azure.storage.fileshare import ShareServiceClient
 from azure.storage.queue import QueueServiceClient
+from sdk_v030.run import fixture_admin_headers
 
 ACCOUNT = "devstoreaccount1"
 STORAGE = "https://storage.azure.com"
@@ -90,6 +91,7 @@ class UnsignedJwtCredential:
 class Server:
     def __init__(self, binary, *extra):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("AZUIFER_")}
+        self.admin_headers = fixture_admin_headers(env)
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--in-memory"]
         command += [*extra, "--shutdown-on-stdin-eof"]
         self.process = subprocess.Popen(

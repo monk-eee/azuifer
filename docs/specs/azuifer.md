@@ -142,7 +142,7 @@ Precedence, highest first: command-line arguments, `AZUIFER_*` environment varia
 | `azuifer serve --in-memory` | Keep storage state in memory only. |
 | `azuifer serve --location ./data` | Select a local persistent storage directory. |
 | `azuifer serve --services blob,dfs,file` | Start only the selected services. |
-| `azuifer status` | Show the status of a running instance from its admin `/healthz` and `/status` (`--admin-url`, `--json`, `--ready`). |
+| `azuifer status` | Show the status of a running instance from its admin `/healthz` and authenticated `/status` (`--admin-url`, `--json`, `--ready`). `--ready` checks `/readyz` without a credential. |
 | `azuifer doctor` | Check configuration, port availability, data directory writability and lock, SQLite WAL support, free disk, and container hints. Exits non-zero on a failed check. |
 | `azuifer reset --yes` | Delete the emulator state under `--location`. Refuses while another process holds the directory lock. |
 | `azuifer conformance export` | Export conformance data. |

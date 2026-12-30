@@ -23,6 +23,7 @@ from azure.storage.blob import BlobClient, BlobSasPermissions, BlobServiceClient
 from azure.storage.filedatalake import DataLakeServiceClient
 from azure.storage.fileshare import ShareServiceClient
 from azure.storage.queue import QueueServiceClient
+from sdk_v030.run import fixture_admin_headers
 
 ACCOUNT = "devstoreaccount1"
 # The well-known public development-storage key; never a production credential.
@@ -38,6 +39,7 @@ def require(condition, message):
 class Server:
     def __init__(self, binary):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("AZUIFER_")}
+        self.admin_headers = fixture_admin_headers(env)
         self.process = subprocess.Popen(
             [binary, "serve", "--in-memory", "--test-clock", "--port", "0", "--admin-port", "0",
              "--hns-accounts", ACCOUNT, "--shutdown-on-stdin-eof"],
@@ -53,7 +55,7 @@ class Server:
         threading.Thread(target=lambda: [None for _ in self.process.stdout], daemon=True).start()
 
     def clock(self, change):
-        request = urllib.request.Request(f"{self.urls['admin']}/clock/{change}", method="POST")
+        request = urllib.request.Request(f"{self.urls['admin']}/clock/{change}", method="POST", headers=self.admin_headers)
         with urllib.request.urlopen(request, timeout=30) as answer:
             answer.read()
 
