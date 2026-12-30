@@ -1,8 +1,8 @@
 name: Release smoke
 
 # Installs a published Azuifer release through the setup action on each hosted runner and
-# checks that it starts and reports ready. The `root-action` job drives the Marketplace entry
-# point at the repository root (`uses: ./`); the `setup-action` job keeps the pinned
+# checks that it starts, reports ready and answers authenticated status. The `root-action` job
+# drives the Marketplace entry point at the repository root (`uses: ./`); `setup-action` keeps the pinned
 # `.github/actions/setup` path working for existing callers. They run as separate jobs because
 # both install into the same tool-cache directory. It runs only when started by hand, so a pull
 # request never depends on downloading from GitHub; the deterministic checks live in
@@ -28,23 +28,56 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &admin-token
+        name: Create a private admin token fixture
+        id: admin-fixture
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import secrets
+          import tempfile
+
+          # Windows files inherit the ACL of their parent directory.
+          directory = Path.home() if os.name == "nt" else os.environ["RUNNER_TEMP"]
+          with tempfile.NamedTemporaryFile(
+              mode="w", encoding="ascii", dir=directory,
+              prefix="azuifer-smoke-admin-", delete=False,
+          ) as fixture:
+              fixture.write(secrets.token_hex(32))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8", newline="\n") as output:
+              output.write(f"path={fixture.name}\n")
       - id: azuifer
         uses: ./
+        env: &admin-token-env
+          AZUIFER_ADMIN_TOKEN_FILE: ${{ steps.admin-fixture.outputs.path }}
         with:
           version: ${{ inputs.version }}
           start: 'true'
           args: --in-memory
-      - name: Check the installed release
+      - &check-installed
+        name: Check the installed release
         shell: bash
         env:
           INSTALLED_VERSION: ${{ steps.azuifer.outputs.version }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          AZUIFER_ADMIN_TOKEN_FILE: ${{ steps.admin-fixture.outputs.path }}
         run: |
           set -euo pipefail
           test "$INSTALLED_VERSION" = "${REQUESTED_VERSION#v}"
           azuifer --version | grep -F "azuifer $INSTALLED_VERSION"
-          azuifer status --ready
+          (unset AZUIFER_ADMIN_TOKEN AZUIFER_ADMIN_TOKEN_FILE; azuifer status --ready)
           azuifer status
+      - &remove-admin-token
+        name: Remove the admin token fixture
+        if: always() && steps.admin-fixture.outputs.path != ''
+        env: *admin-token-env
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+
+          Path(os.environ["AZUIFER_ADMIN_TOKEN_FILE"]).unlink(missing_ok=True)
 
   setup-action:
     name: Setup action path (${{ matrix.os }})
@@ -55,20 +88,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - *admin-token
       - id: azuifer
         uses: ./.github/actions/setup
+        env: *admin-token-env
         with:
           version: ${{ inputs.version }}
           start: 'true'
           args: --in-memory
-      - name: Check the installed release
-        shell: bash
-        env:
-          INSTALLED_VERSION: ${{ steps.azuifer.outputs.version }}
-          REQUESTED_VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          test "$INSTALLED_VERSION" = "${REQUESTED_VERSION#v}"
-          azuifer --version | grep -F "azuifer $INSTALLED_VERSION"
-          azuifer status --ready
-          azuifer status
+      - *check-installed
+      - *remove-admin-token
