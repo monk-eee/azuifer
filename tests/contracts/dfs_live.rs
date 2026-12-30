@@ -4,6 +4,7 @@ use super::{
     finish_cleanup, read_bounded, request, require_status, sas_query, send, with_local_hns,
     with_local_hns_admin,
 };
+use crate::common::server::AdminRequest as _;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use crc::{CRC_64_NVME, Crc};
@@ -384,6 +385,7 @@ pub(super) fn local_worm() -> Result<Cassette> {
                 let response = send(
                     client
                         .put(url)
+                        .with_admin_token()
                         .header("content-type", "application/json")
                         .body(r#"{"retention_days":1,"locked":false}"#),
                     "D-19 create local container immutability policy",
@@ -399,7 +401,10 @@ pub(super) fn local_worm() -> Result<Cassette> {
                     "_admin/containers/{ACCOUNT}/{container}/immutability-policy"
                 ))?;
                 let response = send(
-                    client.delete(url).header("if-match", etag),
+                    client
+                        .delete(url)
+                        .with_admin_token()
+                        .header("if-match", etag),
                     "D-19 delete local container immutability policy",
                 )?;
                 require_status(&response, 200, "delete local container immutability policy")
