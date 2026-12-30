@@ -4,6 +4,7 @@ User-facing highlights and upgrade notes for Azuifer. The tagged source and each
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
 [Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.2...HEAD
+[v0.7.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.7.0
 [v0.6.2]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.2
 [v0.6.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.1
 [v0.6.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.0
@@ -21,8 +22,19 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
-- Fixed a flaky Blob protocol test on busy hosts. It now checks that oversized uploads are rejected before sending a body, rather than treating a short socket timeout as a response.
-- Upgraded the Azuniverse platform to 0.4.0. The admin API now requires a bearer token except for `/healthz` and `/readyz`. A non-loopback data bind leaves admin on loopback unless you opt in to sharing the bind; Azure Storage clients and stored data are unchanged.
+## [v0.7.0]
+
+- **Admin requests now need a token.** This includes status, metrics and test-clock calls. Health and readiness probes still work without one.
+- **The admin port stays on loopback by default** when the storage ports bind to a non-loopback address. Opt in with `--admin-bind same` if admin clients need to reach it.
+- **Azure Storage clients and stored data are unchanged.** Keep your existing storage credentials and data directory; no data migration is needed.
+- **Updated the shared platform and XML parser.** Azuifer uses Azuniverse 0.4.0 and quick-xml 0.43; registration with an Azuniverse host now uses admin credentials.
+- **More reliable checks.** The Blob size-limit test waits for the server's reply, upload and shutdown failures report more detail, and nightly fuzzing uses a tested compiler version.
+
+**Upgrading from v0.6.2**
+
+1. Update admin scripts and metrics scrapers to send `Authorization: Bearer <token>`. For a persistent server, Azuifer generates a private `admin-token` in the data directory, and `azuifer status` and `azuifer doctor` can find it using the same `--location` or configuration as `serve`. To supply your own token, use `--admin-token-file`, `AZUIFER_ADMIN_TOKEN_FILE`, or `AZUIFER_ADMIN_TOKEN`.
+2. If admin clients used a non-loopback address, switch local clients to loopback or explicitly choose `--admin-bind same` and keep the port on a trusted network. The container image sets `AZUIFER_ADMIN_BIND=same` for explicit non-loopback binds; Azurite mode still keeps admin on loopback. For a read-only container using in-memory storage, mount a private token file read-only and set `AZUIFER_ADMIN_TOKEN_FILE`, or give automatic token generation a private writable temporary directory.
+3. If you register with Azuniverse, use a 0.4.0 host. `azuniverse up` passes the host credential to its child. For a separate launch, set `AZUNIVERSE_ADMIN_URL` to the host's loopback URL and provide its token with `AZUNIVERSE_ADMIN_TOKEN_FILE` or `AZUNIVERSE_ADMIN_TOKEN`. Keep the host and Azuifer tokens separate.
 
 ## [v0.6.2]
 
