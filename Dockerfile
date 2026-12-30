@@ -12,6 +12,7 @@ COPY --from=build /build/target/release/azuifer /azuifer
 FROM mcr.microsoft.com/azurelinux/distroless/base:3.0@sha256:785a3d183fc52f45827cd2fcccdb629362a3df9126f45db637942e59130fef7b AS runtime
 COPY LICENSE-MIT LICENSE-APACHE /licenses/
 USER 65532:65532
+ENV AZUIFER_ADMIN_BIND=same
 EXPOSE 10000-10005
 HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 CMD ["/azuifer", "status", "--ready"]
 ENTRYPOINT ["/azuifer"]

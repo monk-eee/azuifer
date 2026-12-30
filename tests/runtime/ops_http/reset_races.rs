@@ -5,6 +5,7 @@
 
 use super::admin_reset::{ACCOUNT, DEV_KEY, extent_count, parse_json, send_signed};
 use super::*;
+use crate::common::server::AdminRequest as _;
 use std::{path::Path, sync::Barrier, thread};
 
 const TRAFFIC: usize = 8;
@@ -223,6 +224,7 @@ fn run(location: Option<&Path>) {
     let reset = |server: &Server| {
         client()
             .post(format!("{}/_admin/reset?reseed=true", server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap()
     };
@@ -255,6 +257,7 @@ fn run(location: Option<&Path>) {
                                         "{}/_admin/reset?reseed=true",
                                         server.url("admin")
                                     ))
+                                    .with_admin_token()
                                     .send()
                                     .unwrap();
                                 (response.status().as_u16(), parse_json(response))

@@ -137,7 +137,9 @@ mod system {
 
 fn checkpoint(server: &Server, method: reqwest::Method, path: &str) {
     let url = format!("{}/_admin/checkpoints/{path}", server.urls["admin"]);
-    let response = server::client(60).request(method, url).send().unwrap();
+    let response = server::admin(server::client(60).request(method, url))
+        .send()
+        .unwrap();
     assert!(response.status().is_success(), "{}", response.status());
 }
 

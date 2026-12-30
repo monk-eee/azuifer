@@ -1,6 +1,7 @@
 mod common;
 
 use crate::common::server;
+use crate::common::server::AdminRequest as _;
 
 use base64::{
     Engine as _,
@@ -1132,6 +1133,7 @@ fn user_delegation_sas_is_issued_to_a_bearer_caller_and_honoured_by_blob() {
                 "{}/_azuifer/clock/advance?seconds={seconds}",
                 server.url("blob")
             ))
+            .with_admin_token()
             .send()
             .unwrap()
     };

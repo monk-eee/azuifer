@@ -1,3 +1,4 @@
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     blob::expect_error as error,
     clients::{Auth, Expect as _, Node},
@@ -4648,6 +4649,7 @@ fn the_test_clock_is_opt_in_and_loopback_only() {
     let now = enabled
         .client
         .get(format!("{}/_azuifer/clock", enabled.blob_url()))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()

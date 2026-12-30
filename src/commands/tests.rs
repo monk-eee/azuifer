@@ -1,20 +1,14 @@
 use super::*;
-use std::fs::File;
+use std::{
+    fs::File,
+    io::{Read as _, Write as _},
+};
 
 #[test]
 fn uptime_is_human_readable() {
     assert_eq!(uptime(5), "5s");
     assert_eq!(uptime(125), "2m 5s");
     assert_eq!(uptime(3725), "1h 2m 5s");
-}
-
-#[test]
-fn a_wildcard_listener_is_probed_on_loopback() {
-    let probe = |address: &str| probe_address(address.parse().unwrap());
-    assert_eq!(probe("0.0.0.0:10005"), "http://127.0.0.1:10005");
-    assert_eq!(probe("[::]:10005"), "http://[::1]:10005");
-    assert_eq!(probe("[::1]:10005"), "http://[::1]:10005");
-    assert_eq!(probe("192.168.1.5:10005"), "http://192.168.1.5:10005");
 }
 
 #[test]
@@ -87,28 +81,14 @@ fn config_at(location: Option<&Path>) -> Config {
 }
 
 #[test]
-fn http_get_refuses_a_url_that_is_not_plain_http() {
-    let error = http_get("https://127.0.0.1:10005", "/readyz").unwrap_err();
-    assert!(error.to_string().contains("must start with http://"));
-}
-
-#[test]
-fn http_get_reports_a_malformed_response() {
-    let error = http_get(&serve_once("not http at all"), "/readyz").unwrap_err();
-    assert!(error.to_string().contains("malformed admin response"));
-    let error = http_get(&serve_once("HTTP/1.0 oops\r\n\r\n"), "/readyz").unwrap_err();
-    assert!(error.to_string().contains("malformed admin status line"));
-}
-
-#[test]
 fn status_ready_needs_a_200_with_the_body_ready() {
     let busy = serve_once("HTTP/1.0 503 Service Unavailable\r\n\r\nready");
-    let error = status(&busy, false, true).unwrap_err();
+    let error = ready_at(&busy).unwrap_err();
     assert!(error.to_string().contains("is not ready"));
     let starting = serve_once("HTTP/1.0 200 OK\r\n\r\nstarting");
-    assert!(status(&starting, false, true).is_err());
+    assert!(ready_at(&starting).is_err());
     let ready = serve_once("HTTP/1.0 200 OK\r\n\r\nready\n");
-    status(&ready, false, true).unwrap();
+    ready_at(&ready).unwrap();
 }
 
 #[test]
@@ -117,10 +97,10 @@ fn status_reports_an_unreachable_instance_and_a_failing_health_check() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         format!("http://{}", listener.local_addr().unwrap())
     };
-    let error = status(&closed, false, true).unwrap_err();
+    let error = ready_at(&closed).unwrap_err();
     assert!(error.to_string().contains("is not reachable"));
     let unhealthy = serve_once("HTTP/1.0 500 Internal Server Error\r\n\r\n");
-    let error = status(&unhealthy, false, false).unwrap_err();
+    let error = status(Options::default(), Some(unhealthy), false, false).unwrap_err();
     assert!(error.to_string().contains("/healthz returned HTTP 500"));
 }
 
@@ -225,11 +205,10 @@ fn port_of(url: &str) -> u16 {
 
 #[test]
 fn running_instance_needs_a_200_status_that_names_this_admin_address() {
-    assert!(running_instance(&admin_config(0)).is_none());
+    assert!(running_instance(&admin_config(0)).unwrap().is_none());
 
     let cases = [
         ("not found", http_reply("404 Not Found", "{}"), false),
-        ("not json", http_reply("200 OK", "nope"), false),
         ("another instance", String::new(), false),
         ("this instance", String::new(), true),
     ];
@@ -244,18 +223,9 @@ fn running_instance_needs_a_200_status_that_names_this_admin_address() {
             _ => reply,
         };
         answer(socket, reply);
-        let found = running_instance(&admin_config(port));
+        let found = running_instance(&admin_config(port)).unwrap();
         assert_eq!(found.is_some(), expected, "{label}");
     }
-}
-
-#[test]
-fn http_get_names_an_address_that_cannot_be_resolved() {
-    let error = http_get("http://not a host:80", "/readyz").unwrap_err();
-    assert!(
-        error.to_string().contains("invalid admin address"),
-        "{error:#}"
-    );
 }
 
 #[test]

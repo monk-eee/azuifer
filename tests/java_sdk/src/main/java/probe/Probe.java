@@ -296,17 +296,20 @@ public class Probe {
         step("blob: SDK retry policy recovers from one injected 503 (ADR-0042)", () -> {
             HttpClient http = HttpClient.newHttpClient();
             URI faults = URI.create("http://" + host + ":10005/_admin/faults");
+            String token = System.getenv("AZUIFER_ADMIN_TOKEN");
+            check(token != null && !token.isBlank(), "set AZUIFER_ADMIN_TOKEN for the admin probe");
+            String bearer = "Bearer " + token;
             BlobClient b = cont.getBlobClient("fault-retry.txt");
             try {
                 String rule = "{\"service\":\"blob\",\"method\":\"PUT\",\"path_prefix\":\"/" + account + "/" + cont.getBlobContainerName() + "/fault-retry.txt\",\"remaining\":1,\"status\":503,\"error_code\":\"ServerBusy\",\"retry_after_secs\":0}";
-                var created = http.send(HttpRequest.newBuilder(faults).header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofString(rule)).build(), HttpResponse.BodyHandlers.ofString());
+                var created = http.send(HttpRequest.newBuilder(faults).header("Authorization", bearer).header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofString(rule)).build(), HttpResponse.BodyHandlers.ofString());
                 check(created.statusCode() == 201, "fault rule accepted " + created.statusCode());
                 b.upload(BinaryData.fromString("after retry"), true);
                 check("after retry".equals(b.downloadContent().toString()), "uploaded after the retry");
-                String left = http.send(HttpRequest.newBuilder(faults).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
+                String left = http.send(HttpRequest.newBuilder(faults).header("Authorization", bearer).GET().build(), HttpResponse.BodyHandlers.ofString()).body();
                 check(left.replace(" ", "").contains("\"rules\":[]"), "the single-use rule expired: " + left);
             } finally {
-                http.send(HttpRequest.newBuilder(faults).DELETE().build(), HttpResponse.BodyHandlers.discarding());
+                http.send(HttpRequest.newBuilder(faults).header("Authorization", bearer).DELETE().build(), HttpResponse.BodyHandlers.discarding());
             }
         });
         step("blob: delete container", () -> cont.delete());

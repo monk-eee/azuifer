@@ -82,7 +82,8 @@ def observe(server):
 
 
 def admin(server, path, status):
-    request = urllib.request.Request(f"{server.urls['admin']}/_admin/checkpoints/from-v020{path}", method="POST")
+    request = urllib.request.Request(f"{server.urls['admin']}/_admin/checkpoints/from-v020{path}",
+                                     method="POST", headers=server.admin_headers)
     context = ssl.create_default_context(cafile=server.ca)
     with urllib.request.urlopen(request, context=context, timeout=60) as response:
         assert response.status == status, response.read()

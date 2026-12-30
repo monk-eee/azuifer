@@ -2,19 +2,32 @@
 
 Use a checkpoint when an integration test needs to return to a baseline that clients built through the storage APIs. Use [fixture seeding](fixture-seeding.md) instead when the baseline can be declared in configuration.
 
-Start Azuifer with `azuifer serve --location ./data --admin-checkpoints`, or use `--in-memory` for a disposable run. Keep the admin listener private: anyone who can reach it can replace all running storage state. The routes have no separate authentication and are not mounted on the storage listeners.
+Start Azuifer with `azuifer serve --location ./data --admin-checkpoints`, or use `--in-memory` for a disposable run. Keep the admin listener private. The checkpoint routes are not mounted on the storage listeners.
+
+## Admin access
+
+The development build using Azuniverse 0.4.0 requires `Authorization: Bearer <token>` on admin calls, including `/status`, `/metrics` and checkpoint routes. `/healthz` and `/readyz` remain open. The token is not an Azure Storage credential. Published Azuifer v0.6.2 and older do not require it.
+
+- Set `--admin-token-file` or one of `AZUIFER_ADMIN_TOKEN` and `AZUIFER_ADMIN_TOKEN_FILE`. A file flag wins over the environment. Without either source, the private token is generated into `admin-token` under `--location`, or into a private temporary directory for `--in-memory`. The server logs the path, not its contents.
+- Use `azuifer status --location ./data` to read status using the generated token, or pass the same configured token source the server uses. An explicit non-loopback `--admin-url` needs an explicit credential source. Use `azuifer status --ready` for unauthenticated probes.
+- With a non-loopback `--bind`, the admin listener defaults to loopback. `--admin-bind same`, `AZUIFER_ADMIN_BIND=same` or TOML `admin_bind = "same"` opts in to the data listener's bind, in that precedence order. The image sets `AZUIFER_ADMIN_BIND=same` to preserve explicit container binds; override it with `loopback` for a private admin port. Azurite mode always keeps admin on loopback. Keep the admin port off untrusted networks.
+- When registering with Azuniverse, set `AZUNIVERSE_ADMIN_URL` to its loopback admin URL and supply its token via `AZUNIVERSE_ADMIN_TOKEN` or `AZUNIVERSE_ADMIN_TOKEN_FILE`. `azuniverse up` sets these for its child processes. Do not use the same token for the host and the product.
 
 After setting up the baseline, run these against the admin address printed at startup:
 
 ```sh
 admin=http://127.0.0.1:10005
-curl -fsS -X POST "$admin/_admin/checkpoints/before-import"
-curl -fsS "$admin/_admin/checkpoints"
+admin_curl() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(cat ./data/admin-token)" |
+    curl -fsS --config - "$@"
+}
+admin_curl -X POST "$admin/_admin/checkpoints/before-import"
+admin_curl "$admin/_admin/checkpoints"
 # Run the workload, then rewind. Restore can be repeated.
-curl -fsS -X POST "$admin/_admin/checkpoints/before-import/restore"
+admin_curl -X POST "$admin/_admin/checkpoints/before-import/restore"
 # Replace the baseline explicitly, or delete it to reclaim its storage.
-curl -fsS -X POST "$admin/_admin/checkpoints/before-import?overwrite=true"
-curl -fsS -X DELETE "$admin/_admin/checkpoints/before-import"
+admin_curl -X POST "$admin/_admin/checkpoints/before-import?overwrite=true"
+admin_curl -X DELETE "$admin/_admin/checkpoints/before-import"
 ```
 
 Create and overwrite return `201` with the name, UTC creation time, service names, whether this version can restore it (`restorable`), SQLite bytes, and external extent count and bytes. List returns the same entries by name in `{"checkpoints":[...]}`; extent bytes are logical sizes, not a measure of free space. With `--in-memory` the extents are the content the checkpoint shares with the running stores. Restore and delete return `204`. Check `GET /status` for the effective settings:

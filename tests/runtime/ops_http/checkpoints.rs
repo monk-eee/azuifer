@@ -3,6 +3,7 @@ use super::{
     admin_reset::{ACCOUNT, parse_json, populate_all_five_services, send_signed},
     client, status_json,
 };
+use crate::common::server::AdminRequest as _;
 use reqwest::{Method, blocking::Response};
 use serde_json::{Value, json};
 use std::{
@@ -447,6 +448,7 @@ pub(super) fn admin(server: &Server, method: Method, path: &str) -> Response {
     // services; give parallel NTFS CI runners headroom above the default 30 s ops client.
     crate::common::server::client(60)
         .request(method, format!("{}{path}", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
 }
@@ -492,6 +494,7 @@ pub(super) fn add_fault(server: &Server, rule: Value) -> Value {
     parse_json(expect(
         client()
             .post(format!("{}/_admin/faults", server.url("admin")))
+            .with_admin_token()
             .header("content-type", "application/json")
             .body(rule.to_string())
             .send()

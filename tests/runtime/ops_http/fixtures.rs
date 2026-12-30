@@ -3,6 +3,7 @@ use super::{
     accounts::{Signer, key, write_config},
     client,
 };
+use crate::common::server::AdminRequest as _;
 use reqwest::{Method, blocking::Response};
 use std::fs;
 
@@ -47,6 +48,7 @@ fn reset(server: &Server, query: &str) {
     ok(
         client()
             .post(format!("{}/_admin/reset?{query}", server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap(),
         200,
@@ -60,6 +62,7 @@ fn advance(server: &Server, seconds: u64) {
                 "{}/_azuifer/clock/advance?seconds={seconds}",
                 server.url("admin")
             ))
+            .with_admin_token()
             .send()
             .unwrap(),
         200,
@@ -365,7 +368,13 @@ containers = [{{ name = "uploads", blobs = [{{ name = "large.bin", content = "{}
     ];
     let server = Server::start(&[&args[..], &limits].concat(), &[]);
     let admin = server.url("admin");
-    let post = |path: &str| client().post(format!("{admin}{path}")).send().unwrap();
+    let post = |path: &str| {
+        client()
+            .post(format!("{admin}{path}"))
+            .with_admin_token()
+            .send()
+            .unwrap()
+    };
     ok(post("/_admin/checkpoints/before"), 201);
     let failed = ok(post("/_admin/reset?reseed=true"), 500).text().unwrap();
     assert!(failed.contains("delete the checkpoint"), "{failed}");

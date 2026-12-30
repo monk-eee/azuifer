@@ -25,6 +25,7 @@ import traceback
 import uuid
 
 import requests
+from sdk_v030.run import admin_headers
 from azure.core.exceptions import HttpResponseError
 from azure.storage.blob import BlobServiceClient
 
@@ -88,7 +89,7 @@ class Context:
 
     def advance(self, seconds):
         response = requests.post(
-            f"{self.blob_url}/_azuifer/clock/advance", params={"seconds": seconds}, timeout=10
+            f"{self.blob_url}/_azuifer/clock/advance", params={"seconds": seconds}, headers=admin_headers(), timeout=10
         )
         require(response.status_code == 200, f"clock advance answered {response.status_code}")
 

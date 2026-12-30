@@ -30,12 +30,19 @@ fn status_and_doctor_work_for_an_ipv6_server() {
 fn the_test_clock_and_fault_injection_are_served_on_the_ipv6_admin_listener() {
     let server = Server::start(&["--test-clock", "--fault-injection"]);
     let admin = server.url("admin");
-    let clock = server.send(Method::GET, &format!("{admin}/_azuifer/clock"), &[], b"");
+    let token = server::admin_token().bearer();
+    let auth = ("authorization", token.as_str());
+    let clock = server.send(
+        Method::GET,
+        &format!("{admin}/_azuifer/clock"),
+        &[auth],
+        b"",
+    );
     assert_eq!(clock.status, 200, "{}", clock.body);
     let advanced = server.send(
         Method::POST,
         &format!("{admin}/_azuifer/clock/advance?seconds=3600"),
-        &[],
+        &[auth],
         b"",
     );
     assert_eq!(advanced.status, 200, "{}", advanced.body);
@@ -45,7 +52,7 @@ fn the_test_clock_and_fault_injection_are_served_on_the_ipv6_admin_listener() {
     let created = server.send(
         Method::POST,
         &format!("{admin}/_admin/faults"),
-        &[("content-type", "application/json")],
+        &[("content-type", "application/json"), auth],
         rule.as_bytes(),
     );
     assert_eq!(created.status, 201, "{}", created.body);
@@ -55,7 +62,12 @@ fn the_test_clock_and_fault_injection_are_served_on_the_ipv6_admin_listener() {
         server.call("queue", "GET", "/jobs?comp=metadata", &[], b""),
         200,
     );
-    let cleared = server.send(Method::DELETE, &format!("{admin}/_admin/faults"), &[], b"");
+    let cleared = server.send(
+        Method::DELETE,
+        &format!("{admin}/_admin/faults"),
+        &[auth],
+        b"",
+    );
     assert!(cleared.status < 300, "{}", cleared.body);
 }
 
@@ -115,16 +127,19 @@ fn a_generated_certificate_names_the_ipv6_loopback() {
 
 #[test]
 fn doctor_recognises_an_instance_listening_on_the_ipv6_wildcard() {
-    let server = Server::start_on("::", &[], Client::builder());
+    let server = Server::start_on("::", &["--admin-bind", "same"], Client::builder());
     // A wildcard address is not connectable everywhere; the probe must use the loopback of
     // the family the listener is bound to.
     let (blob, admin) = (server.url("blob"), server.url("admin"));
     let port = |url: &str| url.rsplit(':').next().unwrap().to_owned();
     assert!(blob.starts_with("http://[::]:"), "{blob}");
+    assert!(admin.starts_with("http://[::]:"), "{admin}");
     let output = command(&[
         "doctor",
         "--bind",
         "::",
+        "--admin-bind",
+        "same",
         "--in-memory",
         "--hns-accounts",
         ACCOUNT,

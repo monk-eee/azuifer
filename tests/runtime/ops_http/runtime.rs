@@ -3,6 +3,7 @@
 //! failures. Each test drives the built binary and asserts the counts that result.
 
 use super::*;
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     http::{self, Reply},
     signing::{KeyScheme, SharedKey},
@@ -52,6 +53,7 @@ fn call(
 fn scrape(server: &Server) -> String {
     client()
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()

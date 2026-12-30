@@ -6,6 +6,7 @@ use super::{
     admin_reset::{ACCOUNT, DEV_KEY, parse_json, send_signed},
     client,
 };
+use crate::common::server::AdminRequest as _;
 use reqwest::{blocking::Response, header::HeaderValue};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
@@ -139,7 +140,7 @@ impl Store {
             self.service,
             options
         );
-        let resp = client().post(url).send().unwrap();
+        let resp = client().post(url).with_admin_token().send().unwrap();
         assert_eq!(resp.status().as_u16(), status, "{} {options}", self.service);
         assert_eq!(resp.headers()["content-type"], "application/json");
         parse_json(resp)
@@ -153,6 +154,7 @@ fn failed_store_clear_rolls_back_its_data_and_leaves_test_controls_active() {
     let admin = server.url("admin");
     let rule = client()
         .post(format!("{admin}/_admin/faults"))
+        .with_admin_token()
         .header("content-type", "application/json")
         .body(r#"{"method":"GET","path_prefix":"/not-a-fixture","remaining":2,"status":503}"#)
         .send()
@@ -162,6 +164,7 @@ fn failed_store_clear_rolls_back_its_data_and_leaves_test_controls_active() {
     let advanced = parse_json(
         client()
             .post(format!("{admin}/_azuifer/clock/advance?seconds=300"))
+            .with_admin_token()
             .send()
             .unwrap(),
     )["unix_ms"]
@@ -198,6 +201,7 @@ fn failed_store_clear_rolls_back_its_data_and_leaves_test_controls_active() {
     let rules = parse_json(
         client()
             .get(format!("{admin}/_admin/faults"))
+            .with_admin_token()
             .send()
             .unwrap(),
     );
@@ -205,6 +209,7 @@ fn failed_store_clear_rolls_back_its_data_and_leaves_test_controls_active() {
     let clock = parse_json(
         client()
             .get(format!("{admin}/_azuifer/clock"))
+            .with_admin_token()
             .send()
             .unwrap(),
     );

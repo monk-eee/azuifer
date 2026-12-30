@@ -55,13 +55,31 @@ def write_fixtures(root, key):
     (root / "azuifer.toml").write_text(CONFIG.replace("KEY", key), encoding="utf-8")
     (root / "input.bin").write_bytes(PAYLOAD)
 
+def admin_headers():
+    """Use the credential configured for an externally started server."""
+    token_file = os.environ.get("AZUIFER_ADMIN_TOKEN_FILE")
+    token = Path(token_file).read_text(encoding="utf-8").strip() if token_file else os.environ.get("AZUIFER_ADMIN_TOKEN")
+    if not token:
+        raise RuntimeError("an Azuifer admin token is required for this probe")
+    return {"Authorization": f"Bearer {token}"}
 
+
+def fixture_admin_headers(env):
+    """Configure a private token for a server the test launches itself."""
+    token = os.urandom(32).hex()
+    env["AZUIFER_ADMIN_TOKEN"] = token
+    return {"Authorization": f"Bearer {token}"}
+
+
+@contextlib.contextmanager
 def server(binary, root, *options):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("AZUIFER_", "AZURITE_"))}
     args = [binary, "serve", "--config", root / "azuifer.toml", "--port", "0", "--admin-port", "0",
             "--log-file", root / "server.log", "--tls-generate", "--test-clock", "--admin-reset",
             "--shutdown-on-stdin-eof", *options]
-    return running_server(args, root, env)
+    auth = fixture_admin_headers(env)
+    with running_server(args, root, env) as urls:
+        yield urls, auth
 
 
 @contextlib.contextmanager
@@ -120,7 +138,7 @@ def run(binary, command, file_port):
         key = base64.b64encode(os.urandom(32)).decode()
         write_fixtures(root, key)
         with server(binary, root, "--in-memory", "--file-port", str(file_port),
-                    "--async-copy-delay-seconds", "300", "--request-log-size", "512") as urls:
+                    "--async-copy-delay-seconds", "300", "--request-log-size", "512") as (urls, auth):
             env = dict(os.environ, V030_ACCOUNT=ACCOUNT, V030_KEY=key, V030_CA=urls["tls_cert"],
                        NODE_EXTRA_CA_CERTS=urls["tls_cert"], V030_BYTES=base64.b64encode(PAYLOAD).decode())
             env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY"), "127.0.0.1", "localhost", ".localhost"]))
@@ -133,7 +151,8 @@ def run(binary, command, file_port):
             opener = build_opener(ProxyHandler({}))
 
             def admin(path, method="GET"):
-                with opener.open(Request(urls["admin_url"] + path, method=method), timeout=15) as result:
+                request = Request(urls["admin_url"] + path, method=method, headers=auth)
+                with opener.open(request, timeout=15) as result:
                     assert result.status == 200
                     return result.read()
 

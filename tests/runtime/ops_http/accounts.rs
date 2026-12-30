@@ -3,6 +3,7 @@
 //! key rotation across restarts of a persistent instance.
 
 use super::*;
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     sas,
     signing::{KeyScheme, SharedKey},
@@ -131,6 +132,7 @@ fn each_account_is_limited_to_the_services_it_lists_and_status_never_shows_keys(
     let http = client();
     let body = http
         .get(format!("{}/status", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()

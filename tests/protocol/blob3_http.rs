@@ -3,6 +3,7 @@
 //! and legal holds, soft-deleted containers, external copy sources, and the
 //! hierarchical-namespace invariants of every new writer.
 
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     blob::{self, PageRequests, expect_error as error},
     http::{body, etag, has_header, header_text},
@@ -107,6 +108,7 @@ impl Emulator {
                 "{}/_azuifer/clock/advance?seconds={seconds}",
                 self.admin
             ))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(response.status(), 200);

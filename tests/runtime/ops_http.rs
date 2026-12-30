@@ -1,4 +1,5 @@
 use crate::common::server;
+use crate::common::server::AdminRequest as _;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::blocking::Client;
@@ -86,6 +87,7 @@ fn client() -> Client {
 fn status_json(client: &Client, server: &Server) -> serde_json::Value {
     let body = client
         .get(format!("{}/status", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()
@@ -156,6 +158,7 @@ fn metrics_count_requests_per_service_and_never_expose_secrets() {
 
     let response = client
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(response.status(), 200);
@@ -224,6 +227,7 @@ fn metrics_are_not_served_unless_enabled() {
     let server = Server::start(&[], &[]);
     let response = client()
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(response.status(), 404);

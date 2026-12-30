@@ -73,6 +73,7 @@ from azure.storage.fileshare import (
     ShareServiceClient,
 )
 from azure.storage.queue import QueueServiceClient
+from sdk_v030.run import fixture_admin_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ACCOUNT = "testaccount"
@@ -173,8 +174,10 @@ class Server:
             command.append("--tls-generate")
         if checkpoints:
             command.append("--admin-checkpoints")
+        env = environment()
+        self.admin_headers = fixture_admin_headers(env)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, env=environment(), text=True)
+                                        stderr=subprocess.DEVNULL, env=env, text=True)
         RUNNING.append(self.process)
         self.urls = {}
         self.ca = True

@@ -159,8 +159,7 @@ impl Server {
     }
 
     fn admin(&self, method: Method, path: &str) -> Reply {
-        self.client
-            .request(method, format!("{}{path}", self.admin))
+        server::admin(self.client.request(method, format!("{}{path}", self.admin)))
             .send()
             .expect("admin request")
             .into()

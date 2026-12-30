@@ -41,6 +41,20 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
+      - name: Verify registration with the released Azuniverse host
+        if: runner.os == 'Linux'
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["dependencies"]["azuniverse-runtime"].removeprefix("="))')"
+          host_dir="$RUNNER_TEMP/azuifer-host-smoke"
+          mkdir -p "$host_dir"
+          base="https://github.com/monk-eee/azuniverse/releases/download/v$version"
+          archive="azuniverse-$version-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "$base/$archive" -o "$host_dir/$archive"
+          curl -fsSL "$base/SHA256SUMS" -o "$host_dir/SHA256SUMS"
+          (cd "$host_dir" && sha256sum --check --ignore-missing SHA256SUMS && tar -xzf "$archive")
+          host="$(find "$host_dir" -type f -name azuniverse -print -quit)"
+          test -x "$host"
+          python3 tests/host_registration.py --azuifer target/debug/azuifer --azuniverse "$host"
       - name: Smoke-test the benchmark with the built binary
         env:
           AZUIFER_BENCHMARK_BINARY: ${{ runner.os == 'Windows' && 'target/debug/azuifer.exe' || 'target/debug/azuifer' }}
@@ -113,6 +127,8 @@ jobs:
           prometheus-client
       - name: Run the Python SDK scripts
         run: |
+          export AZUIFER_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$AZUIFER_ADMIN_TOKEN"
           echo "127.0.0.1 testaccount.blob.localhost testaccount.dfs.localhost testaccount.queue.localhost testaccount.table.localhost testaccount.file.localhost devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           binary=./target/debug/azuifer
           serve() {
@@ -166,6 +182,8 @@ jobs:
       - run: cargo build --locked
       - name: Run the .NET SDK scenarios against all five services
         run: |
+          export AZUIFER_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$AZUIFER_ADMIN_TOKEN"
           echo "127.0.0.1 devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           ./target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
             --services blob,queue,table,file,dfs \
@@ -190,6 +208,8 @@ jobs:
         working-directory: tests/js_sdk
       - name: Run the JavaScript SDK scenarios against all five services
         run: |
+          export AZUIFER_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$AZUIFER_ADMIN_TOKEN"
           echo "127.0.0.1 devstoreaccount1.dfs.localhost devstoreaccount1.blob.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
             --services blob,queue,table,file,dfs \
@@ -230,6 +250,8 @@ jobs:
       - run: cargo build --locked
       - name: Run the Java SDK scenarios against all five services
         run: |
+          export AZUIFER_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$AZUIFER_ADMIN_TOKEN"
           sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
           echo "127.0.0.1 devstoreaccount1.file.localhost devstoreaccount1.dfs.localhost devstoreaccount1.blob.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
@@ -254,6 +276,8 @@ jobs:
       - run: cargo build --locked
       - name: Run the Go SDK scenarios against all five services
         run: |
+          export AZUIFER_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$AZUIFER_ADMIN_TOKEN"
           echo "127.0.0.1 devstoreaccount1.blob.localhost devstoreaccount1.dfs.localhost" | sudo tee -a /etc/hosts
           ../../target/debug/azuifer serve --in-memory --memory-limit 1073741824 \
             --services blob,queue,table,file,dfs \

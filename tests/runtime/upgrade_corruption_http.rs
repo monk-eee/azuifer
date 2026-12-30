@@ -6,6 +6,7 @@
 //! fail with a message that names the problem, and must not be modified by the refusal. A
 //! content file that has gone missing must answer an error and leave the server running.
 
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     http::{self, Reply},
     server,
@@ -516,6 +517,7 @@ fn failures(text: &str, store: &str, kind: &str) -> Option<f64> {
 fn scrape(server: &Server) -> String {
     client()
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()

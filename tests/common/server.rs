@@ -1,10 +1,11 @@
+use azuniverse_runtime::AdminToken;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     collections::HashMap,
     io::{self, BufRead as _, BufReader},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
+    sync::{OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -12,7 +13,27 @@ use std::{
 pub fn command(extra_env_prefixes: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_azuifer"));
     clear_env(&mut command, extra_env_prefixes);
+    command.env("AZUIFER_ADMIN_TOKEN", admin_token().expose());
     command
+}
+
+pub fn admin_token() -> &'static AdminToken {
+    static TOKEN: OnceLock<AdminToken> = OnceLock::new();
+    TOKEN.get_or_init(|| AdminToken::generate().expect("test admin token"))
+}
+
+pub fn admin(request: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
+    request.bearer_auth(admin_token().expose())
+}
+
+pub trait AdminRequest {
+    fn with_admin_token(self) -> Self;
+}
+
+impl AdminRequest for reqwest::blocking::RequestBuilder {
+    fn with_admin_token(self) -> Self {
+        admin(self)
+    }
 }
 
 pub fn clear_env(command: &mut Command, extra_env_prefixes: &[&str]) {
@@ -20,6 +41,8 @@ pub fn clear_env(command: &mut Command, extra_env_prefixes: &[&str]) {
         let upper = name.to_string_lossy().to_ascii_uppercase();
         if upper.starts_with("AZUIFER_")
             || upper == "AZUNIVERSE_ADMIN_URL"
+            || upper == "AZUNIVERSE_ADMIN_TOKEN"
+            || upper == "AZUNIVERSE_ADMIN_TOKEN_FILE"
             || extra_env_prefixes.iter().any(|p| upper.starts_with(p))
         {
             command.env_remove(name);

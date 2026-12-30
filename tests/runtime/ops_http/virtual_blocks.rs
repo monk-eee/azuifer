@@ -22,14 +22,13 @@ fn request(
 }
 
 fn admin(server: &Server, method: &str, path: &str) -> Reply {
-    client()
-        .request(
-            method.parse().unwrap(),
-            format!("{}{path}", server.url("admin")),
-        )
-        .send()
-        .unwrap()
-        .into()
+    crate::common::server::admin(client().request(
+        method.parse().unwrap(),
+        format!("{}{path}", server.url("admin")),
+    ))
+    .send()
+    .unwrap()
+    .into()
 }
 
 #[test]
