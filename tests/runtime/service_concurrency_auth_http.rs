@@ -3,6 +3,7 @@ use crate::common::{
     signing::{KeyScheme, SharedKey},
 };
 
+use azuniverse_runtime::AdminToken;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Method, Url, blocking::Client, header::HeaderMap};
 use serde::Deserialize;
@@ -88,6 +89,7 @@ struct Server {
     service: &'static str,
     base: String,
     admin: String,
+    admin_token: AdminToken,
     client: Client,
 }
 
@@ -121,9 +123,11 @@ impl Server {
         if service == "file" {
             command.arg("--skip-api-version-check");
         }
+        let admin_token = AdminToken::generate().expect("instance admin token");
         command
             .env("AZUIFER_ACCOUNT_NAME", ACCOUNT)
             .env("AZUIFER_ACCOUNT_KEY", STANDARD.encode(KEY))
+            .env("AZUIFER_ADMIN_TOKEN", admin_token.expose())
             .env("TOKIO_WORKER_THREADS", "2")
             .args([
                 "serve",
@@ -141,6 +145,7 @@ impl Server {
             service,
             base: listeners.url(service).into(),
             admin: listeners.url("admin").into(),
+            admin_token,
             client: client().build().unwrap(),
         };
         if flags.contains(&"--tls-generate") {
@@ -159,7 +164,9 @@ impl Server {
     }
 
     fn admin(&self, method: Method, path: &str) -> Reply {
-        server::admin(self.client.request(method, format!("{}{path}", self.admin)))
+        self.client
+            .request(method, format!("{}{path}", self.admin))
+            .bearer_auth(self.admin_token.expose())
             .send()
             .expect("admin request")
             .into()

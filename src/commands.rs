@@ -51,6 +51,10 @@ fn ready_at(admin_url: &str) -> Result<()> {
 }
 
 pub(crate) fn status(options: Options, url: Option<String>, json: bool, ready: bool) -> Result<()> {
+    ensure!(
+        url.as_deref().is_none_or(|url| url.starts_with("http://")),
+        "the admin URL must start with http://"
+    );
     if ready && let Some(url) = &url {
         return ready_at(url);
     }

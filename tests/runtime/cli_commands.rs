@@ -485,13 +485,16 @@ fn status_names_what_is_wrong_with_an_admin_listener_that_answers_badly() {
         stderr(&output)
     );
 
-    let output = run(&["status", "--admin-url", "https://127.0.0.1:1"]);
-    assert!(!output.status.success());
-    assert!(
-        stderr(&output).contains("must start with http://"),
-        "{}",
-        stderr(&output)
-    );
+    let args = ["status", "--admin-url", "https://127.0.0.1:1"];
+    for flags in [&[][..], &["--ready"][..]] {
+        let output = run(&[args.as_slice(), flags].concat());
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("must start with http://"),
+            "{}",
+            stderr(&output)
+        );
+    }
 }
 
 #[test]
