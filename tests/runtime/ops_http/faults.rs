@@ -49,6 +49,7 @@ pub(super) fn sign_blob_put(
 fn post_fault(client: &Client, admin: &str, body: Value) -> reqwest::blocking::Response {
     client
         .post(format!("{admin}/_admin/faults"))
+        .with_admin_token()
         .header("content-type", "application/json")
         .body(body.to_string())
         .send()
@@ -66,11 +67,17 @@ fn fault_injection_is_disabled_by_default_and_requires_loopback() {
     let http = client();
     let admin = server.url("admin");
 
-    let status = parse_json(http.get(format!("{admin}/status")).send().unwrap());
+    let status = parse_json(
+        http.get(format!("{admin}/status"))
+            .with_admin_token()
+            .send()
+            .unwrap(),
+    );
     assert_eq!(status["fault_injection"], false);
 
     assert_eq!(
         http.get(format!("{admin}/_admin/faults"))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
@@ -82,6 +89,7 @@ fn fault_injection_is_disabled_by_default_and_requires_loopback() {
     );
     assert_eq!(
         http.delete(format!("{admin}/_admin/faults"))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
@@ -140,9 +148,19 @@ fn transient_503_faults_work_across_all_five_services_and_auto_expire() {
     let http = client();
     let admin = server.url("admin");
 
-    let status = parse_json(http.get(format!("{admin}/status")).send().unwrap());
+    let status = parse_json(
+        http.get(format!("{admin}/status"))
+            .with_admin_token()
+            .send()
+            .unwrap(),
+    );
     assert_eq!(status["fault_injection"], true);
-    let initial = parse_json(http.get(format!("{admin}/_admin/faults")).send().unwrap());
+    let initial = parse_json(
+        http.get(format!("{admin}/_admin/faults"))
+            .with_admin_token()
+            .send()
+            .unwrap(),
+    );
     assert_eq!(initial["rules"].as_array().unwrap().len(), 0);
 
     struct ServiceCase {
@@ -264,7 +282,12 @@ fn transient_503_faults_work_across_all_five_services_and_auto_expire() {
         }
 
         // Rule auto-expired after the 2nd hit.
-        let active = parse_json(http.get(format!("{admin}/_admin/faults")).send().unwrap());
+        let active = parse_json(
+            http.get(format!("{admin}/_admin/faults"))
+                .with_admin_token()
+                .send()
+                .unwrap(),
+        );
         assert_eq!(
             active["rules"].as_array().unwrap().len(),
             0,
@@ -366,6 +389,7 @@ fn supports_429_500_delays_head_keepalive_put_drain_delete_and_validation() {
     // --test-clock endpoint on Blob listener is never faulted.
     let clock = http
         .get(format!("{}/_azuifer/clock", server.url("blob")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(clock.status(), 200);
@@ -373,6 +397,7 @@ fn supports_429_500_delays_head_keepalive_put_drain_delete_and_validation() {
     // Delete single rule -> 204, second delete -> 404.
     assert_eq!(
         http.delete(format!("{admin}/_admin/faults/{rule_id}"))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
@@ -380,6 +405,7 @@ fn supports_429_500_delays_head_keepalive_put_drain_delete_and_validation() {
     );
     assert_eq!(
         http.delete(format!("{admin}/_admin/faults/{rule_id}"))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
@@ -495,12 +521,18 @@ fn supports_429_500_delays_head_keepalive_put_drain_delete_and_validation() {
 
     assert_eq!(
         http.delete(format!("{admin}/_admin/faults"))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
         204
     );
-    let cleared = parse_json(http.get(format!("{admin}/_admin/faults")).send().unwrap());
+    let cleared = parse_json(
+        http.get(format!("{admin}/_admin/faults"))
+            .with_admin_token()
+            .send()
+            .unwrap(),
+    );
     assert_eq!(cleared["rules"].as_array().unwrap().len(), 0);
 
     // Malformed / out-of-bounds payloads return 400 Bad Request JSON.
@@ -518,6 +550,7 @@ fn supports_429_500_delays_head_keepalive_put_drain_delete_and_validation() {
     }
     let bad_json = http
         .post(format!("{admin}/_admin/faults"))
+        .with_admin_token()
         .header("content-type", "application/json")
         .body("{not-json")
         .send()
@@ -531,12 +564,14 @@ fn env_and_toml_enable_fault_injection() {
     let http = client();
     let status = parse_json(
         http.get(format!("{}/status", env_server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap(),
     );
     assert_eq!(status["fault_injection"], true);
     assert_eq!(
         http.get(format!("{}/_admin/faults", env_server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
@@ -550,6 +585,7 @@ fn env_and_toml_enable_fault_injection() {
     let toml_server = Server::start(&["--config", config_str], &[]);
     let toml_status = parse_json(
         http.get(format!("{}/status", toml_server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap(),
     );
@@ -558,6 +594,7 @@ fn env_and_toml_enable_fault_injection() {
     let overridden = Server::start(&["--config", config_str, "--fault-injection=false"], &[]);
     let overridden_status = parse_json(
         http.get(format!("{}/status", overridden.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap(),
     );

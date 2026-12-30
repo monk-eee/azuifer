@@ -3,6 +3,7 @@
 //! directory rename is atomic for concurrent Blob listings, and leases and restarts stay
 //! coherent across both protocols. DFS operation details are in `dfs_http.rs`.
 
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     http::{etag, header_text as header},
     server,
@@ -76,6 +77,7 @@ impl Emulator {
                 "{}/_azuifer/clock/advance?seconds={seconds}",
                 self.admin
             ))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(response.status(), 200);

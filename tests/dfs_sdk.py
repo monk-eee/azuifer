@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from azure.core.exceptions import HttpResponseError, ResourceExistsError, ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient
 from azure.storage.filedatalake import DataLakeServiceClient
+from sdk_v030.run import fixture_admin_headers
 
 ACCOUNT = "testaccount"
 KEY = base64.b64encode(bytes(range(32))).decode()
@@ -48,6 +49,7 @@ class Server:
         env = {k: v for k, v in os.environ.items() if not k.startswith("AZUIFER_")}
         env["AZUIFER_ACCOUNT_NAME"] = ACCOUNT
         env["AZUIFER_ACCOUNT_KEY"] = KEY
+        self.admin_headers = fixture_admin_headers(env)
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--in-memory",
                    "--services", "blob,dfs", "--hns-accounts", ACCOUNT,
                    "--test-clock", "--shutdown-on-stdin-eof"]
@@ -69,7 +71,7 @@ class Server:
     def advance(self, seconds):
         request = urllib.request.Request(
             f"http://127.0.0.1:{self.ports['admin']}/_azuifer/clock/advance?seconds={seconds}",
-            method="POST")
+            method="POST", headers=self.admin_headers)
         with urllib.request.urlopen(request) as response:
             assert response.status == 200
 

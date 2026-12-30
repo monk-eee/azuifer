@@ -16,7 +16,9 @@ fn admin_call(
     headers: &[(&str, &[u8])],
     body: &str,
 ) -> reqwest::blocking::Response {
-    let mut request = client().request(method, format!("{}{path}", server.url("admin")));
+    let mut request = client()
+        .request(method, format!("{}{path}", server.url("admin")))
+        .with_admin_token();
     for (name, value) in headers {
         request = request.header(
             HeaderName::from_bytes(name.as_bytes()).unwrap(),
@@ -229,6 +231,7 @@ fn the_account_guard_leaves_the_test_clock_and_static_website_hosts_alone() {
     );
     let clock = client()
         .get(format!("{}/_azuifer/clock", server.url("blob")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(clock.status(), 200);

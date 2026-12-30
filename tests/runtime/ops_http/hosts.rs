@@ -6,6 +6,7 @@ use super::{
     checkpoints::{add_fault, admin, expect, get, list, offset, op, put, start},
     client,
 };
+use crate::common::server::AdminRequest as _;
 use reqwest::{Method, blocking::Response};
 use serde_json::json;
 
@@ -29,6 +30,9 @@ fn send(
     }
     for (name, value) in headers {
         request = request.header(*name, *value);
+    }
+    if listener == "admin" || path.starts_with("/_azuifer/") {
+        request = request.with_admin_token();
     }
     request.send().unwrap()
 }
@@ -290,6 +294,8 @@ fn an_admin_listener_for_other_containers_answers_to_private_names() {
             "--bind",
             "0.0.0.0",
             "--allow-dev-key-on-bind",
+            "--admin-bind",
+            "same",
             "--services",
             "blob",
         ],
@@ -297,9 +303,33 @@ fn an_admin_listener_for_other_containers_answers_to_private_names() {
     );
     let url = server.url("admin").replace("0.0.0.0", "127.0.0.1");
     for (host, status) in [("azuifer:10005", 200), ("other.example:10005", 403)] {
-        let request = client().get(format!("{url}/status")).header("host", host);
+        let request = client()
+            .get(format!("{url}/status"))
+            .with_admin_token()
+            .header("host", host);
         assert_eq!(request.send().unwrap().status(), status, "{host}");
     }
+}
+
+#[test]
+fn a_non_loopback_data_bind_leaves_admin_on_loopback_by_default() {
+    let server = Server::start(
+        &[
+            "--bind",
+            "0.0.0.0",
+            "--allow-dev-key-on-bind",
+            "--services",
+            "blob",
+        ],
+        &[],
+    );
+    assert!(server.url("blob").starts_with("http://0.0.0.0:"));
+    assert!(server.url("admin").starts_with("http://127.0.0.1:"));
+    let probe = client()
+        .get(format!("{}/readyz", server.url("admin")))
+        .send()
+        .unwrap();
+    assert_eq!(probe.status(), 200);
 }
 
 #[test]

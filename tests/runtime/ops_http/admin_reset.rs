@@ -130,6 +130,7 @@ pub(super) fn populate_all_five_services(server: &Server) {
                 "{}/_admin/containers/{ACCOUNT}/box1/immutability-policy",
                 server.url("admin")
             ))
+            .with_admin_token()
             .header("content-type", "application/json")
             .body(r#"{"retention_days":7,"locked":false}"#)
             .send()
@@ -327,6 +328,7 @@ fn admin_reset_is_disabled_by_default_and_preserves_data() {
     );
     assert_eq!(
         http.post(format!("{admin}/_admin/reset"))
+            .with_admin_token()
             .send()
             .unwrap()
             .status(),
@@ -391,6 +393,7 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
     // Add a fault rule and advance the test clock by 1 hour.
     assert_eq!(
         http.post(format!("{admin}/_admin/faults"))
+            .with_admin_token()
             .header("content-type", "application/json")
             .body(r#"{"service":"queue","status":503}"#)
             .send()
@@ -398,12 +401,17 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
             .status(),
         201
     );
-    let clock_before =
-        parse_json(http.get(format!("{admin}/_azuifer/clock")).send().unwrap())["unix_ms"]
-            .as_i64()
-            .unwrap();
+    let clock_before = parse_json(
+        http.get(format!("{admin}/_azuifer/clock"))
+            .with_admin_token()
+            .send()
+            .unwrap(),
+    )["unix_ms"]
+        .as_i64()
+        .unwrap();
     let clock_advanced = parse_json(
         http.post(format!("{admin}/_azuifer/clock/advance?seconds=300"))
+            .with_admin_token()
             .send()
             .unwrap(),
     )["unix_ms"]
@@ -415,6 +423,7 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
     for bad in ["?service=bogus", "?faults=maybe", "?unknown=1"] {
         let resp = http
             .post(format!("{admin}/_admin/reset{bad}"))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(resp.status(), 400, "{bad}");
@@ -424,6 +433,7 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
     // Selective reset of Queue preserves Blob/DFS, Table, FileREST, faults, and clock.
     let partial = http
         .post(format!("{admin}/_admin/reset?service=queue"))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(partial.status(), 200);
@@ -464,7 +474,12 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
         200
     );
     assert_eq!(
-        parse_json(http.get(format!("{admin}/_admin/faults")).send().unwrap())["rules"]
+        parse_json(
+            http.get(format!("{admin}/_admin/faults"))
+                .with_admin_token()
+                .send()
+                .unwrap()
+        )["rules"]
             .as_array()
             .unwrap()
             .len(),
@@ -474,6 +489,7 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
     // Full reset with ?faults=true&clock=true clears everything cleanly.
     let full = http
         .post(format!("{admin}/_admin/reset?faults=true&clock=true"))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(full.status(), 200);
@@ -494,16 +510,25 @@ fn admin_reset_clears_all_five_services_selectively_and_with_faults_and_clock() 
 
     assert_all_five_empty(&server);
     assert_eq!(
-        parse_json(http.get(format!("{admin}/_admin/faults")).send().unwrap())["rules"]
+        parse_json(
+            http.get(format!("{admin}/_admin/faults"))
+                .with_admin_token()
+                .send()
+                .unwrap()
+        )["rules"]
             .as_array()
             .unwrap()
             .len(),
         0
     );
-    let clock_after =
-        parse_json(http.get(format!("{admin}/_azuifer/clock")).send().unwrap())["unix_ms"]
-            .as_i64()
-            .unwrap();
+    let clock_after = parse_json(
+        http.get(format!("{admin}/_azuifer/clock"))
+            .with_admin_token()
+            .send()
+            .unwrap(),
+    )["unix_ms"]
+        .as_i64()
+        .unwrap();
     assert!(
         clock_after < clock_advanced - 200_000,
         "test clock offset must be reset"
@@ -588,6 +613,7 @@ fn admin_reset_clears_persistent_sqlite_and_disk_extents_across_restart() {
 
         let reset = client()
             .post(format!("{}/_admin/reset", server.url("admin")))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(reset.status(), 200);
@@ -636,6 +662,7 @@ fn admin_reset_env_and_toml_config_and_disabled_subsystem_refusals() {
     ] {
         let resp = http
             .post(format!("{admin}/_admin/reset{query}"))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(resp.status(), 400, "{query}");
@@ -643,7 +670,11 @@ fn admin_reset_env_and_toml_config_and_disabled_subsystem_refusals() {
         assert!(msg.contains(expected), "{query}: {msg}");
     }
 
-    let ok = http.post(format!("{admin}/_admin/reset")).send().unwrap();
+    let ok = http
+        .post(format!("{admin}/_admin/reset"))
+        .with_admin_token()
+        .send()
+        .unwrap();
     assert_eq!(ok.status(), 200);
     assert_eq!(parse_json(ok)["services"], serde_json::json!(["blob"]));
     drop(server);
@@ -717,6 +748,7 @@ fn admin_reset_env_and_toml_config_and_disabled_subsystem_refusals() {
     // ?reseed=true wipes runtime data and immediately restores declared startup seeds.
     let reseeded = http
         .post(format!("{}/_admin/reset?reseed=true", seeded.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(reseeded.status(), 200);
@@ -760,6 +792,7 @@ fn admin_reset_env_and_toml_config_and_disabled_subsystem_refusals() {
     // Bare POST /_admin/reset wipes seeded resources completely empty (reseeded = false).
     let wiped = http
         .post(format!("{}/_admin/reset", seeded.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(wiped.status(), 200);

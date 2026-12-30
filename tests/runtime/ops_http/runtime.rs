@@ -52,6 +52,7 @@ fn call(
 fn scrape(server: &Server) -> String {
     client()
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()

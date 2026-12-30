@@ -27,6 +27,7 @@ from azure.storage.blob import AccountSasPermissions, BlobServiceClient, Resourc
 from azure.storage.queue import QueueServiceClient
 from azure.storage.queue import generate_account_sas as queue_sas
 from azure.storage.queue import ResourceTypes as QueueResourceTypes, AccountSasPermissions as QueuePermissions
+from sdk_v030.run import fixture_admin_headers
 
 ACCOUNT = "testaccount"
 KEY = base64.b64encode(bytes(range(32))).decode()
@@ -45,6 +46,7 @@ class Server:
         env = {k: v for k, v in os.environ.items() if not k.startswith("AZUIFER_")}
         env["AZUIFER_ACCOUNT_NAME"] = ACCOUNT
         env["AZUIFER_ACCOUNT_KEY"] = KEY
+        self.admin_headers = fixture_admin_headers(env)
         command = [binary, "serve", "--port", "0", "--admin-port", "0", "--in-memory",
                    "--services", "blob,queue", "--queue-port", "0", "--request-log-size", "200",
                    "--shutdown-on-stdin-eof"]
@@ -102,7 +104,8 @@ def main():
         queues.create_queue("work")
         queues.get_queue_client("work").send_message("ping")
 
-        answer = requests.get(server.urls["admin"] + "/_admin/requests", timeout=10, proxies={"http": None, "https": None})
+        answer = requests.get(server.urls["admin"] + "/_admin/requests", headers=server.admin_headers,
+                              timeout=10, proxies={"http": None, "https": None})
         check("the inspector answers", answer.status_code == 200, answer.text)
         body = answer.json()
         text = answer.text
@@ -120,7 +123,7 @@ def main():
         check("no signature reaches the inspector", all(s not in text for s in signatures))
         check("no account key reaches the inspector", KEY not in text and "SharedKey" not in text)
         queue_only = requests.get(server.urls["admin"] + "/_admin/requests?service=queue&status=2xx",
-                                  timeout=10, proxies={"http": None, "https": None}).json()
+                                  headers=server.admin_headers, timeout=10, proxies={"http": None, "https": None}).json()
         check("filters apply", queue_only["returned"] >= 2 and all(e["service"] == "queue" for e in queue_only["requests"]))
     finally:
         server.stop()

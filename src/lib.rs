@@ -85,12 +85,9 @@ enum Command {
     },
     /// Show the status of a running instance.
     Status {
-        #[arg(
-            long,
-            env = "AZUIFER_ADMIN_URL",
-            default_value = "http://127.0.0.1:10005"
-        )]
-        admin_url: String,
+        /// Override the configured admin URL.
+        #[arg(long, env = "AZUIFER_ADMIN_URL")]
+        admin_url: Option<String>,
         /// Print the raw JSON from the admin `/status` endpoint.
         #[arg(long, conflicts_with = "ready")]
         json: bool,
@@ -258,7 +255,11 @@ async fn run_cli() -> Result<()> {
             admin_url,
             json,
             ready,
-        } => commands::status(&admin_url, json, ready),
+        } => azuifer_core::exec::spawn_blocking(move || {
+            commands::status(cli.options, admin_url, json, ready)
+        })
+        .await
+        .into_app_err("status command did not complete")?,
         Command::Init {
             out,
             force,

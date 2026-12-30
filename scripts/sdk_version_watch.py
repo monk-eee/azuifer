@@ -196,7 +196,7 @@ class RecordingProxy:
         self.server.server_close()
 
 
-def _start_azuifer(binary: str, services: tuple[str, ...]) -> tuple[subprocess.Popen[str], dict[str, str]]:
+def _start_azuifer(binary: str, services: tuple[str, ...]) -> tuple[subprocess.Popen[str], dict[str, str], str]:
     port_flags = ("--port", "--admin-port", "--queue-port", "--table-port", "--dfs-port", "--file-port")
     cmd = [
         binary,
@@ -214,6 +214,8 @@ def _start_azuifer(binary: str, services: tuple[str, ...]) -> tuple[subprocess.P
         "--shutdown-on-stdin-eof",
     ]
     env = {k: v for k, v in os.environ.items() if not k.startswith("AZUIFER_")}
+    token = os.urandom(32).hex()
+    env["AZUIFER_ADMIN_TOKEN"] = token
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
@@ -237,18 +239,18 @@ def _start_azuifer(binary: str, services: tuple[str, ...]) -> tuple[subprocess.P
     if "admin" not in urls:
         proc.kill()
         raise RuntimeError("timed out waiting for azuifer admin_url")
-    return proc, urls
+    return proc, urls, token
 
 
-def _fetch_admin_requests(admin_url: str) -> list[dict[str, Any]]:
+def _fetch_admin_requests(admin_url: str, token: str) -> list[dict[str, Any]]:
     url = f"{admin_url.rstrip('/')}/_admin/requests?limit=1000"
-    try:
-        with urllib.request.urlopen(url, timeout=10) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, json.JSONDecodeError, OSError):
-        return []
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, timeout=10) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
     requests_list = payload.get("requests")
-    return requests_list if isinstance(requests_list, list) else []
+    if not isinstance(requests_list, list):
+        raise ValueError("the Azuifer request inspector did not return a requests array")
+    return requests_list
 
 
 def run_probe(args: argparse.Namespace) -> int:
@@ -258,7 +260,7 @@ def run_probe(args: argparse.Namespace) -> int:
         if service not in SERVICES:
             raise ValueError(f"unknown service {service!r}")
 
-    proc, upstream_urls = _start_azuifer(args.binary, services)
+    proc, upstream_urls, token = _start_azuifer(args.binary, services)
     captured: list[dict[str, Any]] = []
     lock = threading.Lock()
     proxies: list[RecordingProxy] = []
@@ -283,7 +285,7 @@ def run_probe(args: argparse.Namespace) -> int:
             raise ValueError("probe requires a client command after `--`")
 
         completed = subprocess.run(command, env=probe_env, check=False)
-        admin_requests = _fetch_admin_requests(upstream_urls["admin"])
+        admin_requests = _fetch_admin_requests(upstream_urls["admin"], token)
     finally:
         for proxy in proxies:
             proxy.stop()

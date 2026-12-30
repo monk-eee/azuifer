@@ -1,4 +1,5 @@
 use crate::common::server;
+use crate::common::server::AdminRequest as _;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::blocking::Client;
@@ -86,6 +87,7 @@ fn client() -> Client {
 fn status_json(client: &Client, server: &Server) -> serde_json::Value {
     let body = client
         .get(format!("{}/status", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap()
         .text()
@@ -156,6 +158,7 @@ fn metrics_count_requests_per_service_and_never_expose_secrets() {
 
     let response = client
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(response.status(), 200);
@@ -224,6 +227,7 @@ fn metrics_are_not_served_unless_enabled() {
     let server = Server::start(&[], &[]);
     let response = client()
         .get(format!("{}/metrics", server.url("admin")))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(response.status(), 404);
@@ -284,16 +288,42 @@ fn logs_follow_the_selected_format_and_file() {
             ))
             .send()
             .unwrap();
+        let expected = ["queue", "admin"].map(|service| {
+            let address = server.url(service).strip_prefix("http://").unwrap();
+            format!("service={service} address={address}")
+        });
         drop(server);
+        let log = std::fs::read_to_string(path).unwrap();
+        assert!(
+            !log.contains(server::admin_token().expose()),
+            "log exposed the admin token"
+        );
+        if format == "json" {
+            let listeners: Vec<_> = log
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .filter(|event| event["fields"]["event"] == "azuifer.server.listening")
+                .map(|event| {
+                    let fields = &event["fields"];
+                    assert_eq!(fields["message"], "listening");
+                    fields["fields"].as_str().unwrap().to_owned()
+                })
+                .collect();
+            assert_eq!(listeners, expected);
+        } else {
+            assert!(
+                log.lines()
+                    .all(|line| serde_json::from_str::<serde_json::Value>(line).is_err())
+            );
+            for fields in expected {
+                assert!(
+                    log.lines()
+                        .any(|line| line.contains("listening") && line.contains(&fields)),
+                    "missing listener event: {fields}"
+                );
+            }
+        }
     }
-    let json = std::fs::read_to_string(&json_log).unwrap();
-    let first: serde_json::Value = serde_json::from_str(json.lines().next().unwrap()).unwrap();
-    assert_eq!(first["fields"]["message"], "listening");
-    let text = std::fs::read_to_string(&text_log).unwrap();
-    assert!(
-        text.contains("listening")
-            && serde_json::from_str::<serde_json::Value>(text.lines().next().unwrap()).is_err()
-    );
 }
 
 /// (path, body) of every request a fake collector received.

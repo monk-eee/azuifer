@@ -136,7 +136,7 @@ def ready_ports(process, output):
 
 
 @contextlib.contextmanager
-def server(binary, mode, root, key, memory_limit_mib, *, stage_log=None):
+def server(binary, mode, root, key, memory_limit_mib, *, stage_log=None, admin_token=None):
     seeded = workload.SEEDED
     config = root / "benchmark.toml"
     config.write_text(
@@ -152,6 +152,8 @@ def server(binary, mode, root, key, memory_limit_mib, *, stage_log=None):
     ]
     command += ["--location", str(root / "data")] if mode == "persistent" else ["--in-memory"]
     env = dict(server_environment(), TOKIO_WORKER_THREADS="2")
+    if admin_token is not None:
+        env["AZUIFER_ADMIN_TOKEN"] = admin_token
     if stage_log is not None:
         workload.require(mode == "persistent", "commit profiling needs a disk store")
         command = [str(binary), "azurite", "--blobPort", "0", "--queuePort", "0", "--tablePort", "0",
@@ -185,8 +187,9 @@ def run_mode(binary, mode, data_root, parameters):
     with tempfile.TemporaryDirectory(prefix="azuifer-bench-", dir=data_root) as directory:
         key = os.urandom(32)
         root = Path(directory)
-        with server(binary, mode, root, key, parameters["memory_limit_mib"]) as (process, ports):
-            client = workload.Workloads(ports, key, parameters["stream_bytes"])
+        admin_token = os.urandom(32).hex()
+        with server(binary, mode, root, key, parameters["memory_limit_mib"], admin_token=admin_token) as (process, ports):
+            client = workload.Workloads(ports, key, parameters["stream_bytes"], admin_token=admin_token)
             parallel = None
             try:
                 client.setup()

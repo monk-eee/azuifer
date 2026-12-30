@@ -139,6 +139,46 @@ fn status_reports_a_running_instance() {
 }
 
 #[test]
+fn status_finds_the_persisted_admin_token_after_a_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut command = azuifer();
+        command.env_remove("AZUIFER_ADMIN_TOKEN");
+        Server::spawn(
+            command,
+            &["--location", path(data.path()), "--services", "blob"],
+        )
+    };
+    let token_file = data.path().join(azuniverse_runtime::ADMIN_TOKEN_FILE);
+    let first = start();
+    let token = azuniverse_runtime::AdminToken::read_file(&token_file).unwrap();
+    drop(first);
+    let restarted = start();
+    let output = azuifer()
+        .env_remove("AZUIFER_ADMIN_TOKEN")
+        .args([
+            "--location",
+            path(data.path()),
+            "status",
+            "--admin-url",
+            &restarted.admin,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !stdout(&output).contains(token.expose()),
+        "status must not return an admin token"
+    );
+    let current = azuniverse_runtime::AdminToken::read_file(&token_file).unwrap();
+    assert!(
+        token.matches(current.expose().as_bytes()),
+        "restart must preserve the token"
+    );
+}
+
+#[test]
 fn status_fails_when_nothing_is_listening() {
     let closed = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", closed.local_addr().unwrap());
@@ -432,7 +472,7 @@ fn status_names_what_is_wrong_with_an_admin_listener_that_answers_badly() {
     let no_code = fake_admin(&[("*", "HTTP/1.0\r\n\r\nbody")]);
     let output = run(&["status", "--admin-url", &no_code]);
     assert!(
-        stderr(&output).contains("malformed admin status line"),
+        stderr(&output).contains("malformed admin response"),
         "{}",
         stderr(&output)
     );
@@ -445,13 +485,16 @@ fn status_names_what_is_wrong_with_an_admin_listener_that_answers_badly() {
         stderr(&output)
     );
 
-    let output = run(&["status", "--admin-url", "https://127.0.0.1:1"]);
-    assert!(!output.status.success());
-    assert!(
-        stderr(&output).contains("must start with http://"),
-        "{}",
-        stderr(&output)
-    );
+    let args = ["status", "--admin-url", "https://127.0.0.1:1"];
+    for flags in [&[][..], &["--ready"][..]] {
+        let output = run(&[args.as_slice(), flags].concat());
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("must start with http://"),
+            "{}",
+            stderr(&output)
+        );
+    }
 }
 
 #[test]

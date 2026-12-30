@@ -6,8 +6,11 @@
 //! `DELETE /discovery/register/azuifer` on graceful shutdown. Only loopback `http://`
 //! host URLs are contacted, and registration failures never block standalone startup.
 
-use crate::config::{Config, DEV_ACCOUNT, PUBLIC_DEV_KEY, Service};
+use crate::config::{Config, DEV_ACCOUNT, PUBLIC_DEV_KEY, Service, product_env};
+use crate::error::Result as ConfigResult;
 use azuifer_core::domain::AccountName;
+use azuniverse_runtime::{AdminBind, AdminToken, ProductEnv, RuntimeArgs, RuntimeDefaults};
+use ohno::IntoAppError as _;
 use serde_json::{Value, json};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -23,12 +26,53 @@ const MUTATION_HEADER: &str = "x-azuniverse-ui";
 const HOST_IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_RESPONSE_HEAD_BYTES: usize = 4096;
 
+pub(crate) struct HostSettings {
+    url: String,
+    env: ProductEnv,
+}
+
+impl HostSettings {
+    pub(crate) fn from_env(
+        get_env: &mut impl FnMut(&str) -> ConfigResult<Option<String>>,
+    ) -> ConfigResult<Option<Self>> {
+        let Some(url) = get_env(ADMIN_URL_ENV)?.filter(|url| !url.trim().is_empty()) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            url,
+            env: product_env("AZUNIVERSE", get_env)?,
+        }))
+    }
+
+    fn token(env: ProductEnv) -> ConfigResult<AdminToken> {
+        let args = RuntimeArgs {
+            admin_bind: Some(AdminBind::Loopback),
+            in_memory: Some(true),
+            ..RuntimeArgs::default()
+        };
+        let config = args
+            .resolve_in(
+                &RuntimeDefaults {
+                    product: "azuniverse",
+                    admin_port: 10010,
+                    location: Default::default(),
+                },
+                &env,
+            )
+            .into_app_err("invalid host token configuration")?;
+        config
+            .find_admin_token()
+            .into_app_err("could not load the host token")?
+            .into_app_err("set AZUNIVERSE_ADMIN_TOKEN or AZUNIVERSE_ADMIN_TOKEN_FILE to register")
+    }
+}
+
 /// Active registration handle held by [`crate::server`] to deregister on graceful shutdown.
 #[derive(Debug, Clone)]
 pub(crate) struct HostRegistration {
     host_addr: SocketAddr,
     host_header: String,
-    service_name: &'static str,
+    token: AdminToken,
 }
 
 impl HostRegistration {
@@ -37,36 +81,47 @@ impl HostRegistration {
     /// Returns `None` (without failing startup) if `host_admin_url` is not a valid loopback
     /// `http://` URL or if the host rejects or cannot be reached.
     pub(crate) async fn register(
-        host_admin_url: &str,
+        host: &HostSettings,
         admin_addr: SocketAddr,
         bound: &[(Service, SocketAddr)],
-        scheme: &str,
         config: &Config,
+        product_token: &AdminToken,
     ) -> Option<Self> {
-        let Some((host_addr, host_header)) = parse_loopback_http(host_admin_url) else {
+        let Some((host_addr, host_header)) = parse_loopback_http(&host.url) else {
             warn!("ignoring invalid or non-loopback AZUNIVERSE_ADMIN_URL; continuing standalone");
             return None;
         };
-        let payload = build_registration_payload(admin_addr, bound, scheme, config).to_string();
-
-        match send_host_request(
-            host_addr,
-            &host_header,
-            "POST",
-            "/discovery/register",
-            Some(&payload),
-        )
-        .await
+        let env = host.env.clone();
+        let token = match azuifer_core::exec::spawn_blocking(move || HostSettings::token(env)).await
         {
-            Ok(status) if (200..300).contains(&status) => Some(Self {
-                host_addr,
-                host_header,
-                service_name: SERVICE_NAME,
-            }),
+            Ok(Ok(token)) => token,
+            Ok(Err(error)) => {
+                warn!(%error, "skipping azuniverse discovery registration");
+                return None;
+            }
+            Err(error) => {
+                warn!(%error, "host token loading did not complete; skipping discovery registration");
+                return None;
+            }
+        };
+        let payload =
+            build_registration_payload(admin_addr, bound, config.scheme(), config, product_token)
+                .to_string();
+
+        let registration = Self {
+            host_addr,
+            host_header,
+            token,
+        };
+        match registration
+            .send("POST", "/discovery/register", Some(&payload))
+            .await
+        {
+            Ok(status) if (200..300).contains(&status) => Some(registration),
             Ok(status) => {
                 warn!(
                     status,
-                    host = %host_header,
+                    host = %registration.host_header,
                     "azuniverse host rejected discovery registration"
                 );
                 None
@@ -74,7 +129,7 @@ impl HostRegistration {
             Err(err) => {
                 warn!(
                     error = %err,
-                    host = %host_header,
+                    host = %registration.host_header,
                     "could not reach azuniverse host for discovery registration"
                 );
                 None
@@ -84,16 +139,30 @@ impl HostRegistration {
 
     /// Best-effort deregistration called during graceful shutdown.
     pub(crate) async fn deregister(&self) {
-        let path = format!("/discovery/register/{}", self.service_name);
-        if let Err(err) =
-            send_host_request(self.host_addr, &self.host_header, "DELETE", &path, None).await
+        match self
+            .send("DELETE", "/discovery/register/azuifer", None)
+            .await
         {
-            debug!(
-                error = %err,
-                host = %self.host_header,
-                "could not reach azuniverse host for discovery deregistration"
-            );
+            Ok(status) if (200..300).contains(&status) => (),
+            Ok(status) => {
+                warn!(status, host = %self.host_header, "azuniverse host rejected discovery deregistration")
+            }
+            Err(error) => {
+                debug!(%error, host = %self.host_header, "could not reach azuniverse host for discovery deregistration")
+            }
         }
+    }
+
+    async fn send(&self, method: &str, path: &str, json: Option<&str>) -> Result<u16, String> {
+        send_host_request(
+            self.host_addr,
+            &self.host_header,
+            &self.token,
+            method,
+            path,
+            json,
+        )
+        .await
     }
 }
 
@@ -113,6 +182,7 @@ pub(crate) fn build_registration_payload(
     bound: &[(Service, SocketAddr)],
     scheme: &str,
     config: &Config,
+    product_token: &AdminToken,
 ) -> Value {
     let endpoints: Vec<Value> = bound
         .iter()
@@ -136,6 +206,7 @@ pub(crate) fn build_registration_payload(
     json!({
         "name": SERVICE_NAME,
         "admin_url": format!("http://{admin_addr}"),
+        "admin_token": product_token.expose(),
         "endpoints": endpoints,
         "connection_strings": connection_strings,
     })
@@ -197,6 +268,7 @@ pub(crate) fn parse_loopback_http(url: &str) -> Option<(SocketAddr, String)> {
 async fn send_host_request(
     addr: SocketAddr,
     host_header: &str,
+    token: &AdminToken,
     method: &str,
     path: &str,
     json_body: Option<&str>,
@@ -205,7 +277,8 @@ async fn send_host_request(
         let mut stream = TcpStream::connect(addr).await.map_err(|e| e.to_string())?;
         let body = json_body.unwrap_or("");
         let mut req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\n{MUTATION_HEADER}: 1\r\nConnection: close\r\nContent-Length: {}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\n{MUTATION_HEADER}: 1\r\nAuthorization: {}\r\nConnection: close\r\nContent-Length: {}\r\n",
+            token.bearer(),
             body.len()
         );
         if json_body.is_some() {
@@ -250,6 +323,13 @@ mod tests {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
+
+    fn host(url: impl Into<String>, token: &AdminToken) -> HostSettings {
+        HostSettings {
+            url: url.into(),
+            env: ProductEnv::from_pairs([("AZUNIVERSE_ADMIN_TOKEN", token.expose())]),
+        }
+    }
 
     fn sample_bound() -> Vec<(Service, SocketAddr)> {
         vec![
@@ -301,7 +381,8 @@ mod tests {
         let admin_addr: SocketAddr = "127.0.0.1:10005".parse().unwrap();
         let bound = sample_bound();
 
-        let payload = build_registration_payload(admin_addr, &bound, "https", &config);
+        let token = AdminToken::generate().unwrap();
+        let payload = build_registration_payload(admin_addr, &bound, "https", &config, &token);
         assert_eq!(payload["name"], "azuifer");
         assert_eq!(payload["admin_url"], "http://127.0.0.1:10005");
 
@@ -347,7 +428,9 @@ mod tests {
         })
         .unwrap();
         let admin_addr: SocketAddr = "127.0.0.1:10005".parse().unwrap();
-        let payload = build_registration_payload(admin_addr, &sample_bound(), "http", &config);
+        let token = AdminToken::generate().unwrap();
+        let payload =
+            build_registration_payload(admin_addr, &sample_bound(), "http", &config, &token);
 
         assert!(payload["connection_strings"].as_array().unwrap().is_empty());
         assert!(!payload.to_string().contains(&custom_key));
@@ -418,13 +501,15 @@ mod tests {
         });
 
         let config = Config::load_without_env_accounts(Options::default()).unwrap();
+        let host_token = AdminToken::generate().unwrap();
+        let product_token = AdminToken::generate().unwrap();
         let admin_addr: SocketAddr = "127.0.0.1:10005".parse().unwrap();
         let reg = HostRegistration::register(
-            &format!("http://{host_addr}"),
+            &host(format!("http://{host_addr}"), &host_token),
             admin_addr,
             &sample_bound(),
-            "http",
             &config,
+            &product_token,
         )
         .await
         .expect("registration should succeed against loopback stub");
@@ -440,12 +525,22 @@ mod tests {
                 .1
                 .to_ascii_lowercase()
                 .contains("x-azuniverse-ui: 1"),
-            "missing mutation header: {}",
-            requests[0].1
+            "missing registration mutation header"
+        );
+        assert!(
+            requests[0]
+                .1
+                .lines()
+                .any(|line| line == format!("Authorization: {}", host_token.bearer()))
         );
         let body: Value = serde_json::from_str(&requests[0].2).unwrap();
         assert_eq!(body["name"], "azuifer");
         assert_eq!(body["admin_url"], "http://127.0.0.1:10005");
+        assert!(
+            body["admin_token"]
+                .as_str()
+                .is_some_and(|value| product_token.matches(value.as_bytes()))
+        );
         let names: Vec<&str> = body["endpoints"]
             .as_array()
             .unwrap()
@@ -460,8 +555,13 @@ mod tests {
                 .1
                 .to_ascii_lowercase()
                 .contains("x-azuniverse-ui: 1"),
-            "missing mutation header: {}",
-            requests[1].1
+            "missing deregistration mutation header"
+        );
+        assert!(
+            requests[1]
+                .1
+                .lines()
+                .any(|line| line == format!("Authorization: {}", host_token.bearer()))
         );
     }
 
@@ -470,25 +570,26 @@ mod tests {
         let config = Config::load_without_env_accounts(Options::default()).unwrap();
         let admin_addr: SocketAddr = "127.0.0.1:10005".parse().unwrap();
         let bound = sample_bound();
+        let token = AdminToken::generate().unwrap();
 
         assert!(
             HostRegistration::register(
-                "http://10.0.0.5:10010",
+                &host("http://10.0.0.5:10010", &token),
                 admin_addr,
                 &bound,
-                "http",
-                &config
+                &config,
+                &token
             )
             .await
             .is_none()
         );
         assert!(
             HostRegistration::register(
-                "https://127.0.0.1:10010",
+                &host("https://127.0.0.1:10010", &token),
                 admin_addr,
                 &bound,
-                "http",
-                &config
+                &config,
+                &token
             )
             .await
             .is_none()
@@ -508,11 +609,11 @@ mod tests {
         });
         assert!(
             HostRegistration::register(
-                &format!("http://{rejecting_addr}"),
+                &host(format!("http://{rejecting_addr}"), &token),
                 admin_addr,
                 &bound,
-                "http",
-                &config
+                &config,
+                &token
             )
             .await
             .is_none()
@@ -525,11 +626,11 @@ mod tests {
         drop(closed);
         assert!(
             HostRegistration::register(
-                &format!("http://{closed_addr}"),
+                &host(format!("http://{closed_addr}"), &token),
                 admin_addr,
                 &bound,
-                "http",
-                &config
+                &config,
+                &token
             )
             .await
             .is_none()

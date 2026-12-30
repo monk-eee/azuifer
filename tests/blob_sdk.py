@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
+from sdk_v030.run import admin_headers
 
 from azure.core import MatchConditions
 from azure.core.exceptions import (
@@ -123,7 +124,7 @@ class Context:
 
     def advance(self, seconds):
         request = urllib.request.Request(
-            f"{self.blob_url}/_azuifer/clock/advance?seconds={seconds}", method="POST"
+            f"{self.blob_url}/_azuifer/clock/advance?seconds={seconds}", method="POST", headers=admin_headers()
         )
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         opener.open(request, timeout=10).read()
@@ -388,7 +389,7 @@ def fault_injection_retry(ctx):
         return "skip"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"{ctx.admin_url}/status", timeout=5) as response:
+        with opener.open(urllib.request.Request(f"{ctx.admin_url}/status", headers=admin_headers()), timeout=5) as response:
             status = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, OSError):
         return "skip"
@@ -399,7 +400,7 @@ def fault_injection_retry(ctx):
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json"} if data is not None else {}
         request = urllib.request.Request(
-            f"{ctx.admin_url}{path}", data=data, method=method, headers=headers
+            f"{ctx.admin_url}{path}", data=data, method=method, headers={**headers, **admin_headers()}
         )
         with opener.open(request, timeout=5) as response:
             body = response.read()

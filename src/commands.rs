@@ -5,6 +5,7 @@ use crate::{
     admin::Status,
     config::{Config, Options, Service},
 };
+use azuniverse_runtime::{AdminResponse, AdminTokenSource, admin_get};
 use ohno::IntoAppError as _;
 
 mod init;
@@ -13,10 +14,8 @@ pub(crate) use init::{
 };
 use std::{
     fs::{self, OpenOptions, TryLockError},
-    io::{Read as _, Write as _},
-    net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _},
+    net::{IpAddr, TcpListener},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -41,57 +40,54 @@ const STATE_ENTRIES: [&str; 8] = [
     "file",
 ];
 
-fn http_get(base: &str, path: &str) -> Result<(u16, String)> {
-    let authority = base
-        .strip_prefix("http://")
-        .into_app_err("the admin URL must start with http://")?
-        .trim_end_matches('/');
-    let target = if authority.contains(':') {
-        authority.to_owned()
-    } else {
-        format!("{authority}:80")
-    };
-    let address = target
-        .to_socket_addrs()
-        .into_app_err_with(|| format!("invalid admin address `{authority}`"))?
-        .next()
-        .into_app_err("the admin address did not resolve")?;
-    let timeout = Duration::from_secs(3);
-    let mut stream = TcpStream::connect_timeout(&address, timeout)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    write!(
-        stream,
-        "GET {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
-    )?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response)?;
-    let (head, body) = response
-        .split_once("\r\n\r\n")
-        .into_app_err("malformed admin response")?;
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .into_app_err("malformed admin status line")?;
-    Ok((status, body.to_owned()))
+fn ready_at(admin_url: &str) -> Result<()> {
+    let response = admin_get(admin_url, "/readyz")
+        .into_app_err_with(|| format!("Azuifer is not reachable at {admin_url}"))?;
+    ensure!(
+        response.status == 200 && response.body.trim() == "ready",
+        "Azuifer is not ready at {admin_url}"
+    );
+    Ok(())
 }
 
-pub(crate) fn status(admin_url: &str, json: bool, ready: bool) -> Result<()> {
-    let unreachable = |error: &dyn std::fmt::Display| {
-        ohno::app_err!("Azuifer is not reachable at {admin_url}: {error}")
-    };
-    if ready {
-        let (code, body) = http_get(admin_url, "/readyz").map_err(|error| unreachable(&error))?;
-        ensure!(
-            code == 200 && body.trim() == "ready",
-            "Azuifer is not ready at {admin_url}"
-        );
-        return Ok(());
+pub(crate) fn status(options: Options, url: Option<String>, json: bool, ready: bool) -> Result<()> {
+    ensure!(
+        url.as_deref().is_none_or(|url| url.starts_with("http://")),
+        "the admin URL must start with http://"
+    );
+    if ready && let Some(url) = &url {
+        return ready_at(url);
     }
-    let (code, _) = http_get(admin_url, "/healthz").map_err(|error| unreachable(&error))?;
+    let runtime = options.admin_runtime()?;
+    let explicit_url = url.is_some();
+    let admin_url = url.unwrap_or_else(|| runtime.admin_url());
+    if ready {
+        return ready_at(&admin_url);
+    }
+    if explicit_url && matches!(runtime.admin_token, AdminTokenSource::Generated) {
+        let uri = admin_url
+            .parse::<axum::http::Uri>()
+            .into_app_err("invalid admin URL")?;
+        ensure!(
+            uri.host().is_some_and(|host| {
+                host.eq_ignore_ascii_case("localhost")
+                    || host
+                        .trim_matches(['[', ']'])
+                        .parse::<IpAddr>()
+                        .is_ok_and(|ip| ip.is_loopback())
+            }),
+            "set an explicit admin token source to use a non-loopback --admin-url"
+        );
+    }
+    let unreachable = || format!("Azuifer is not reachable at {admin_url}");
+    let AdminResponse { status: code, .. } =
+        admin_get(&admin_url, "/healthz").into_app_err_with(unreachable)?;
     ensure!(code == 200, "{admin_url}/healthz returned HTTP {code}");
-    let (code, body) = http_get(admin_url, "/status").map_err(|error| unreachable(&error))?;
+    let client = runtime
+        .admin_client_at(&admin_url)
+        .into_app_err("could not load the admin token")?;
+    let AdminResponse { status: code, body } =
+        client.get("/status").into_app_err_with(unreachable)?;
     ensure!(
         code == 200,
         "{admin_url}/status returned HTTP {code}: {}",
@@ -212,7 +208,13 @@ pub(crate) fn doctor(options: Options) -> Result<()> {
     match Config::load(options) {
         Ok(config) => {
             report.add(Outcome::Pass, "Configuration", "valid");
-            let running = running_instance(&config);
+            let running = match running_instance(&config) {
+                Ok(running) => running,
+                Err(error) => {
+                    report.add(Outcome::Fail, "Admin token", error);
+                    None
+                }
+            };
             check_ports(&config, running.as_ref(), &mut report);
             check_storage(&config, running.as_ref(), &mut report);
             check_telemetry(&config, &mut report);
@@ -228,47 +230,27 @@ pub(crate) fn doctor(options: Options) -> Result<()> {
     Ok(())
 }
 
-/// The URL a client on this machine can reach `address` at. A wildcard listener is probed on
-/// the loopback of its own family: `[::]` is not reachable through `127.0.0.1` everywhere.
-fn probe_address(address: SocketAddr) -> String {
-    if address.ip().is_unspecified() {
-        let loopback = if address.is_ipv6() {
-            "[::1]"
-        } else {
-            "127.0.0.1"
-        };
-        format!("http://{loopback}:{}", address.port())
-    } else {
-        format!("http://{address}")
-    }
-}
-
 /// Reads the instance's actual listeners and data location, not just its health.
-fn running_instance(config: &Config) -> Option<Status> {
+fn running_instance(config: &Config) -> Result<Option<Status>> {
     if config.admin.port() == 0 {
-        return None;
+        return Ok(None);
     }
-    let (200, body) = http_get(&probe_address(config.admin), "/status").ok()? else {
-        return None;
+    let client = config
+        .admin_runtime
+        .admin_client()
+        .into_app_err("could not load the admin token")?;
+    let Ok(AdminResponse { status: 200, body }) = client.get("/status") else {
+        return Ok(None);
     };
-    let status: Status = serde_json::from_str(&body).ok()?;
-    (status.admin_url == format!("http://{}", config.admin)).then_some(status)
+    let status: Status = serde_json::from_str(&body).into_app_err("unexpected /status response")?;
+    Ok((status.admin_url == format!("http://{}", config.admin)).then_some(status))
 }
 
 fn check_ports(config: &Config, running: Option<&Status>, report: &mut Report) {
     let listeners = Service::ALL
         .into_iter()
         .filter(|service| config.services.contains(service))
-        .map(|service| {
-            let address = match service {
-                Service::Blob => config.blob,
-                Service::Queue => config.queue,
-                Service::Table => config.table,
-                Service::Dfs => config.dfs,
-                Service::File => config.file,
-            };
-            (service.name(), address)
-        })
+        .map(|service| (service.name(), config.address(service)))
         .chain([("admin", config.admin)]);
     for (name, address) in listeners {
         if address.port() == 0 {
@@ -553,7 +535,11 @@ fn check_container(config: &Config, report: &mut Report) {
 }
 
 fn container_report(config: &Config, mounted: impl Fn(&Path) -> bool, report: &mut Report) {
-    if config.admin.ip().is_loopback() {
+    if config
+        .services
+        .iter()
+        .all(|service| config.address(*service).ip().is_loopback())
+    {
         report.add(
             Outcome::Warn,
             "Container",

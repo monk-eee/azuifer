@@ -15,6 +15,9 @@ Not every extracted crate fits Azuifer today. `azuniverse-runtime 0.1.0` was ext
 
 Azuifer adopts `Azuniverse` crates in waves. Each adoption is a separate, verifiable change that replaces duplicated Azuifer code with the shared crate behind Azuifer's existing module seam and changes no wire, CLI, admin-API or persisted format.
 
+[ADR-0089](0089-authenticate-the-admin-listener.md) covers the deliberate
+admin API and configuration changes accompanying the 0.4.0 upgrade.
+
 1. **Registry pins only.** Every `azuniverse-*` dependency is declared once in the root `[workspace.dependencies]` with an exact crates.io pin (`=0.1.0`, `=0.2.0` from Wave 3, `=0.2.1` from Wave 4) and inherited with `.workspace = true`. No `path` or `git` dependency is allowed, so `cargo package --workspace --locked` keeps passing and `Cargo.lock` records `source = "registry+https://github.com/rust-lang/crates.io-index"`. Moving a pin is a dependency change reviewed like any other.
 2. **Adapt at the seam.** Azuifer modules keep their public types, signatures and behavior. Where a shared crate's contract differs from Azuifer's wire or admin contract, the Azuifer module adapts it and this record lists the boundary. A shared crate never widens Azuifer's public surface implicitly.
 3. **Dependency direction.** Foundation crates are used by `azuifer-core` (or the root binary) and reach the service crates only through `azuifer-core`, as [ADR-0076](0076-lean-six-crate-workspace.md) requires.

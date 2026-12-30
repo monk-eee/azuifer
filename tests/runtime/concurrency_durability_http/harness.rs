@@ -1,5 +1,6 @@
 //! A running server, signed requests and the helpers the tests share.
 
+use crate::common::server::AdminRequest as _;
 use crate::common::{server, signing::SharedKey};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Method, Url, blocking::Client};
@@ -88,6 +89,7 @@ impl Server {
                 "{}/_azuifer/clock/advance?seconds={seconds}",
                 self.admin
             ))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(response.status(), 200);

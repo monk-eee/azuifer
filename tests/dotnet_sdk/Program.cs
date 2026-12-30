@@ -53,6 +53,8 @@ byte[] Crc64Nvme(byte[] data)
 }
 var suffix = Guid.NewGuid().ToString("N")[..8];
 var admin = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:10005") };
+admin.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",
+    Environment.GetEnvironmentVariable("AZUIFER_ADMIN_TOKEN") ?? throw new InvalidOperationException("Set AZUIFER_ADMIN_TOKEN for the admin probe"));
 
 // ---------------- Blob
 var blobSvc = new BlobServiceClient(new Uri("http://127.0.0.1:10000" + $"/{account}"), cred);

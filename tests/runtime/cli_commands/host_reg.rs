@@ -1,5 +1,6 @@
 use super::{azuifer, key};
 use crate::common::server;
+use azuniverse_runtime::AdminToken;
 use serde_json::Value;
 use std::{
     io::{Read as _, Write as _},
@@ -13,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct RecordedRequest {
     request_line: String,
     headers: String,
@@ -136,15 +137,17 @@ fn read_request(stream: &mut TcpStream) -> RecordedRequest {
 #[test]
 fn serve_registers_all_bound_endpoints_and_deregisters_on_stdin_eof() {
     let stub = StubHost::start();
+    let host_token = AdminToken::generate().unwrap();
     let mut command = azuifer();
     command
         .env("AZUNIVERSE_ADMIN_URL", stub.url())
+        .env("AZUNIVERSE_ADMIN_TOKEN", host_token.expose())
         .args(["serve", "--in-memory", "--port", "0", "--admin-port", "0"])
         .stderr(Stdio::null());
     let (mut process, listeners) = server::spawn(&mut command);
 
     let after_start = stub.recorded();
-    assert_eq!(after_start.len(), 1, "{after_start:?}");
+    assert_eq!(after_start.len(), 1);
     assert_eq!(
         after_start[0].request_line,
         "POST /discovery/register HTTP/1.1"
@@ -153,17 +156,21 @@ fn serve_registers_all_bound_endpoints_and_deregisters_on_stdin_eof() {
         after_start[0]
             .headers
             .to_ascii_lowercase()
-            .contains("x-azuniverse-ui: 1"),
-        "{}",
-        after_start[0].headers
+            .contains("x-azuniverse-ui: 1")
     );
+    assert!(sent_host_token(&after_start[0], &host_token));
 
     let payload: Value = serde_json::from_str(&after_start[0].body).unwrap();
     assert_eq!(payload["name"], "azuifer");
     assert_eq!(payload["admin_url"], listeners.url("admin"));
+    assert!(
+        payload["admin_token"]
+            .as_str()
+            .is_some_and(|token| server::admin_token().matches(token.as_bytes()))
+    );
 
     let endpoints = payload["endpoints"].as_array().unwrap();
-    assert_eq!(endpoints.len(), 5, "{payload}");
+    assert_eq!(endpoints.len(), 5);
     for (discovery_name, announced_name) in [
         ("blob", "blob"),
         ("queue", "queue"),
@@ -174,7 +181,7 @@ fn serve_registers_all_bound_endpoints_and_deregisters_on_stdin_eof() {
         let entry = endpoints
             .iter()
             .find(|e| e["name"] == discovery_name)
-            .unwrap_or_else(|| panic!("missing endpoint {discovery_name} in {payload}"));
+            .unwrap_or_else(|| panic!("missing endpoint {discovery_name}"));
         let expected_url = listeners.url(announced_name);
         let expected_port: u16 = expected_url.rsplit_once(':').unwrap().1.parse().unwrap();
         assert_eq!(entry["url"], expected_url);
@@ -182,7 +189,7 @@ fn serve_registers_all_bound_endpoints_and_deregisters_on_stdin_eof() {
     }
 
     let conn_strings = payload["connection_strings"].as_array().unwrap();
-    assert_eq!(conn_strings.len(), 1, "{payload}");
+    assert_eq!(conn_strings.len(), 1);
     assert_eq!(conn_strings[0]["env"], "AZURE_STORAGE_CONNECTION_STRING");
     let conn_val = conn_strings[0]["value"].as_str().unwrap();
     assert!(conn_val.contains(&format!(
@@ -209,7 +216,7 @@ fn serve_registers_all_bound_endpoints_and_deregisters_on_stdin_eof() {
     assert!(status.success(), "{status}");
 
     let after_stop = stub.recorded();
-    assert_eq!(after_stop.len(), 2, "{after_stop:?}");
+    assert_eq!(after_stop.len(), 2);
     assert_eq!(
         after_stop[1].request_line,
         "DELETE /discovery/register/azuifer HTTP/1.1"
@@ -218,19 +225,25 @@ fn serve_registers_all_bound_endpoints_and_deregisters_on_stdin_eof() {
         after_stop[1]
             .headers
             .to_ascii_lowercase()
-            .contains("x-azuniverse-ui: 1"),
-        "{}",
-        after_stop[1].headers
+            .contains("x-azuniverse-ui: 1")
     );
+    assert!(sent_host_token(&after_stop[1], &host_token));
+}
+
+fn sent_host_token(request: &RecordedRequest, token: &AdminToken) -> bool {
+    let header = format!("Authorization: {}", token.bearer());
+    request.headers.lines().any(|line| line == header)
 }
 
 #[test]
 fn serve_omits_connection_string_for_custom_key_and_respects_selected_services_and_tls() {
     let stub = StubHost::start();
+    let host_token = AdminToken::generate().unwrap();
     let custom_key = key(0x42);
     let mut command = azuifer();
     command
         .env("AZUNIVERSE_ADMIN_URL", stub.url())
+        .env("AZUNIVERSE_ADMIN_TOKEN", host_token.expose())
         .env("AZUIFER_ACCOUNT_KEY", &custom_key)
         .args([
             "serve",
@@ -258,8 +271,7 @@ fn serve_omits_connection_string_for_custom_key_and_respects_selected_services_a
     assert!(
         endpoints
             .iter()
-            .all(|e| e["url"].as_str().unwrap().starts_with("https://")),
-        "{payload}"
+            .all(|e| e["url"].as_str().unwrap().starts_with("https://"))
     );
     assert_eq!(endpoints[0]["url"], listeners.url("blob"));
     assert_eq!(endpoints[1]["url"], listeners.url("file"));
@@ -287,6 +299,10 @@ fn serve_continues_standalone_when_host_url_is_non_loopback_or_unreachable() {
         let mut command = azuifer();
         command
             .env("AZUNIVERSE_ADMIN_URL", bad_url)
+            .env(
+                "AZUNIVERSE_ADMIN_TOKEN",
+                AdminToken::generate().unwrap().expose(),
+            )
             .args([
                 "serve",
                 "--in-memory",

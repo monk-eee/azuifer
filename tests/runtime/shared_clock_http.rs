@@ -1,6 +1,7 @@
 //! One `--test-clock` shared by every service: the admin listener moves time for Queue, Blob
 //! and Files together, so visibility, TTLs and lease expiry are observed without sleeping.
 
+use crate::common::server::AdminRequest as _;
 use crate::common::{
     http::{self, Reply},
     server,
@@ -44,6 +45,7 @@ impl Emulator {
         let reply = self
             .client
             .get(format!("{}/_azuifer/clock", self.urls[listener]))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(reply.status(), 200);
@@ -62,6 +64,7 @@ impl Emulator {
                 "{}/_azuifer/clock/advance?{query}",
                 self.urls[listener]
             ))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(reply.status(), 200);
@@ -70,7 +73,15 @@ impl Emulator {
     fn set_clock(&self, at: SystemTime) {
         let at = azuifer_core::sas::format_time(at);
         let url = format!("{}/clock/set?at={at}", self.urls["admin"]);
-        assert_eq!(self.client.post(url).send().unwrap().status(), 200);
+        assert_eq!(
+            self.client
+                .post(url)
+                .with_admin_token()
+                .send()
+                .unwrap()
+                .status(),
+            200
+        );
     }
 
     fn advance(&self, seconds: u64) {
@@ -151,6 +162,7 @@ fn the_clock_endpoints_live_on_the_admin_listener_and_share_one_clock() {
             "{}/_azuifer/clock/advance?seconds=soon",
             server.urls["admin"]
         ))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(bad.status(), 400);
@@ -160,6 +172,7 @@ fn the_clock_endpoints_live_on_the_admin_listener_and_share_one_clock() {
             "{}/_azuifer/clock/advance?seconds=1",
             server.urls["admin"]
         ))
+        .with_admin_token()
         .send()
         .unwrap();
     assert_eq!(wrong_method.status(), 501);
@@ -181,7 +194,12 @@ fn the_shared_clock_routes_move_the_same_clock() {
     let server = Emulator::clocked();
     let call = |method: Method, path: &str, status: u16| -> serde_json::Value {
         let url = format!("{}{path}", server.urls["admin"]);
-        let reply = server.client.request(method, url).send().unwrap();
+        let reply = server
+            .client
+            .request(method, url)
+            .with_admin_token()
+            .send()
+            .unwrap();
         assert_eq!(reply.status(), status, "{path}");
         serde_json::from_str(&reply.text().unwrap()).unwrap()
     };
@@ -278,6 +296,7 @@ fn the_admin_listener_has_no_clock_endpoints_without_test_clock() {
         let reply = server
             .client
             .request(method, format!("{}{path}", server.urls["admin"]))
+            .with_admin_token()
             .send()
             .unwrap();
         assert_eq!(reply.status(), 404, "{path}");
