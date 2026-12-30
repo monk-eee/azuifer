@@ -479,6 +479,7 @@ fn container_immutability_policy_admin_lifecycle_and_dfs_worm_codes() {
         server
             .client
             .delete(&unlocked_url)
+            .with_admin_token()
             .header("if-match", &u_etag)
             .send()
             .unwrap()

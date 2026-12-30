@@ -13,6 +13,8 @@ The development build using Azuniverse 0.4.0 requires `Authorization: Bearer <to
 - With a non-loopback `--bind`, the admin listener defaults to loopback. `--admin-bind same`, `AZUIFER_ADMIN_BIND=same` or TOML `admin_bind = "same"` opts in to the data listener's bind, in that precedence order. The image sets `AZUIFER_ADMIN_BIND=same` to preserve explicit container binds; override it with `loopback` for a private admin port. Azurite mode always keeps admin on loopback. Keep the admin port off untrusted networks.
 - When registering with Azuniverse, set `AZUNIVERSE_ADMIN_URL` to its loopback admin URL and supply its token via `AZUNIVERSE_ADMIN_TOKEN` or `AZUNIVERSE_ADMIN_TOKEN_FILE`. `azuniverse up` sets these for its child processes. Do not use the same token for the host and the product.
 
+For a `--read-only` container running with `--in-memory` or Azurite's `--inMemoryPersistence`, mount a pre-created secret file read-only (for example at `/data/admin-token`) and set `AZUIFER_ADMIN_TOKEN_FILE` to that path. Use a fresh random token and make the mount readable by the image's UID `65532` while keeping the source private on the host. This needs no writable mount and does not change how storage persists. If you prefer automatic generation instead, mount a private writable temporary filesystem and point `TMPDIR` at it; a read-only `/tmp` cannot hold a generated token.
+
 After setting up the baseline, run these against the admin address printed at startup:
 
 ```sh

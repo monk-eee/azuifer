@@ -21,7 +21,7 @@ use azuifer_core::{
 use azuifer_files as files;
 use azuifer_queue as queue;
 use azuifer_table as table;
-use azuniverse_runtime::{Shutdown, prepare_data_dir};
+use azuniverse_runtime::{AdminTokenSource, Shutdown, prepare_data_dir};
 use ohno::IntoAppError as _;
 use std::{net::SocketAddr, sync::Arc};
 use tokio::net::TcpListener;
@@ -142,7 +142,15 @@ async fn run_services(
         move || config.admin_runtime.load_admin_token()
     })
     .await?
-    .into_app_err("could not load the admin token")?;
+    .into_app_err_with(|| {
+        if config.admin_runtime.location.is_none()
+            && matches!(config.admin_runtime.admin_token, AdminTokenSource::Generated)
+        {
+            "could not generate a temporary admin token; mount a token file and set AZUIFER_ADMIN_TOKEN_FILE, or provide a writable temporary directory"
+        } else {
+            "could not load the admin token"
+        }
+    })?;
     if config.external_copy_sources.is_enabled() {
         azuifer_core::observability::record(azuifer_core::observability::ExternalCopyEnabledEvent);
     }
