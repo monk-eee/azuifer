@@ -1,6 +1,6 @@
 # ADR-0089: Authenticate the admin listener
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -38,3 +38,8 @@ Azure SDK credentials do not change, and stored user data needs no migration.
 Verify both bind choices, token source precedence and lifecycle, authenticated
 and refused admin calls, the uncredentialed probes, authenticated registration
 with the published host, and normal Azure data-plane SDK calls.
+
+Accepted on 2026-12-31: the implementing change [#335](https://github.com/monk-eee/azuifer/pull/335) merged and shipped in
+[v0.7.0](https://github.com/monk-eee/azuifer/releases/tag/v0.7.0). The published release passes the authenticated
+[Release smoke](https://github.com/monk-eee/azuifer/actions/runs/52865552353) on Linux, macOS and Windows, and
+[#337](https://github.com/monk-eee/azuifer/pull/337) taught that smoke to send the admin token.
