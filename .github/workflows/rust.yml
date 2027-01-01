@@ -41,6 +41,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
+      # Replays the README's `<!-- replay -->` blocks against the binary the tests just built
+      # (Azuniverse ADR-0032).
+      - name: Replay documented commands
+        uses: monk-eee/azuniverse/.github/actions/replay-docs@242d415a8dc68de64cd3573f4098f30339ea68f6
+        with:
+          binary: target/debug/azuifer
       - name: Verify registration with the released Azuniverse host
         if: runner.os == 'Linux'
         run: |

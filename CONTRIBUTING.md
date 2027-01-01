@@ -20,6 +20,16 @@ Use the [Azure contract tests](docs/compatibility/azure-contracts.md) to record 
 
 For docs-only changes, run `python scripts/audit-docs.py`: it checks that links, anchors and code-formatted paths resolve, ADRs are indexed, and documented operation, cassette, exchange and discrepancy counts match the conformance manifests. Also confirm that public docs contain no credentials or private references.
 
+## Replaying documented commands
+
+A `console` block whose line before the fence is `<!-- replay -->` is checked against the build. CI replays every marked block after the Rust tests on each system it checks, using Azuniverse's shared [`replay-docs.py`](https://github.com/monk-eee/azuniverse/blob/242d415a8dc68de64cd3573f4098f30339ea68f6/scripts/replay-docs.py) pinned to a commit ([Azuniverse ADR-0032](https://github.com/monk-eee/azuniverse/blob/242d415a8dc68de64cd3573f4098f30339ea68f6/docs/adr.d/0032-replay-documented-commands-in-every-product.md)). A line starting `$ ` is a command and the lines after it are its output; `[..]` matches any text within a line, a line of `...` any number of lines, and `[version]` the workspace version. Only `azuifer` and loopback `curl` run, without a shell. [replay.toml](replay.toml) names the binary, the ports `serve` announces and the line after which it is ready. When a block fails, correct the page, not the product. To replay locally from the repository root:
+
+```sh
+uv run https://raw.githubusercontent.com/monk-eee/azuniverse/242d415a8dc68de64cd3573f4098f30339ea68f6/scripts/replay-docs.py --repo-root .
+```
+
+To skip the build, pass `--binary target/debug/azuifer`; otherwise the script runs `cargo build --locked`. Don't copy the script into this repository; move the pin in this section and in [rust.yml](.github/workflows/rust.yml) to take a fix.
+
 ## Mac checks
 
 Macs are scarce, so neither pull requests nor merges run the Mac checks. A change
