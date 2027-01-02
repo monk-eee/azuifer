@@ -271,7 +271,51 @@ async fn handle(
     }
     .instrument(telemetry::authenticate_span())
     .await?;
-    telemetry::storage(execute(app, operation, body, caller), None).await
+    let ids = Ids {
+        request: request_id,
+        client: crate::blob::exec::client_request_id(parts),
+    };
+    telemetry::storage(execute(app, operation, body, caller, &ids), None).await
+}
+
+/// The request IDs an event reports back.
+struct Ids<'a> {
+    request: &'a str,
+    client: Option<&'a str>,
+}
+
+/// Reports a `FlushWithClose` on a hierarchical-namespace account to the event subscriptions
+/// (ADR-0090). Reading the file's content type fails only the report, never the flush.
+async fn report_flush(
+    app: &App,
+    ids: &Ids<'_>,
+    key: azuifer_core::domain::BlobKey,
+    entity: azuifer_core::domain::Entity,
+    length: u64,
+) {
+    let Some(events) = &app.config.events else {
+        return;
+    };
+    if !app.config.hns_accounts.contains(&key.container.account) {
+        return;
+    }
+    let Ok(Some((content_type, kind, _))) = app.store.blob_summary(key.clone()).await else {
+        return;
+    };
+    let endpoint = crate::blob::exec::storage_endpoint(&app.blob, key.container.account.as_str());
+    events.emit(crate::events::Change {
+        event_type: crate::events::EventType::BlobCreated,
+        api: "FlushWithClose",
+        url: crate::events::event_url(&endpoint, &key),
+        key,
+        request_id: ids.request.to_owned(),
+        client_request_id: ids.client.map(str::to_owned),
+        etag: Some(entity.tag.simple().to_string()),
+        content_type,
+        content_length: Some(length),
+        blob_type: kind.name(),
+        content_offset: Some(length),
+    });
 }
 
 async fn execute(
@@ -279,6 +323,7 @@ async fn execute(
     operation: Operation,
     body: Body,
     caller: Caller,
+    ids: &Ids<'_>,
 ) -> std::result::Result<Response, DfsError> {
     let store = &app.store;
     Ok(match operation {
@@ -381,8 +426,12 @@ async fn execute(
             }
             response
         }
-        Operation::Flush(request) => {
+        Operation::Flush(request, close) => {
+            let key = request.key.clone();
             let (entity, length, encryption) = store.flush_path(*request).await?;
+            if close {
+                report_flush(app, ids, key, entity, length).await;
+            }
             let mut response = entity_response(StatusCode::OK, entity)?;
             let headers = response.headers_mut();
             set(headers, "content-length", "0")?;

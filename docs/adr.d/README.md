@@ -97,6 +97,7 @@ A record is **Proposed** until the change that implements it merges, then **Acce
 | [ADR-0087: Check the Host and Origin headers](0087-check-host-and-origin-headers.md) | Accepted |
 | [ADR-0088: Accept the real date on signed requests while the test clock is on](0088-accept-the-real-date-with-a-test-clock.md) | Accepted |
 | [ADR-0089: Authenticate the admin listener](0089-authenticate-the-admin-listener.md) | Accepted |
+| [ADR-0090: Publish Blob created and deleted events to local webhooks](0090-publish-blob-events-to-local-webhooks.md) | Proposed |
 
 ## Multi-PR delivery: Tracks & Dependencies
 

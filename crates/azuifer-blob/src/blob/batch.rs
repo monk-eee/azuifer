@@ -199,6 +199,7 @@ async fn run_one(
     scope: Option<&ContainerKey>,
     version: &str,
     request: &Subrequest,
+    request_id: &str,
 ) -> Result<Response> {
     let mut builder = Request::builder()
         .method(request.method.clone())
@@ -218,7 +219,7 @@ async fn run_one(
         &app.config,
         app.clock.now(),
         azuifer_core::auth::signing_time(&app.clock, &parts.headers),
-        ctx.request_id,
+        request_id,
         version,
     )
     .await?;
@@ -254,7 +255,8 @@ async fn run_one(
         account: parsed.target.account(),
         credentials: &parsed.credentials,
         connection: ctx.connection,
-        request_id: ctx.request_id,
+        request_id,
+        client_request_id: blob::exec::client_request_id(&parts),
         secondary: false,
     };
     Box::pin(blob::exec::execute(
@@ -268,18 +270,18 @@ async fn run_one(
 
 async fn render_part(
     id: Option<&str>,
+    request_id: &str,
     outcome: Result<Response>,
     version: &str,
     boundary: &str,
     now: SystemTime,
 ) -> Result<String> {
-    let request_id = Uuid::new_v4().to_string();
     let response = match outcome {
         Ok(response) => response,
         Err(
             error
             @ (Error::InvalidBatchEnvelope | Error::MixedBatchOperations | Error::BlobMissing),
-        ) => correlated_error_response(error, &request_id, now),
+        ) => correlated_error_response(error, request_id, now),
         Err(error) => error_response(error),
     };
     let (head, body) = response.into_parts();
@@ -292,7 +294,7 @@ async fn render_part(
     }
     part.push_str(&format!("\r\n{}\r\n", status_line(head.status)));
     let mut headers = head.headers;
-    set(&mut headers, "x-ms-request-id", &request_id)?;
+    set(&mut headers, "x-ms-request-id", request_id)?;
     set(&mut headers, "x-ms-version", version)?;
     if !body.is_empty() {
         set(&mut headers, "content-length", &body.len().to_string())?;
@@ -332,16 +334,31 @@ pub(crate) async fn execute(
         Err(error @ (Error::InvalidBatchEnvelope | Error::MixedBatchOperations))
             if scope.is_some() =>
         {
-            text.push_str(&render_part(None, Err(error), version, &reply, app.clock.now()).await?);
+            let request_id = Uuid::new_v4().to_string();
+            text.push_str(
+                &render_part(
+                    None,
+                    &request_id,
+                    Err(error),
+                    version,
+                    &reply,
+                    app.clock.now(),
+                )
+                .await?,
+            );
         }
         Err(Error::MixedBatchOperations) => return Err(Error::InvalidInput),
         Err(error) => return Err(error),
         Ok(requests) => {
             for request in &requests {
-                let outcome = run_one(app, ctx, scope.as_ref(), version, request).await;
+                // The sub-response and any event it publishes share one request id.
+                let request_id = Uuid::new_v4().to_string();
+                let outcome =
+                    run_one(app, ctx, scope.as_ref(), version, request, &request_id).await;
                 text.push_str(
                     &render_part(
                         request.content_id.as_deref(),
+                        &request_id,
                         outcome,
                         version,
                         &reply,
@@ -468,6 +485,7 @@ mod tests {
     async fn a_failed_item_renders_its_status_and_error_body() {
         let part = render_part(
             Some("7"),
+            "00000000-0000-0000-0000-000000000001",
             Err(Error::BlobMissing),
             "2023-11-03",
             "resp",
@@ -480,6 +498,7 @@ mod tests {
         assert!(part.contains("<Code>BlobNotFound</Code>"));
         let ok = render_part(
             None,
+            "00000000-0000-0000-0000-000000000001",
             Ok(crate::respond::empty(StatusCode::ACCEPTED)),
             "2023-11-03",
             "resp",

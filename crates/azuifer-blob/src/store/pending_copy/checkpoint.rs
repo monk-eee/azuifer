@@ -122,6 +122,7 @@ impl Store {
                 md5: item.md5,
                 data,
                 length: ContentLength(item.length),
+                completion: None,
             };
             ensure!(
                 replacement.insert(slot(&staged.key), staged).is_none(),

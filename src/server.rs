@@ -170,6 +170,12 @@ async fn run_services(
     let mut queue_store = None;
     let mut table_store = None;
     let mut files_store = None;
+    let events =
+        if config.services.contains(&Service::Blob) || config.services.contains(&Service::Dfs) {
+            azuifer_blob::events::Events::start(config.events.clone(), clock.clone()).app()?
+        } else {
+            None
+        };
     for service in Service::ALL {
         if !config.services.contains(&service) {
             continue;
@@ -185,12 +191,17 @@ async fn run_services(
                     .as_ref()
                     .into_app_err("shared namespace store was not started")?;
                 if service == Service::Blob {
-                    blob_router(config.clone(), address, store.clone(), clock.clone())?
+                    blob_router(
+                        config.blob_config(events.clone()),
+                        address,
+                        store.clone(),
+                        clock.clone(),
+                    )?
                 } else {
-                    let blob =
-                        App::new(config.blob_config(), address, store.clone(), clock.clone())
-                            .app()?;
-                    dfs::router(config.blob_config(), store.clone(), clock.clone(), blob).app()?
+                    let blob_config = config.blob_config(events.clone());
+                    let blob = App::new(blob_config.clone(), address, store.clone(), clock.clone())
+                        .app()?;
+                    dfs::router(blob_config, store.clone(), clock.clone(), blob).app()?
                 }
             }
             Service::Queue => {
@@ -401,11 +412,11 @@ enum BoundListener {
 }
 
 fn blob_router(
-    config: Arc<Config>,
+    config: Arc<azuifer_blob::BlobConfig>,
     address: SocketAddr,
     store: Store,
     clock: Clock,
 ) -> crate::error::Result<Router> {
-    let app = App::new(config.blob_config(), address, store, clock).app()?;
+    let app = App::new(config, address, store, clock).app()?;
     Ok(Router::new().fallback(blob::app::dispatch).with_state(app))
 }

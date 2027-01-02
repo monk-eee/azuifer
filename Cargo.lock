@@ -460,6 +460,8 @@ dependencies = [
  "anyhow",
  "axum",
  "azuifer-core",
+ "azuniverse-clock",
+ "azuniverse-events",
  "base64 0.23.1",
  "futures-util",
  "hmac",
@@ -632,6 +634,25 @@ checksum = "596758ed9f8fb8c73cf11b66775cd6bc4efddab7b8847ab48bda6433743fa96e"
 dependencies = [
  "http",
  "serde",
+]
+
+[[package]]
+name = "azuniverse-events"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf40d9d282981bc420b915e6e86d54b391425c3584ef9e54d29afce965341b3d"
+dependencies = [
+ "anyspawn",
+ "azuniverse-clock",
+ "azuniverse-http",
+ "http",
+ "layered",
+ "recoverable",
+ "seatbelt",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
