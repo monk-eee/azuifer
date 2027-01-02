@@ -27,6 +27,8 @@ DEFAULT_REPOSITORY = "monk-eee/azuifer"
 DEFAULT_ADMIN_PORT = 10005
 MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
 CHECKSUMS_ASSET = "SHA256SUMS"
+# Newest published release, quoted in input errors; packaging/test_setup_action.py ties it to the fixtures.
+EXAMPLE_VERSION = "v0.7.0"
 VERSION = re.compile(
     r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?"
 )
@@ -73,7 +75,7 @@ def release_tag(version):
     bare = value[1:] if value.startswith("v") else value
     if not VERSION.fullmatch(bare):
         raise SetupError(
-            f"version must be a release tag such as v0.6.1, got {version!r}; `latest` is not accepted"
+            f"version must be a release tag such as {EXAMPLE_VERSION}, got {version!r}; `latest` is not accepted"
         )
     return f"v{bare}", bare
 
@@ -303,7 +305,7 @@ def tool_directory(environ, tag, target):
 def run(environ):
     version = environ.get("INPUT_VERSION", "")
     if not version.strip():
-        raise SetupError("the version input is required, for example v0.6.1")
+        raise SetupError(f"the version input is required, for example {EXAMPLE_VERSION}")
     repository = environ.get("INPUT_REPOSITORY") or DEFAULT_REPOSITORY
     launch = boolean("start", environ.get("INPUT_START") or "false")
     wait = boolean("wait-ready", environ.get("INPUT_WAIT_READY") or "true")
