@@ -145,9 +145,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "anyspawn"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6858e71fc21362bfcad7cddd7e1d3da8e1b52e48e99a2cbd1a2e645a27589b2e"
+checksum = "591b6d8b32cb19f3ba91dce468c2af84a61efdeeaf968dde6c61eadbd0618254"
 dependencies = [
  "arty",
  "observed",
@@ -173,9 +173,9 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "arty"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f03c9ff74dea10b4e2639ffcbe435053524c141740b28d8d6abd2dd3adfa78f"
+checksum = "e41ae91a0a06f0255b9783b014395f8a196a35feac49a5a53575c8473d153748"
 dependencies = [
  "arc-swap",
  "arty_executor",
@@ -204,9 +204,9 @@ dependencies = [
 
 [[package]]
 name = "arty_executor"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "286e5e877e2ab37b149cc6baccc6138801feef74bba6fe9dc856ba1a6094cbc4"
+checksum = "1da1a253df305e79295d80da6e404ab5afe2cda5a9dfd89a8b3950d5a63d009a"
 dependencies = [
  "derive_more",
  "nm",
@@ -231,9 +231,9 @@ dependencies = [
 
 [[package]]
 name = "arty_io_host"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07e83de3a09fd7b20f2bdfe19c83631cc8b6f2bbcc9c69db927fe5d6321e4eed"
+checksum = "d2381fdced9a7a17fbd5f8d134d9f9f2f01acfade7e52c571b9cb384db0948cf"
 dependencies = [
  "arty_io_core",
  "data_privacy",
@@ -244,18 +244,18 @@ dependencies = [
 
 [[package]]
 name = "arty_macros"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca0d9577cf8c7f386fd1ed5beceab0370c03cf1ffdb3e21fb0720999027b60be"
+checksum = "db2f3eb4f9d423cd068802f4a7c64bb594e8f03fc46c9003f02e670710ec0b76"
 dependencies = [
  "arty_macros_impl",
 ]
 
 [[package]]
 name = "arty_macros_impl"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba9a714f0c57f51445d0c9c5f00aa884a9b3e82127dffa94b74b76209088b4b6"
+checksum = "b2f79e6504d0916eb6a09c0804eff8647ac5e92922ae2d764582264e58985284"
 dependencies = [
  "darling",
  "proc-macro-crate 3.5.0",
@@ -1013,9 +1013,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "bytesbuf"
-version = "0.16.1"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7d7e47badcdbcc17c7d1a565c045296386151dbe6eb8c23f7760960b828245"
+checksum = "f3d2331ffbecc97310223d594093f317a76bc26eb3ae61e2621676a3a66e51b0"
 dependencies = [
  "bytes",
  "nm",
@@ -1552,9 +1552,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fetch"
-version = "0.23.1"
+version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ace5d51869cdefcaf0c169492c9c2965ef2e79b1765d38b8a87199f4162346ac"
+checksum = "925beb9aecaa585355d74ea5efe2ad62480e6dff4a0f311ee2db24e3bf357cc7"
 dependencies = [
  "bytesbuf",
  "fetch_options",
@@ -1577,9 +1577,9 @@ dependencies = [
 
 [[package]]
 name = "fetch_hyper"
-version = "0.15.0"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f0135cb85a07e0b4015bba188e11e5f40b2640836481031ebd2093e8dc953d4"
+checksum = "e0f80e60f7178ee4f2155807c769745eada5a46cfe410b4c8b47c08b9d5a9b19"
 dependencies = [
  "anyspawn",
  "bytesbuf",
@@ -1982,9 +1982,9 @@ dependencies = [
 
 [[package]]
 name = "http_extensions"
-version = "0.17.1"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be9b187363b34a473e150e2595b334283ffc5539ead4bf263b4c2b4b3d8dfffa"
+checksum = "96c8c84cf50217172f246e6400d9e98a4bc5259ea24708b525f9bde5fdddeeec"
 dependencies = [
  "bytes",
  "bytesbuf",
@@ -2025,15 +2025,15 @@ checksum = "0dc9227c7ec8b779d92cd84c698e3ab2060877a2c349ea1045a7b8e06dfea7db"
 
 [[package]]
 name = "http_path_template"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4a58a43a3400681b4de99591976ccd8928830687d05c78102f3db437a3cff4f"
+checksum = "d92d4e578ba03c67dd31984ce01082ec419328d3bc646af57eef3612453bc1d8"
 
 [[package]]
 name = "http_telemetry"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb947af283774fd40b6ad9305c7fe6012826d7c8c20a7ce7f39f30e73caf6c21"
+checksum = "c784436b3c4e9ab84d27d7a350a5f9131c981051a1fde96c13767aca947dbcd3"
 dependencies = [
  "bytesbuf",
  "data_privacy",
@@ -2127,9 +2127,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.22"
+version = "0.1.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
+checksum = "3ed6bc133d1596e01ed1c7cffec4c4e3cf6de9ff0e22bd3e805c89977614a2a7"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -2666,9 +2666,9 @@ dependencies = [
 
 [[package]]
 name = "observed"
-version = "0.32.1"
+version = "0.32.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "593d63fbb54223a2aedba58ea70ec87563f5a3fc45e1c7eefce74c24813a9267"
+checksum = "6d34a7f41ea38dc064b6a96b0b7310e152c4f2b1b2520fd5dc8834bb9b6edad3"
 dependencies = [
  "data_privacy",
  "observed_macros",
@@ -2683,9 +2683,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_core"
-version = "0.29.5"
+version = "0.29.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66f1153578fcd41f59225898c9b8fa40d42beaf03edb2e9f060383bfeb6fe22f"
+checksum = "b9a18470783e81df50f0bf5d790c247c50c452b70554de54f39dafbda68f7bb7"
 dependencies = [
  "jiff",
  "log",
@@ -2696,9 +2696,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_memory"
-version = "0.1.3"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e862be1b1fafe14cef2d6773e935b86612cbf80dd8cfb2f215f43c069dd0f7d"
+checksum = "1bde3b45355e401b0d330ec22571e70e066efab4b19a53b341aef139faba3129"
 dependencies = [
  "bon",
  "derive_more",
@@ -2710,9 +2710,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_stdout"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1775b653b2ca22bcb8a3a7cde5bcef5562aff3cd6dc42513440eba2d8c30f48c"
+checksum = "cc87f57361e1d39e980d90f13b2011f6701a3397387ba047d5ef208b5fec0922"
 dependencies = [
  "bon",
  "derive_more",
@@ -2724,18 +2724,18 @@ dependencies = [
 
 [[package]]
 name = "observed_macros"
-version = "0.32.1"
+version = "0.32.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2044000fe8359fbbb40014ecbbfc9dadc1854268922b94bdea1ffa234028ab00"
+checksum = "2f81286dd4535b70f252f9530e02d5bcd026994e322eacc6015c29af18159419"
 dependencies = [
  "observed_macros_impl",
 ]
 
 [[package]]
 name = "observed_macros_impl"
-version = "0.32.1"
+version = "0.32.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43f09c81f7416bef9ebe9a85b640cc1bbb842ee4070434ce64cbc8136142cabe"
+checksum = "08b933a489788833b82700766d7ddf73c945391cb039b64af9130fce15aec995"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2745,9 +2745,9 @@ dependencies = [
 
 [[package]]
 name = "observed_utils"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6d9ede30bb637d9b97518d02b55c2922607c08c0906cc8f4678a91cc13e8d6f"
+checksum = "cbc3bed44f6b3fa3dba10431301124921b3891b52c7bcf3aaa115d41bf4fb527"
 dependencies = [
  "arrayvec",
  "const-hex",
@@ -2891,9 +2891,9 @@ dependencies = [
 
 [[package]]
 name = "p12-keystore"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e3deca284d37ac9cda576fccec53919f8d7932c58af3f81ae4632e922c9bff7"
+checksum = "4c91f1fa51e9cd40afad7ff85909d028f6b34a50549404a7ece1acb692087a42"
 dependencies = [
  "cbc",
  "cms",
@@ -2984,9 +2984,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "performables"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18257e62d5092b039a80a4e204b937eba95cf0c9447544ba36b3846aceb5e275"
+checksum = "1e8b515681f2c6058a0d51475a7d14b327f87e8581376b48a375e724ab9882d6"
 dependencies = [
  "derive_more",
  "libc",
@@ -3306,9 +3306,9 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rallocator"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754bff23ebe8527b957131cec6e903d08ba4a171a6fe2d19c593e03abada6389"
+checksum = "6653fc07a05306e9414706523b4220fc44eb7a483ac62194a5d77d55f2f3a66d"
 dependencies = [
  "libc",
  "seismograph",
@@ -3540,9 +3540,9 @@ dependencies = [
 
 [[package]]
 name = "routerama"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fd0ee266e4ccce6deb6a1afb4dfbca48abd72de578b76d311c27dc986747aaf"
+checksum = "9734a41af3db22082005a10556489a74e316d36a7d9b97f1a03466232ecdb0be"
 dependencies = [
  "http_path_template",
  "itoa",
@@ -3553,9 +3553,9 @@ dependencies = [
 
 [[package]]
 name = "routerama_build"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e6aa02700e1c5777467bfc0561d274239a77e27ab44ed928e079890007dead4"
+checksum = "1c8634b49b939652e00f15b44c3016dae3d8bc6dc44b1a1f1698b8ff60ea6a68"
 dependencies = [
  "http_path_template",
  "proc-macro-crate 3.5.0",
@@ -3567,9 +3567,9 @@ dependencies = [
 
 [[package]]
 name = "routerama_macros"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba8b9cd671bb34c8f5ce257d97cfc7de2fcc5c67590323f5a9f277bfaa5497b1"
+checksum = "d1dda3334a83e7f7382b38d89007c1171e8f4edc89cbe289f6399469083e4630"
 dependencies = [
  "routerama_build",
 ]
@@ -3742,9 +3742,9 @@ dependencies = [
 
 [[package]]
 name = "seatbelt"
-version = "0.14.1"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9603b42adf4ebf979cf79a2510d285c474967149a0eb6f27971ffb70020e21"
+checksum = "bdc384b11b7cfdf14259337b1c1f467ccc94a24b871a17987ebd6f9e62ceee2c"
 dependencies = [
  "fastrand",
  "futures-util",
@@ -3757,9 +3757,9 @@ dependencies = [
 
 [[package]]
 name = "seatbelt_http"
-version = "0.15.1"
+version = "0.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26cc407c7d0d8eb68f1a6436ce593d4b83c13f57abeaf7b18862ca593ba42ef7"
+checksum = "35241b1a9d6e95fd4eca4f3246b5a947c6044fadf74a0253669b18a296189c86"
 dependencies = [
  "http",
  "http_extensions",
@@ -4219,9 +4219,9 @@ dependencies = [
 
 [[package]]
 name = "tick"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b673a458763818b0e3085586c1abead24df84c09ed1c2626100b97dc0696b8e"
+checksum = "d6b3d0818f9821c10dae78c9b06f3710d153f40f799744968eb7786b72830361"
 dependencies = [
  "libc",
  "performables",
@@ -4279,9 +4279,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
