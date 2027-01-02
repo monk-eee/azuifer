@@ -7,7 +7,7 @@ use crate::common::{
     sas,
     signing::SharedKey,
 };
-use reqwest::{Method, blocking::Response};
+use reqwest::{Method, Url, blocking::Response};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead as _, BufReader, Read as _, Write as _},
@@ -15,7 +15,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const RESOURCE: &str = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/azuifer/providers/Microsoft.Storage/storageAccounts/testaccount";
@@ -509,6 +509,190 @@ fn a_held_copy_reports_when_it_completes() {
     assert_eq!(event["data"]["api"], "CopyBlob");
     assert_eq!(event["data"]["eTag"], unquoted(&properties));
     assert_eq!(event["data"]["contentLength"], 3);
+}
+
+/// One Submit Batch part: a Delete Blob signed with the account key, at the batch's version.
+fn batch_delete(index: usize, name: &str, client_request_id: &str) -> String {
+    let path = format!("/testaccount/box/{name}");
+    let url = Url::parse(&format!("http://127.0.0.1{path}")).unwrap();
+    let headers = SharedKey(ACCOUNT, &KEY).headers(
+        "DELETE",
+        &url,
+        &[("x-ms-client-request-id", client_request_id)],
+        Some(0),
+        None,
+        SystemTime::now(),
+    );
+    let mut part = format!(
+        "--batch_events\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: {index}\r\n\r\nDELETE {path} HTTP/1.1\r\n"
+    );
+    for (name, value) in headers {
+        part.push_str(&format!("{name}: {value}\r\n"));
+    }
+    part.push_str("\r\n\r\n");
+    part
+}
+
+/// `(status, x-ms-request-id)` of each part of a batch response, in order.
+fn batch_replies(text: &str) -> Vec<(u16, String)> {
+    text.split("--batchresponse_")
+        .filter(|part| part.contains("Content-ID: "))
+        .map(|part| {
+            let after = |marker: &str| {
+                part.split_once(marker)
+                    .map(|(_, rest)| rest.split("\r\n").next().unwrap().to_owned())
+                    .unwrap()
+            };
+            let status = after("HTTP/1.1 ")
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            (status, after("x-ms-request-id: "))
+        })
+        .collect()
+}
+
+#[test]
+fn each_delete_in_a_batch_reports_its_own_event() {
+    let receiver = Receiver::start(200);
+    let node = start(&["--event-webhook", &receiver.url]);
+    put(&node, "a.txt", "text/plain", b"a").expect(201);
+    put(&node, "b.csv", "text/csv", b"b").expect(201);
+    receiver.events(2);
+    let blob = node.blob.clone().unwrap();
+
+    let mut body = [
+        batch_delete(0, "a.txt", "batch-a"),
+        batch_delete(1, "absent", "batch-absent"),
+        batch_delete(2, "b.csv", "batch-b"),
+    ]
+    .concat();
+    body.push_str("--batch_events--\r\n");
+    let response = node
+        .send(
+            &blob,
+            "POST",
+            "/testaccount?comp=batch",
+            &[("content-type", "multipart/mixed; boundary=batch_events")],
+            body.as_bytes(),
+            &Auth::Key,
+        )
+        .expect(202);
+    let batch_id = header(&response, "x-ms-request-id");
+    let replies = batch_replies(&response.text().unwrap());
+    assert_eq!(
+        replies.iter().map(|reply| reply.0).collect::<Vec<_>>(),
+        [202, 404, 202]
+    );
+    assert!(replies.iter().all(|reply| reply.1 != batch_id));
+
+    let events: Vec<_> = receiver.events(2).into_iter().map(settle).collect();
+    for (event, (name, client, content_type, reply)) in events.into_iter().zip([
+        ("a.txt", "batch-a", "text/plain", &replies[0]),
+        ("b.csv", "batch-b", "text/csv", &replies[2]),
+    ]) {
+        assert_eq!(
+            event,
+            json!({
+                "eventType": "Microsoft.Storage.BlobDeleted",
+                "subject": format!("/blobServices/default/containers/box/blobs/{name}"),
+                "dataVersion": "",
+                "metadataVersion": "1",
+                "data": {
+                    "api": "DeleteBlob",
+                    "clientRequestId": client,
+                    "requestId": reply.1,
+                    "contentType": content_type,
+                    "blobType": "BlockBlob",
+                    "url": format!("{blob}/testaccount/box/{name}"),
+                },
+            })
+        );
+    }
+}
+
+#[test]
+fn page_blob_copies_report_their_type_and_append_blobs_report_nothing() {
+    let receiver = Receiver::start(200);
+    let node = start(&["--event-webhook", &receiver.url]);
+    let client = node.blob_client();
+    let blob = node.blob.clone().unwrap();
+    client
+        .request(
+            Method::PUT,
+            "/testaccount/box/disk",
+            &[
+                ("x-ms-blob-type", "PageBlob"),
+                ("x-ms-blob-content-length", "1024"),
+                ("x-ms-blob-content-type", "application/x-disk"),
+            ],
+            b"",
+        )
+        .expect(201);
+    receiver.events(1);
+    let source = format!("{blob}/testaccount/box/disk");
+    let copied = client
+        .request(
+            Method::PUT,
+            "/testaccount/box/disk-copy",
+            &[
+                ("x-ms-copy-source", &source),
+                ("x-ms-client-request-id", "copy-1"),
+            ],
+            b"",
+        )
+        .expect(202);
+    assert_eq!(header(&copied, "x-ms-copy-status"), "success");
+    assert_eq!(
+        settle(receiver.events(1).remove(0)),
+        json!({
+            "eventType": "Microsoft.Storage.BlobCreated",
+            "subject": "/blobServices/default/containers/box/blobs/disk-copy",
+            "dataVersion": "",
+            "metadataVersion": "1",
+            "data": {
+                "api": "CopyBlob",
+                "clientRequestId": "copy-1",
+                "requestId": header(&copied, "x-ms-request-id"),
+                "eTag": unquoted(&copied),
+                "contentType": "application/x-disk",
+                "contentLength": 1024,
+                "blobType": "PageBlob",
+                "url": format!("{blob}/testaccount/box/disk-copy"),
+            },
+        })
+    );
+
+    client
+        .request(
+            Method::PUT,
+            "/testaccount/box/log",
+            &[("x-ms-blob-type", "AppendBlob")],
+            b"",
+        )
+        .expect(201);
+    client
+        .request(
+            Method::PUT,
+            "/testaccount/box/log?comp=appendblock",
+            &[],
+            b"line",
+        )
+        .expect(201);
+    let source = format!("{blob}/testaccount/box/log");
+    let copied = client
+        .request(
+            Method::PUT,
+            "/testaccount/box/log-copy",
+            &[("x-ms-copy-source", &source)],
+            b"",
+        )
+        .expect(202);
+    assert_eq!(header(&copied, "x-ms-copy-status"), "success");
+    delete(&node, "log").expect(202);
+    receiver.quiet();
 }
 
 #[test]
