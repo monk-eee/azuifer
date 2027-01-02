@@ -2,7 +2,7 @@
 
 Run Azuifer as a throwaway container in integration tests. Each example starts the image with in-memory storage, waits for the readiness endpoint, and uploads a blob through the official Azure SDK.
 
-The examples below use the published multi-architecture Azure Linux image `ghcr.io/monk-eee/azuifer:0.6.1` (see [Releases](releases.md); no `latest` tag is published). To test an unreleased local checkout instead, build the image from the repository root and substitute `azuifer:local`:
+The examples below use the published multi-architecture Azure Linux image `ghcr.io/monk-eee/azuifer:0.7.0` (see [Releases](releases.md); no `latest` tag is published). To test an unreleased local checkout instead, build the image from the repository root and substitute `azuifer:local`:
 
 ```sh
 docker build -t azuifer:local .
@@ -46,7 +46,7 @@ byte[] bytes = new byte[32];
 new SecureRandom().nextBytes(bytes);
 String key = Base64.getEncoder().encodeToString(bytes);
 
-try (GenericContainer<?> azuifer = new GenericContainer<>(DockerImageName.parse("ghcr.io/monk-eee/azuifer:0.6.1"))
+try (GenericContainer<?> azuifer = new GenericContainer<>(DockerImageName.parse("ghcr.io/monk-eee/azuifer:0.7.0"))
         .withEnv("AZUIFER_ACCOUNT_KEY", key)
         .withCommand("serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check")
         .withExposedPorts(10000, 10001, 10002, 10003, 10004, 10005)
@@ -77,7 +77,7 @@ using DotNet.Testcontainers.Builders;
 var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
 await using var azuifer = new ContainerBuilder()
-    .WithImage("ghcr.io/monk-eee/azuifer:0.6.1")
+    .WithImage("ghcr.io/monk-eee/azuifer:0.7.0")
     .WithEnvironment("AZUIFER_ACCOUNT_KEY", key)
     .WithCommand("serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check")
     .WithPortBinding(10000, true)
@@ -108,7 +108,7 @@ import { BlobServiceClient, StorageSharedKeyCredential } from "@azure/storage-bl
 
 const key = randomBytes(32).toString("base64");
 
-const azuifer = await new GenericContainer("ghcr.io/monk-eee/azuifer:0.6.1")
+const azuifer = await new GenericContainer("ghcr.io/monk-eee/azuifer:0.7.0")
   .withEnvironment({ AZUIFER_ACCOUNT_KEY: key })
   .withCommand(["serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"])
   .withExposedPorts(10000, 10001, 10002, 10003, 10004, 10005)
@@ -145,7 +145,7 @@ from testcontainers.core.container import DockerContainer
 key = base64.b64encode(os.urandom(32)).decode()
 
 azuifer = (
-    DockerContainer("ghcr.io/monk-eee/azuifer:0.6.1")
+    DockerContainer("ghcr.io/monk-eee/azuifer:0.7.0")
     .with_env("AZUIFER_ACCOUNT_KEY", key)
     .with_command("serve --bind 0.0.0.0 --in-memory --skip-api-version-check")
     .with_exposed_ports(10000, 10001, 10002, 10003, 10004, 10005)
@@ -198,7 +198,7 @@ func main() {
 
 	azuifer, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image: "ghcr.io/monk-eee/azuifer:0.6.1",
+			Image: "ghcr.io/monk-eee/azuifer:0.7.0",
 			Env:   map[string]string{"AZUIFER_ACCOUNT_KEY": key},
 			Cmd:   []string{"serve", "--bind", "0.0.0.0", "--in-memory", "--skip-api-version-check"},
 			ExposedPorts: []string{
@@ -256,7 +256,7 @@ Use the same container and map the other ports. Each service has its own listene
 | Data Lake (DFS) | `10003` | `http://<host>:<port>/devstoreaccount1` (HNS accounts only; start with `--hns-accounts devstoreaccount1`) |
 | Files | `10004` | `http://<host>:<port>/devstoreaccount1` |
 
-Inspect a running test container with `azuifer status` and `azuifer doctor`. The image has no shell, so call the binary directly and pass the same flags the container was started with:
+Inspect a running test container with `azuifer status` and `azuifer doctor`. Since v0.7.0 both read `/status` with the [admin token](admin-checkpoints.md#admin-access). An in-memory container generates a temporary one they can't find, so start the container with your own `AZUIFER_ADMIN_TOKEN` (32 or more visible characters) if you want to inspect it; `docker exec` passes the container's environment on. The image has no shell, so call the binary directly and pass the same flags the container was started with:
 
 ```sh
 docker exec <container> /azuifer status
@@ -265,4 +265,4 @@ docker exec <container> /azuifer doctor --bind 0.0.0.0 --in-memory
 
 `doctor` uses `/status` to check which listeners and storage locks belong to the running instance. An occupied port or lock is not considered healthy just because an admin listener responds. The status reports a persistent data directory as an absolute path.
 
-Add `--prometheus` to the command to serve metrics at `http://<host>:<admin port>/metrics`. Set `--otlp-endpoint http://<collector>:4317` to send traces and metrics to a collector on the container network.
+Add `--prometheus` to the command to serve metrics at `http://<host>:<admin port>/metrics`; scrapes send the admin token. Set `--otlp-endpoint http://<collector>:4317` to send traces and metrics to a collector on the container network.

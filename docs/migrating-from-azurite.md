@@ -4,7 +4,7 @@ Start by changing the emulator, not your application. Azuifer's Azurite-compatib
 
 **Use a new data directory or volume.** Azuifer does not import Azurite's on-disk format. Repopulate test data through your SDK or fixtures; do not point `--location` at an Azurite directory. Keep the old directory if you need to switch back.
 
-The examples use the [strict API-version policy](adr.d/0045-data-driven-api-version-policy.md) shipped since `v0.3.1` and pin `ghcr.io/monk-eee/azuifer:0.6.1` (or build from a checkout with `cargo build --locked` or `docker build -t azuifer:local .`); there is no `latest` image tag. Releases before `v0.3.1` still need `--skipApiVersionCheck` (`--skip-api-version-check` with native `serve`) for newer storage SDKs.
+The examples use the [strict API-version policy](adr.d/0045-data-driven-api-version-policy.md) shipped since `v0.3.1` and pin `ghcr.io/monk-eee/azuifer:0.7.0` (or build from a checkout with `cargo build --locked` or `docker build -t azuifer:local .`); there is no `latest` image tag. Releases before `v0.3.1` still need `--skipApiVersionCheck` (`--skip-api-version-check` with native `serve`) for newer storage SDKs.
 
 ## What changes
 
@@ -101,7 +101,7 @@ Do not assume other Azurite environment variables or newer flags are translated.
 - A nonempty custom account list disables implicit `devstoreaccount1` unless you include it. An empty/whitespace variable is treated as absent.
 - TOML accounts load first; `AZURITE_ACCOUNTS` updates/appends their keys while preserving features and seeds; `AZUIFER_ACCOUNT_NAME` / `AZUIFER_ACCOUNT_KEY` override last. Azuifer reads this once at startup, unlike Azurite's documented periodic account refresh. Restart to change account configuration.
 - Bare `serve --bind 0.0.0.0` refuses the public development key. Drop-in `azurite` explicitly accepts it and logs a warning. Native `--allow-dev-key-on-bind` / `AZUIFER_ALLOW_DEV_KEY_ON_BIND=true` is the equivalent opt-in, for isolated tests only.
-- Prefer a generated per-run key for containers. Publish ports on loopback and protect the admin listener: its controls have no separate authentication. The public-key opt-in does **not** make `--test-clock`, `--fault-injection` or `--oauth basic` safe on a bridge bind; those remain refused.
+- Prefer a generated per-run key for containers. Publish ports on loopback and protect the admin listener: since v0.7.0 its controls need the [admin token](admin-checkpoints.md#admin-access), which is not an Azure Storage credential, but keep it private anyway. The public-key opt-in does **not** make `--test-clock`, `--fault-injection` or `--oauth basic` safe on a bridge bind; those remain refused.
 
 ## Swap a CI or local launcher
 
@@ -111,7 +111,7 @@ Do not assume other Azurite environment variables or newer flags are translated.
 2. Set `AZUIFER_RELEASE` in your repository variables to the published binary tag you want to test, then add the setup action before your tests:
 
    ```yaml
-   - uses: monk-eee/azuifer@v0.6.1
+   - uses: monk-eee/azuifer@v0.7.0
      with:
        version: ${{ vars.AZUIFER_RELEASE }}
        start: true
@@ -127,7 +127,7 @@ The action ref and downloaded `version` are separate pins. See the [complete wor
 
 ### GitHub Actions: service container
 
-1. Set the repository variable `AZUIFER_IMAGE` to a pinned, pullable image (for example `ghcr.io/monk-eee/azuifer:0.6.1`).
+1. Set the repository variable `AZUIFER_IMAGE` to a pinned, pullable image (for example `ghcr.io/monk-eee/azuifer:0.7.0`).
 2. Configure through environment variables: GitHub's service block does not replace the image command. For an isolated, throwaway job using the public account:
 
    ```yaml
@@ -161,7 +161,7 @@ For private-key settings and client wiring, use the [complete service-container 
 2. Start the checked-in drop-in recipe. It pulls the published image, so it needs no clone and no build (copy `packaging/compose.azurite.yaml` if you have no checkout):
 
    ```sh
-   export AZUIFER_IMAGE=ghcr.io/monk-eee/azuifer:0.6.1
+   export AZUIFER_IMAGE=ghcr.io/monk-eee/azuifer:0.7.0
    docker compose -p azuifer-migration -f packaging/compose.azurite.yaml config --quiet
    docker compose -p azuifer-migration -f packaging/compose.azurite.yaml up --wait
    ```
@@ -171,7 +171,7 @@ For private-key settings and client wiring, use the [complete service-container 
 
 For every listener and a private key, use [the native Compose recipe](../packaging/compose.yaml) and supply `AZUIFER_ACCOUNT_KEY` as described there. Set `AZUIFER_HNS_ACCOUNTS=devstoreaccount1` in its service environment if you need DFS operations, not just the published DFS port.
 
-Both checked-in recipes use `AZUIFER_IMAGE` to override their default image. The example above selects `0.6.1`; for a local build, run `docker build -t azuifer:local .` and set `AZUIFER_IMAGE=azuifer:local`. They use fixed host ports, so do not start them together. For parallel runs, make a project-owned copy with distinct host ports as well as a distinct project name.
+Both checked-in recipes use `AZUIFER_IMAGE` to override their default image. The example above selects `0.7.0`; for a local build, run `docker build -t azuifer:local .` and set `AZUIFER_IMAGE=azuifer:local`. They use fixed host ports, so do not start them together. For parallel runs, make a project-owned copy with distinct host ports as well as a distinct project name.
 
 To add Data Lake and Files to the Azurite recipe, add `--with-dfs` and `--with-files` to its `command`, publish `10003` and `10004` on `127.0.0.1`, and set `AZUIFER_HNS_ACCOUNTS: devstoreaccount1` in its `environment`. The checked-in file does not include them, so it stays a plain Azurite swap. The image has no shell; replace waits for Azurite log lines or shell commands with Azuifer readiness probes.
 
@@ -180,7 +180,7 @@ To add Data Lake and Files to the Azurite recipe, add `--with-dfs` and `--with-f
 If you use .NET's specialized `Testcontainers.Azurite`, an image-only swap fails: the builder replaces the entrypoint with `azurite` and waits for Azurite log messages. Preserve its port/connection-string helpers but override both:
 
 ```csharp
-await using var storage = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.6.1")
+await using var storage = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.7.0")
     .WithEntrypoint("/azuifer", "azurite")
     .WithInMemoryPersistence()
     .WithCommand("--loose")
@@ -195,7 +195,7 @@ Imports and the exact builder behavior are in [the .NET drop-in recipe](integrat
 
 For generic containers in **all five languages**, follow the same steps:
 
-1. Use `ghcr.io/monk-eee/azuifer:0.6.1` (or build `azuifer:local` from an unreleased checkout).
+1. Use `ghcr.io/monk-eee/azuifer:0.7.0` (or build `azuifer:local` from an unreleased checkout).
 2. Generate a 32-byte random key, Base64-encode it, and set `AZUIFER_ACCOUNT_KEY`.
 3. Use command `serve --bind 0.0.0.0 --in-memory` without overriding `/azuifer`.
 4. Expose the service ports you need and admin `10005` on random host ports; wait for HTTP `200` from `/readyz`.
@@ -234,7 +234,7 @@ Keep your application references to those child resources. Setting only `WithIma
 
 ## Replace setup scripts with repeatable state
 
-The published **v0.6.1 binary** supports this fixture, checkpoint and export workflow along with the strict GA client defaults. These controls are local test infrastructure, not Azure APIs.
+The published **v0.7.0 binary** supports this fixture, checkpoint and export workflow along with the strict GA client defaults. These controls are local test infrastructure, not Azure APIs.
 
 1. **Generate configuration in a fresh project directory.**
 
@@ -265,13 +265,17 @@ The published **v0.6.1 binary** supports this fixture, checkpoint and export wor
 
    Keep that terminal running. Fixture loading finishes before readiness. All five listeners run by default; the generated HNS account makes the blob fixture visible through DFS too.
 
-4. **Capture once, restore between tests without restarting.** In another terminal, wait for readiness and save the baseline:
+4. **Capture once, restore between tests without restarting.** In another terminal, wait for readiness and save the baseline. Admin calls other than `/readyz` and `/healthz` send the [admin token](admin-checkpoints.md#admin-access), which Azuifer generated in the data directory:
 
    ```sh
+   admin_curl() {
+     printf 'header = "Authorization: Bearer %s"\n' "$(cat ./azuifer-data/admin-token)" |
+       curl -fsS --config - "$@"
+   }
    curl -fsS http://127.0.0.1:10005/readyz
-   curl -fsS -X POST http://127.0.0.1:10005/_admin/checkpoints/baseline
+   admin_curl -X POST http://127.0.0.1:10005/_admin/checkpoints/baseline
    # Run your application's mutations, then restore before the next test.
-   curl -fsS -X POST http://127.0.0.1:10005/_admin/checkpoints/baseline/restore
+   admin_curl -X POST http://127.0.0.1:10005/_admin/checkpoints/baseline/restore
    ```
 
    Capture returns `201`; restore returns `204`. The request gate makes capture/restore coherent across stores. This is not a constant-time snapshot: copies consume time and disk proportional to state. A persistent name survives restart; an in-memory name does not. Checkpoints include leases, pending work and the test-clock **offset**, not a frozen instant. They do not rewind credentials, configuration, inspector history or telemetry. See [checkpoint limits and failure recovery](admin-checkpoints.md).
@@ -281,7 +285,7 @@ The published **v0.6.1 binary** supports this fixture, checkpoint and export wor
 5. **Diagnose differences before relaxing validation.**
 
    ```sh
-   curl -fsS 'http://127.0.0.1:10005/_admin/requests?service=blob&status=4xx&limit=20'
+   admin_curl 'http://127.0.0.1:10005/_admin/requests?service=blob&status=4xx&limit=20'
    ```
 
    The opt-in inspector omits bodies and credential headers and redacts known credential query fields. It still holds paths and client IDs; treat it as private. Native loopback `--test-clock` and `--fault-injection` can make expiry and failure scenarios repeatable; do not add these flags to the bridge-bound container recipes.

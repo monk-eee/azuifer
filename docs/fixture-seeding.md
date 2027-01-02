@@ -73,7 +73,7 @@ Not exported: snapshots, versions, soft-deleted and uncommitted data, page and a
 The pieces fit together in one loop. Each step uses a feature described above or in the [checkpoint guide](admin-checkpoints.md).
 
 1. **Start a configuration.** `azuifer init --seed` writes an `azuifer.toml` with a loopback bind, a `location` and one starter container, queue, table and share. Add your blobs, files, messages and entities as described at the top of this page, then `azuifer config validate --config azuifer.toml`.
-2. **Run with the controls you need.** `azuifer serve --config azuifer.toml --admin-checkpoints --admin-reset` seeds the declared data before it reports ready. Both controls are opt-in and have no authentication: keep the admin listener private.
+2. **Run with the controls you need.** `azuifer serve --config azuifer.toml --admin-checkpoints --admin-reset` seeds the declared data before it reports ready. Both controls are opt-in and, since v0.7.0, need the [admin token](admin-checkpoints.md#admin-access); keep the admin listener private.
 3. **Build state through your client.** Use the SDKs or your application to create whatever the declaration can't express comfortably, such as a long sequence of writes.
 4. **Pick the way back that fits.**
 

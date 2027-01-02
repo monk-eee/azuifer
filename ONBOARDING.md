@@ -4,7 +4,7 @@
 
 1. Read the [project overview](README.md) to understand the project's scope and current status.
 2. Read the [specification](docs/specs/azuifer.md), starting with the compatibility contract, functional scope, and delivery roadmap.
-3. Use the [ADR index](docs/adr.d/README.md) to find the rationale and verification criteria for the part you want to change. The initial ADRs are proposals, not evidence that the design has been implemented.
+3. Use the [ADR index](docs/adr.d/README.md) to find the rationale and verification criteria for the part you want to change. An Accepted status means the decision was implemented, not that its behavior is proven; the verification criteria name the evidence.
 4. Read the [contribution guide](CONTRIBUTING.md) before opening an issue or pull request. The [Rust engineering rules](AGENTS.md) apply to both people and agents and define the tests and merge checks.
 
 ## The mental model
@@ -23,7 +23,7 @@ Run `azuifer conformance export --format markdown` to see which of the 159 recog
 
 Follow the [quick start](README.md#run-locally), then run the [merge checks](AGENTS.md#ci-and-completion). Azuifer ships as one Rust executable backed by a six-crate Cargo workspace (`crates/azuifer-core`, `crates/azuifer-blob`, `crates/azuifer-files`, `crates/azuifer-queue`, `crates/azuifer-table`, and the root `azuifer` binary/library; [ADR-0076](docs/adr.d/0076-lean-six-crate-workspace.md)). [Protocol parsing](crates/azuifer-blob/src/protocol) hands typed operations to the [server](src/server.rs); [storage](crates/azuifer-blob/src/store.rs) applies domain conditions and commits metadata and content without depending on HTTP types.
 
-- If you're new to the project, review one proposed ADR. Check that its scope is bounded, its trade-off is clear, and its verification criteria could actually fail if the invariant is broken.
+- If you're new to the project, review one ADR. Check that its scope is bounded, its trade-off is clear, and its verification criteria could actually fail if the invariant is broken.
 - If you want to extend an implementation, start with the [service guides](README.md#what-works), then look for the matching protocol, store, and test code. Review the [Rust baseline](docs/adr.d/0002-build-an-independent-rust-binary.md) and [six-crate workspace](docs/adr.d/0076-lean-six-crate-workspace.md) decisions before splitting modules across crates. Keep the workflow usable on macOS, Linux, and Windows.
 - For a protocol contribution, identify the service, operation, API version, and authentication mode. Describe the request, response, and follow-up state a test should observe. The [conformance decision](docs/adr.d/0005-publish-operation-level-conformance.md) explains how that evidence becomes a support claim.
 
