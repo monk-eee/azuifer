@@ -7,7 +7,7 @@ use crate::error::FromAnyhow as _;
 use crate::error::{Result, ensure, within};
 use crate::{admin_reset::ResetHandles, config::Service, store_guard as guard};
 use azuifer_core::extent_readers::ExtentHome;
-use azuniverse_runtime::keep_private_or_warn;
+use azuniverse_runtime::{keep_database_private, keep_private_or_warn};
 use ohno::IntoAppError as _;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -178,7 +178,9 @@ impl Disk {
     }
 
     /// Replay the durable before-image under the normal service locks, *before* opening,
-    /// recovering or seeding any store. Idempotent if recovery itself was interrupted.
+    /// recovering or seeding any store. Like store startup, it first tries to restrict access
+    /// to store-owned folders, content and SQLite files, and warns if that fails. On Windows,
+    /// access granted to named users and groups is preserved. Idempotent after interruption.
     fn recover(&mut self, location: &Path, id: &str) -> Result<()> {
         let image = Image::open(image_dir(&self.root, id)?)?;
         let services =
@@ -187,12 +189,21 @@ impl Disk {
         for engine in Engine::ALL.into_iter().filter(|e| e.selected(&services)) {
             let layout = engine.layout(location);
             guard::require_directory(&layout.directory)?;
+            // The data folder itself is the user's choice and stays as it is.
+            if layout.directory != location {
+                keep_private_or_warn(&layout.directory);
+            }
             let held = lock(&layout.directory.join(layout.lock))?;
+            if let Some(content) = &layout.content {
+                keep_private_or_warn(content);
+            }
             guard::require_database(&layout.directory, layout.database)?;
-            let db = Connection::open_with_flags(
-                layout.directory.join(layout.database),
-                OpenFlags::SQLITE_OPEN_READ_WRITE,
-            )?;
+            let database = layout.directory.join(layout.database);
+            // A missing database stays missing, so that opening it below fails as before.
+            if fs::symlink_metadata(&database).is_ok() {
+                keep_database_private(&database)?;
+            }
+            let db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             locked.push((engine, layout, db, held));
         }
         for (engine, layout, db, _) in &mut locked {
@@ -473,6 +484,7 @@ fn discard(image: Image) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
 
@@ -526,6 +538,99 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         fs::write(&root, b"a file named like the directory").unwrap();
         assert!(owned_directory(dir.path()).is_err());
+    }
+
+    /// The files in `path` that another user of this computer can open.
+    #[cfg(unix)]
+    fn others_can_open(path: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::metadata(path).unwrap().permissions().mode() & 0o077 != 0
+    }
+
+    #[cfg(windows)]
+    fn others_can_open(path: &Path) -> bool {
+        let scratch = tempfile::tempdir().unwrap();
+        let saved = scratch.path().join("saved");
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/save", &saved.to_string_lossy(), "/q"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let bytes = fs::read(saved).unwrap();
+        let text: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        let text = String::from_utf16(&text).unwrap();
+        [";;;BU)", ";;;AU)", ";;;WD)"]
+            .iter()
+            .any(|group| text.contains(group))
+    }
+
+    /// Leaves `path` as an earlier version did on a shared computer.
+    #[cfg(unix)]
+    fn open_to_others(path: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = if path.is_dir() { 0o755 } else { 0o644 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn open_to_others(path: &Path) {
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-5-32-545:RX", "/q"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn recovering_an_interrupted_restore_first_closes_the_store_to_other_users() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = dir.path();
+        let layout = Engine::Queue.layout(location);
+        fs::create_dir(&layout.directory).unwrap();
+        let database = layout.directory.join(layout.database);
+        let live = Connection::open(&database).unwrap();
+        live.execute_batch("PRAGMA user_version = 3; CREATE TABLE rows (value TEXT);")
+            .unwrap();
+        let saved = Connection::open_in_memory().unwrap();
+        saved
+            .execute_batch(
+                "PRAGMA user_version = 3; CREATE TABLE rows (value TEXT);
+                 INSERT INTO rows VALUES ('saved');",
+            )
+            .unwrap();
+        drop(live);
+
+        let root = location.join(HOME);
+        let image_path = image_dir(&root, ID).unwrap();
+        fs::create_dir_all(&image_path).unwrap();
+        let services = BTreeSet::from([Service::Queue]);
+        let mut image = Image::new(Some(image_path), &services);
+        image.capture(Engine::Queue, &saved, None).unwrap();
+        image.seal().unwrap();
+        write_index(&root, &index_with("", 1, &format!(r#""{ID}""#)));
+        for path in [&layout.directory, &database] {
+            open_to_others(path);
+            assert!(others_can_open(path), "{}", path.display());
+        }
+
+        let disk = Disk::open(location, true).unwrap().unwrap();
+        assert!(disk.index.undo.is_none(), "the restore was finished");
+        drop(disk);
+        for path in [&layout.directory, &database] {
+            assert!(!others_can_open(path), "{}", path.display());
+        }
+        let restored = Connection::open(&database).unwrap();
+        let value: String = restored
+            .query_row("SELECT value FROM rows", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, "saved");
     }
 
     #[test]
