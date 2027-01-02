@@ -13,18 +13,25 @@ Checks, all offline and deterministic:
 * no conformance manifest rates an operation ``exact``;
 * numeric claims in the docs (operations, cassettes, planned and matched
   exchanges, wire discrepancies) equal what ``specs/conformance/*.json`` and
-  ``docs/compatibility/wire-discrepancies.json`` record.
+  ``docs/compatibility/wire-discrepancies.json`` record;
+* every Azuifer release the docs, Compose recipes and actions pin (image tags,
+  action refs, release links and archive names) is the latest published release,
+  the newest ``vX.Y.Z`` Git tag, and has a published checksum fixture. A line
+  keeps an older version on purpose with ``<!-- keep-version X.Y.Z: why -->``.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+from typing import NamedTuple
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +55,20 @@ OVERCLAIM_RE = re.compile(
     r"\b(?:exact|full|100%|complete)\s+(?:wire\s+)?(?:parity|compatibility)\b", re.I
 )
 NEGATION_RE = re.compile(r"\b(?:no|not|never|without|until|does not|do not|cannot)\b", re.I)
+VERSION = r"(\d+\.\d+\.\d+)"
+RELEASE_TAG_RE = re.compile(r"^v" + VERSION + r"$")
+KEEP_VERSION_RE = re.compile(r"<!--\s*keep-version\s+v?" + VERSION + r"\s*:\s*(.*?)\s*-->")
+RELEASE_PIN_RES = (
+    re.compile(r"ghcr\.io/monk-eee/azuifer:" + VERSION),
+    re.compile(r'"(?:ghcr\.io/)?monk-eee/azuifer",\s*"' + VERSION + r'"'),
+    re.compile(r"monk-eee/azuifer(?:/\.github/actions/setup)?@v" + VERSION),
+    re.compile(r"github\.com/monk-eee/azuifer/releases/(?:tag|download)/v" + VERSION),
+    re.compile(r"\bazuifer-" + VERSION + r"-"),
+    re.compile(r"^\s*(?:version|default): v" + VERSION),
+    re.compile(r"crates\.io/crates/azuifer\) \(`" + VERSION + r"`\)"),
+    re.compile(r"\bcurrently \[?`?v?" + VERSION),
+    re.compile(r"\bRelease tag (?:to install, for example|such as) `?v" + VERSION),
+)
 
 
 def read_text(path: Path) -> str:
@@ -56,7 +77,7 @@ def read_text(path: Path) -> str:
 
 def markdown_files(root: Path) -> list[Path]:
     files = set(root.glob("*.md"))
-    for folder in ("docs", ".github"):
+    for folder in ("docs", ".github", "fuzz"):
         files.update((root / folder).glob("**/*.md"))
     return sorted(files)
 
@@ -450,9 +471,127 @@ def check_overclaims(root: Path) -> list[str]:
     return errors
 
 
+def parse_version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def git_tags(root: Path, *selection: str) -> set[str] | None:
+    """The ``X.Y.Z`` of each ``vX.Y.Z`` tag ``git tag`` selects, or None without Git history."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "tag", "--list", "v*", *selection],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    return {match.group(1) for match in map(RELEASE_TAG_RE.match, result.stdout.split()) if match}
+
+
+NO_RELEASE_TAG = "no vX.Y.Z release tag is reachable from HEAD; fetch the tags (fetch-depth: 0 in CI)"
+
+
+def latest_release(root: Path) -> str | None:
+    """The newest release tag reachable from HEAD, not counting a tag on HEAD itself.
+
+    A tagged build runs before its docs can name it, so it is checked against the
+    release before it. Works offline, but needs the tags: ``fetch-depth: 0`` in CI.
+    """
+    merged = git_tags(root, "--merged", "HEAD")
+    on_head = git_tags(root, "--points-at", "HEAD")
+    if merged is None or on_head is None:
+        return None
+    return max(merged - on_head, key=parse_version, default=None)
+
+
+class VersionRule(NamedTuple):
+    """Versions ``patterns`` find on a line that ``applies`` must be ``current``, from ``source``."""
+
+    subject: str
+    patterns: tuple[re.Pattern[str], ...]
+    current: str
+    source: str
+    applies: Callable[[str], bool] = lambda line: True
+
+
+def check_version_mentions(
+    label: str, text: str, rules: Sequence[VersionRule]
+) -> tuple[list[str], set[tuple[str, str]]]:
+    """Errors for versions in ``text`` that differ from their rule, and each (subject, version) named.
+
+    A line may keep an older version on purpose, such as the release a test ran against or
+    the one something first shipped in, with ``<!-- keep-version X.Y.Z: why -->``. The
+    marker must give a reason, and it is an error once the line stops naming that version.
+    """
+    errors: list[str] = []
+    named: set[tuple[str, str]] = set()
+    for number, line in enumerate(text.splitlines(), start=1):
+        kept: set[str] = set()
+        for marker in KEEP_VERSION_RE.finditer(line):
+            kept.add(marker.group(1))
+            if not marker.group(2):
+                errors.append(f"{label}:{number}: keep-version {marker.group(1)} needs a reason after the colon")
+        line = KEEP_VERSION_RE.sub("", line)
+        found: set[str] = set()
+        for rule in rules:
+            if not rule.applies(line):
+                continue
+            for pattern in rule.patterns:
+                for match in pattern.finditer(line):
+                    version = match.group(1)
+                    found.add(version)
+                    if version in kept:
+                        continue
+                    named.add((rule.subject, version))
+                    if version != rule.current:
+                        errors.append(f"{label}:{number}: names {rule.subject} {version}; {rule.source}")
+        for version in sorted(kept - found):
+            errors.append(
+                f"{label}:{number}: keep-version {version}, but the line no longer names it; remove the marker"
+            )
+    return errors, named
+
+
+def pinned_files(root: Path) -> list[Path]:
+    """Current-state docs and recipes. CHANGELOG and ADRs keep the versions of their time."""
+    files = [
+        path
+        for path in markdown_files(root)
+        if path.name != "CHANGELOG.md" and not path.relative_to(root).as_posix().startswith("docs/adr.d/")
+    ]
+    files += sorted((root / "packaging").glob("*.yaml"))
+    files += [
+        root / "action.yml",
+        root / ".github" / "actions" / "setup" / "action.yml",
+        root / ".github" / "workflows" / "release-smoke.yml",
+    ]
+    return [path for path in files if path.is_file()]
+
+
+def check_release_pins(root: Path) -> list[str]:
+    """Pins name the latest published release (a Git tag), not the version on ``main``."""
+    released = latest_release(root)
+    if released is None:
+        return [NO_RELEASE_TAG]
+    rule = VersionRule("Azuifer", RELEASE_PIN_RES, released, f"the latest release is v{released}")
+    errors: list[str] = []
+    named: set[tuple[str, str]] = set()
+    for source in pinned_files(root):
+        found, mentioned = check_version_mentions(source.relative_to(root).as_posix(), read_text(source), [rule])
+        errors.extend(found)
+        named |= mentioned
+    fixture = f"packaging/fixtures/v{released}/SHA256SUMS"
+    if ("Azuifer", released) in named and not (root / fixture).is_file():
+        errors.append(f"docs pin Azuifer {released} without the published {fixture}")
+    return errors
+
+
 def audit(root: Path) -> list[str]:
     errors = check_links(root) + check_code_paths(root)
-    errors += check_adr_index(root) + check_overclaims(root)
+    errors += check_adr_index(root) + check_overclaims(root) + check_release_pins(root)
     facts, fact_errors = load_facts(root)
     errors.extend(fact_errors)
     if facts is not None:

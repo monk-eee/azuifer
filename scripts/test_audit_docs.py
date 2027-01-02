@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent / "audit-docs.py"
 SPEC = importlib.util.spec_from_file_location("audit_docs", SCRIPT)
@@ -47,6 +48,8 @@ class FixtureTests(unittest.TestCase):
         cls.folder = tempfile.TemporaryDirectory()
         cls.root = Path(cls.folder.name)
         cls.pristine: dict[Path, bytes] = {}
+        cls.released = MODULE.latest_release(REPO)
+        assert cls.released is not None, "the fixture needs the release tags"
         for directory, names, files in os.walk(REPO):
             names[:] = [n for n in names if n not in SKIPPED_DIRECTORIES]
             relative = Path(directory).relative_to(REPO)
@@ -54,7 +57,11 @@ class FixtureTests(unittest.TestCase):
             for name in files:
                 source = Path(directory) / name
                 target = cls.root / relative / name
-                if source.suffix == ".md" or relative.parts[:1] in (("specs",), ("docs",)):
+                if (
+                    source.suffix == ".md"
+                    or relative.parts[:1] in (("specs",), ("docs",), ("packaging",))
+                    or source.name in ("action.yml", "release-smoke.yml")
+                ):
                     shutil.copy(source, target)
                     cls.pristine[target] = target.read_bytes()
                 else:
@@ -63,6 +70,11 @@ class FixtureTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls.folder.cleanup()
+
+    def setUp(self) -> None:
+        patcher = mock.patch.object(MODULE, "latest_release", return_value=self.released)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         for path in [*self.root.glob("*.md"), *self.root.glob("docs/**/*.md")]:
@@ -242,6 +254,96 @@ class FixtureTests(unittest.TestCase):
     def test_unreadable_manifest_is_reported(self) -> None:
         (self.root / "specs" / "conformance" / "blob.json").write_text("{", encoding="utf-8")
         self.assert_error("blob.json: unreadable manifest")
+
+    def test_a_stale_image_tag_is_reported(self) -> None:
+        self.replace("docs/testcontainers.md", f"azuifer:{self.released}", "azuifer:0.0.1")
+        self.assert_error(f"docs/testcontainers.md:5: names Azuifer 0.0.1; the latest release is v{self.released}")
+
+    def test_split_image_tag_is_checked(self) -> None:
+        self.replace(
+            "docs/testcontainers.md",
+            f'"ghcr.io/monk-eee/azuifer:{self.released}"',
+            '"ghcr.io/monk-eee/azuifer", "0.0.1"',
+        )
+        self.assert_error("names Azuifer 0.0.1; the latest release")
+
+    def test_release_smoke_default_is_checked(self) -> None:
+        self.replace(
+            ".github/workflows/release-smoke.yml",
+            f"default: v{self.released}",
+            "default: v0.0.1",
+        )
+        self.assert_error(".github/workflows/release-smoke.yml")
+
+    def test_a_newer_release_makes_every_pin_stale(self) -> None:
+        with mock.patch.object(MODULE, "latest_release", return_value="99.0.0"):
+            self.assert_error("packaging/compose.yaml:")
+            self.assert_error(f"names Azuifer {self.released}; the latest release is v99.0.0")
+
+    def test_a_pin_needs_the_published_checksums(self) -> None:
+        fixture = f"packaging/fixtures/v{self.released}/SHA256SUMS"
+        (self.root / fixture).unlink()
+        self.assert_error(f"docs pin Azuifer {self.released} without the published {fixture}")
+
+    def test_without_release_tags_the_check_fails(self) -> None:
+        with mock.patch.object(MODULE, "latest_release", return_value=None):
+            self.assert_error("no vX.Y.Z release tag is reachable from HEAD")
+
+    def test_a_kept_version_needs_a_reason_and_must_still_be_named(self) -> None:
+        old = "ghcr.io/monk-eee/azuifer:0.0.1"
+        self.append("docs/evidence.md", f"Ran {old}. <!-- keep-version 0.0.1: a dated run -->\n")
+        self.assertEqual(self.errors(), [])
+        self.append("docs/evidence.md", f"Ran {old}. <!-- keep-version 0.0.1: -->\n")
+        self.assert_error("docs/evidence.md:2: keep-version 0.0.1 needs a reason")
+        self.append("docs/evidence.md", "Ran it. <!-- keep-version 0.0.1: a dated run -->\n")
+        self.assert_error("docs/evidence.md:3: keep-version 0.0.1, but the line no longer names it")
+        self.append("docs/evidence.md", f"Ran {old}. <!-- keep-version 0.0.2: wrong version -->\n")
+        self.assert_error("docs/evidence.md:4: names Azuifer 0.0.1; the latest release")
+
+    def append(self, relative: str, text: str) -> None:
+        path = self.root / relative
+        existing = path.read_text(encoding="utf-8") if path.exists() else ""
+        path.write_text(existing + text, encoding="utf-8")
+
+
+class LatestReleaseTests(unittest.TestCase):
+    def git(self, *args: str) -> None:
+        subprocess.run(
+            ["git", "-C", self.root, "-c", "user.name=test", "-c", "user.email=test@example.com",
+             "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+            check=True,
+            capture_output=True,
+        )
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = folder.name
+        self.git("init", "-q", "-b", "main")
+
+    def commit(self, tag: str | None = None) -> None:
+        self.git("commit", "-q", "--allow-empty", "-m", "change")
+        if tag:
+            self.git("tag", tag)
+
+    def test_the_newest_tag_before_head_is_the_latest_release(self) -> None:
+        self.commit("v0.9.0")
+        self.commit("v0.10.0")
+        self.commit("v0.10.1-rc.1")
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("v9.9.9")
+        self.git("checkout", "-q", "main")
+        self.commit()
+        self.assertEqual(MODULE.latest_release(Path(self.root)), "0.10.0")
+
+    def test_a_tagged_build_is_checked_against_the_release_before_it(self) -> None:
+        self.commit("v0.1.0")
+        self.commit("v0.2.0")
+        self.assertEqual(MODULE.latest_release(Path(self.root)), "0.1.0")
+
+    def test_no_release_tags(self) -> None:
+        self.commit()
+        self.assertIsNone(MODULE.latest_release(Path(self.root)))
 
 
 class SlugTests(unittest.TestCase):

@@ -18,7 +18,7 @@ Update the matching [service manifest](specs/conformance) alongside changes to s
 
 Use the [Azure contract tests](docs/compatibility/azure-contracts.md) to record a scenario against a dedicated test account and replay its response contract offline. Never publish raw traffic or live credentials. Review the normalized cassette and verify its provenance before promoting it to an offline fixture.
 
-For docs-only changes, run `python scripts/audit-docs.py`: it checks that links, anchors and code-formatted paths resolve, ADRs are indexed, and documented operation, cassette, exchange and discrepancy counts match the conformance manifests. Also confirm that public docs contain no credentials or private references.
+For docs-only changes, run `python scripts/audit-docs.py`: it checks that links, anchors and code-formatted paths resolve, ADRs are indexed, and documented operation, cassette, exchange and discrepancy counts match the conformance manifests, and release pins name the latest release tag (see [step 5 of the release checklist](docs/releases.md#post-tag-release-verification-checklist) for `keep-version` markers). Also confirm that public docs contain no credentials or private references.
 
 ## Replaying documented commands
 
