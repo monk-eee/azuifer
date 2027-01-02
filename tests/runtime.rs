@@ -26,3 +26,6 @@ mod shared_clock_http;
 mod table_seed_restart_http;
 #[path = "runtime/upgrade_corruption_http.rs"]
 mod upgrade_corruption_http;
+#[cfg(windows)]
+#[path = "runtime/version_resource.rs"]
+mod version_resource;
