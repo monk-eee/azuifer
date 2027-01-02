@@ -36,15 +36,15 @@ Verify a downloaded archive from the public repo with `gh attestation verify <ar
 
 GitHub assigns the first matching category. Prefer one primary category label; add `bug` or `enhancement` to a bot/dependency PR only if it actually fixes or adds user-visible behavior. The final catch-all retains unlabelled historical PRs rather than hiding them, but cannot infer features/fixes from their titles. There is no bulk historical relabeling requirement.
 
-## Backfill existing published notes after merge
+## Updating published notes
 
-The summaries in [CHANGELOG.md](../CHANGELOG.md) are derived from published release bodies and tagged source/history, not from changes on unreleased `main`. **Only after the curated-notes PR has merged**, backfill `v0.1.0`, `v0.2.0`, `v0.3.0` and `v0.3.1` with `gh release edit <tag> --repo monk-eee/azuifer --notes-file <prepared-file>`. This PR does not itself edit those release bodies.
+Base any correction to published notes on the tagged source and release history, not on changes on unreleased `main`. Once the corresponding [CHANGELOG.md](../CHANGELOG.md) correction has merged, use `gh release edit <tag> --repo monk-eee/azuifer --notes-file <prepared-file>`.
 
 For each tag:
 
 1. Fetch the current body with `gh release view <tag> --repo monk-eee/azuifer --json body` and retain it verbatim as the generated tail, including every PR entry and the **Full Changelog** comparison link. Do not regenerate old notes, reorder PRs, or change assets, title, prerelease or Latest status.
 2. Extract that tag's summary from the merged changelog using `packaging/release_notes.py`. Prepare `summary + "\n---\n\n### Full PR Changelog\n\n" + original_body`. On a repeated run, if the body already has that separator/heading, replace only the prefix before it and reuse the tail byte-for-byte; never prepend a second copy. If the boundary is ambiguous or the tail differs from the saved body, stop rather than guessing.
-3. Compare the prepared tail against the original before editing, then read the saved body back and compare the entire intended body. A second preparation must produce exactly the same bytes. Keep the four tags' before/after evidence and report completion only after all four saved bodies have been checked.
+3. Compare the prepared tail against the original before editing, then read the saved body back and compare the entire intended body. A second preparation must produce exactly the same bytes.
 
 ## Post-tag release verification checklist
 
@@ -59,7 +59,7 @@ Right after pushing tag `vX.Y.Z`, complete these checks so `main` never keeps st
    - [docs/integrations.md](integrations.md), [docs/migrating-from-azurite.md](migrating-from-azurite.md), `docs/releases.md`, and [docs/testcontainers.md](testcontainers.md);
    - **both** [packaging/compose.yaml](../packaging/compose.yaml) and [packaging/compose.azurite.yaml](../packaging/compose.azurite.yaml) — update their default image pins and preserve the `AZUIFER_IMAGE` override. Both recipes should default to the current published image, `ghcr.io/monk-eee/azuifer:X.Y.Z` (currently `0.7.0`); until a containing release is published, test unreleased CLI extensions with `AZUIFER_IMAGE` set to a local build or the containing release, not by implying they shipped in the pinned release;
    - [.github/workflows/release-smoke.yml](../.github/workflows/release-smoke.yml) (`default: vX.Y.Z`), the root [action.yml](../action.yml), and [.github/actions/setup/](../.github/actions/setup/action.yml) (`action.yml`, `EXAMPLE_VERSION` in `setup_azuifer.py`). Both manifests run the same script and must keep identical inputs and outputs; `packaging/test_setup_action.py` enforces this.
-5. **Zero-stale-pin audit:** search across `README.md`, `docs/`, `packaging/`, and `.github/`, explicitly including **both** `packaging/compose.yaml` and `packaging/compose.azurite.yaml`, to confirm zero stale previous-version tags or `azuifer:local` / `azuifer:quickstart` placeholders remain in active recipes. Check default pins and examples, not just one Compose recipe; preserve intentional `AZUIFER_IMAGE` overrides. Keep historical changelog entries, published-release descriptions, checksum fixtures, upgrade-rehearsal descriptions, and ADR records intact. Run `python scripts/audit-docs.py` and `python -m unittest discover -s packaging`; a green docs audit does not replace inspecting image pins. Record the search scope and findings before claiming zero stale recipes.
+5. **Check the pins:** run `python scripts/audit-docs.py` and `python -m unittest discover -s packaging`. The offline docs audit checks that active examples, Compose defaults and action pins agree, use one of the two newest versions in the changelog (no newer than the checkout's package version), and have a published checksum fixture. It allows a one-release lag while the pin PR is pending, so verify that the pin PR itself uses the newly published tag. Keep historical changelog entries, checksum fixtures, upgrade descriptions and ADRs intact.
 
 ## Native package managers (`cargo-binstall` and Homebrew)
 
@@ -75,7 +75,7 @@ The [v0.5.3 tag run](https://github.com/monk-eee/azuifer/actions/runs/5040309592
 
 ## GitHub Container Registry
 
-Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds (for example, [`ghcr.io/monk-eee/azuifer:0.5.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer)). It is the image the preview built from the Linux archives and tested on both platforms, including its BuildKit SBOM and max-level provenance. The tag signs its index with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
+Every tagged release (`v*`) publishes the multi-architecture Azure Linux image (`linux/amd64` and `linux/arm64`) to `ghcr.io/<owner>/<repo>:<version>` after the GitHub release succeeds (the [package page](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) lists the published tags). It is the image the preview built from the Linux archives and tested on both platforms, including its BuildKit SBOM and max-level provenance. The tag signs its index with GitHub build provenance. The workflow uses the job's `GITHUB_TOKEN` with `packages: write` — no extra secrets or repository variables are needed — and does not overwrite a `latest` tag. Manual `workflow_dispatch` preview runs do not push to GHCR.
 
 When publishing for the first time from a personal GitHub account (or fork), GHCR may create the new container package as **Private** even when the repository is public and linked via `org.opencontainers.image.source`. Confirm the package visibility is **Public** once in GitHub package settings; subsequent version tags inherit public visibility.
 

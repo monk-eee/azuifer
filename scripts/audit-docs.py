@@ -13,7 +13,11 @@ Checks, all offline and deterministic:
 * no conformance manifest rates an operation ``exact``;
 * numeric claims in the docs (operations, cassettes, planned and matched
   exchanges, wire discrepancies) equal what ``specs/conformance/*.json`` and
-  ``docs/compatibility/wire-discrepancies.json`` record.
+  ``docs/compatibility/wire-discrepancies.json`` record;
+* every Azuifer release the docs, Compose recipes and actions pin (image tags,
+  action refs, release links and archive names) is the same version, one of the
+  two newest ``CHANGELOG.md`` releases, no newer than ``Cargo.toml``, and
+  backed by a published checksum fixture.
 """
 
 from __future__ import annotations
@@ -48,6 +52,20 @@ OVERCLAIM_RE = re.compile(
     r"\b(?:exact|full|100%|complete)\s+(?:wire\s+)?(?:parity|compatibility)\b", re.I
 )
 NEGATION_RE = re.compile(r"\b(?:no|not|never|without|until|does not|do not|cannot)\b", re.I)
+VERSION = r"(\d+\.\d+\.\d+)"
+PACKAGE_VERSION_RE = re.compile(r'\A\[package\][^\[]*?^version\s*=\s*"' + VERSION + '"', re.M)
+CHANGELOG_RELEASE_RE = re.compile(r"^## \[v?" + VERSION + r"\]", re.M)
+RELEASE_PIN_RES = (
+    re.compile(r"ghcr\.io/monk-eee/azuifer:" + VERSION),
+    re.compile(r'"(?:ghcr\.io/)?monk-eee/azuifer",\s*"' + VERSION + r'"'),
+    re.compile(r"monk-eee/azuifer(?:/\.github/actions/setup)?@v" + VERSION),
+    re.compile(r"github\.com/monk-eee/azuifer/releases/(?:tag|download)/v" + VERSION),
+    re.compile(r"\bazuifer-" + VERSION + r"-"),
+    re.compile(r"^\s*(?:version|default): v" + VERSION),
+    re.compile(r"crates\.io/crates/azuifer\) \(`" + VERSION + r"`\)"),
+    re.compile(r"\bcurrently \[?`?v?" + VERSION),
+    re.compile(r"\bRelease tag (?:to install, for example|such as) `?v" + VERSION),
+)
 
 
 def read_text(path: Path) -> str:
@@ -56,7 +74,7 @@ def read_text(path: Path) -> str:
 
 def markdown_files(root: Path) -> list[Path]:
     files = set(root.glob("*.md"))
-    for folder in ("docs", ".github"):
+    for folder in ("docs", ".github", "fuzz"):
         files.update((root / folder).glob("**/*.md"))
     return sorted(files)
 
@@ -450,9 +468,68 @@ def check_overclaims(root: Path) -> list[str]:
     return errors
 
 
+def parse_version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def pinned_files(root: Path) -> list[Path]:
+    """Current-state docs and recipes. CHANGELOG and ADRs keep the versions of their time."""
+    files = [
+        path
+        for path in markdown_files(root)
+        if path.name != "CHANGELOG.md" and not path.relative_to(root).as_posix().startswith("docs/adr.d/")
+    ]
+    files += sorted((root / "packaging").glob("*.yaml"))
+    files += [
+        root / "action.yml",
+        root / ".github" / "actions" / "setup" / "action.yml",
+        root / ".github" / "workflows" / "release-smoke.yml",
+    ]
+    return [path for path in files if path.is_file()]
+
+
+def check_release_pins(root: Path) -> list[str]:
+    cargo = root / "Cargo.toml"
+    match = PACKAGE_VERSION_RE.search(read_text(cargo)) if cargo.is_file() else None
+    if match is None:
+        return ["Cargo.toml: no Azuifer package version"]
+    package_version = match.group(1)
+    changelog = root / "CHANGELOG.md"
+    released = CHANGELOG_RELEASE_RE.findall(read_text(changelog)) if changelog.is_file() else []
+    # A release is tagged after its CHANGELOG section merges, so docs may lag by one release.
+    allowed = released[:2]
+    errors: list[str] = []
+    seen: dict[str, str] = {}
+    for source in pinned_files(root):
+        label = source.relative_to(root).as_posix()
+        for number_, line in enumerate(read_text(source).splitlines(), start=1):
+            for pattern in RELEASE_PIN_RES:
+                for pin in pattern.finditer(line):
+                    version = pin.group(1)
+                    seen.setdefault(version, f"{label}:{number_}")
+                    if version not in allowed:
+                        errors.append(
+                            f"{label}:{number_}: pins Azuifer {version}, but CHANGELOG.md's newest "
+                            f"releases are {', '.join(allowed) or 'none'}"
+                        )
+                    elif parse_version(version) > parse_version(package_version):
+                        errors.append(
+                            f"{label}:{number_}: pins Azuifer {version}, newer than Cargo.toml's {package_version}"
+                        )
+    if len(seen) > 1:
+        where = "; ".join(f"{version} at {place}" for version, place in sorted(seen.items()))
+        errors.append(f"docs pin more than one Azuifer release: {where}")
+    for version, place in seen.items():
+        if version in allowed:
+            fixture = f"packaging/fixtures/v{version}/SHA256SUMS"
+            if not (root / fixture).is_file():
+                errors.append(f"{place}: pins Azuifer {version} without the published {fixture}")
+    return errors
+
+
 def audit(root: Path) -> list[str]:
     errors = check_links(root) + check_code_paths(root)
-    errors += check_adr_index(root) + check_overclaims(root)
+    errors += check_adr_index(root) + check_overclaims(root) + check_release_pins(root)
     facts, fact_errors = load_facts(root)
     errors.extend(fact_errors)
     if facts is not None:

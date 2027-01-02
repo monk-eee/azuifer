@@ -54,7 +54,11 @@ class FixtureTests(unittest.TestCase):
             for name in files:
                 source = Path(directory) / name
                 target = cls.root / relative / name
-                if source.suffix == ".md" or relative.parts[:1] in (("specs",), ("docs",)):
+                if (
+                    source.suffix == ".md"
+                    or relative.parts[:1] in (("specs",), ("docs",), ("packaging",))
+                    or source.name in ("Cargo.toml", "action.yml", "release-smoke.yml")
+                ):
                     shutil.copy(source, target)
                     cls.pristine[target] = target.read_bytes()
                 else:
@@ -242,6 +246,54 @@ class FixtureTests(unittest.TestCase):
     def test_unreadable_manifest_is_reported(self) -> None:
         (self.root / "specs" / "conformance" / "blob.json").write_text("{", encoding="utf-8")
         self.assert_error("blob.json: unreadable manifest")
+
+    def pinned(self) -> str:
+        """The release the checked-in docs pin, which may lag CHANGELOG.md's newest by one."""
+        compose = (self.root / "packaging" / "compose.yaml").read_text(encoding="utf-8")
+        match = MODULE.RELEASE_PIN_RES[0].search(compose)
+        self.assertIsNotNone(match)
+        return match.group(1)
+
+    def test_a_stale_image_tag_is_reported(self) -> None:
+        self.replace("docs/testcontainers.md", f"azuifer:{self.pinned()}", "azuifer:0.0.1")
+        self.assert_error("docs/testcontainers.md:5: pins Azuifer 0.0.1, but CHANGELOG.md's newest releases")
+
+    def test_split_image_tag_is_checked(self) -> None:
+        self.replace(
+            "docs/testcontainers.md",
+            f'"ghcr.io/monk-eee/azuifer:{self.pinned()}"',
+            '"ghcr.io/monk-eee/azuifer", "0.0.1"',
+        )
+        self.assert_error("pins Azuifer 0.0.1, but CHANGELOG.md's newest releases")
+
+    def test_release_smoke_default_is_checked(self) -> None:
+        self.replace(
+            ".github/workflows/release-smoke.yml",
+            f"default: v{self.pinned()}",
+            "default: v0.0.1",
+        )
+        self.assert_error("pins Azuifer 0.0.1, but CHANGELOG.md's newest releases")
+
+    def test_changelog_alone_does_not_make_a_pin_publishable(self) -> None:
+        pinned = self.pinned()
+        fixture = f"packaging/fixtures/v{pinned}/SHA256SUMS"
+        (self.root / fixture).unlink()
+        self.assert_error(f"pins Azuifer {pinned} without the published {fixture}")
+
+    def test_compose_and_docs_pinning_different_releases_is_reported(self) -> None:
+        changelog = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        pinned = self.pinned()
+        other = next(v for v in MODULE.CHANGELOG_RELEASE_RE.findall(changelog)[:2] if v != pinned)
+        self.replace("packaging/compose.yaml", f"azuifer:{pinned}", f"azuifer:{other}")
+        self.assert_error("docs pin more than one Azuifer release")
+
+    def test_a_pin_newer_than_the_crate_is_reported(self) -> None:
+        pinned = self.pinned()
+        cargo = (self.root / "Cargo.toml").read_text(encoding="utf-8")
+        package = MODULE.PACKAGE_VERSION_RE.search(cargo)
+        self.assertIsNotNone(package)
+        self.replace("Cargo.toml", f'version = "{package.group(1)}"', 'version = "0.0.1"')
+        self.assert_error(f"pins Azuifer {pinned}, newer than Cargo.toml's 0.0.1")
 
 
 class SlugTests(unittest.TestCase):
