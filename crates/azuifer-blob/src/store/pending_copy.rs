@@ -36,7 +36,12 @@ pub(super) struct Staged {
     length: ContentLength,
     data: super::UploadedData,
     due: i64,
+    /// Runs with the destination's new entity once the copy commits.
+    completion: Option<Completion>,
 }
+
+/// What a held copy does after it delivers, such as reporting the event (ADR-0090).
+pub(crate) type Completion = Box<dyn FnOnce(Entity) + Send>;
 
 /// Held copies by destination (`account`, `container`, `name`); a destination holds at most one.
 pub(super) type Registry = Mutex<HashMap<[String; 3], Staged>>;
@@ -60,6 +65,7 @@ impl Store {
         mut options: BlobWrite,
         upload: Uploaded,
         delay: Duration,
+        completion: Option<Completion>,
     ) -> Result<(Entity, BlobEncryption)> {
         let record = options
             .copy
@@ -95,6 +101,7 @@ impl Store {
                     length: upload.length,
                     data: upload.data,
                     due,
+                    completion,
                 },
             );
         Ok((entity, encryption))
@@ -164,6 +171,7 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
         md5,
         length,
         data,
+        completion,
         ..
     } = staged;
     let tx = db.transaction().map_err(db_error)?;
@@ -200,6 +208,9 @@ fn deliver(db: &mut Connection, mode: &Mode, staged: Staged, now: i64) -> Result
     azuifer_core::durable::commit(tx).map_err(db_error)?;
     stored.keep();
     reclaim(db, mode, row.info.entity.id);
+    if let Some(completion) = completion {
+        completion(entity);
+    }
     Ok(())
 }
 

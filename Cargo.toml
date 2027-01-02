@@ -68,6 +68,7 @@ azuifer-files = { version = "0.7.0", path = "crates/azuifer-files" }
 azuifer-queue = { version = "0.7.0", path = "crates/azuifer-queue" }
 azuifer-table = { version = "0.7.0", path = "crates/azuifer-table" }
 azuniverse-clock = "=0.4.0"
+azuniverse-events = "=0.4.0"
 azuniverse-faults = "=0.4.0"
 azuniverse-http = "=0.4.0"
 azuniverse-identity = "=0.4.0"

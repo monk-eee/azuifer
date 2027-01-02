@@ -162,6 +162,7 @@ async fn a_response_too_large_to_embed_is_an_internal_error_not_a_truncated_part
     *response.body_mut() = Body::from(vec![b'x'; MAX_RESPONSE_PART_BYTES + 1]);
     let rendered = render_part(
         None,
+        "00000000-0000-0000-0000-000000000001",
         Ok(response),
         "2023-11-03",
         "resp",
@@ -177,6 +178,7 @@ async fn an_item_with_a_body_gets_a_content_length_and_status_lines_are_canonica
     *response.body_mut() = Body::from("oops");
     let rendered = render_part(
         Some("9"),
+        "00000000-0000-0000-0000-000000000001",
         Ok(response),
         "2023-11-03",
         "resp",

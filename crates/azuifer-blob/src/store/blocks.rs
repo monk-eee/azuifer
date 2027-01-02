@@ -152,13 +152,14 @@ impl Store {
         .await
     }
 
+    /// Commits a block list; returns the new blob's entity, encryption and length.
     pub(crate) async fn commit_blocks(
         &self,
         key: BlobKey,
         options: BlobWrite,
         blocks: Vec<BlockSelection>,
         limit: u64,
-    ) -> Result<(Entity, BlobEncryption)> {
+    ) -> Result<(Entity, BlobEncryption, u64)> {
         let hierarchical = self.hierarchical(&key.container);
         self.run(move |db, mode, now| {
             let metadata = super::commit_tail::Timer::start(mode);
@@ -283,7 +284,7 @@ impl Store {
             let unlink = super::commit_tail::Timer::start(mode);
             super::readers::unlink(mode, files);
             unlink.finish("list_unlink");
-            Ok((entity, encryption))
+            Ok((entity, encryption, total))
         })
         .await
     }

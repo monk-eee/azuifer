@@ -133,6 +133,37 @@ By default every Copy Blob finishes inside its request. `--async-copy-delay-seco
 
 B-45 and B-60 recorded a pending copy between accounts: Put Blob, Set Blob Metadata, Snapshot Blob, Lease Blob and Delete Blob succeed on the pending destination (a Put Blob cancels the copy), aborting with the nil ID answers `400 InvalidInput`, and aborting answers 204 with an aborted, empty destination. Azuifer matches those. A second copy onto a pending destination, Put Block, Set Blob Properties and Set Blob Tier still answer `409 PendingCopyOperation` because nothing records them, and a random wrong copy ID is unrecorded, so Copy Blob and Abort Copy Blob stay `known-difference`.
 
+### Blob events
+
+Azuifer can post Azure's [Blob Storage events](https://learn.microsoft.com/azure/event-grid/event-schema-blob-storage) to a webhook, so code that reacts to uploads can be tested locally ([ADR-0090](../adr.d/0090-publish-blob-events-to-local-webhooks.md)). It is off by default and sends nothing until you name a webhook:
+
+```sh
+azuifer serve --in-memory --event-webhook http://127.0.0.1:7071/api/events
+```
+
+`--event-webhook` (`AZUIFER_EVENT_WEBHOOK`, repeatable or comma-separated) subscribes a webhook to every event in the envelope `--event-schema` names: `EventGridSchema` (the default; a JSON array, `application/json`) or `CloudEventSchemaV1_0` (one event, `application/cloudevents+json`). A webhook is an `https` URL or an `http` URL on a numeric loopback address such as `127.0.0.1` or `[::1]`. Subscriptions with Azure's filters go in the TOML file:
+
+```toml
+[events]
+dead_letter_directory = "event-dead-letters"  # default: a temporary directory removed at exit
+max_delivery_attempts = 3                     # 1 to 11, default 1
+
+[[events.subscriptions]]
+endpoint = "http://127.0.0.1:7071/api/images"
+schema = "CloudEventSchemaV1_0"               # default EventGridSchema
+included_event_types = ["Microsoft.Storage.BlobCreated"]  # default: both
+subject_begins_with = "/blobServices/default/containers/photos/blobs/"
+subject_ends_with = ".png"
+is_subject_case_sensitive = false
+account = "devstoreaccount1"                  # default: every account
+```
+
+- **Events.** `Microsoft.Storage.BlobCreated` after Put Blob of any blob type (`api` `PutBlob`), Put Block List (`PutBlockList`), a completed Copy Blob (`CopyBlob`; a [pending copy](#pending-copies) reports when it completes) and, on a hierarchical-namespace account, a Data Lake flush with `close=true` (`FlushWithClose`, with `contentOffset` and `dataVersion` `2`). `Microsoft.Storage.BlobDeleted` after Delete Blob of the current blob (`DeleteBlob`), also in Submit Batch, where each deleted item reports its own sub-response's `requestId`. Put Page, Append Block and Seal, failed requests, failed batch items, and writes to `$logs` and `$blobchangefeed` publish nothing.
+- **Fields.** `data` has `api`, `clientRequestId` (when sent), `requestId`, `eTag` (unquoted; not on a deletion), `contentType`, `contentLength` (not on a deletion), `blobType`, `url`, `sequencer` and `storageDiagnostics.batchId`. The subject is `/blobServices/default/containers/{container}/blobs/{name}`. The `url` is the listener address and path, with no SAS or other query. The CloudEvents `source` is `/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/azuifer/providers/Microsoft.Storage/storageAccounts/{account}`.
+- **Delivery.** Events are posted in the background in order, per subscription, so the storage request never waits for the webhook or fails because of it. A `5xx`, `429`, timeout or connection failure is retried up to `max_delivery_attempts`; an event that still fails leaves a metadata-only record (no event body) in the dead-letter directory.
+
+Known differences: the Event Grid envelope has no `topic` (see the [follow-up in ADR-0090](../adr.d/0090-publish-blob-events-to-local-webhooks.md#follow-up-the-event-grid-topic)). Events for append blobs (`blobType` `AppendBlob`) follow Azure's per-operation triggers but are [unverified against Azure](../adr.d/0090-publish-blob-events-to-local-webhooks.md#follow-up-append-blob-events). Put Blob From URL, Incremental Copy, Data Lake create, rename and delete, directory events, `BlobTierChanged` and the other event types publish nothing. Events still queued when the server stops, or beyond 1024 waiting for one webhook, are lost and logged; a held copy restored from a checkpoint reports nothing.
+
 ## Authentication
 
 Requests authenticate with Shared Key, Shared Key Lite, an account SAS, a service SAS on a blob or container (`sr=b` or `sr=c`), or anonymously where public access allows ([ADR-0011](../adr.d/0011-compose-authentication-from-shared-primitives.md), [ADR-0019](../adr.d/0019-store-account-level-blob-features-separately.md)).

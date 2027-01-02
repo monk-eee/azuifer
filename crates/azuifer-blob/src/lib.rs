@@ -6,6 +6,7 @@ pub mod blob;
 pub mod config;
 pub mod dfs;
 pub mod domain;
+pub mod events;
 pub mod protocol;
 pub mod respond;
 pub mod store;

@@ -1,11 +1,12 @@
 //! Executes page and append blob operations and maps their outcomes to responses.
 
-use super::{Context, copy_write, read_source};
+use super::{Context, Written, copy_write, publish, read_source};
 use crate::{
     blob::app::App,
     blob::copy::Resolved,
     blob::page::{MAX_APPEND_BLOCK_BYTES, MAX_WRITE_BYTES, PageOperation},
     domain::{BlobInfo, BlobWrite},
+    events::EventType,
     protocol::SourceRequest,
     respond::{entity_headers, entity_response, set, write_response},
     store::{Appended, PageRanges, PageWritten},
@@ -25,7 +26,26 @@ pub(super) async fn execute(
     match operation {
         PageOperation::Create(key, mut options, creation) => {
             options.create_only = !ctx.credentials.allows_overwrite();
-            let (entity, encryption) = store.create_paged(key, options, creation).await?;
+            let content_type = options.headers.content_type.clone();
+            let kind = creation.kind();
+            let length = match &creation {
+                crate::blob::page::Creation::Page { length, .. } => *length,
+                crate::blob::page::Creation::Append => 0,
+            };
+            let (entity, encryption) = store.create_paged(key.clone(), options, creation).await?;
+            publish(
+                app,
+                ctx,
+                EventType::BlobCreated,
+                "PutBlob",
+                &key,
+                Written {
+                    entity: Some(&entity),
+                    content_type,
+                    length: Some(length),
+                    kind,
+                },
+            );
             encrypted(entity_response(StatusCode::CREATED, entity)?, &encryption)
         }
         PageOperation::PutPage(key, write, Some(options)) => {
@@ -93,6 +113,7 @@ pub(super) async fn execute(
 /// when the source is a block blob, which the caller copies by content.
 pub(super) async fn copy_ranges(
     app: &App,
+    ctx: &Context<'_>,
     key: &BlobKey,
     options: &BlobWrite,
     source: &Resolved,
@@ -115,6 +136,19 @@ pub(super) async fn copy_ranges(
     let Some(copied) = copied else {
         return Ok(None);
     };
+    publish(
+        app,
+        ctx,
+        EventType::BlobCreated,
+        "CopyBlob",
+        key,
+        Written {
+            entity: Some(&copied.entity),
+            content_type: copied.content_type,
+            length: Some(copied.length),
+            kind: copied.kind,
+        },
+    );
     let mut response = entity_response(StatusCode::ACCEPTED, copied.entity)?;
     set(response.headers_mut(), "x-ms-copy-id", &copied.copy_id)?;
     set(response.headers_mut(), "x-ms-copy-status", "success")?;
