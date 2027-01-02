@@ -22,6 +22,8 @@ pub struct BlobConfig {
     pub external_copy_sources: Allowlist,
     pub async_copy_delay: Option<Duration>,
     pub api_version: ApiVersion,
+    /// Blob event publishing (ADR-0090); `None`, the default, publishes nothing.
+    pub events: Option<crate::events::Events>,
 }
 
 impl Deref for BlobConfig {

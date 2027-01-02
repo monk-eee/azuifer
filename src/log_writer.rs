@@ -520,27 +520,29 @@ mod tests {
     fn a_panic_waits_for_nobody_who_does_not_read_and_is_reported_otherwise() {
         const CHILD: &str = "AZUIFER_PANIC_CHILD";
         const NAME: &str = "log_writer::tests::a_panic_waits_for_nobody_who_does_not_read_and_is_reported_otherwise";
-        if std::env::var_os(CHILD).is_some() {
+        if let Some(mode) = std::env::var_os(CHILD) {
             let mut log = LogWriter::start(io::stderr(), LogFormat::Text).unwrap();
             log.catch_panics();
-            // More than the pipe holds.
-            for number in 0..20_000 {
+            // Unread, more than the pipe holds. Read, only what is surely written within the
+            // flush limit: 20,000 lines may not be, and then the panic is rightly given up on.
+            let lines = if mode == "unread" { 20_000 } else { 3 };
+            for number in 0..lines {
                 log.write_all(line(number).as_bytes()).unwrap();
             }
             let worker = std::thread::spawn(|| panic!("the last words"));
             assert!(worker.join().is_err());
             std::process::exit(7);
         }
-        let start = || {
+        let start = |mode| {
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--nocapture"])
-                .env(CHILD, "1")
+                .env(CHILD, mode)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
                 .spawn()
                 .unwrap()
         };
-        let mut unread = start();
+        let mut unread = start("unread");
         let started = Instant::now();
         let status = loop {
             if let Some(status) = unread.try_wait().unwrap() {
@@ -554,9 +556,13 @@ mod tests {
         };
         assert_eq!(status.code(), Some(7));
 
-        let read = start().wait_with_output().unwrap();
+        let read = start("read").wait_with_output().unwrap();
         assert_eq!(read.status.code(), Some(7));
         let text = String::from_utf8_lossy(&read.stderr);
         assert_eq!(text.matches("the last words").count(), 1, "{text}");
+        assert!(
+            text.starts_with(&(0..3).map(line).collect::<String>()),
+            "{text}"
+        );
     }
 }

@@ -29,6 +29,9 @@ jobs:
       RUSTFLAGS: -D warnings
     steps: &check-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The docs audit compares release pins with the newest release tag.
+          fetch-depth: 0
       - name: Validate Azure evidence and Python tooling
         run: |
           python scripts/audit-docs.py
@@ -176,6 +179,7 @@ jobs:
           python3 tests/sdk_v030/run.py --binary "$binary" -- python3 tests/sdk_v030/python_probe.py
           python3 tests/v030_ops_sdk.py --binary "$binary"
           python3 tests/test_clock_sdk.py --binary "$binary"
+          python3 tests/blob_events_sdk.py --binary "$binary"
       - name: Show the server log on failure
         if: failure()
         run: tail -n 100 azuifer.log

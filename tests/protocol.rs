@@ -12,6 +12,8 @@ mod blob3_http;
 mod blob_create_sas_http;
 #[path = "protocol/blob_encryption_http.rs"]
 mod blob_encryption_http;
+#[path = "protocol/blob_events_http.rs"]
+mod blob_events_http;
 #[path = "protocol/blob_http.rs"]
 mod blob_http;
 #[path = "protocol/blob_page_append_http.rs"]

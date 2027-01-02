@@ -6,7 +6,7 @@ Use [GitHub's private vulnerability reporting form](https://github.com/monk-eee/
 
 ## Scope and support
 
-Azuifer currently has no software releases. The proposed emulator is for local development and testing, not for direct exposure to an untrusted network. Report issues in other products to their respective maintainers.
+Azuifer is for local development and testing, not for direct exposure to an untrusted network. Releases are listed on the [releases page](https://github.com/monk-eee/azuifer/releases). Report issues in other products to their respective maintainers.
 
 ## External copy sources
 

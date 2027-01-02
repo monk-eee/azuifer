@@ -148,6 +148,7 @@ async fn handle(app: &App, parts: &Parts, body: Body, request_id: &str) -> Resul
         credentials: &parsed.credentials,
         connection: &connection,
         request_id,
+        client_request_id: crate::blob::exec::client_request_id(parts),
         secondary: parsed.secondary,
     };
     let copy = blob::exec::copy_trace(app, &parsed.operation, &context);

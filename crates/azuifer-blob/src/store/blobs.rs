@@ -387,6 +387,24 @@ impl Store {
         .await
     }
 
+    /// The content type, kind and length of the live blob at `key`; `None` when there is none,
+    /// as for a directory.
+    pub(crate) async fn blob_summary(
+        &self,
+        key: BlobKey,
+    ) -> Result<Option<(String, crate::blob::page::BlobKind, u64)>> {
+        self.read(move |db, _, now| {
+            Ok(blob(db, &key, now)?.map(|row| {
+                (
+                    row.info.headers.content_type,
+                    row.info.kind,
+                    row.info.length.0,
+                )
+            }))
+        })
+        .await
+    }
+
     /// Delete Blob or DFS Delete Path. A directory is removed only when empty;
     /// everything else goes through the snapshot-aware delete.
     pub(crate) async fn delete_path(

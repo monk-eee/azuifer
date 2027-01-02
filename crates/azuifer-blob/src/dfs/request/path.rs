@@ -141,17 +141,20 @@ impl Input<'_> {
                 let mut headers = content_update(self.headers)?;
                 headers.properties = None;
                 Ok(parsed(
-                    Operation::Flush(Box::new(Flush {
-                        position: position(self.query)?,
-                        retain: boolean(self.param("retainuncommitteddata"))?.unwrap_or(false),
-                        headers,
-                        md5,
-                        guard: Guard::parse(self.headers)?,
-                        lease: lease_use(self.headers)?,
-                        limit: self.config.max_assembled_blob_bytes,
-                        encryption: EncryptionRequest::parse(self.headers)?,
-                        key,
-                    })),
+                    Operation::Flush(
+                        Box::new(Flush {
+                            position: position(self.query)?,
+                            retain: boolean(self.param("retainuncommitteddata"))?.unwrap_or(false),
+                            headers,
+                            md5,
+                            guard: Guard::parse(self.headers)?,
+                            lease: lease_use(self.headers)?,
+                            limit: self.config.max_assembled_blob_bytes,
+                            encryption: EncryptionRequest::parse(self.headers)?,
+                            key,
+                        }),
+                        boolean(self.param("close"))?.unwrap_or(false),
+                    ),
                     sas(Some("w"), ('o', "w")),
                     access(Need::WRITE),
                 ))
