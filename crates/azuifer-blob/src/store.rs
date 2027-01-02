@@ -73,6 +73,7 @@ pub(crate) use dfs_paths::{
 };
 pub(crate) use dfs_tree::Rename;
 pub use immutability::{ContainerImmutabilityPolicy, ContainerPolicyError};
+pub(crate) use pending_copy::Completion;
 pub use pending_copy::HeldCopy;
 pub use reset::EXTENT_IDS;
 pub fn schema_version() -> i64 {

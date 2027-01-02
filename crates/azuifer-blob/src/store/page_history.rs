@@ -315,11 +315,15 @@ impl Store {
                 super::reclaim(db, mode, old.info.entity.id);
             }
             discard(db, mode, &free);
+            let content_type = options.headers.content_type.clone();
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
             Ok(Copied {
                 entity,
                 copy_id,
                 encryption,
+                length: length.0,
+                kind: src.info.kind,
+                content_type,
             })
         })
         .await

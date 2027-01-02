@@ -58,6 +58,9 @@ pub(crate) struct Copied {
     pub(crate) entity: Entity,
     pub(crate) copy_id: String,
     pub(crate) encryption: BlobEncryption,
+    pub(crate) length: u64,
+    pub(crate) kind: crate::blob::page::BlobKind,
+    pub(crate) content_type: String,
 }
 
 type Rows = Vec<(u64, Mapping<Uuid>)>;
@@ -587,11 +590,15 @@ impl Store {
                 super::reclaim(db, mode, old.info.entity.id);
             }
             self::discard(db, mode, &discard);
+            let content_type = options.headers.content_type.clone();
             let copy_id = options.copy.map(|copy| copy.id).unwrap_or_default();
             Ok(Some(Copied {
                 entity,
                 copy_id,
                 encryption,
+                length: src.info.length.0,
+                kind,
+                content_type,
             }))
         })
         .await

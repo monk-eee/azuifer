@@ -118,7 +118,8 @@ pub(super) enum Operation {
     CreatePath(Box<CreatePath>),
     RenamePath(Box<Rename>),
     Append(Box<AppendRequest>),
-    Flush(Box<Flush>),
+    /// A flush, and whether `close=true` asked to report it (ADR-0090).
+    Flush(Box<Flush>, bool),
     SetProperties(BlobKey, Guard, PropertyUpdate, EncryptionRequest),
     SetAccess(ContainerKey, Option<BlobPath>, AccessUpdate, Guard),
     SetAccessRecursive(Box<RecursiveAcl>),

@@ -7,9 +7,10 @@ use crate::{
     blob::app::App,
     blob::auth::Credentials,
     blob::lifecycle::LifecycleOperation,
-    blob::page::PageOperation,
+    blob::page::{BlobKind, PageOperation},
     blob::sas::Connection,
     domain::{BlobInfo, BlobWrite},
+    events::{Change, EventType, event_url},
     protocol::{self, ContainerView, Operation, SourceRequest, UploadOptions},
     respond::{self, empty, entity_response, set, write_response},
     store::{LeaseResult, PathRead, SourceBytes, body_error},
@@ -19,7 +20,7 @@ use azuifer_core::{
     checksum::{Checksums, Hasher},
     conditions::Conditions,
     delegation,
-    domain::{AccountName, BlockList, ByteRange, CopyRecord, Error, Result},
+    domain::{AccountName, BlobKey, BlockList, ByteRange, CopyRecord, Entity, Error, Result},
     lease::LeaseAction,
     receive::Incoming,
     service_props::ServiceProperties,
@@ -39,7 +40,68 @@ pub(crate) struct Context<'a> {
     pub(crate) credentials: &'a Credentials,
     pub(crate) connection: &'a Connection,
     pub(crate) request_id: &'a str,
+    /// The `x-ms-client-request-id` the client sent, which an event reports back.
+    pub(crate) client_request_id: Option<&'a str>,
     pub(crate) secondary: bool,
+}
+
+/// The `x-ms-client-request-id` header, when it is text.
+pub(crate) fn client_request_id(parts: &axum::http::request::Parts) -> Option<&str> {
+    parts
+        .headers
+        .get("x-ms-client-request-id")
+        .and_then(|value| value.to_str().ok())
+}
+
+/// What an event reports about a blob a request created or deleted.
+pub(crate) struct Written<'a> {
+    /// The blob's new entity; a deletion has none.
+    pub(crate) entity: Option<&'a Entity>,
+    pub(crate) content_type: String,
+    /// A deletion has none.
+    pub(crate) length: Option<u64>,
+    pub(crate) kind: BlobKind,
+}
+
+/// Reports a committed Blob service write to the event subscriptions (ADR-0090). Does nothing
+/// when events are off.
+pub(crate) fn publish(
+    app: &App,
+    ctx: &Context<'_>,
+    event_type: EventType,
+    api: &'static str,
+    key: &BlobKey,
+    written: Written<'_>,
+) {
+    if let Some((events, change)) = change(app, ctx, event_type, api, key, written) {
+        events.emit(change);
+    }
+}
+
+/// The change to report, with the publisher to report it to; `None` when events are off.
+fn change(
+    app: &App,
+    ctx: &Context<'_>,
+    event_type: EventType,
+    api: &'static str,
+    key: &BlobKey,
+    written: Written<'_>,
+) -> Option<(crate::events::Events, Change)> {
+    let events = app.config.events.clone()?;
+    let change = Change {
+        event_type,
+        api,
+        url: event_url(&storage_endpoint(app, key.container.account.as_str()), key),
+        key: key.clone(),
+        request_id: ctx.request_id.to_owned(),
+        client_request_id: ctx.client_request_id.map(str::to_owned),
+        etag: written.entity.map(|entity| entity.tag.simple().to_string()),
+        content_type: written.content_type,
+        content_length: written.length,
+        blob_type: written.kind.name(),
+        content_offset: None,
+    };
+    Some((events, change))
 }
 
 pub(crate) fn copy_trace(app: &App, op: &Operation, ctx: &Context<'_>) -> Option<CopyTrace> {
@@ -220,17 +282,28 @@ pub(crate) async fn execute(
                 .await?;
             let checksum = upload.checksums.response(body_options.checksum);
             let create_only = options.create_only;
-            let (entity, encryption) =
-                store
-                    .put_blob(key, options, upload)
-                    .await
-                    .map_err(|error| match error {
-                        // Put Blob over an existing blob with a create-only SAS (live, B-51).
-                        Error::PermissionMismatch if create_only => {
-                            Error::UnauthorizedBlobOverwrite
-                        }
-                        other => other,
-                    })?;
+            let content_type = options.headers.content_type.clone();
+            let length = upload.len();
+            let (entity, encryption) = store.put_blob(key.clone(), options, upload).await.map_err(
+                |error| match error {
+                    // Put Blob over an existing blob with a create-only SAS (live, B-51).
+                    Error::PermissionMismatch if create_only => Error::UnauthorizedBlobOverwrite,
+                    other => other,
+                },
+            )?;
+            publish(
+                app,
+                ctx,
+                EventType::BlobCreated,
+                "PutBlob",
+                &key,
+                Written {
+                    entity: Some(&entity),
+                    content_type,
+                    length: Some(length),
+                    kind: BlobKind::Block,
+                },
+            );
             write_response(
                 entity_response(StatusCode::CREATED, entity)?,
                 checksum,
@@ -282,9 +355,28 @@ pub(crate) async fn execute(
             options.create_only = !ctx.credentials.allows_overwrite();
             let (bytes, checksums) = read_bounded(app, body, &body_options).await?;
             let blocks = protocol::parse_block_list(&bytes)?;
-            let (entity, encryption) = store
-                .commit_blocks(key, options, blocks, app.config.max_assembled_blob_bytes)
+            let content_type = options.headers.content_type.clone();
+            let (entity, encryption, length) = store
+                .commit_blocks(
+                    key.clone(),
+                    options,
+                    blocks,
+                    app.config.max_assembled_blob_bytes,
+                )
                 .await?;
+            publish(
+                app,
+                ctx,
+                EventType::BlobCreated,
+                "PutBlockList",
+                &key,
+                Written {
+                    entity: Some(&entity),
+                    content_type,
+                    length: Some(length),
+                    kind: BlobKind::Block,
+                },
+            );
             write_response(
                 entity_response(StatusCode::CREATED, entity)?,
                 checksums.response(body_options.checksum),
@@ -388,7 +480,7 @@ pub(crate) async fn execute(
             } else {
                 let resolved = resolve_source(app, ctx, &request).await?;
                 if let Some(response) =
-                    page::copy_ranges(app, &key, &options, &resolved, &request).await?
+                    page::copy_ranges(app, ctx, &key, &options, &resolved, &request).await?
                 {
                     return Ok(response);
                 }
@@ -401,13 +493,40 @@ pub(crate) async fn execute(
                 .as_ref()
                 .map(|copy| copy.id.clone())
                 .unwrap_or_default();
+            let copied = change(
+                app,
+                ctx,
+                EventType::BlobCreated,
+                "CopyBlob",
+                &key,
+                Written {
+                    entity: None,
+                    content_type: write.headers.content_type.clone(),
+                    length: Some(source.upload.len()),
+                    kind: BlobKind::Block,
+                },
+            );
             let (entity, encryption) = match hold {
                 Some(delay) => {
+                    // Azure reports a copy when it completes.
+                    let completion = copied.map(|(events, mut change)| {
+                        Box::new(move |entity: Entity| {
+                            change.etag = Some(entity.tag.simple().to_string());
+                            events.emit(change);
+                        }) as crate::store::Completion
+                    });
                     store
-                        .put_blob_pending(key, write, source.upload, delay)
+                        .put_blob_pending(key, write, source.upload, delay, completion)
                         .await?
                 }
-                None => store.put_blob(key, write, source.upload).await?,
+                None => {
+                    let (entity, encryption) = store.put_blob(key, write, source.upload).await?;
+                    if let Some((events, mut change)) = copied {
+                        change.etag = Some(entity.tag.simple().to_string());
+                        events.emit(change);
+                    }
+                    (entity, encryption)
+                }
             };
             let mut response = entity_response(StatusCode::ACCEPTED, entity)?;
             set(response.headers_mut(), "x-ms-copy-id", &id)?;
@@ -434,7 +553,32 @@ pub(crate) async fn execute(
                 .await?,
         ),
         Operation::DeleteBlob(key, guard, removal, crate::blob::snapshot::DeleteType::Standard) => {
-            blob::snapshot::delete_response(store.delete_path(key, guard, removal).await?)
+            // Azure reports deleting a blob, not one of its snapshots or versions.
+            let reported = app.config.events.is_some()
+                && removal.selector.is_none()
+                && removal.snapshots != crate::blob::snapshot::DeleteSnapshots::Only;
+            let summary = if reported {
+                store.blob_summary(key.clone()).await?
+            } else {
+                None
+            };
+            let deletion = store.delete_path(key.clone(), guard, removal).await?;
+            if let Some((content_type, kind, _)) = summary {
+                publish(
+                    app,
+                    ctx,
+                    EventType::BlobDeleted,
+                    "DeleteBlob",
+                    &key,
+                    Written {
+                        entity: None,
+                        content_type,
+                        length: None,
+                        kind,
+                    },
+                );
+            }
+            blob::snapshot::delete_response(deletion)
         }
         Operation::Page(operation) => page::execute(app, operation, body, ctx).await,
         Operation::Lifecycle(operation) => lifecycle::execute(app, operation, ctx).await,

@@ -363,3 +363,36 @@ shares = ["docs"]"#,
     .expect("oversized metadata");
     assert!(format!("{err:#}").contains("exceeds 8192 bytes"));
 }
+
+fn events(webhooks: &[&str], toml: &str) -> Result<azuifer_blob::events::EventSettings> {
+    let file: FileConfig = toml::from_str(toml).unwrap();
+    let accounts = HashMap::from([(name("known"), ())]);
+    let webhooks = webhooks.iter().map(|&url| url.to_owned()).collect();
+    events::resolve(webhooks, None, file.events, &accounts)
+}
+
+#[test]
+fn events_are_off_unless_a_webhook_is_configured() {
+    let settings = events(&[], "").unwrap();
+    assert!(settings.subscriptions.is_empty());
+    assert_eq!(settings.max_delivery_attempts, 1);
+    let settings = events(
+        &["http://127.0.0.1:9000/a"],
+        "[[events.subscriptions]]\nendpoint = \"http://127.0.0.1:9000/b\"\naccount = \"known\"\n",
+    )
+    .unwrap();
+    assert_eq!(settings.subscriptions.len(), 2, "the flag adds to the file");
+}
+
+#[test]
+fn an_event_subscription_is_checked_before_the_server_starts() {
+    for toml in [
+        "[[events.subscriptions]]\nendpoint = \"http://127.0.0.1:9000/\"\nschema = \"Custom\"\n",
+        "[[events.subscriptions]]\nendpoint = \"http://127.0.0.1:9000/\"\nincluded_event_types = [\"Microsoft.Storage.BlobRenamed\"]\n",
+        "[[events.subscriptions]]\nendpoint = \"http://127.0.0.1:9000/\"\naccount = \"unknown\"\n",
+        "[events]\nmax_delivery_attempts = 0\n",
+        "[events]\nmax_delivery_attempts = 12\n",
+    ] {
+        assert!(events(&[], toml).is_err(), "{toml}");
+    }
+}

@@ -16,6 +16,7 @@ use std::{
 
 mod accounts;
 use accounts::{AccountConfig, Accounts, account_list, load_accounts};
+mod events;
 mod file;
 use file::read_file;
 mod limits;
@@ -147,6 +148,21 @@ pub struct Options {
     /// on the shared clock before it completes (ADR-0068); 0, the default, completes at once.
     #[arg(long, env = "AZUIFER_ASYNC_COPY_DELAY_SECONDS", global = true)]
     async_copy_delay_seconds: Option<u64>,
+    /// Publish Microsoft.Storage.BlobCreated and BlobDeleted events to this webhook: an `https`
+    /// URL, or an `http` URL on a loopback address (ADR-0090). Repeat it, or separate URLs
+    /// with commas. Off by default.
+    #[arg(
+        long,
+        env = "AZUIFER_EVENT_WEBHOOK",
+        global = true,
+        value_name = "URL",
+        value_delimiter = ','
+    )]
+    event_webhook: Vec<String>,
+    /// The envelope `--event-webhook` receives: `EventGridSchema` (the default) or
+    /// `CloudEventSchemaV1_0`.
+    #[arg(long, env = "AZUIFER_EVENT_SCHEMA", global = true)]
+    event_schema: Option<String>,
     /// Explicitly permit the well-known public `devstoreaccount1` Shared Key on non-loopback
     /// binds (intended for isolated Aspire/Testcontainers containers; ADR-0061).
     #[arg(long, env = "AZUIFER_ALLOW_DEV_KEY_ON_BIND", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -211,6 +227,7 @@ struct FileConfig {
     log_file: Option<PathBuf>,
     tls: azuifer_core::tls::FileSettings,
     oauth: azuifer_core::oauth::FileSettings,
+    events: events::FileSettings,
     accounts: Vec<AccountConfig>,
 }
 
@@ -257,6 +274,8 @@ pub struct Config {
     pub(crate) admin_access: azuniverse_runtime::AdminAccess,
     /// How long a held Copy Blob stays pending; `None` completes copies at once (ADR-0068).
     pub(crate) async_copy_delay: Option<Duration>,
+    /// Blob event subscriptions (ADR-0090); none, the default, publishes nothing.
+    pub(crate) events: azuifer_blob::events::EventSettings,
     pub(crate) disable_product_style_url: bool,
     pub(crate) public_dev_key: bool,
     pub(crate) dev_key_on_non_loopback: bool,
@@ -564,6 +583,12 @@ impl Config {
             async_copy_delay_seconds <= 14 * 24 * 3600,
             "async-copy-delay-seconds must be between 0 and 1209600 (14 days)"
         );
+        let events = events::resolve(
+            options.event_webhook,
+            options.event_schema.as_deref(),
+            file.events,
+            &accounts,
+        )?;
         let share_retention_days = within(
             "share-retention-days",
             pick!(share_retention_days, 0),
@@ -642,6 +667,7 @@ impl Config {
             admin_access,
             async_copy_delay: (async_copy_delay_seconds > 0)
                 .then(|| Duration::from_secs(async_copy_delay_seconds)),
+            events,
             disable_product_style_url: options.disable_product_style_url,
             public_dev_key: uses_public_dev_key,
             dev_key_on_non_loopback: !all_loopback && uses_public_dev_key,
@@ -727,7 +753,10 @@ impl Config {
         if self.tls.is_some() { "https" } else { "http" }
     }
 
-    pub(crate) fn blob_config(&self) -> std::sync::Arc<azuifer_blob::BlobConfig> {
+    pub(crate) fn blob_config(
+        &self,
+        events: Option<azuifer_blob::events::Events>,
+    ) -> std::sync::Arc<azuifer_blob::BlobConfig> {
         std::sync::Arc::new(azuifer_blob::BlobConfig {
             runtime: self.service_runtime(),
             max_blob_bytes: self.max_blob_bytes,
@@ -739,6 +768,7 @@ impl Config {
             external_copy_sources: self.external_copy_sources.clone(),
             async_copy_delay: self.async_copy_delay,
             api_version: self.api_version.clone(),
+            events,
         })
     }
 

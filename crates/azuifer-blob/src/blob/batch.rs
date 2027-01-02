@@ -255,6 +255,7 @@ async fn run_one(
         credentials: &parsed.credentials,
         connection: ctx.connection,
         request_id: ctx.request_id,
+        client_request_id: blob::exec::client_request_id(&parts),
         secondary: false,
     };
     Box::pin(blob::exec::execute(

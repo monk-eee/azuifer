@@ -307,6 +307,7 @@ azuifer serve --in-memory --tls-generate \
 ```
 
 - **Client-side encryption with [Azcipher](https://github.com/monk-eee/azcipher):** Official Azure Storage Blob SDKs encrypt payloads locally and wrap/unwrap data keys against Azcipher's Key Vault REST API — see [Storage client-side encryption](https://github.com/monk-eee/azcipher/tree/main/examples/storage-cse).
+- **Blob events to local webhooks:** With `--event-webhook`, Azuifer posts Azure's `Microsoft.Storage.BlobCreated` and `BlobDeleted` events in the Event Grid or CloudEvents 1.0 schema through the shared `azuniverse-events` crate (`=0.4.0`), with subject and type filters, retries and dead letters. It is off by default, and there is no separate Event Grid emulator: Azuifer posts to the webhook itself. See [Blob events](docs/compatibility/blob.md#blob-events).
 - **One-command multi-service stack & Workbench UI:** Launch Azuifer alongside Azcipher, Azbus, Azguard, Azcrate, Azforge, and the optional `azuniverse` Workbench UI (`http://127.0.0.1:10010/ui`, with synchronized `TestClock`, Fault Studio, and Storage Explorer) using the [Azuniverse local stack guide](https://github.com/monk-eee/azuniverse/blob/main/docs/local-stack.md).
 
 | Product | Azure service | Default ports | Role |
@@ -328,7 +329,7 @@ Azuifer implements **157 of 159 recognized operations**. Blob Rename Container a
 
 | Service | Available on Azuifer |
 | --- | --- |
-| Blob | Containers, block, page, and append blobs, snapshots, versions and soft delete (including soft-deleted containers), blob index tags, Submit Batch, leases, Set Blob Expiry, immutability policies and legal holds, page range diffs, incremental copy, Query Blob Contents (a SQL subset over delimited text and JSON), copy within the instance (external sources only when allowlisted), CORS, ACLs and public access, service properties, and a static website served from `{account}.web.localhost` |
+| Blob | Containers, block, page, and append blobs, snapshots, versions and soft delete (including soft-deleted containers), blob index tags, Submit Batch, leases, Set Blob Expiry, immutability policies and legal holds, page range diffs, incremental copy, Query Blob Contents (a SQL subset over delimited text and JSON), copy within the instance (external sources only when allowlisted), opt-in `BlobCreated` and `BlobDeleted` events to a local webhook, CORS, ACLs and public access, service properties, and a static website served from `{account}.web.localhost` |
 | Queue | Queues, metadata, ACLs, service properties, and messages with visibility timeouts, pop receipts, and TTL |
 | Table | Tables, ACLs, every entity operation, OData `$filter` and `$select`, paging, ETag concurrency, and atomic entity-group batches |
 | Azure Files | Shares, snapshots, directories, files, ranges, rename, copy, leases, service properties, and SMB permissions including version-gated binary security descriptors. NFS shares support POSIX properties, hard links, and symbolic links over FileREST, not the NFS protocol. |
