@@ -629,7 +629,14 @@ class RootActionTests(unittest.TestCase):
         )
 
 
-PUBLISHED_VERSIONS = ("0.1.0", "0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.5.0", "0.5.3", "0.6.0", "0.6.1")
+FIXTURES = Path(__file__).parent / "fixtures"
+# Each fixture directory holds the SHA256SUMS downloaded from that published release.
+PUBLISHED_VERSIONS = tuple(
+    sorted(
+        (path.parent.name[1:] for path in FIXTURES.glob("v*/SHA256SUMS")),
+        key=lambda version: tuple(int(part) for part in version.split(".")),
+    )
+)
 MUSL_VERSIONS = ("0.1.0", "0.2.0", "0.3.0", "0.3.1")
 PLATFORMS = [
     ("Linux", "x86_64"),
@@ -645,7 +652,19 @@ class PublishedReleaseTests(unittest.TestCase):
     """Verify published checksum fixtures offline without downloading archives."""
 
     def checksums(self, version):
-        return Path(__file__).parent / "fixtures" / f"v{version}" / "SHA256SUMS"
+        return FIXTURES / f"v{version}" / "SHA256SUMS"
+
+    def test_the_examples_name_the_newest_published_release(self):
+        self.assertIn("0.1.0", PUBLISHED_VERSIONS)
+        newest = PUBLISHED_VERSIONS[-1]
+        self.assertEqual(setup.EXAMPLE_VERSION, f"v{newest}")
+        smoke = (release.ROOT / ".github" / "workflows" / "release-smoke.yml").read_text(encoding="utf-8")
+        self.assertRegex(smoke, rf"(?m)^        description: .*, for example v{re.escape(newest)}$")
+        self.assertRegex(smoke, rf"(?m)^        default: v{re.escape(newest)}$")
+        for manifest in (ROOT_ACTION, ACTION_DIR / "action.yml"):
+            with self.subTest(manifest=manifest.name):
+                example = entries(manifest.read_text(encoding="utf-8"), "inputs")["version"]
+                self.assertIn(f"for example v{newest} (a bare {newest} also works)", example)
 
     def test_the_published_checksum_file_names_every_archive_the_packager_builds(self):
         for version in PUBLISHED_VERSIONS:
