@@ -319,7 +319,7 @@ async fn the_entire_fetch_budget_expires_without_a_wall_clock_sleep() {
     let clock = control.to_clock();
     let client = crate::http_client::client(&clock);
     let url = crate::http_client::Uri::try_from(upstream.url.as_str()).unwrap();
-    let mut fetch = Box::pin(async {
+    let mut fetch = std::pin::pin!(async {
         super::super::jwks::fetch_with_clock(&client, &url, &clock)
             .await
             .map(|_| ())
