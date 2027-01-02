@@ -3,7 +3,7 @@
 User-facing highlights and upgrade notes for Azuifer. The tagged source and each release's full PR changelog retain the detailed development history.
 Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `0.x.y` releases are stable from v0.2.0 onward; v0.1.0 was published as a prerelease. Versions with a hyphen suffix are prereleases.
 
-[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/monk-eee/azuifer/compare/v0.7.0...HEAD
 [v0.7.0]: https://github.com/monk-eee/azuifer/releases/tag/v0.7.0
 [v0.6.2]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.2
 [v0.6.1]: https://github.com/monk-eee/azuifer/releases/tag/v0.6.1
@@ -19,10 +19,11 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 
 ## [Unreleased]
 
-<!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
+<!-- Before tagging, create ## [vX.Y.Z] with 3–5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
 - **The README's commands are checked.** CI replays its marked `azuifer --version`, `azuifer --help` and in-memory `serve` examples against the build on Linux, Windows and macOS with Azuniverse's shared replay script and a new [replay.toml](replay.toml); see [CONTRIBUTING](CONTRIBUTING.md#replaying-documented-commands).
+- **The examples use v0.7.0.** The README, guides and both Compose files now pin `v0.7.0`. Container recipes that are read-only and in memory, and `docker exec ... azuifer status` on an in-memory container, now set `AZUIFER_ADMIN_TOKEN`, and the checkpoint and inspector examples send the admin token.
 
 ## [v0.7.0]
 

@@ -11,7 +11,7 @@ Recipes for running Azuifer in CI and in local development without a frontend: a
 | Account key | The public development key works, so `UseDevelopmentStorage=true` works | `serve` needs `AZUIFER_ACCOUNT_KEY` and refuses the public key; the [`azurite` command](#replacing-azurite) accepts it |
 | `--fault-injection`, `--test-clock`, `--oauth basic` | Available | Refused, because they need a loopback bind |
 
-**Release status.** The examples pin [`v0.6.1`](https://github.com/monk-eee/azuifer/releases/tag/v0.6.1), which has six native archives, `SHA256SUMS`, and the public multi-arch image [`ghcr.io/monk-eee/azuifer:0.6.1`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) (see [Releases](releases.md)). No `latest` tag is published. To test unreleased commits from a local checkout instead, build with `docker build -t azuifer:local .` and substitute `azuifer:local`.
+**Release status.** The examples pin [`v0.7.0`](https://github.com/monk-eee/azuifer/releases/tag/v0.7.0), which has six native archives, `SHA256SUMS`, and the public multi-arch image [`ghcr.io/monk-eee/azuifer:0.7.0`](https://github.com/monk-eee/azuifer/pkgs/container/azuifer) (see [Releases](releases.md)). No `latest` tag is published. To test unreleased commits from a local checkout instead, build with `docker build -t azuifer:local .` and substitute `azuifer:local`.
 
 ### The container contract
 
@@ -47,7 +47,7 @@ So containers, Compose services and scrapers need no flag. These do: a custom st
 
 Set `AZUIFER_ACCOUNT_KEY` if the data matters to you, and never combine the public key with a `*` rule; name your application's origin instead.
 
-The request inspector is reachable: start the container with `--request-log-size 1000` (or `AZUIFER_REQUEST_LOG_SIZE=1000`) and read `http://127.0.0.1:10005/_admin/requests` to see the last requests your client made, with their status, `x-ms-error-code` and client request ID ([ADR-0070](adr.d/0070-admin-request-inspector.md)). Filter with `?service=blob&status=4xx&limit=20`. The buffer is in memory, holds paths and client IDs but never bodies or credentials, and is off by default. The admin port has no authentication, so publish it on `127.0.0.1` only.
+The request inspector is reachable: start the container with `--request-log-size 1000` (or `AZUIFER_REQUEST_LOG_SIZE=1000`) and read `http://127.0.0.1:10005/_admin/requests` to see the last requests your client made, with their status, `x-ms-error-code` and client request ID ([ADR-0070](adr.d/0070-admin-request-inspector.md)). Filter with `?service=blob&status=4xx&limit=20`. The buffer is in memory, holds paths and client IDs but never bodies or credentials, and is off by default. Since v0.7.0 every admin route except `/healthz` and `/readyz` needs the [admin token](admin-checkpoints.md#admin-access) as `Authorization: Bearer <token>`; set `AZUIFER_ADMIN_TOKEN` or `AZUIFER_ADMIN_TOKEN_FILE` on the container so you know it. Publish the admin port on `127.0.0.1` only.
 
 ## Replacing Azurite
 
@@ -61,7 +61,7 @@ Clients use the public development account, so `UseDevelopmentStorage=true` and 
 
 `--loose` ignores only Azuifer's list of non-semantic headers. A client that relies on Azurite silently ignoring an unimplemented encryption, copy or immutability header still gets `501 NotImplemented`.
 
-Set `AZUIFER_PROMETHEUS=true` to scrape `GET /metrics` on the admin listener in drop-in mode. It is off by default. For example, `azuifer_http_requests_total{service="queue",status="201"}` counts Queue requests that returned HTTP `201`, separately from Blob and Table requests.
+Set `AZUIFER_PROMETHEUS=true` to scrape `GET /metrics` on the admin listener in drop-in mode; the scraper sends the admin token. It is off by default. For example, `azuifer_http_requests_total{service="queue",status="201"}` counts Queue requests that returned HTTP `201`, separately from Blob and Table requests.
 
 The tools below differ in what they override, so the swap is not the same one line for each.
 
@@ -75,9 +75,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: monk-eee/azuifer@v0.6.1
+      - uses: monk-eee/azuifer@v0.7.0
         with:
-          version: v0.6.1
+          version: v0.7.0
           start: true
           args: --in-memory --skip-api-version-check
       - run: dotnet test
@@ -91,7 +91,7 @@ The server binds `127.0.0.1` on the default ports, so the public development key
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | required | Release tag such as `v0.6.1`; a bare `0.6.1` also works. `latest` is refused. |
+| `version` | required | Release tag such as `v0.7.0`; a bare `0.7.0` also works. `latest` is refused. |
 | `repository` | `monk-eee/azuifer` | Repository that publishes the release, as `owner/name`. Its release must be public. |
 | `start` | `false` | Start `azuifer serve` in the background. |
 | `args` | empty | Extra `serve` arguments, split like a shell command line. |
@@ -116,7 +116,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       azuifer:
-        image: ghcr.io/monk-eee/azuifer:0.6.1
+        image: ghcr.io/monk-eee/azuifer:0.7.0
         env:
           AZUIFER_BIND: 0.0.0.0
           AZUIFER_IN_MEMORY: "true"
@@ -146,7 +146,7 @@ Changing only the image does not work. `AzuriteBuilder` overrides the container 
 using DotNet.Testcontainers.Builders;
 using Testcontainers.Azurite;
 
-await using var azurite = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.6.1")
+await using var azurite = new AzuriteBuilder("ghcr.io/monk-eee/azuifer:0.7.0")
     .WithEntrypoint("/azuifer", "azurite")
     .WithInMemoryPersistence()
     .WithCommand("--loose", "--skipApiVersionCheck")
@@ -181,7 +181,7 @@ The [Testcontainers guide](testcontainers.md) has complete examples for Java, .N
 var storage = builder.AddAzureStorage("storage")
     .RunAsEmulator(emulator => emulator
         .WithImageRegistry("ghcr.io")
-        .WithImage("monk-eee/azuifer", "0.6.1")
+        .WithImage("monk-eee/azuifer", "0.7.0")
         .WithDataVolume());
 
 var blobs = storage.AddBlobs("blobs");
@@ -208,7 +208,7 @@ var key = builder.AddParameter(
     () => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
     secret: true);
 
-var azuifer = builder.AddContainer("azuifer", "ghcr.io/monk-eee/azuifer", "0.6.1")
+var azuifer = builder.AddContainer("azuifer", "ghcr.io/monk-eee/azuifer", "0.7.0")
     .WithEnvironment("AZUIFER_BIND", "0.0.0.0")
     .WithEnvironment("AZUIFER_IN_MEMORY", "true")
     .WithEnvironment("AZUIFER_SKIP_API_VERSION_CHECK", "true")
@@ -231,7 +231,7 @@ builder.AddProject<Projects.Api>("api")
 builder.Build().Run();
 ```
 
-The `api` project reads `ConnectionStrings__blobs` like any storage connection string, for example `new BlobServiceClient(configuration.GetConnectionString("blobs"))`. Build the other services' endpoints the same way from `queue`, `table`, `dfs` and `files`; the DFS endpoint needs `AZUIFER_HNS_ACCOUNTS=devstoreaccount1` as an extra environment variable. This snippet was compiled against `Aspire.Hosting.AppHost` but is not run in CI. The `admin` endpoint serves `/readyz`, `/healthz` and `/status`; `/_admin/faults` is not available in a container (see above).
+The `api` project reads `ConnectionStrings__blobs` like any storage connection string, for example `new BlobServiceClient(configuration.GetConnectionString("blobs"))`. Build the other services' endpoints the same way from `queue`, `table`, `dfs` and `files`; the DFS endpoint needs `AZUIFER_HNS_ACCOUNTS=devstoreaccount1` as an extra environment variable. This snippet was compiled against `Aspire.Hosting.AppHost` but is not run in CI. The `admin` endpoint serves `/readyz`, `/healthz` and, with the admin token, `/status`; `/_admin/faults` is not available in a container (see above).
 
 ## Docker Compose
 
@@ -239,14 +239,14 @@ The `api` project reads `ConnectionStrings__blobs` like any storage connection s
 
 ```sh
 export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"
-export AZUIFER_IMAGE=ghcr.io/monk-eee/azuifer:0.6.1
+export AZUIFER_IMAGE=ghcr.io/monk-eee/azuifer:0.7.0
 docker compose -f packaging/compose.yaml up --wait
 ```
 
 For an existing Azurite Compose setup, [packaging/compose.azurite.yaml](../packaging/compose.azurite.yaml) runs the `azurite` command with Azurite's flags, `--loose`, `--skipApiVersionCheck` and a persistent `/data` volume, and publishes Blob, Queue and Table on `127.0.0.1` only:
 
 ```sh
-export AZUIFER_IMAGE=ghcr.io/monk-eee/azuifer:0.6.1
+export AZUIFER_IMAGE=ghcr.io/monk-eee/azuifer:0.7.0
 docker compose -f packaging/compose.azurite.yaml up --wait
 ```
 
@@ -257,12 +257,14 @@ To use Azuifer from your own Compose project with a private key, run the image a
 ```yaml
 services:
   azuifer:
-    image: ghcr.io/monk-eee/azuifer:0.6.1
+    image: ghcr.io/monk-eee/azuifer:0.7.0
     environment:
       AZUIFER_BIND: 0.0.0.0
       AZUIFER_IN_MEMORY: "true"
       AZUIFER_SKIP_API_VERSION_CHECK: "true"
       AZUIFER_ACCOUNT_KEY: ${AZUIFER_ACCOUNT_KEY:?set AZUIFER_ACCOUNT_KEY to a Base64 key of 32 to 64 bytes}
+      # A read-only in-memory container can't write a generated admin token.
+      AZUIFER_ADMIN_TOKEN: ${AZUIFER_ADMIN_TOKEN:?set AZUIFER_ADMIN_TOKEN, for example with openssl rand -hex 32}
     ports:
       - "127.0.0.1:10000:10000"
       - "127.0.0.1:10005:10005"
@@ -309,7 +311,7 @@ services:
       azuifer:
         condition: service_healthy
   azuifer:
-    image: ghcr.io/monk-eee/azuifer:0.6.1
+    image: ghcr.io/monk-eee/azuifer:0.7.0
     environment:
       AZUIFER_BIND: 0.0.0.0
       AZUIFER_IN_MEMORY: "true"

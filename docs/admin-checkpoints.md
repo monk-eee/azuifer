@@ -6,7 +6,7 @@ Start Azuifer with `azuifer serve --location ./data --admin-checkpoints`, or use
 
 ## Admin access
 
-The development build using Azuniverse 0.4.0 requires `Authorization: Bearer <token>` on admin calls, including `/status`, `/metrics` and checkpoint routes. `/healthz` and `/readyz` remain open. The token is not an Azure Storage credential. Published Azuifer v0.6.2 and older do not require it.
+Azuifer v0.7.0 and later require `Authorization: Bearer <token>` on admin calls, including `/status`, `/metrics` and checkpoint routes ([ADR-0089](adr.d/0089-authenticate-the-admin-listener.md)). `/healthz` and `/readyz` remain open. The token is not an Azure Storage credential. Azuifer v0.6.2 and older do not require it.
 
 - Set `--admin-token-file` or one of `AZUIFER_ADMIN_TOKEN` and `AZUIFER_ADMIN_TOKEN_FILE`. A file flag wins over the environment. Without either source, the private token is generated into `admin-token` under `--location`, or into a private temporary directory for `--in-memory`. The server logs the path, not its contents.
 - Use `azuifer status --location ./data` to read status using the generated token, or pass the same configured token source the server uses. An explicit non-loopback `--admin-url` needs an explicit credential source. Use `azuifer status --ready` for unauthenticated probes.
