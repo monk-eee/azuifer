@@ -614,7 +614,7 @@ fn each_delete_in_a_batch_reports_its_own_event() {
 }
 
 #[test]
-fn page_blob_copies_report_their_type_and_append_blobs_report_nothing() {
+fn page_and_append_blobs_report_create_copy_and_delete_but_not_append_block() {
     let receiver = Receiver::start(200);
     let node = start(&["--event-webhook", &receiver.url]);
     let client = node.blob_client();
@@ -665,14 +665,41 @@ fn page_blob_copies_report_their_type_and_append_blobs_report_nothing() {
         })
     );
 
-    client
+    let created = client
         .request(
             Method::PUT,
             "/testaccount/box/log",
-            &[("x-ms-blob-type", "AppendBlob")],
+            &[
+                ("x-ms-blob-type", "AppendBlob"),
+                ("x-ms-blob-content-type", "text/plain"),
+                ("x-ms-client-request-id", "append-1"),
+            ],
             b"",
         )
         .expect(201);
+    let log_url = format!("{blob}/testaccount/box/log");
+    let log_subject = "/blobServices/default/containers/box/blobs/log";
+    assert_eq!(
+        settle(receiver.events(1).remove(0)),
+        json!({
+            "eventType": "Microsoft.Storage.BlobCreated",
+            "subject": log_subject,
+            "dataVersion": "",
+            "metadataVersion": "1",
+            "data": {
+                "api": "PutBlob",
+                "clientRequestId": "append-1",
+                "requestId": header(&created, "x-ms-request-id"),
+                "eTag": unquoted(&created),
+                "contentType": "text/plain",
+                "contentLength": 0,
+                "blobType": "AppendBlob",
+                "url": log_url,
+            },
+        })
+    );
+
+    // Append Block is not one of Azure's listed triggers.
     client
         .request(
             Method::PUT,
@@ -681,20 +708,55 @@ fn page_blob_copies_report_their_type_and_append_blobs_report_nothing() {
             b"line",
         )
         .expect(201);
-    let source = format!("{blob}/testaccount/box/log");
+    receiver.quiet();
+
     let copied = client
         .request(
             Method::PUT,
             "/testaccount/box/log-copy",
-            &[("x-ms-copy-source", &source)],
+            &[("x-ms-copy-source", &log_url)],
             b"",
         )
         .expect(202);
     assert_eq!(header(&copied, "x-ms-copy-status"), "success");
-    delete(&node, "log").expect(202);
-    receiver.quiet();
-}
+    assert_eq!(
+        settle(receiver.events(1).remove(0)),
+        json!({
+            "eventType": "Microsoft.Storage.BlobCreated",
+            "subject": "/blobServices/default/containers/box/blobs/log-copy",
+            "dataVersion": "",
+            "metadataVersion": "1",
+            "data": {
+                "api": "CopyBlob",
+                "requestId": header(&copied, "x-ms-request-id"),
+                "eTag": unquoted(&copied),
+                "contentType": "text/plain",
+                "contentLength": 4,
+                "blobType": "AppendBlob",
+                "url": format!("{blob}/testaccount/box/log-copy"),
+            },
+        })
+    );
 
+    let deleted = delete(&node, "log").expect(202);
+    assert_eq!(
+        settle(receiver.events(1).remove(0)),
+        json!({
+            "eventType": "Microsoft.Storage.BlobDeleted",
+            "subject": log_subject,
+            "dataVersion": "",
+            "metadataVersion": "1",
+            "data": {
+                "api": "DeleteBlob",
+                "clientRequestId": "client-2",
+                "requestId": header(&deleted, "x-ms-request-id"),
+                "contentType": "text/plain",
+                "blobType": "AppendBlob",
+                "url": log_url,
+            },
+        })
+    );
+}
 #[test]
 fn a_data_lake_flush_with_close_reports_its_offset() {
     let receiver = Receiver::start(200);

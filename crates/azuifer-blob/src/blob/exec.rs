@@ -87,10 +87,6 @@ fn change(
     key: &BlobKey,
     written: Written<'_>,
 ) -> Option<(crate::events::Events, Change)> {
-    // Azure documents only block and page blobs as event sources (ADR-0090).
-    if matches!(written.kind, BlobKind::Append { .. }) {
-        return None;
-    }
     let events = app.config.events.clone()?;
     let change = Change {
         event_type,
