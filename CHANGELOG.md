@@ -22,6 +22,8 @@ Releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Plain `
 <!-- Before tagging, create ## [vX.Y.Z] with 3â€“5 plain-language lines covering
 what's new, what's fixed and upgrade notes. Keep this Unreleased template. -->
 
+- **The README's commands are checked.** CI replays its marked `azuifer --version`, `azuifer --help` and in-memory `serve` examples against the build on Linux, Windows and macOS with Azuniverse's shared replay script and a new [replay.toml](replay.toml); see [CONTRIBUTING](CONTRIBUTING.md#replaying-documented-commands).
+
 ## [v0.7.0]
 
 - **Admin requests now need a token.** This includes status, metrics and test-clock calls. Health and readiness probes still work without one.

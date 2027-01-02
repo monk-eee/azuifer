@@ -160,7 +160,7 @@ For Testcontainers, .NET Aspire, Docker Compose, and dev containers, see the [in
 
 | Workflow | Trigger | What it builds and verifies |
 | --- | --- | --- |
-| [Rust CI](.github/workflows/rust.yml) | PRs, pushes to `main`, [nightly on macOS](.github/workflows/mac-nightly.yml) if `main` changed, release gate | Docs/conformance/wire-ledger audits, `cargo fmt`, `cargo clippy -D warnings`, full workspace tests, benchmark smoke, release-packager & setup-action tests on Linux/Windows, and on macOS at night and for releases; LLVM coverage; `cargo-deny`; Azure Linux container + Compose + Azurite drop-in smoke + 4 Azure CLI releases; Python, .NET, JavaScript, Java, and Go Azure SDK suites |
+| [Rust CI](.github/workflows/rust.yml) | PRs, pushes to `main`, [nightly on macOS](.github/workflows/mac-nightly.yml) if `main` changed, release gate | Docs/conformance/wire-ledger audits, `cargo fmt`, `cargo clippy -D warnings`, full workspace tests, [README command replay](CONTRIBUTING.md#replaying-documented-commands), benchmark smoke, release-packager & setup-action tests on Linux/Windows, and on macOS at night and for releases; LLVM coverage; `cargo-deny`; Azure Linux container + Compose + Azurite drop-in smoke + 4 Azure CLI releases; Python, .NET, JavaScript, Java, and Go Azure SDK suites |
 | [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | A preview runs the full Rust CI gate, builds and smoke-tests 6 native archives (Linux glibc tested on Debian, Ubuntu, and Azure Linux), emits Cargo SPDX SBOM, `SHA256SUMS`, and `azuifer.rb`, and builds and tests the `linux/amd64` + `linux/arm64` Azure Linux image. A tag publishes exactly those files as the GitHub Release, with attestations, and the image to GHCR |
 
 ## Run locally
@@ -174,6 +174,57 @@ brew install monk-eee/tap/azuifer
 # or: cargo install azuifer --locked
 azuifer serve --in-memory
 curl --noproxy 127.0.0.1 --fail http://127.0.0.1:10005/readyz
+```
+
+Check what you installed. CI runs these against the build and compares the output ([CONTRIBUTING](CONTRIBUTING.md#replaying-documented-commands)):
+
+<!-- replay -->
+```console
+$ azuifer --version
+azuifer [version]
+```
+
+<!-- replay -->
+```console
+$ azuifer --help
+Local Azure Storage data-plane emulator
+
+Usage: azuifer [OPTIONS] <COMMAND>
+
+Commands:
+  serve
+  azurite        Run in Azurite drop-in compatibility mode (Blob, Queue, and Table; ADR-0061)
+  azurite-blob   Run Blob only with Azurite-compatible CLI flags (ADR-0061)
+  azurite-queue  Run Queue only with Azurite-compatible CLI flags (ADR-0061)
+  azurite-table  Run Table only with Azurite-compatible CLI flags (ADR-0061)
+  config
+  status         Show the status of a running instance
+  init           Write a commented starter `azuifer.toml` (ADR-0065)
+  doctor         Diagnose configuration, ports, and the data directory
+  reset          Delete all emulator state under the storage location
+  conformance
+  seed           Move seed data in and out of a data directory (ADR-0073)
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+...
+```
+
+`serve` prints each service's URL and then the admin URL, its last startup line. `/readyz` and `/healthz` on the admin port need no token:
+
+<!-- replay -->
+```console
+$ azuifer serve --in-memory &
+blob_url=http://127.0.0.1:10000
+queue_url=http://127.0.0.1:10001
+table_url=http://127.0.0.1:10002
+dfs_url=http://127.0.0.1:10003
+file_url=http://127.0.0.1:10004
+admin_url=http://127.0.0.1:10005
+$ curl -s http://127.0.0.1:10005/readyz
+ready
+$ curl -s http://127.0.0.1:10005/healthz
+ok
 ```
 
 **Or start the container** with Docker, OpenSSL and Azure CLI (`az`). No repository clone, Azure account, `az login`, or host Rust toolchain is needed. Use the same shell for both steps so the client gets the disposable key.

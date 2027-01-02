@@ -1,0 +1,41 @@
+# Replays the `<!-- replay -->` console blocks in this repository's pages against the
+# workspace build with Azuniverse's shared scripts/replay-docs.py (Azuniverse ADR-0032).
+program = "azuifer"
+package = "azuifer"
+env_prefix = "AZUIFER_"
+host_subcommands = ["serve"]
+# `serve` is ready once it has announced the admin listener, its last startup line.
+ready = '^admin_url=http://'
+
+# `serve` announces each listener on standard output as `<name>_url=<scheme>://<address>`,
+# http unless TLS is configured.
+[[ports]]
+port = 10000
+announce = '^blob_url=https?://[^:/]+:(\d+)/?$'
+flag = "--port"
+
+[[ports]]
+port = 10001
+announce = '^queue_url=https?://[^:/]+:(\d+)/?$'
+flag = "--queue-port"
+
+[[ports]]
+port = 10002
+announce = '^table_url=https?://[^:/]+:(\d+)/?$'
+flag = "--table-port"
+
+[[ports]]
+port = 10003
+announce = '^dfs_url=https?://[^:/]+:(\d+)/?$'
+flag = "--dfs-port"
+
+[[ports]]
+port = 10004
+announce = '^file_url=https?://[^:/]+:(\d+)/?$'
+flag = "--file-port"
+
+# The admin listener is plain HTTP even with TLS.
+[[ports]]
+port = 10005
+announce = '^admin_url=http://[^:/]+:(\d+)/?$'
+flag = "--admin-port"
