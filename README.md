@@ -309,16 +309,18 @@ azuifer serve --in-memory --tls-generate \
 - **Client-side encryption with [Azcipher](https://github.com/monk-eee/azcipher):** Official Azure Storage Blob SDKs encrypt payloads locally and wrap/unwrap data keys against Azcipher's Key Vault REST API — see [Storage client-side encryption](https://github.com/monk-eee/azcipher/tree/main/examples/storage-cse).
 - **One-command multi-service stack & Workbench UI:** Launch Azuifer alongside Azcipher, Azbus, Azguard, Azcrate, Azforge, and the optional `azuniverse` Workbench UI (`http://127.0.0.1:10010/ui`, with synchronized `TestClock`, Fault Studio, and Storage Explorer) using the [Azuniverse local stack guide](https://github.com/monk-eee/azuniverse/blob/main/docs/local-stack.md).
 
-| Product | Azure service | Default ports | Latest |
+| Product | Azure service | Default ports | Role |
 | --- | --- | --- | --- |
-| **[Azuniverse](https://github.com/monk-eee/azuniverse)** | Optional shared host, local CA, `TestClock` fan-out & Workbench `/ui` | `10010` admin/UI, `10011` identity | `v0.4.1` |
-| **Azuifer** *(this repo)* | Azure Storage (Blob, Queue, Table, DFS, Files) | `10000`–`10004` data, `10005` admin | `v0.7.0` |
-| **[Azcipher](https://github.com/monk-eee/azcipher)** | Azure Key Vault (Secrets, Keys, Certificates) | `10020` HTTPS, `10021` admin | `v0.3.0` |
-| **[Azbus](https://github.com/monk-eee/azbus)** | Azure Service Bus (AMQP 1.0, AtomPub, WebSockets) | `10040` AMQP, `10041` HTTP, `10042` admin | `v0.3.0` |
-| **[Azguard](https://github.com/monk-eee/azguard)** | Microsoft Entra ID (OIDC, OAuth 2.0, Managed Identity, MISE) | `10050` OIDC, `10051` admin | `v0.4.0` |
-| **[Azcrate](https://github.com/monk-eee/azcrate)** | Azure Container Registry (OCI v2 & `/acr/v1/*`) | `10060` HTTPS, `10061` admin | `v0.2.0` |
-| **[Azforge](https://github.com/monk-eee/azforge)** | GitHub and Azure Repos (Git smart HTTP and REST APIs) | `10070` Git and APIs, `10071` admin | `v0.1.7` |
-| **[Azredit](https://github.com/monk-eee/azredit)** | Azure Cache for Redis (a Redis 6.0.20 fork; Linux container `ghcr.io/monk-eee/azredit`) | `6380` TLS | `v0.1.0` |
+| **[Azuniverse](https://github.com/monk-eee/azuniverse)** | — | `10010` admin/UI, `10011` identity | Optional shared host and platform libraries: local CA, `TestClock` fan-out and the Workbench `/ui` |
+| **Azuifer** *(this repo)* | Azure Storage | `10000`–`10004` data, `10005` admin | Emulates Blob, Queue, Table, Data Lake Storage Gen2 (DFS) and Azure Files |
+| **[Azcipher](https://github.com/monk-eee/azcipher)** | Azure Key Vault | `10020` HTTPS, `10021` admin | Emulates secrets, keys and certificates over HTTPS |
+| **[Azbus](https://github.com/monk-eee/azbus)** | Azure Service Bus | `10040` AMQP, `10041` HTTP, `10042` admin | Emulates queues, topics and subscriptions over AMQP 1.0, AtomPub and WebSockets |
+| **[Azguard](https://github.com/monk-eee/azguard)** | Microsoft Entra ID | `10050` OIDC, `10051` admin | Issues OIDC, OAuth 2.0 and managed identity tokens that the other emulators validate |
+| **[Azcrate](https://github.com/monk-eee/azcrate)** | Azure Container Registry | `10060` HTTPS, `10061` admin | Serves OCI Distribution v2 and the ACR `/acr/v1/*` APIs |
+| **[Azforge](https://github.com/monk-eee/azforge)** | GitHub and Azure Repos | `10070` Git and APIs, `10071` admin | Serves Git smart HTTP and the GitHub and Azure Repos REST APIs |
+| **[Azredit](https://github.com/monk-eee/azredit)** | Azure Cache for Redis | `6380` TLS | A Redis 6.0.20 fork with Entra sign-in, shipped as the Linux container `ghcr.io/monk-eee/azredit` |
+
+For each product's latest release and the Azuniverse versions it pins, see the [family table](https://github.com/monk-eee/azuniverse#the-az-family).
 
 ## What works
 
